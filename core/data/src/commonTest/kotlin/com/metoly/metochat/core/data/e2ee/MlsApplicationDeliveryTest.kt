@@ -1,0 +1,171 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlinx.coroutines.test.runTest
+
+internal class MlsApplicationDeliveryTest {
+    private val userId = "33333333-3333-3333-3333-333333333333"
+    private val clientId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    private val messageId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    private val conversationId = "11111111-1111-1111-1111-111111111111"
+    private val prepared = MlsPreparedWireDto(
+        conversationId = conversationId,
+        clientId = clientId,
+        senderDeviceId = "alice-phone-01",
+        groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+        epoch = 4,
+        membershipRevision = 6,
+        wireVersion = 1,
+        roster = listOf(MlsWireRecipientDto(userId, 1, "alice-phone-01", "pinned-key", "identity")),
+        wire = "previously-committed-native-wire",
+    )
+    private val owner = FakeLocalDataOwner(userId)
+    private val outbox = FakeProtectedOutbox(MlsProtectedAttempt(userId, prepared))
+    private val remote = FakeRemote()
+    private val delivery = MlsApplicationDelivery(outbox, remote, owner)
+
+    @Test
+    fun preparedWireIsSentOnceAndAcknowledgedOnlyOnExactResponse() = runTest {
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(listOf(prepared), remote.sent)
+        assertEquals(listOf(clientId to messageId), outbox.acknowledgements)
+    }
+
+    @Test
+    fun missingNativeOutboxNeverConstructsWireFromPlaintext() = runTest {
+        outbox.attempt = null
+        assertEquals(MlsDeliveryOutcome.NoPreparedWire, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun lockedNativeStoreCannotFallBackToPlaintextOrNetwork() = runTest {
+        outbox.loadError = true
+        assertEquals(MlsDeliveryOutcome.ProtectedStoreUnavailable, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun modeUnavailableAndNetworkErrorNeverFallBackToLegacySend() = runTest {
+        remote.current = null
+        assertEquals(MlsDeliveryOutcome.NotEnabled, delivery.sendCommitted(clientId))
+        remote.current = MlsConversationStateDto(true, prepared.groupId, 4, 6)
+        remote.stateError = true
+        assertEquals(MlsDeliveryOutcome.RetryExactWire, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(emptyList(), outbox.acknowledgements)
+    }
+
+    @Test
+    fun lostSendResponseConfirmsSameWireWithoutReencrypting() = runTest {
+        remote.sendError = true
+        remote.confirmed = remote.reply()
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(listOf(prepared), remote.sent)
+        assertEquals(listOf(clientId to messageId), outbox.acknowledgements)
+    }
+
+    @Test
+    fun epochChangeOnlyConfirmsOldWireAndDoesNotPostStaleCiphertext() = runTest {
+        remote.current = MlsConversationStateDto(true, prepared.groupId, 5, 6)
+        assertEquals(MlsDeliveryOutcome.StaleEpoch, delivery.sendCommitted(clientId))
+        remote.confirmError = true
+        assertEquals(MlsDeliveryOutcome.RetryExactWire, delivery.sendCommitted(clientId))
+        remote.confirmError = false
+        remote.confirmed = remote.reply()
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(listOf(clientId to messageId), outbox.acknowledgements)
+    }
+
+    @Test
+    fun dishonestOrMismatchedRelayResponseCannotConfirmOutbox() = runTest {
+        remote.response = remote.reply().copy(wire = "different-wire")
+        assertEquals(MlsDeliveryOutcome.ConfirmationUnknown, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), outbox.acknowledgements)
+        remote.sendError = true
+        remote.confirmed = remote.reply().copy(roster = emptyList())
+        assertEquals(MlsDeliveryOutcome.ConfirmationUnknown, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), outbox.acknowledgements)
+    }
+
+    @Test
+    fun accountSwitchWhileSendingDoesNotAcknowledgeAnotherOwnersOutbox() = runTest {
+        remote.onSend = { owner.userId.value = "44444444-4444-4444-4444-444444444444" }
+        assertEquals(MlsDeliveryOutcome.SessionChanged, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), outbox.acknowledgements)
+    }
+
+    private inner class FakeProtectedOutbox(initial: MlsProtectedAttempt) : MlsProtectedOutbox {
+        var attempt: MlsProtectedAttempt? = initial
+        var loadError = false
+        val acknowledgements = mutableListOf<Pair<String, String>>()
+        override suspend fun load(clientId: String): MlsProtectedAttempt? {
+            if (loadError) error("encrypted store unavailable")
+            return attempt?.takeIf { it.prepared.clientId == clientId }
+        }
+
+        override suspend fun acknowledge(clientId: String, messageId: String) {
+            acknowledgements += clientId to messageId
+        }
+    }
+
+    private inner class FakeRemote : MlsApplicationRemoteDataSource {
+        var current: MlsConversationStateDto? = MlsConversationStateDto(true, prepared.groupId, 4, 6)
+        var stateError = false
+        var sendError = false
+        var confirmError = false
+        var confirmed: MlsApplicationMessageDto? = null
+        var response: MlsApplicationMessageDto? = null
+        var onSend: () -> Unit = {}
+        val sent = mutableListOf<MlsPreparedWireDto>()
+
+        fun reply(): MlsApplicationMessageDto = MlsApplicationMessageDto(
+            id = messageId,
+            conversationId = prepared.conversationId,
+            senderId = userId,
+            senderDeviceId = prepared.senderDeviceId,
+            clientId = prepared.clientId,
+            groupId = prepared.groupId,
+            epoch = prepared.epoch,
+            membershipRevision = prepared.membershipRevision,
+            wireVersion = prepared.wireVersion,
+            wire = prepared.wire,
+            roster = prepared.roster,
+            createdAt = "2026-12-03T12:00:00Z",
+        )
+
+        override suspend fun state(conversationId: String): MlsConversationStateDto? {
+            if (stateError) error("transport failed")
+            return current
+        }
+
+        override suspend fun send(prepared: MlsPreparedWireDto): MlsApplicationMessageDto {
+            sent += prepared
+            onSend()
+            if (sendError) error("response lost")
+            return response ?: reply()
+        }
+
+        override suspend fun confirm(conversationId: String, clientId: String): MlsApplicationMessageDto? {
+            if (confirmError) error("confirmation request failed")
+            return confirmed
+        }
+
+        override suspend fun fetch(
+            conversationId: String,
+            beforeCreatedAt: String?,
+            beforeId: String?,
+            limit: Int,
+        ): List<MlsApplicationMessageDto> = emptyList()
+    }
+}

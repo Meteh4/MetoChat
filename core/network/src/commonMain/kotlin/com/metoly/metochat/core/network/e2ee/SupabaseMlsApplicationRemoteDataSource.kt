@@ -1,0 +1,63 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.network.e2ee
+
+import com.metoly.metochat.core.network.SupabaseJson
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+
+/** Transport only: the native SQLCipher outbox must have prepared the wire first. */
+internal class SupabaseMlsApplicationRemoteDataSource(
+    private val supabase: SupabaseClient,
+) : MlsApplicationRemoteDataSource {
+    override suspend fun state(conversationId: String): MlsConversationStateDto? =
+        supabase.postgrest.rpc("get_mls_conversation_state", buildJsonObject {
+            put("p_conversation_id", conversationId)
+        }).decodeList<MlsConversationStateDto>().singleOrNull()
+
+    override suspend fun send(prepared: MlsPreparedWireDto): MlsApplicationMessageDto {
+        val response = supabase.postgrest.rpc("send_mls_application_message", buildJsonObject {
+            put("p_sender_device_id", prepared.senderDeviceId)
+            put("p_conversation_id", prepared.conversationId)
+            put("p_client_id", prepared.clientId)
+            put("p_group_id", prepared.groupId)
+            put("p_epoch", prepared.epoch)
+            put("p_membership_revision", prepared.membershipRevision)
+            put("p_roster", SupabaseJson.encodeToJsonElement(
+                ListSerializer(MlsWireRecipientDto.serializer()), prepared.roster,
+            ))
+            put("p_wire", prepared.wire)
+            put("p_wire_version", prepared.wireVersion)
+        }).decodeAs<JsonElement>()
+        val row = (response as? JsonArray)?.singleOrNull() ?: response
+        check(row !is JsonNull) { "send_mls_application_message returned no row" }
+        return SupabaseJson.decodeFromJsonElement(MlsApplicationMessageDto.serializer(), row)
+    }
+
+    override suspend fun confirm(conversationId: String, clientId: String): MlsApplicationMessageDto? =
+        supabase.postgrest.rpc("confirm_mls_application_message", buildJsonObject {
+            put("p_conversation_id", conversationId)
+            put("p_client_id", clientId)
+        }).decodeList<MlsApplicationMessageDto>().singleOrNull()
+
+    override suspend fun fetch(
+        conversationId: String,
+        beforeCreatedAt: String?,
+        beforeId: String?,
+        limit: Int,
+    ): List<MlsApplicationMessageDto> =
+        supabase.postgrest.rpc("get_mls_application_messages", buildJsonObject {
+            put("p_conversation_id", conversationId)
+            put("p_before_created_at", beforeCreatedAt)
+            put("p_before_id", beforeId)
+            put("p_limit", limit)
+        }).decodeList<MlsApplicationMessageDto>()
+}

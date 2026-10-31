@@ -151,7 +151,8 @@ public interface MessageRemoteDataSource {
 
     /**
      * Unfurls [url] through the server-side `unfurl-link` Edge Function (ADR 0045). Clients never
-     * fetch third-party HTML directly.
+     * fetch third-party HTML directly. The server refuses requests without a valid conversation
+     * and rejects MLS-enabled chats; a null conversation is kept only for legacy callers.
      */
     public suspend fun unfurlLink(url: String, conversationId: String? = null): LinkPreviewDto?
 

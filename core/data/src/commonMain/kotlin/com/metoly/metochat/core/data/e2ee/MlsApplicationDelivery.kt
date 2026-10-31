@@ -1,0 +1,156 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import kotlinx.coroutines.CancellationException
+
+/**
+ * A native, owner-bound, encrypted store's committed outbox row. The native implementation MUST
+ * load/recheck the MLS group, authenticated per-device pins and immutable wire from the SAME
+ * SQLCipher transaction as the ratchet and locally protected sent history. A Kotlin/Room draft
+ * must never implement this interface; the feasibility tool is not a production implementation.
+ */
+internal data class MlsProtectedAttempt(val ownerId: String, val prepared: MlsPreparedWireDto)
+
+internal interface MlsProtectedOutbox {
+    /** Missing, corrupt or wrong-owner rows MUST NOT be reconstructed from a plaintext draft. */
+    suspend fun load(clientId: String): MlsProtectedAttempt?
+
+    /** Keep protected history while marking the exact prepared attempt acknowledged. */
+    suspend fun acknowledge(clientId: String, messageId: String)
+}
+
+internal sealed interface MlsDeliveryOutcome {
+    data class Confirmed(val messageId: String) : MlsDeliveryOutcome
+    data object NoPreparedWire : MlsDeliveryOutcome
+    data object ProtectedStoreUnavailable : MlsDeliveryOutcome
+    data object SessionChanged : MlsDeliveryOutcome
+    data object NotEnabled : MlsDeliveryOutcome
+    data object StaleEpoch : MlsDeliveryOutcome
+    data object RetryExactWire : MlsDeliveryOutcome
+    data object ConfirmationUnknown : MlsDeliveryOutcome
+}
+
+/**
+ * Product send boundary for an ALREADY committed native MLS text wire. It never accepts a draft,
+ * plaintext content or media, and never calls legacy send_message/send_encrypted_message.
+ *
+ * No native [MlsProtectedOutbox] is bound in the shipping app yet: this is not a working MLS
+ * composer. Only after the SQLCipher/native bridge, group bootstrap, receive and media path are
+ * implemented may the app route a real message here. Until then the existing verification gate
+ * and all legacy-path cutover restrictions remain in force.
+ */
+internal class MlsApplicationDelivery(
+    private val outbox: MlsProtectedOutbox,
+    private val remote: MlsApplicationRemoteDataSource,
+    private val owner: LocalDataOwner,
+) {
+    suspend fun sendCommitted(clientId: String): MlsDeliveryOutcome {
+        val userId = owner.userId.value ?: return MlsDeliveryOutcome.SessionChanged
+        val attempt = try {
+            outbox.load(clientId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsDeliveryOutcome.ProtectedStoreUnavailable
+        } ?: return MlsDeliveryOutcome.NoPreparedWire
+        val prepared = attempt.prepared
+        if (attempt.ownerId != userId || owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
+        if (prepared.clientId != clientId || prepared.conversationId.isBlank() ||
+            prepared.groupId.isBlank() || prepared.senderDeviceId.isBlank() ||
+            prepared.epoch <= 0 || prepared.membershipRevision <= 0 ||
+            prepared.wireVersion != 1 || prepared.wire.isBlank() || prepared.roster.isEmpty()
+        ) return MlsDeliveryOutcome.ConfirmationUnknown
+
+        val state = try {
+            remote.state(prepared.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsDeliveryOutcome.RetryExactWire
+        }
+        if (owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
+        if (state?.enabled != true) return MlsDeliveryOutcome.NotEnabled
+
+        // The group/epoch/roster cannot be retargeted after the native ratchet advanced. If the
+        // server rotated meanwhile, only confirm a previously accepted EXACT wire by client ID.
+        if (state.groupId != prepared.groupId || state.epoch != prepared.epoch ||
+            state.membershipRevision != prepared.membershipRevision
+        ) {
+            return when (val confirmed = confirm(prepared)) {
+                is Confirmation.Found -> acknowledgeIfExact(userId, attempt, confirmed.message)
+                Confirmation.Missing -> MlsDeliveryOutcome.StaleEpoch
+                Confirmation.Unavailable -> MlsDeliveryOutcome.RetryExactWire
+            }
+        }
+
+        val response = try {
+            remote.send(prepared)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A timeout may mean the server DID commit. Never generate a new wire or silently
+            // remove the local row. A positive read-back must match every bound field below.
+            return when (val confirmed = confirm(prepared)) {
+                is Confirmation.Found -> acknowledgeIfExact(userId, attempt, confirmed.message)
+                Confirmation.Missing, Confirmation.Unavailable -> MlsDeliveryOutcome.RetryExactWire
+            }
+        }
+        return acknowledgeIfExact(userId, attempt, response)
+    }
+
+    private sealed interface Confirmation {
+        data class Found(val message: MlsApplicationMessageDto) : Confirmation
+        data object Missing : Confirmation
+        data object Unavailable : Confirmation
+    }
+
+    private suspend fun confirm(prepared: MlsPreparedWireDto): Confirmation = try {
+        remote.confirm(prepared.conversationId, prepared.clientId)?.let(Confirmation::Found)
+            ?: Confirmation.Missing
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        Confirmation.Unavailable
+    }
+
+    private suspend fun acknowledgeIfExact(
+        userId: String,
+        attempt: MlsProtectedAttempt,
+        response: MlsApplicationMessageDto,
+    ): MlsDeliveryOutcome {
+        val prepared = attempt.prepared
+        if (owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
+        if (response.id.isBlank() || response.senderId != userId ||
+            response.conversationId != prepared.conversationId ||
+            response.clientId != prepared.clientId ||
+            response.senderDeviceId != prepared.senderDeviceId ||
+            response.groupId != prepared.groupId || response.epoch != prepared.epoch ||
+            response.membershipRevision != prepared.membershipRevision ||
+            response.wireVersion != prepared.wireVersion || response.wire != prepared.wire ||
+            response.roster != prepared.roster
+        ) return MlsDeliveryOutcome.ConfirmationUnknown
+        val stillPrepared = try {
+            outbox.load(prepared.clientId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsDeliveryOutcome.ConfirmationUnknown
+        }
+        if (stillPrepared != attempt || owner.userId.value != userId) {
+            return MlsDeliveryOutcome.SessionChanged
+        }
+        return try {
+            outbox.acknowledge(prepared.clientId, response.id)
+            MlsDeliveryOutcome.Confirmed(response.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsDeliveryOutcome.RetryExactWire
+        }
+    }
+}

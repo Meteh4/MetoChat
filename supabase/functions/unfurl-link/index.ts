@@ -1712,11 +1712,17 @@ export async function handleRequest(
       return await handleMessageUnfurl(config, messageId, authenticatedUserId, deps);
     }
 
-    if (conversationId && isUuid(conversationId) && authenticatedUserId) {
-      const member = await isConversationParticipant(config, conversationId, authenticatedUserId);
-      if (!member) {
-        return json({ error: "Forbidden" }, 403);
-      }
+    // URL-only requests must name a conversation. An old client must not send the text or
+    // links of an activated MLS conversation to a server-side third-party unfurl worker.
+    if (!conversationId || !isUuid(conversationId) || !authenticatedUserId) {
+      return json({ error: "Valid conversation_id required" }, 400);
+    }
+    const member = await isConversationParticipant(config, conversationId, authenticatedUserId);
+    if (!member) {
+      return json({ error: "Forbidden" }, 403);
+    }
+    if (await isMlsConversationEnabled(config, conversationId, deps.fetchFn)) {
+      return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
     }
 
     const preview = await resolveOrFetchPreview(
@@ -1755,6 +1761,10 @@ async function handleMessageUnfurl(
     if (!participant) {
       return json({ error: "Forbidden" }, 403);
     }
+  }
+
+  if (await isMlsConversationEnabled(config, message.conversation_id, deps.fetchFn)) {
+    return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
   }
 
   if (
@@ -1891,6 +1901,27 @@ async function verifyUserBearerToken(config: UnfurlConfig, token: string): Promi
   if (!response.ok) return null;
   const user = await response.json() as { id?: unknown };
   return asNonEmptyString(user.id);
+}
+
+/** Only the service-role worker can ask whether MLS blocks legacy server-side URL unfurling. */
+export async function isMlsConversationEnabled(
+  config: UnfurlConfig,
+  conversationId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/is_mls_conversation_enabled`, {
+    method: "POST",
+    headers: {
+      apikey: config.serviceRoleKey,
+      Authorization: `Bearer ${config.serviceRoleKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ p_conversation_id: conversationId }),
+  });
+  if (!response.ok) throw new Error("MLS mode unavailable");
+  const enabled: unknown = await response.json();
+  if (typeof enabled !== "boolean") throw new Error("Invalid MLS mode response");
+  return enabled;
 }
 
 async function isConversationParticipant(
