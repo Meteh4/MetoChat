@@ -146,7 +146,7 @@ class StickerLibraryBackupSynchronizerTest {
 
         start()
         runCurrent()
-        assertEquals(1, remote.fetchPacksCount)
+        assertEquals(1, remote.fetchPacksCount, "initial foreground state must not repeat the start-up pull")
 
         // Another device adds a sticker; this one is not touched, and nothing else changes here.
         remote.items[STICKER_ID] = stickerDto(updatedAtMillis = 20L)
