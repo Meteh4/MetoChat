@@ -114,12 +114,18 @@ An encrypted group intent is persisted before uploads, so a retry after a restar
 cannot silently turn that same attempt into plaintext. If an old attempted ciphertext is missing,
 retrying its client ID is refused and the UI explains the uncertain delivery status.
 
-**This is still not default E2EE.** An explicitly disabled group can still use the pre-release
-plaintext route, including media. A rollout change during a plaintext media upload can therefore
-leave a plaintext Storage object even if the subsequent message RPC is refused. Neither this gate
-nor a client-only check meets the first-release contract; the universal ciphertext-only server
-rules, encrypted group creation and media flow, and an approved protocol remain release blockers.
-Do not turn on or reset any group/test data as a side effect of this hardening.
+An explicitly disabled group may still send pre-release plaintext content that requires no upload
+(including text, polls, locations, and bundled stickers). The client rejects any such group's
+file-bearing draft before its first Storage upload; on an explicit retry following group enablement,
+uploads are sealed instead. A known direct chat retains its existing pre-release path. Unknown
+conversation kinds and failed/missing group answers also stop before any upload. These are
+client-side mitigations, not a Storage or database policy: old clients and other writers can still
+upload plaintext, and the server still accepts some plaintext user content.
+
+**This is still not default E2EE.** Neither this gate nor a client-only check meets the first-release
+contract; universal ciphertext-only server rules, encrypted group creation and media flow, an
+approved protocol and cross-platform validation remain release blockers. Do not turn on or reset
+any group/test data as a side effect of this hardening.
 
 ## Delivery stages and release gates
 

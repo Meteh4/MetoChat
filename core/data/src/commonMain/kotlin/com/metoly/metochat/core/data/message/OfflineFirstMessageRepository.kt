@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.connectivity.awaitOnline
@@ -573,10 +574,13 @@ internal class OfflineFirstMessageRepository(
 
     /**
      * An unknown group state must never authorize a server-side forward or search of plaintext.
-     * The local send path checks the tri-state answer separately and fails before any upload.
+     * The local send path checks the same mode separately and blocks legacy-group media uploads.
      */
     private suspend fun groupRequiresLocalSend(conversationId: ConversationId): Boolean =
-        groupGate != null && groupGate.encryptedForSend(conversationId.value) != false
+        when (groupGate?.sendMode(conversationId.value)) {
+            GroupSendMode.SealedGroup, GroupSendMode.Unavailable -> true
+            GroupSendMode.Direct, GroupSendMode.LegacyGroup, null -> false
+        }
 
     /**
      * Whether a send must use the local sealed path or be stopped: an E2EE direct chat, an enabled
@@ -1240,22 +1244,22 @@ internal class OfflineFirstMessageRepository(
         // definite rollout answer *before* Storage sees any bytes; an unknown answer is not a
         // plaintext fallback. Offline drafts wait for connectivity instead of failing immediately.
         val directSealed = e2ee.isEndToEnd(store.conversationId)
-        val groupSealed = when {
-            initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> true
-            directSealed || groupGate == null -> false
+        val groupMode = when {
+            initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> GroupSendMode.SealedGroup
+            directSealed || groupGate == null -> GroupSendMode.Direct
             else -> {
                 network.awaitOnline()
-                val answer = groupGate.encryptedForSend(store.conversationId.value)
-                if (answer == null) {
-                    fail(store, clientId, MessageError.EncryptionFailed)
-                    return
-                }
-                answer
+                groupGate.sendMode(store.conversationId.value)
             }
         }
-        if ((groupSealed && groupSession == null) ||
+        val groupSealed = groupMode == GroupSendMode.SealedGroup
+        if (groupMode == GroupSendMode.Unavailable ||
+            (groupMode == GroupSendMode.LegacyGroup && plan.uploads.isNotEmpty()) ||
+            (groupSealed && groupSession == null) ||
             (initial.mediaKeys.isNotEmpty() && !directSealed && !groupSealed)
         ) {
+            // A disabled group cannot safely upload a plaintext object: the server can turn
+            // encryption on mid-upload, after Storage already received the unencrypted bytes.
             fail(store, clientId, MessageError.EncryptionFailed)
             return
         }
@@ -1480,15 +1484,17 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.ConfirmationUnknown)
                     return
                 }
-                val groupSealed = when {
-                    recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> true
-                    e2eeState.isE2ee || groupGate == null -> false
-                    else -> groupGate.encryptedForSend(store.conversationId.value)
+                val groupMode = when {
+                    recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> GroupSendMode.SealedGroup
+                    e2eeState.isE2ee || groupGate == null -> GroupSendMode.Direct
+                    else -> groupGate.sendMode(store.conversationId.value)
                 }
-                if (!e2eeState.isE2ee && (groupSealed == null ||
-                        groupSealed == true && groupSession == null ||
-                        groupSealed == false && recorded.mediaKeys.isNotEmpty() ||
-                        groupSealed == true && plan.uploads.any { it.remotePath !in recorded.mediaKeys }
+                val groupSealed = groupMode == GroupSendMode.SealedGroup
+                if (!e2eeState.isE2ee && (groupMode == GroupSendMode.Unavailable ||
+                        groupMode == GroupSendMode.LegacyGroup && plan.uploads.isNotEmpty() ||
+                        groupSealed && groupSession == null ||
+                        !groupSealed && recorded.mediaKeys.isNotEmpty() ||
+                        groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys }
                     )
                 ) {
                     // The flag may have changed while files uploaded. Never attach plaintext
@@ -1496,7 +1502,7 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
-                if (groupSealed == true && !recorded.sealedGroupIntent) {
+                if (groupSealed && !recorded.sealedGroupIntent) {
                     if (!store.updateDelivery(clientId) { it.copy(sealedGroupIntent = true) }) return
                     if (!persistDurably(store, clientId)) {
                         fail(store, clientId, MessageError.Unknown)
@@ -1577,7 +1583,7 @@ internal class OfflineFirstMessageRepository(
                             kind = plan.request.kind,
                         ),
                     )
-                } else if (groupSealed == true) {
+                } else if (groupSealed) {
                     // A group the server has switched on: seal for the current membership epoch and
                     // the sender's own epoch key, exactly like a direct E2EE message. A refusal is a
                     // visible failure, never a downgrade to plaintext.

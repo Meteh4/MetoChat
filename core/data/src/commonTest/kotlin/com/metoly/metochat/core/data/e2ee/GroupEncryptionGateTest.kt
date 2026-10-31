@@ -9,8 +9,6 @@ import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
@@ -24,41 +22,41 @@ class GroupEncryptionGateTest {
     @Test
     fun anEnabledGroupIsCachedForTheSession() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 4)
-        assertTrue(gate.encryptedForSend(GROUP) == true)
-        assertTrue(gate.encryptedForSend(GROUP) == true)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         assertEquals(1, remote.calls)
     }
 
     @Test
     fun aDisabledGroupIsNotCachedAcrossRollout() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 1)
-        assertEquals(false, gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.LegacyGroup, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
-        assertTrue(gate.encryptedForSend(GROUP) == true)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         assertEquals(2, remote.calls)
     }
 
     @Test
     fun aFailedOrMissingGroupStateIsUnknownAndRetried() = runTest {
         remote.failure = IllegalStateException("offline")
-        assertNull(gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         remote.failure = null
         remote.state = null
-        assertNull(gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
-        assertTrue(gate.encryptedForSend(GROUP) == true)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         assertEquals(3, remote.calls)
     }
 
     @Test
     fun onlyAKnownDirectChatCanSkipAGroupStateLookup() = runTest {
         kind = "direct"
-        assertEquals(false, gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.Direct, gate.sendMode(GROUP))
         assertEquals(0, remote.calls)
         kind = null // Missing local row: could be a group, so fail closed.
-        assertNull(gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         kind = "future-kind"
-        assertNull(gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         assertEquals(0, remote.calls)
     }
 
@@ -66,7 +64,7 @@ class GroupEncryptionGateTest {
     fun aCancelledLookupPropagatesInsteadOfBecomingAnUnknownAnswer() = runTest {
         remote.failure = CancellationException("cancelled")
         try {
-            gate.encryptedForSend(GROUP)
+            gate.sendMode(GROUP)
             throw AssertionError("Cancellation must propagate")
         } catch (cancelled: CancellationException) {
             assertEquals("cancelled", cancelled.message)
@@ -76,10 +74,10 @@ class GroupEncryptionGateTest {
     @Test
     fun forgettingAnEnabledAnswerAsksAgain() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 1)
-        assertTrue(gate.encryptedForSend(GROUP) == true)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 2)
         gate.forget(GROUP)
-        assertEquals(false, gate.encryptedForSend(GROUP))
+        assertEquals(GroupSendMode.LegacyGroup, gate.sendMode(GROUP))
         assertEquals(2, remote.calls)
     }
 

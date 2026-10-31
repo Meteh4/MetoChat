@@ -787,6 +787,113 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun aDisabledGroupCannotUploadPlaintextMediaEvenBeforeItsFlagChanges() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/disabled.jpg"] = ByteArray(64)
+
+        assertFalse(repository.requiresSealedSend(conversationId)) // Legacy text is still pre-release behavior.
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/disabled.jpg", "disabled.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(media.objects.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertNotNull(outboxDao.rows.value["client-1"], "the failed draft remains available for a safe retry")
+
+        // Uploaded stickers use a different preparer branch but must obey the same Storage gate.
+        val stickerBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50)
+        files.files["picked/disabled.webp"] = stickerBytes
+        repository.sendMessage(conversationId, MessageDraft.UploadedSticker(
+            LocalFile("picked/disabled.webp", "disabled.webp", stickerBytes.size.toLong(), "image/webp"),
+        ))
+        runCurrent()
+
+        assertEquals(2, latest.outgoing.size)
+        assertTrue(latest.outgoing.all { it.status == OutgoingMessageStatus.Failed(MessageError.EncryptionFailed) })
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(media.objects.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun aDisabledGroupRetainsThePreReleaseTextPath() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }))
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("pre-release group text"))
+        runCurrent()
+
+        assertEquals("pre-release group text", remote.sentRequests.single().body)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun aDisabledGroupMediaRetryAfterRolloutAndRestartUploadsOnlyCiphertext() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(
+            scope = CoroutineScope(backgroundScope.coroutineContext + firstRun),
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+        )
+        observe(first)
+        files.files["picked/rollout.jpg"] = ByteArray(96)
+        first.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/rollout.jpg", "rollout.jpg", 96, "image/jpeg")),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        firstRun.cancel()
+        runCurrent()
+
+        groupRemote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
+        val second = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote), // Empty membership snapshot refuses the final seal.
+        )
+        observe(second)
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertEquals(1, media.objects.size)
+        assertTrue(remote.sentClientIds.isEmpty())
+        val attempted = LocalJson.decodeFromString(
+            Delivery.serializer(), requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson,
+        )
+        assertTrue(attempted.sealedGroupIntent)
+        assertTrue(attempted.mediaKeys.isNotEmpty())
+    }
+
+    @Test
+    fun aKnownDirectChatCanStillUploadMediaWithTheGroupGatePresent() = runTest {
+        val groupRemote = StubGroupRemote()
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" }))
+        observe(repository)
+        files.files["picked/direct.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/direct.jpg", "direct.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(listOf("image/jpeg"), media.uploadedTypes)
+        assertEquals(1, remote.sentRequests.single().attachments.size)
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
     fun anEnabledGroupWithoutAGroupCipherNeverUploadsMedia() = runTest {
         val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
         val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
