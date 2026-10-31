@@ -5,6 +5,8 @@
 Proposed; **not implemented or enabled**. The current group sender-key SQL is inert and does not
 provide group encryption. Do not display an encrypted-group indicator or block legacy group
 messages until the whole protocol and cutover have passed security and integration tests.
+The proposed protocol-first direction in [ADR 0058](0058-protocol-first-automatic-e2ee.md) does
+not enable this group rollout or waive its membership/transport acceptance gates.
 
 ## Product decision
 

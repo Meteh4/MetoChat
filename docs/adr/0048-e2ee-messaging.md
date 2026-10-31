@@ -4,6 +4,7 @@
 - **Date:** 2026-10-25, revised 2026-10-31 (first-contact trust boundary)
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
+- **Future direction:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes replacing mandatory verification *after* a reviewed, interoperable protocol and migration are ready. This ADR's `verify_before_send` remains the current rule; the proposal is not a rollout approval.
 
 ---
 
