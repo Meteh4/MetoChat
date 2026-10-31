@@ -319,11 +319,15 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_with_bob(|path| ExperimentalDevice::open(path).unwrap())
+    }
+
+    fn fixture_with_bob(open_bob: impl FnOnce(&std::path::Path) -> ExperimentalDevice) -> Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let alice_path = temporary.path().join("alice.sqlite");
         let bob_path = temporary.path().join("bob.sqlite");
         let alice = ExperimentalDevice::open(&alice_path).unwrap();
-        let bob = ExperimentalDevice::open(&bob_path).unwrap();
+        let bob = open_bob(&bob_path);
         let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
         let alice_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
         let bob_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
@@ -490,5 +494,35 @@ mod tests {
         assert!(matches!(receive(&fixture, FIRST, &first), Ok(ReceiveOutcome::Applied(_))));
         assert!(matches!(receive(&fixture, SECOND, &second), Ok(ReceiveOutcome::Applied(_))));
         assert!(matches!(receive(&fixture, SECOND, &second), Ok(ReceiveOutcome::Duplicate(_))));
+    }
+
+    #[cfg(feature = "experimental-sqlcipher")]
+    #[test]
+    fn encrypted_mls_state_and_sealed_history_reopen_together() {
+        const OWNER: [u8; 16] = [0xa1; 16];
+        const DB_KEY: [u8; 32] = [0xb2; 32]; // Test fixture; supplied by a real host in the future.
+        let mut fixture = fixture_with_bob(|path| {
+            ExperimentalDevice::create_encrypted(path, OWNER, &DB_KEY).unwrap()
+        });
+        let first = send(&fixture, FIRST, b"encrypted device history");
+        let applied = receive(&fixture, FIRST, &first).unwrap();
+        assert!(matches!(applied, ReceiveOutcome::Applied(_)));
+        drop(fixture.bob);
+        let disk = std::fs::read(&fixture.bob_path).unwrap();
+        assert_ne!(&disk[..16], b"SQLite format 3\0");
+        assert!(!disk.windows(b"message_secrets".len())
+            .any(|part| part == b"message_secrets"));
+        assert_eq!(
+            ExperimentalDevice::open_encrypted(&fixture.bob_path, OWNER, &[0xc3; 32]).err(),
+            Some(SendError::EncryptedStoreLocked),
+        );
+        fixture.bob = ExperimentalDevice::open_encrypted(&fixture.bob_path, OWNER, &DB_KEY).unwrap();
+        assert!(matches!(
+            receive(&fixture, FIRST, &first), Ok(ReceiveOutcome::Duplicate(_)),
+        ));
+        let second = send(&fixture, SECOND, b"next encrypted generation");
+        assert!(matches!(
+            receive(&fixture, SECOND, &second), Ok(ReceiveOutcome::Applied(_)),
+        ));
     }
 }

@@ -71,6 +71,11 @@ pub enum SendError {
     MissingOutbox,
     StaleOutbox,
     CorruptOutbox,
+    EncryptedStoreUnavailable,
+    EncryptedStoreLocked,
+    EncryptedStoreAlreadyExists,
+    EncryptedStoreMissing,
+    EncryptedStoreWrongOwner,
     Protocol,
 }
 
@@ -183,6 +188,123 @@ impl ExperimentalDevice {
             connection,
             storage,
         })
+    }
+
+    /// Creates a fresh, owner-bound SQLCipher device store with a key supplied by the host.
+    /// This is an *isolated* at-rest feasibility check, not an app keystore implementation.
+    /// An existing file is NEVER opened or overwritten by this operation.
+    #[cfg(feature = "experimental-sqlcipher")]
+    pub fn create_encrypted(
+        path: &Path,
+        owner: [u8; 16],
+        key: &[u8; 32],
+    ) -> Result<Self, SendError> {
+        if owner == [0; 16] || key == &[0; 32] {
+            return Err(SendError::InvalidInput);
+        }
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::AlreadyExists => SendError::EncryptedStoreAlreadyExists,
+                _ => SendError::Storage,
+            })?;
+        drop(file);
+        // An interrupted create leaves an unopenable incomplete store; never silently replace it.
+        let mut connection = Self::keyed_connection(path, key)?;
+        {
+            let mut migrations = SqliteStorageProvider::<JsonCodec, &mut Connection>::new(
+                &mut connection,
+            );
+            migrations.run_migrations().map_err(|_| SendError::Storage)?;
+        }
+        let transaction = SendTransaction::begin(&connection)?;
+        connection.execute_batch(SCHEMA)?;
+        connection.execute_batch(
+            "create table experimental_store_identity (
+                 marker text primary key not null check(marker = 'device'),
+                 owner blob not null check(length(owner) = 16),
+                 format integer not null check(format = 1)
+             )",
+        )?;
+        connection.execute(
+            "insert into experimental_store_identity(marker, owner, format) values ('device', ?1, 1)",
+            params![owner.as_slice()],
+        )?;
+        transaction.commit()?;
+        let connection = Rc::new(connection);
+        let storage = SqliteStorageProvider::<JsonCodec, Rc<Connection>>::new(Rc::clone(&connection));
+        Ok(Self {
+            crypto: RustCrypto::default(),
+            connection,
+            storage,
+        })
+    }
+
+    /// Opens ONLY an existing owner-bound SQLCipher store. Missing file, wrong key/owner,
+    /// unkeyed SQLite and an interrupted creation all stop before any MLS operation.
+    #[cfg(feature = "experimental-sqlcipher")]
+    pub fn open_encrypted(
+        path: &Path,
+        owner: [u8; 16],
+        key: &[u8; 32],
+    ) -> Result<Self, SendError> {
+        if owner == [0; 16] || key == &[0; 32] {
+            return Err(SendError::InvalidInput);
+        }
+        if !path.is_file() {
+            return Err(SendError::EncryptedStoreMissing);
+        }
+        let connection = Self::keyed_connection(path, key)?;
+        let bound: Option<Vec<u8>> = connection.query_row(
+            "select owner from experimental_store_identity where marker = 'device' and format = 1",
+            [], |row| row.get(0),
+        ).optional().map_err(|_| SendError::EncryptedStoreLocked)?;
+        let bound = bound.ok_or(SendError::EncryptedStoreLocked)?;
+        if bound.as_slice() != owner.as_slice() {
+            return Err(SendError::EncryptedStoreWrongOwner);
+        }
+        let connection = Rc::new(connection);
+        let storage = SqliteStorageProvider::<JsonCodec, Rc<Connection>>::new(Rc::clone(&connection));
+        Ok(Self {
+            crypto: RustCrypto::default(),
+            connection,
+            storage,
+        })
+    }
+
+    #[cfg(feature = "experimental-sqlcipher")]
+    fn keyed_connection(path: &Path, key: &[u8; 32]) -> Result<Connection, SendError> {
+        use rusqlite::{ffi, OpenFlags};
+
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // Avoid running any SQL before the key is installed. Plain SQLite can silently ignore
+        // PRAGMA key; bundled SQLCipher must expose its compile option before continuing.
+        let cipher_compiled = unsafe {
+            ffi::sqlite3_compileoption_used(b"SQLITE_HAS_CODEC\0".as_ptr().cast())
+        };
+        if cipher_compiled == 0 {
+            return Err(SendError::EncryptedStoreUnavailable);
+        }
+        // SAFETY: the connection handle and the host-supplied key remain valid during this call.
+        // sqlite3_key copies/derives its own key material; no passphrase is interpolated into SQL.
+        let status = unsafe {
+            ffi::sqlite3_key(connection.handle(), key.as_ptr().cast(), key.len() as i32)
+        };
+        if status != ffi::SQLITE_OK {
+            return Err(SendError::EncryptedStoreLocked);
+        }
+        let cipher_version: String = connection.pragma_query_value(
+            None, "cipher_version", |row| row.get(0),
+        ).map_err(|_| SendError::EncryptedStoreUnavailable)?;
+        if cipher_version.is_empty() {
+            return Err(SendError::EncryptedStoreUnavailable);
+        }
+        // Force the first page to be read. Wrong keys and pre-existing plaintext SQLite files
+        // must fail *before* migrations, marker writes or any network/ciphertext operation.
+        let _: i64 = connection.query_row(
+            "select count(*) from sqlite_master", [], |row| row.get(0),
+        ).map_err(|_| SendError::EncryptedStoreLocked)?;
+        connection.execute_batch("pragma journal_mode = delete; pragma synchronous = full")?;
+        Ok(connection)
     }
 
     /// Prepares exactly one new send. No wire bytes escape on a failed transaction. The caller
@@ -460,11 +582,15 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_with_bob(|path| ExperimentalDevice::open(path).unwrap())
+    }
+
+    fn fixture_with_bob(open_bob: impl FnOnce(&Path) -> ExperimentalDevice) -> Fixture {
         let temporary = tempfile::tempdir().unwrap();
         let path = temporary.path().join("sender.sqlite");
         let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
         let alice = OpenMlsRustCrypto::default();
-        let bob = ExperimentalDevice::open(&path).unwrap();
+        let bob = open_bob(&path);
         let alice_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
         let bob_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
         alice_signer.store(alice.storage()).unwrap();
@@ -702,5 +828,82 @@ mod tests {
         assert_eq!(ApplicationPayload::decode(&trailing), Err(SendError::Protocol));
         assert_eq!(ApplicationPayload::decode(&payload[..payload.len() - 1]), Err(SendError::Protocol));
         assert_eq!(ApplicationPayload::decode(&[]), Err(SendError::Protocol));
+    }
+
+    #[cfg(feature = "experimental-sqlcipher")]
+    #[test]
+    fn sqlcipher_store_reopens_group_and_outbox_only_with_the_correct_key_and_owner() {
+        const OWNER: [u8; 16] = [0xa1; 16];
+        const KEY: [u8; 32] = [0xb2; 32]; // Disposable test-only key, not a host keystore.
+        let mut fixture = fixture_with_bob(|path| {
+            ExperimentalDevice::create_encrypted(path, OWNER, &KEY).unwrap()
+        });
+        trust_alice(&fixture);
+        let prepared = fixture.bob.prepare(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST, b"protected state",
+        ).unwrap();
+        assert_eq!(
+            ExperimentalDevice::create_encrypted(&fixture.path, OWNER, &KEY).err(),
+            Some(SendError::EncryptedStoreAlreadyExists),
+        );
+        drop(fixture.bob);
+        let raw = std::fs::read(&fixture.path).unwrap();
+        assert_ne!(&raw[..16], b"SQLite format 3\0");
+        assert!(!raw.windows(b"experimental_store_identity".len())
+            .any(|part| part == b"experimental_store_identity"));
+        assert!(!raw.windows(b"alice/device-1".len())
+            .any(|part| part == b"alice/device-1"));
+        let plain = Connection::open_with_flags(
+            &fixture.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).unwrap();
+        assert!(plain.query_row(
+            "select count(*) from sqlite_master", [], |row| row.get::<_, i64>(0),
+        ).is_err());
+        drop(plain);
+        assert_eq!(
+            ExperimentalDevice::open_encrypted(&fixture.path, OWNER, &[0xc3; 32]).err(),
+            Some(SendError::EncryptedStoreLocked),
+        );
+        assert_eq!(
+            ExperimentalDevice::open_encrypted(&fixture.path, [0xd4; 16], &KEY).err(),
+            Some(SendError::EncryptedStoreWrongOwner),
+        );
+        assert_eq!(
+            ExperimentalDevice::open_encrypted(&fixture.path.with_extension("missing"), OWNER, &KEY).err(),
+            Some(SendError::EncryptedStoreMissing),
+        );
+        fixture.bob = ExperimentalDevice::open_encrypted(&fixture.path, OWNER, &KEY).unwrap();
+        assert_eq!(fixture.bob.retry(FIRST).unwrap(), prepared);
+        let signer = SignatureKeyPair::read(
+            fixture.bob.storage(), &fixture.bob_signer.to_public_vec(),
+            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.signature_algorithm(),
+        ).expect("the encrypted test store must retain the device signer");
+        let group = MlsGroup::load(fixture.bob.storage(), &fixture.group_id).unwrap();
+        assert!(group.is_some(), "the encrypted test group must survive restart");
+        let second = fixture.bob.prepare(
+            &signer, &fixture.group_id, CONVERSATION, SECOND, b"next generation",
+        ).unwrap();
+        open_on_alice(&mut fixture, &prepared, b"protected state");
+        open_on_alice(&mut fixture, &second, b"next generation");
+    }
+
+    #[cfg(feature = "experimental-sqlcipher")]
+    #[test]
+    fn sqlcipher_open_refuses_to_migrate_an_existing_plaintext_test_database() {
+        const OWNER: [u8; 16] = [0xa1; 16];
+        const KEY: [u8; 32] = [0xb2; 32];
+        let mut fixture = fixture();
+        trust_alice(&fixture);
+        let prepared = fixture.bob.prepare(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST, b"existing test data",
+        ).unwrap();
+        drop(fixture.bob);
+        assert_eq!(
+            ExperimentalDevice::open_encrypted(&fixture.path, OWNER, &KEY).err(),
+            Some(SendError::EncryptedStoreLocked),
+        );
+        // No conversion, reset, deletion or destructive migration is attempted.
+        fixture.bob = ExperimentalDevice::open(&fixture.path).unwrap();
+        assert_eq!(fixture.bob.retry(FIRST).unwrap(), prepared);
     }
 }

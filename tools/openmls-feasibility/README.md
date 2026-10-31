@@ -30,10 +30,11 @@ cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
 Manual macOS results: both in-memory tests passed at `bca8803`; after `df1bdbf`
-the two SQLite tests also passed. A later run at `1a333f6` passed all 9 unit tests
-(including the six new pinned-sender/input-validation tests) and both SQLite
-integration tests; there were no failures. This does not validate iOS, Android,
-process crashes or power loss.
+the two SQLite tests also passed. At `1a333f6`, all 9 unit tests (including the
+pinned sender and native input validation) and both SQLite integration tests passed.
+At `0f65947`, **all 14 unit tests and both SQLite integration tests passed**,
+including receiver rollback, sealed local cache, replay and within-epoch reordering.
+These are macOS test results, not iOS, Android, process-crash or power-loss results.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -87,8 +88,8 @@ restart/retry, duplicate client IDs, refused pins, a failed outbox write and sta
 epoch. The six sender tests passed on macOS at `1a333f6`. This is **not** a
 deployable wire format or a network sender.
 
-`src/experimental_receiver.rs` now adds a **new, unverified** receive path on the
-same disposable SQLite connection. It requires an external 32-byte local-cache key
+`src/experimental_receiver.rs` adds a receive path on the same disposable SQLite
+connection; its five unit tests passed on macOS at `0f65947`. It requires an external 32-byte local-cache key
 (the experiment supplies no Keystore/Keychain lifecycle), a trusted binding and
 exact pins for the current MLS roster. It rejects untrusted senders, mismatched
 server routing fields, unsupported versions, handshake messages and unknown/past
@@ -101,7 +102,7 @@ commit atomically; only then can the caller acknowledge or display the message.
 An exact replay reads that protected local copy instead of processing the MLS
 ciphertext again; a wrong key or modified record fails closed. New tests exercise
 restart/replay, rollback on failed inbox write, altered server metadata, pin changes
-and reversed within-epoch delivery. Their macOS result is **pending**.
+and reversed within-epoch delivery. These cases passed on macOS at `0f65947`.
 
 The current-epoch restriction is deliberately conservative: a production delivery
 service must handle delayed messages across membership commits using authenticated
@@ -117,20 +118,49 @@ On a machine with Rust 1.91+ and crates.io, please run:
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
-After the receiver addition, the expected unit-test discovery count is **14**
-(9 previously reported + 5 new receiver tests), plus the two SQLite integration
-tests. This includes the sender/receiver tests even though the default release
-probe leaves those modules out. To compile both experimental paths into the Rust
-library for manual inspection only, use
-`cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
-**Neither command enables it in the app.** The receiving tests above have not
-been reported yet. The SQLite provider stores MLS secrets **unencrypted**; the
+Without extra features, the macOS run at `0f65947` discovered **14 unit tests**
+and two SQLite integration tests. The default release probe leaves the sender and
+receiver modules out; to compile them into the Rust library for manual inspection
+only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
+**Neither command enables them in the app.** The SQLite provider stores MLS secrets **unencrypted**; the
 receive cache key is only a test fixture. There is no OS-protected MLS state,
 authenticated device directory, rollback detection, own-message history, commit
 delivery, server acknowledgment, media, cross-process/physical-crash test or safe
 way to re-target a stale outbox. A retry must not be published without an
 authenticated fresh directory/group check outside this isolated slice. Do not use
 this storage or envelope for real user content.
+
+## Optional encrypted-store feasibility check (manual result pending)
+
+An opt-in `experimental-sqlcipher` Cargo feature builds the MIT-licensed
+[`rusqlite` 0.37](https://github.com/rusqlite/rusqlite/tree/v0.37.0) against
+[SQLCipher](https://github.com/sqlcipher/sqlcipher) (BSD-3-Clause), with vendored
+OpenSSL. It is **not** in the default probe, and no application target links it.
+With a host-supplied random 32-byte key, `create_encrypted` creates a *new* device
+file without overwriting an existing one; `open_encrypted` opens only an existing,
+owner-bound encrypted file. It checks for a real SQLCipher runtime before keying
+and forces a first-page read before touching MLS tables. Missing files, wrong
+keys/owners, plaintext SQLite files and interrupted creations stop instead of
+silently creating a fresh identity or migrating user data. The key is supplied to
+SQLCipher's native API, never stored in the test database or interpolated into SQL.
+The host must protect and supply it; the test uses a fixed **fixture key only**.
+
+Manual macOS check (the first run may spend time compiling SQLCipher and OpenSSL):
+
+```bash
+cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-sqlcipher
+```
+
+This adds **3** SQLCipher tests to the previously reported 14 unit tests and
+still runs the 2 SQLite integration tests. These new tests are **not yet
+verified**. They cover keyed sender restart/immutable outbox, encrypted receiver
+restart with sealed local history, wrong key/owner/plaintext-file refusal and the
+absence of a clear SQLite header. A successful macOS result would not prove the
+Android NDK/iOS builds, platform key provisioning, secure deletion on flash,
+backup/restore, anti-rollback, crash durability, simultaneous writer behavior,
+OpenSSL/SQLCipher license notice packaging, or app integration. The older
+`ExperimentalDevice::open` remains deliberately unencrypted for disposable
+non-shipping tests; do not use it for app data.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic

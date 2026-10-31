@@ -17,6 +17,8 @@ experimental-persistence = [
     "dep:serde",
     "dep:serde_json",
 ]
+# Optional MIT/BSD-3-Clause dependency experiment. Never enabled in the default probe or app.
+experimental-sqlcipher = ["experimental-persistence", "rusqlite/bundled-sqlcipher-vendored-openssl"]
 
 # MIT-licensed OpenMLS 0.9.0 workspace release; not yet an approved app dependency.
 [dependencies]
