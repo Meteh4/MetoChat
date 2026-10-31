@@ -112,7 +112,12 @@ a plaintext group message: missing/failed state is unknown and stops the attempt
 direct chat stays on its existing path. An enabled answer is cached; a disabled answer is re-read.
 An encrypted group intent is persisted before uploads, so a retry after a restart or server rollback
 cannot silently turn that same attempt into plaintext. If an old attempted ciphertext is missing,
-retrying its client ID is refused and the UI explains the uncertain delivery status.
+retrying its client ID is refused and the UI explains the uncertain delivery status. An RPC
+response is also checked against the exact durable ciphertext, signer and (for groups) signature
+and epoch before clearing the outbox. A deduplicated older plaintext or different ciphertext row
+cannot confirm a sealed send; it remains a visible, non-retriable uncertain-delivery failure.
+A timeline refresh keeps the failed attempt and the older row as distinct bubbles instead of
+hiding the warning behind a shared client id.
 
 An explicitly disabled group may still send pre-release plaintext content that requires no upload
 (including text, polls, locations, and bundled stickers). The client rejects any such group's

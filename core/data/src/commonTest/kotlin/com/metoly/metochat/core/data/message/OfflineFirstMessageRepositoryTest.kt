@@ -64,6 +64,7 @@ import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
@@ -721,6 +722,73 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun aPlaintextDuplicateCannotConfirmAnEncryptedDirectSend() = runTest {
+        pinPeer(CryptoPlatform().ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        // Simulate a lost response to an earlier, pre-release plaintext attempt with this id.
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            body = "old plaintext",
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed attempt"))
+        runCurrent()
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertNotNull(saved.sealedContent)
+        assertEquals("old plaintext", remote.stored.single().body)
+
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertEquals(listOf("client-1"), remote.sentClientIds, "never retry an incompatible row under the same id")
+
+        // A subsequent page refresh must not hide the warning behind the older plaintext row.
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+
+        val restarted = repository()
+        observe(restarted)
+        assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertEquals(listOf("client-1"), remote.sentClientIds, "a failed attempt must not auto-retry after restart")
+    }
+
+    @Test
+    fun aDifferentEncryptedDuplicateCannotConfirmAnEncryptedDirectSend() = runTest {
+        pinPeer(CryptoPlatform().ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            ciphertext = "different ciphertext",
+            nonce = "different nonce",
+            senderKeyId = "different key",
+            isEncrypted = true,
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed attempt"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertNotNull(outboxDao.rows.value["client-1"])
+        assertEquals(1, remote.sentClientIds.size)
+    }
+
+    @Test
     fun anUnknownGroupFlagNeverUploadsPlaintextMediaOrForwardsOnTheServer() = runTest {
         val groupRemote = StubGroupRemote() // A failed RPC or missing group row gives no answer.
         val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
@@ -784,6 +852,64 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals("direct chat", remote.sentRequests.single().body)
         assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun theExactSealedGroupResponseConfirmsAndRemovesTheOutbox() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed group text"))
+        runCurrent()
+
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertTrue(remote.stored.single().isEncrypted)
+        assertNotNull(remote.stored.single().signature)
+        assertTrue(latest.outgoing.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun aPlaintextDuplicateCannotConfirmASealedGroupSend() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            body = "legacy group text",
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("group ciphertext"))
+        runCurrent()
+
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertTrue(saved.sealedGroupIntent)
+        assertNotNull(saved.sealedContent)
+        assertEquals("legacy group text", remote.stored.single().body)
     }
 
     @Test
@@ -1686,6 +1812,7 @@ class OfflineFirstMessageRepositoryTest {
 
     private class StubGroupRemote : GroupKeyRemoteDataSource {
         var state: GroupEncryptionStateDto? = null
+        var snapshot: List<GroupKeySnapshotMemberDto> = emptyList()
         var calls = 0
 
         override suspend fun fetchState(groupId: String): GroupEncryptionStateDto? {
@@ -1693,7 +1820,7 @@ class OfflineFirstMessageRepositoryTest {
             return state
         }
 
-        override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = emptyList()
+        override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = snapshot
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
         override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
     }

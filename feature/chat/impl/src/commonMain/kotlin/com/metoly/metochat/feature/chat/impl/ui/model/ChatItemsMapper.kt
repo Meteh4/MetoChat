@@ -3,7 +3,9 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
@@ -38,6 +40,17 @@ private class Entry(
     val groupReceipt: GroupReceiptUi?,
 )
 
+/** A disputed outbox attempt and the stored row with its client id need distinct UI keys. */
+internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String {
+    val key = "${viewerId.value}:${message.clientId.value}"
+    val disputed = (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+    return if (disputed && messages.any { it.senderId == viewerId && it.clientId == message.clientId }) {
+        "outbox:$key"
+    } else {
+        key
+    }
+}
+
 /**
  * Turns a [MessageTimeline] into list rows, with the **newest first** (the list uses `reverseLayout`):
  * unconfirmed messages, then stored ones, with a [DaySeparatorUi] after the oldest message of
@@ -67,7 +80,7 @@ internal fun buildChatItems(
 
     timeline.outgoing.forEach { message ->
         entries += entry(
-            key = "$viewer:${message.clientId.value}",
+            key = timeline.outgoingItemKey(message),
             clientId = message.clientId.value,
             messageId = null,
             senderKey = viewer,

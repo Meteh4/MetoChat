@@ -83,7 +83,10 @@ public sealed interface MessageError {
     @Serializable
     public data object VerificationRequired : MessageError
 
-    /** E2EE: a prior attempt under this id may have succeeded, but its ciphertext was lost. */
+    /**
+     * A prior attempt might have succeeded but its ciphertext was lost, or the server returned a
+     * row that does not match the attempted send. Never retry this client id.
+     */
     @Serializable
     public data object ConfirmationUnknown : MessageError
 

@@ -75,6 +75,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
+import com.metoly.metochat.feature.chat.impl.ui.model.outgoingItemKey
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
@@ -1270,8 +1271,8 @@ internal class ChatViewModel(
                     ?.firstOrNull { it.clientId.value == action.clientId }
                     ?.status as? OutgoingMessageStatus.Failed
                 if (failure?.error == MessageError.ConfirmationUnknown) {
-                    // Retrying this id can never recover its lost ciphertext. Explain why the
-                    // draft remains stopped instead of showing a brief, misleading spinner.
+                    // The original ciphertext may be lost, or the returned row may not match the
+                    // send. Explain why this id stays stopped instead of flashing a spinner.
                     emit(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown))
                 } else if (requireVerifiedForSend()) {
                     useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
@@ -1753,7 +1754,7 @@ internal class ChatViewModel(
             )
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
-            val outgoing = current.outgoing.firstOrNull { "${current.viewerId.value}:${it.clientId.value}" == key } ?: return
+            val outgoing = current.outgoing.firstOrNull { current.outgoingItemKey(it) == key } ?: return
             val primaryLink = outgoing.linkPreview?.url
                 ?: (outgoing.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
             MessageActionsUi(
@@ -1940,7 +1941,7 @@ internal class ChatViewModel(
         val stored = current.messages.filter { it.itemKey() in selectedKeys }
         val failedOutgoing = current.outgoing.filter { outgoing ->
             outgoing.status is OutgoingMessageStatus.Failed &&
-                "${current.viewerId.value}:${outgoing.clientId.value}" in selectedKeys
+                current.outgoingItemKey(outgoing) in selectedKeys
         }
         if (stored.isEmpty() && failedOutgoing.isEmpty()) return
 

@@ -636,7 +636,7 @@
     <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
     <string name="chat_error_verification_required">Verify this chat\'s safety number with the other person before sending. Nothing was sent.</string>
-    <string name="chat_error_confirmation_unknown">This encrypted attempt may have reached the server, but its original ciphertext was lost. It cannot be retried safely. Check the chat before composing a new message.</string>
+    <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
     <string name="chat_error_key_untrusted">The sender key does not match this chat\'s saved key, or the key is unavailable.</string>
     <string name="chat_e2ee_encrypted">Encrypted</string>

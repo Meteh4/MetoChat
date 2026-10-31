@@ -1793,6 +1793,39 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun discardingADisputedOutboxBubbleDoesNotDeleteItsCollidingStoredRow() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val stored = message(1, sender = "me")
+        val failed = OutgoingMessage(
+            clientId = stored.clientId,
+            conversationId = conversationId,
+            content = MessageContent.Text("Unconfirmed secure attempt"),
+            createdAt = now,
+            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+        )
+        messages.timeline.emit(AppResult.Success(MessageTimeline(
+            viewerId = UserId("me"),
+            messages = listOf(stored),
+            outgoing = listOf(failed),
+            isLoaded = true,
+        )))
+        advanceUntilIdle()
+        val outboxKey = "outbox:me:${stored.clientId.value}"
+
+        viewModel.onAction(ChatAction.OpenMessageActions(outboxKey))
+        runCurrent()
+        val actions = assertNotNull(viewModel.state.value.messageActions)
+        assertNull(actions.messageId)
+        assertTrue(actions.canDelete)
+        viewModel.onAction(ChatAction.RequestMessageDeletion(outboxKey))
+        runCurrent()
+
+        assertEquals(listOf(stored.clientId), messages.discarded)
+        assertTrue(messages.deletedForMe.isEmpty())
+        assertTrue(messages.deletedForEveryone.isEmpty())
+    }
+
+    @Test
     fun starringSelectedMessagesAppliesTheStateToEachStoredMessage() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         val first = message(2)

@@ -1629,6 +1629,20 @@ internal class OfflineFirstMessageRepository(
                     remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
                 }
             }
+            val confirmation = store.deliveries.value[clientId]
+            if (confirmation == null || !stored.confirmsDelivery(
+                    conversationId = store.conversationId.value,
+                    senderId = store.userId,
+                    clientMessageId = clientId.value,
+                    kind = plan.request.kind,
+                    delivery = confirmation,
+                )
+            ) {
+                // An idempotent RPC may return an earlier plaintext row (or different ciphertext)
+                // for this client id. Do not discard the outbox or show that row as our secure send.
+                fail(store, clientId, MessageError.ConfirmationUnknown)
+                return
+            }
             // Stored first: the timeline never shows the message twice or not at all.
             val storedDomain = stored.toDomain()
             val outgoingPreview = store.outgoing.value.firstOrNull { it.clientId == clientId }?.linkPreview
@@ -1871,7 +1885,12 @@ internal fun timelineOf(viewerId: String, stored: PagedList<Message>, outgoing: 
     } else {
         val confirmed = HashSet<ClientMessageId>()
         for (message in stored.items) if (message.senderId.value == viewerId) confirmed += message.clientId
-        outgoing.filterNot { it.clientId in confirmed }
+        outgoing.filter { message ->
+            // A colliding row did not confirm this attempt. Preserve the failed bubble even when
+            // that older row is fetched, so the security warning survives a timeline refresh.
+            message.clientId !in confirmed ||
+                (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+        }
     }
     return MessageTimeline(
         viewerId = UserId(viewerId),
