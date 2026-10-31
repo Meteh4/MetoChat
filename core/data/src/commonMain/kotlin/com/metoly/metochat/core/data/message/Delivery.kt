@@ -28,6 +28,8 @@ import kotlinx.serialization.Serializable
  * @property sealedContent the exact ciphertext, nonce, key id, and (for a group) signature/epoch
  *   that may already have reached the server. It must be stored durably before the RPC; a restart
  *   cannot re-encrypt the same client id with a different random nonce or ratchet step.
+ * @property sealedGroupIntent set durably before any group media upload. Once this attempt chose
+ *   encryption, a restart or server-side rollout change must not reinterpret it as plaintext.
  */
 @Serializable
 internal data class Delivery(
@@ -40,4 +42,5 @@ internal data class Delivery(
     val encryptedForPeerKey: String? = null,
     val encryptedSenderKeyId: String? = null,
     val sealedContent: MessageContent.Encrypted? = null,
+    val sealedGroupIntent: Boolean = false,
 )

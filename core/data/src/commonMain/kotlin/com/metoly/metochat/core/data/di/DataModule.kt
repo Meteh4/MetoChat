@@ -188,7 +188,10 @@ public val dataModule: Module = module {
             selfUserId = { owner.userId.value },
         )
     }
-    single { GroupEncryptionGate(remote = get()) }
+    single {
+        val conversations = get<ConversationDao>()
+        GroupEncryptionGate(remote = get(), conversationKind = { id -> conversations.get(id)?.kind })
+    }
     single {
         val conversations = get<ConversationDao>()
         E2eeKeyManager(

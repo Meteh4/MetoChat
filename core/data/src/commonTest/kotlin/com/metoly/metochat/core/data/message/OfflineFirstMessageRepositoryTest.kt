@@ -7,8 +7,15 @@ import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
+import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
@@ -51,6 +58,11 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -121,6 +133,18 @@ class OfflineFirstMessageRepositoryTest {
         applicationScope = scope,
     )
 
+    private fun groupSession(remote: StubGroupRemote) = GroupMessageCipherSession(
+        distributor = GroupSenderKeyDistributor(
+            crypto = cryptoPlatform,
+            remote = remote,
+            store = PersistentGroupKeySessionStore(InMemoryCryptoKeyStore()),
+            pins = PersistentGroupMemberKeyPins(InMemoryCryptoKeyStore()),
+            envelopes = GroupSenderKeyEnvelopeCodec(cryptoPlatform),
+            selfUserId = { ME },
+        ),
+        selfUserId = { ME },
+    )
+
     private suspend fun pinPeer(publicKey: String, verified: Boolean = true) {
         deviceKeys.peerKeys.value = deviceKeys.peerKeys.value + (PEER to publicKey)
         metadata.put(MetadataEntity(E2eeKeyManager.PEER_ACCOUNT_PREFIX + conversationId.value, PEER))
@@ -142,6 +166,8 @@ class OfflineFirstMessageRepositoryTest {
         imageCompressor: ImageCompressor = PassThroughImageCompressor,
         videoTranscoder: VideoTranscoder = NoVideoTranscoder,
         videoInspector: VideoInspector = FakeVideoInspector(),
+        groupGate: GroupEncryptionGate? = null,
+        groupSession: GroupMessageCipherSession? = null,
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -169,6 +195,8 @@ class OfflineFirstMessageRepositoryTest {
             clock = object : Clock {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
+            groupGate = groupGate,
+            groupSession = groupSession,
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
@@ -693,6 +721,133 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun anUnknownGroupFlagNeverUploadsPlaintextMediaOrForwardsOnTheServer() = runTest {
+        val groupRemote = StubGroupRemote() // A failed RPC or missing group row gives no answer.
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/group.jpg"] = ByteArray(128) { it.toByte() }
+
+        assertTrue(repository.requiresSealedSend(conversationId))
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/group.jpg", "group.jpg", 128, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(groupRemote.calls >= 2)
+    }
+
+    @Test
+    fun anUnknownGroupFlagNeverWritesPlaintextText() = runTest {
+        val gate = GroupEncryptionGate(StubGroupRemote(), conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("keep this off the server"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun anUnknownLocalConversationKindCannotAuthorizeAPlaintextMediaUpload() = runTest {
+        val groupRemote = StubGroupRemote()
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { null })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/unknown.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/unknown.jpg", "unknown.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun aKnownDirectChatDoesNotNeedAGroupFlagToUseItsPreReleasePath() = runTest {
+        val groupRemote = StubGroupRemote()
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("direct chat"))
+        runCurrent()
+
+        assertEquals("direct chat", remote.sentRequests.single().body)
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun anEnabledGroupWithoutAGroupCipherNeverUploadsMedia() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/no-cipher.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/no-cipher.jpg", "no-cipher.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun aGroupAttemptKeepsItsSealedIntentAcrossRolloutRollbackAndRestart() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val session = groupSession(groupRemote) // Empty membership snapshot refuses the final seal.
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(
+            scope = CoroutineScope(backgroundScope.coroutineContext + firstRun),
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = session,
+        )
+        observe(first)
+        files.files["picked/intent.jpg"] = ByteArray(96)
+        first.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/intent.jpg", "intent.jpg", 96, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        val stored = requireNotNull(outboxDao.rows.value["client-1"])
+        val attempted = LocalJson.decodeFromString(Delivery.serializer(), stored.deliveryJson)
+        assertTrue(attempted.sealedGroupIntent)
+        assertTrue(remote.sentClientIds.isEmpty())
+        firstRun.cancel()
+        runCurrent()
+
+        groupRemote.state = GroupEncryptionStateDto(enabled = false, epoch = 2)
+        val second = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = session,
+        )
+        observe(second)
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertTrue(remote.sentClientIds.isEmpty(), "a disabled server flag must not downgrade a persisted sealed attempt")
+        assertEquals(1, groupRemote.calls) // The retry needs its durable intent, not a new flag.
+    }
+
+    @Test
     fun aPreUpgradeAttemptWithoutPersistedCiphertextCannotBeRetried() = runTest {
         val peerKey = CryptoPlatform().ensureIdentity().publicKey
         pinPeer(peerKey)
@@ -717,8 +872,10 @@ class OfflineFirstMessageRepositoryTest {
         val second = repository()
         observe(second)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val emissions = results.size
         second.retryMessage(conversationId, ClientMessageId("client-1"))
         runCurrent()
+        assertEquals(emissions, results.size) // Never show a misleading Sending transition.
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
         assertTrue(remote.sentClientIds.isEmpty())
     }
@@ -1418,6 +1575,20 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(AppResult.Failure(MessageError.Unknown), outcome)
         assertEquals(emptyList(), latest.messages.single().reactions)
+    }
+
+    private class StubGroupRemote : GroupKeyRemoteDataSource {
+        var state: GroupEncryptionStateDto? = null
+        var calls = 0
+
+        override suspend fun fetchState(groupId: String): GroupEncryptionStateDto? {
+            calls++
+            return state
+        }
+
+        override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = emptyList()
+        override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
+        override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
     }
 
     private companion object {

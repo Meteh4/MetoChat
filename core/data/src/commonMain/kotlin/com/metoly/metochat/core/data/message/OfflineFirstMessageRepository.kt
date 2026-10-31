@@ -571,17 +571,20 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    /** Whether this app seals sends to [conversationId] with a group epoch key (ADR 0057). */
-    private suspend fun groupSendsSealed(conversationId: ConversationId): Boolean =
-        groupGate != null && groupSession != null && groupGate.isEnabled(conversationId.value)
+    /**
+     * An unknown group state must never authorize a server-side forward or search of plaintext.
+     * The local send path checks the tri-state answer separately and fails before any upload.
+     */
+    private suspend fun groupRequiresLocalSend(conversationId: ConversationId): Boolean =
+        groupGate != null && groupGate.encryptedForSend(conversationId.value) != false
 
     /**
-     * Whether a send to [conversationId] would be sealed: an E2EE direct chat, or a group the server
-     * has switched on (ADR 0057). Used by the actions that would otherwise ask the server to write
-     * the row itself — a forward must re-send through the sealed path instead of copying.
+     * Whether a send must use the local sealed path or be stopped: an E2EE direct chat, an enabled
+     * group, or a conversation whose group status cannot be confirmed (ADR 0057). A server-side
+     * forward/edit/search must not silently copy or expose plaintext on an unknown answer.
      */
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
-        e2ee.stateFor(conversationId).isE2ee || groupSendsSealed(conversationId)
+        e2ee.stateFor(conversationId).isE2ee || groupRequiresLocalSend(conversationId)
 
     /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
@@ -603,7 +606,11 @@ internal class OfflineFirstMessageRepository(
         var retried = false
         store.outgoing.update { current ->
             val failed = current.firstOrNull { it.clientId == clientId && it.status is OutgoingMessageStatus.Failed }
-            retried = failed != null && clientId in store.deliveries.value
+            // A pre-upgrade send may already exist on the server, but its exact ciphertext is
+            // gone. Another attempt under this id could misreport success or duplicate content.
+            val failure = (failed?.status as? OutgoingMessageStatus.Failed)?.error
+            retried = failed != null && failure != MessageError.ConfirmationUnknown &&
+                clientId in store.deliveries.value
             if (!retried || failed == null) {
                 current
             } else {
@@ -1229,15 +1236,45 @@ internal class OfflineFirstMessageRepository(
             return
         }
         val plan = initial.plan ?: prepare(store, clientId, initial.draft) ?: return
-        // Resolved from local state only (a pinned peer key or a chat created as E2EE), so it works
-        // offline: an encrypted conversation must not upload a plain file and then fail the seal.
-        // A group the server has switched on takes the same path: its files are sealed with a key
-        // that travels inside the sealed content (ADR 0057), so a caption is not private while the
-        // photo next to it is readable by the server.
+        // A direct pin or designation is local and works offline. A fresh group attempt needs a
+        // definite rollout answer *before* Storage sees any bytes; an unknown answer is not a
+        // plaintext fallback. Offline drafts wait for connectivity instead of failing immediately.
         val directSealed = e2ee.isEndToEnd(store.conversationId)
-        // A persisted sealed attempt cannot turn into a plaintext file upload if a group-state
-        // lookup fails after a restart. The final RPC choice checks the same durable marker.
-        val sealed = initial.sealedContent != null || directSealed || groupSendsSealed(store.conversationId)
+        val groupSealed = when {
+            initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> true
+            directSealed || groupGate == null -> false
+            else -> {
+                network.awaitOnline()
+                val answer = groupGate.encryptedForSend(store.conversationId.value)
+                if (answer == null) {
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
+                answer
+            }
+        }
+        if ((groupSealed && groupSession == null) ||
+            (initial.mediaKeys.isNotEmpty() && !directSealed && !groupSealed)
+        ) {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return
+        }
+        if (groupSealed && !initial.sealedGroupIntent) {
+            // Persist the group decision even for text-only messages: a process death or a
+            // server-side rollback before the RPC cannot turn this client id into plaintext.
+            if (!store.updateDelivery(clientId) { it.copy(sealedGroupIntent = true) }) return
+            if (!persistDurably(store, clientId)) {
+                fail(store, clientId, MessageError.Unknown)
+                return
+            }
+        }
+        val sealed = initial.sealedContent != null || directSealed || groupSealed
+        if (sealed && initial.uploadedPaths.any { it !in initial.mediaKeys }) {
+            // A previously uploaded *plaintext* object cannot be retroactively encrypted by
+            // adding a file key to its message. Stop rather than attaching it to ciphertext.
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return
+        }
         repeat(MAX_COMMIT_ATTEMPTS) { attempt ->
             val attemptedKey = store.deliveries.value[clientId]?.encryptedForPeerKey
             if (attemptedKey != null && attemptedKey != e2ee.pinnedPeerKey(store.conversationId)) {
@@ -1435,12 +1472,36 @@ internal class OfflineFirstMessageRepository(
                 // here, and a network failure has to wait for the connection instead of sending
                 // the text in the clear.
                 val e2eeState = e2ee.stateFor(store.conversationId)
-                val attemptedSeal = store.deliveries.value[clientId]?.sealedContent
+                val recorded = store.deliveries.value[clientId] ?: return
+                val attemptedSeal = recorded.sealedContent
                 if (!e2eeState.isE2ee && attemptedSeal != null && attemptedSeal.groupEpoch == null) {
                     // A direct chat that lost its local designation must not reinterpret a sealed
                     // retry as a group send or a plaintext send after the process restarted.
                     fail(store, clientId, MessageError.ConfirmationUnknown)
                     return
+                }
+                val groupSealed = when {
+                    recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> true
+                    e2eeState.isE2ee || groupGate == null -> false
+                    else -> groupGate.encryptedForSend(store.conversationId.value)
+                }
+                if (!e2eeState.isE2ee && (groupSealed == null ||
+                        groupSealed == true && groupSession == null ||
+                        groupSealed == false && recorded.mediaKeys.isNotEmpty() ||
+                        groupSealed == true && plan.uploads.any { it.remotePath !in recorded.mediaKeys }
+                    )
+                ) {
+                    // The flag may have changed while files uploaded. Never attach plaintext
+                    // Storage objects to a newly encrypted message, or downgrade an old attempt.
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
+                if (groupSealed == true && !recorded.sealedGroupIntent) {
+                    if (!store.updateDelivery(clientId) { it.copy(sealedGroupIntent = true) }) return
+                    if (!persistDurably(store, clientId)) {
+                        fail(store, clientId, MessageError.Unknown)
+                        return
+                    }
                 }
                 if (!e2eeState.isE2ee && attemptedSeal == null) {
                     if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
@@ -1516,9 +1577,7 @@ internal class OfflineFirstMessageRepository(
                             kind = plan.request.kind,
                         ),
                     )
-                } else if (attemptedSeal?.groupEpoch != null ||
-                    (groupGate != null && groupSession != null && groupGate.isEnabled(store.conversationId.value))
-                ) {
+                } else if (groupSealed == true) {
                     // A group the server has switched on: seal for the current membership epoch and
                     // the sender's own epoch key, exactly like a direct E2EE message. A refusal is a
                     // visible failure, never a downgrade to plaintext.

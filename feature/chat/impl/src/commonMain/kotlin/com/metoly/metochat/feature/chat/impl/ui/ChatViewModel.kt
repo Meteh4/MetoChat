@@ -1265,8 +1265,17 @@ internal class ChatViewModel(
             ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
             ChatAction.LoadOlderMessages -> olderMessages.loadMore()
             ChatAction.RetryLoadOlderMessages -> olderMessages.retry()
-            is ChatAction.RetryMessage -> if (requireVerifiedForSend()) {
-                useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
+            is ChatAction.RetryMessage -> {
+                val failure = timeline.replayCache.lastOrNull()?.outgoing
+                    ?.firstOrNull { it.clientId.value == action.clientId }
+                    ?.status as? OutgoingMessageStatus.Failed
+                if (failure?.error == MessageError.ConfirmationUnknown) {
+                    // Retrying this id can never recover its lost ciphertext. Explain why the
+                    // draft remains stopped instead of showing a brief, misleading spinner.
+                    emit(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown))
+                } else if (requireVerifiedForSend()) {
+                    useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
+                }
             }
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
