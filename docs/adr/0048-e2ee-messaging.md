@@ -4,7 +4,7 @@
 - **Date:** 2026-10-25, revised 2026-10-31 (first-contact trust boundary)
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
-- **Future direction:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes replacing mandatory verification *after* a reviewed, interoperable protocol and migration are ready. This ADR's `verify_before_send` remains the current rule; the proposal is not a rollout approval.
+- **Pre-release only:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes a clean pre-release replacement after an interoperable reviewed protocol passes its gates. `verify_before_send` and the dual-path implementation below describe current development behavior, **not** a requirement to preserve plaintext conversations at first public release. All user-generated chat content must be E2EE at launch; no production legacy groups are assumed. Development-data cleanup requires separate authorization.
 
 ---
 
@@ -17,7 +17,10 @@ endpoints can decrypt it; at an unverified first contact the directory could sub
 read content sealed for that key. Metadata (who talked to whom, when, membership, unread counts,
 push triggers) remains server-visible by design.
 
-Chosen shape: **separate architecture** (task statement), changing **Storage + RPC schema**, with a **dual-write migration** — new direct conversations are E2EE-only, existing plaintext conversations keep working unchanged.
+Initial pre-release implementation shape: **separate architecture** (task statement), changing
+**Storage + RPC schema** with a dual-path development transition — new direct conversations are
+E2EE-only, while existing plaintext test conversations can still work today. ADR 0058 supersedes
+that retention policy for the **first public release**: no plaintext user chat is permitted then.
 
 ---
 

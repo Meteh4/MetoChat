@@ -4,7 +4,7 @@
 - **Date:** 2026-10-28
 - **Supersedes:** The per-device fan-out direction in ADR 0051; does not supersede the E2EE primitive and limitations documented by ADR 0048.
 - **Review:** [Four-perspective multi-device review](../reviews/2026-10-27-e2ee-multi-device-review.md)
-- **Future direction:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes an independently reviewed per-device replacement and migration. Until then, the shared-key design remains the current one; a linked device cannot be independently cryptographically revoked.
+- **Future direction:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes a reviewed pre-release replacement with independent per-device keys. No production ciphertext history needs migrating before first release; any disposal of development/test data needs separate authorization. Until replacement, a linked device cannot be independently cryptographically revoked.
 
 ## Context
 

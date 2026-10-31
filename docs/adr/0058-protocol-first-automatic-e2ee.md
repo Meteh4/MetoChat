@@ -1,9 +1,10 @@
-# ADR 0058: Protocol-first migration to automatic E2EE
+# ADR 0058: Protocol-first pre-release replacement for automatic E2EE
 
-- **Status:** Proposed architecture; product direction selected 2026-10-31. No protocol library, migration, rollout, or security sign-off has been approved yet.
-- **Current behavior:** ADR 0048's `verify_before_send` and ADR 0052's shared-account-key linking remain in force until the replacement has passed the gates below. This ADR must not be interpreted as permission to bypass them.
+- **Status:** Proposed architecture; product direction selected 2026-10-31 and clarified before launch. No protocol library, release, or security sign-off has been approved yet.
+- **Release contract:** MetoChat is not publicly released. There are no production legacy groups to migrate. At first public release, every direct chat and group must encrypt all user-generated content end-to-end by default; no plaintext conversation mode is offered.
+- **Current behavior:** ADR 0048's `verify_before_send` and ADR 0052's shared-account-key linking remain in force in pre-release builds until the replacement has passed the gates below. This ADR must not be interpreted as permission to bypass them today.
 - **Scope:** Android, iOS, Desktop, direct chats, groups, media, edits, polls, outbox, search, previews, backup/recovery, and linked devices.
-- **Supersession at cutover, not today:** The target user journey replaces mandatory first-message safety-number verification. A reviewed per-device protocol may also replace ADR 0052's shared-key linking; its existing ciphertext and recovery behavior need an explicit migration plan first.
+- **Supersession at cutover, not today:** The target user journey replaces mandatory first-message safety-number verification. A reviewed per-device protocol may replace ADR 0052's shared-key linking. Pre-release test data is not a production migration obligation; any cleanup/reset requires separate explicit authorization and is **not** part of this ADR's implementation.
 
 ## Problem and product decision
 
@@ -11,9 +12,9 @@ A mandatory QR/32-character safety-number comparison before a first direct messa
 everyday product experience. It was chosen as a conservative response to the server's unauthenticated
 *first* device-key answer, but it makes the user operate the protocol. Simplifying only the dialog
 would leave the current stateless P-256 construction, identity-key-as-history-master-secret,
-non-independent linked-device keys, and plaintext legacy conversations unchanged (ADR 0048 §§2.1–2.3,
-ADR 0052). The group cutover is a separate guarded operation (ADR 0057); the existence of sender-key
-code does not prove that every group is encrypted.
+non-independent linked-device keys, and pre-release plaintext code paths unchanged (ADR 0048
+§§2.1–2.3, ADR 0052). Group encryption is not yet enabled across the app (ADR 0057); the existence
+of sender-key code does not prove that every group is encrypted.
 
 **Selected order:** build, integrate, and validate a reviewed protocol first; change the everyday UI
 only when the new send/receive paths and downgrade protections work on all targets. Do not claim
@@ -22,9 +23,10 @@ and independently reviewed security properties, not a claim that the present sch
 
 ### Target user journey (not shipped yet)
 
-1. New eligible direct chats and groups encrypt new content by default. A user opens a chat and sends
-   normally; no per-chat QR scan, security-number entry, or mandatory setup on first send. A peer
-   whose key cannot be obtained must still get a clear failure, never plaintext fallback.
+1. Every direct chat and group offered at first public release encrypts all user-generated content
+   by default. A user opens a chat and sends normally; no per-chat QR scan, security-number entry,
+   or mandatory setup on first send. If recipient keys are unavailable, sending stops clearly;
+   plaintext is never a fallback.
 2. Key setup, routine session ratcheting, device fan-out, and background delivery are automatic. The
    safety number / QR remains in conversation information for **optional** independent verification;
    an unchecked server key must never be labelled *identity verified*. An encrypted lock is about
@@ -37,10 +39,10 @@ and independently reviewed security properties, not a claim that the present sch
 4. Adding a new installation may require a one-time device-link/recovery action. That is not a step
    for each conversation. Revoking a device must have a documented cryptographic meaning; signing out
    cannot erase ciphertext or private keys already copied to another device.
-5. A message written in plaintext by an older build cannot become private retroactively. Historical
-   plaintext must stay distinguishable; after a conversation is upgraded, *new* messages must be E2EE
-   and old clients must be refused by the server. The interface must not imply that the whole history
-   was encrypted.
+5. Pre-release plaintext test messages cannot become private retroactively, but there is no
+   production history to preserve. Before launch, remove or explicitly dispose of non-E2EE test
+   conversations/data with separate approval; do not present them as encrypted or ship a dual-mode
+   history reader. Previously installed test clients must update or be refused by the server.
 
 **Non-negotiable:** no change to today's `verify_before_send` gate, no silent key acceptance, no
 group-enable flag change, and no "all chats encrypted" copy until the replacement and rollout have
@@ -64,12 +66,12 @@ weakening existing guarantees.
 
 ## Replacement architecture requirements
 
-- **Versioned, fail-closed transport.** The server and Room must distinguish old static-ephemeral rows
-  from new protocol rows without guessing from their contents. Add *new* SQL migrations; do not
-  rewrite applied history. A new-protocol conversation has a server-enforced minimum send version:
-  legacy/unknown clients cannot write plaintext or reinterpret new ciphertext as old ciphertext.
-  Version/recipient/epoch are authenticated inside the envelope. A missing, unsupported, or
-  conflicting version is an error, never plaintext or legacy fallback.
+- **Versioned, fail-closed transport.** Version the new protocol for safe future upgrades, not to
+  preserve pre-release plaintext histories. Add *new* SQL migrations; do not silently rewrite
+  deployed schemas or erase test data. At launch, database-level guards must reject plaintext
+  user-generated content in **every** direct chat and group, regardless of client version, RPC, or
+  a per-group flag. Legacy/unknown clients must be refused. Version/recipient/epoch are authenticated
+  inside ciphertext; an unsupported version is an error, never plaintext fallback.
 - **Device and identity directory.** Publish authenticated per-device keys and asynchronous
   session-establishment material with expiry, uniqueness, single-use rules where applicable, and
   owner/participant-scoped access. Device-list changes and revocations need replay protection and an
@@ -87,9 +89,10 @@ weakening existing guarantees.
   recipient/device/epoch must not retarget an already-attempted client id. Failed persistence and
   process death fail closed, including before media upload.
 - **Groups.** Authenticate the membership snapshot, enforce epoch rotation on adds/removals, sign or
-  otherwise authenticate senders, fan out to all entitled devices, and reject missing member keys. An
-  old client or a direct-message RPC cannot bypass a group cutover. Do not flip `group_e2ee_enabled`
-  until staged server acceptance and rollback have been exercised.
+  otherwise authenticate senders, fan out to all entitled devices, and reject missing member keys.
+  Before release, group creation must default to E2EE and no group may remain plaintext-capable. An
+  old client or a direct-message RPC cannot bypass the database guard. Do not enable the existing
+  `group_e2ee_enabled` scaffold as if it were a completed group protocol.
 - **Every content surface.** Seal text, replies, edits, forwards, ballots, attachments and their file
   keys before upload; keep notifications, chat-list previews, local search and DSAR export on the
   appropriate ciphertext/local-decryption path. Server metadata (participants, time, routing, some
@@ -99,21 +102,24 @@ weakening existing guarantees.
 
 1. **Architecture/feasibility:** approve the protocol library and license; cross-target build/interop
    spike; threat model including first contact, a malicious directory, device compromise and recovery;
-   agree to explicit historical plaintext and multi-device semantics. No production encryption switch.
-2. **Parallel protocol implementation:** add versioned device directory, session persistence,
-   transport, and server rejection rules *behind a disabled capability*. Preserve old-row reading.
-   Write independent security tests and deliberately interrupted database/outbox/restart tests. No
-   plaintext dual-write of new content and no client-only feature flag that lets the server accept a
-   downgrade.
+   agree to multi-device/recovery semantics. No production encryption switch. Pre-release test-data
+   cleanup can be decided later; it is not a production legacy-group migration.
+2. **Isolated protocol implementation:** build the versioned device directory, session persistence,
+   transport and universal server rejection of plaintext user content in an isolated development
+   environment. Keep today's verification gate in the current build until cutover. No release-path
+   old-row reader is required. Write security and interrupted database/outbox/restart tests. No
+   plaintext dual-write of new content or client-only flag that lets the server accept a downgrade.
 3. **Two-device + group validation:** Android/iOS/Desktop encrypt/decrypt vectors; asynchronous first
    send; simultaneous sends; skipped/out-of-order messages; offline/restart/restore; key rotation
    during media upload and an RPC retry; linked-device enrollment/revocation; group add/remove during
-   sends; malicious/replayed deliveries; SQL/RLS and old-client downgrade tests on a disposable
-   Supabase project.
-4. **Controlled cutover:** enable new conversations only after both client and server versions are
-   compatible. Plan how each legacy direct/group conversation gets a visible boundary between old
-   plaintext and new ciphertext; do not label old history encrypted. Rollback must stop sends or
-   restore the compatible encrypted protocol, never fall back to plaintext.
+   sends; malicious/replayed deliveries; SQL/RLS, *every* chat type and old-client downgrade tests on
+   a disposable Supabase project.
+4. **Pre-release clean cutover:** after explicit approval for any development/test-data cleanup,
+   ensure there are no remaining plaintext user messages or groups at launch. Require encrypted
+   creation and sends for every direct chat and group at the database boundary; disable/revoke
+   obsolete plaintext RPCs and reject old clients. Test a fresh installation and staging data audit
+   before release. No production legacy-history migration or mixed-security UI is required. Rollback
+   must stop sends or restore the compatible encrypted protocol, never fall back to plaintext.
 5. **UX switch and security sign-off:** only now remove the mandatory first-send QR gate and
    consolidate normal security UI into an unobtrusive indicator plus optional code comparison and
    exceptional key-change warning. Test actual people on physical devices, accessibility,
