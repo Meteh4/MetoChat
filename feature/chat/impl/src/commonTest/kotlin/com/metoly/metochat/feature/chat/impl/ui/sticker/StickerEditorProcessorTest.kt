@@ -19,13 +19,14 @@ internal class StickerEditorProcessorTest {
             width = 8,
             height = 8,
             currentMask = mask,
-            polygon = listOf(Offset(1f, 1f), Offset(6f, 1f), Offset(6f, 6f), Offset(1f, 6f)),
+            // Fractional edges cross the 4x4 subpixel samples, unlike integer-aligned edges.
+            polygon = listOf(Offset(1.25f, 1.25f), Offset(6.25f, 1.25f), Offset(6.25f, 6.25f), Offset(1.25f, 6.25f)),
         )
 
         assertTrue((cutout[3 * 8 + 3].toInt() and 0xFF) > 0)
         assertEquals(0, cutout[0].toInt() and 0xFF)
         assertEquals(0, cutout[7 * 8 + 7].toInt() and 0xFF)
-        assertTrue(cutout.any { (it.toInt() and 0xFF) in 1..254 })
+        assertTrue((cutout[3 * 8 + 1].toInt() and 0xFF) in 1..254)
     }
 
     @Test

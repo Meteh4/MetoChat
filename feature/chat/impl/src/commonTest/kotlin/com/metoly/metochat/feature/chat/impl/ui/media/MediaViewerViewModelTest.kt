@@ -65,6 +65,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -179,7 +180,8 @@ class MediaViewerViewModelTest {
         )
         val effects = mutableListOf<MediaViewerEffect>()
         backgroundScope.launch { viewModel.state.collect {} }
-        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        // Start collecting immediately: advanceUntilIdle does not drain background-scope tasks.
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects += it } }
         return viewModel to effects
     }
 

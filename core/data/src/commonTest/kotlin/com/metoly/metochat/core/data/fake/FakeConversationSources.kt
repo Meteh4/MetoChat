@@ -65,7 +65,7 @@ internal class FakeConversationDao : ConversationDao {
         }
     }
 
-    private fun List<ConversationEntity>.ordered(limit: Int): List<ConversationEntity> =
+    private fun Collection<ConversationEntity>.ordered(limit: Int): List<ConversationEntity> =
         sortedWith(
             compareByDescending<ConversationEntity> { it.pinnedAtMicros != null }
                 .thenByDescending { it.lastActivityMicros }
