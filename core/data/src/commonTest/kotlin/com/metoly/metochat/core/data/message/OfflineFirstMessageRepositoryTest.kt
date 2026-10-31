@@ -11,6 +11,10 @@ import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
@@ -172,6 +176,7 @@ class OfflineFirstMessageRepositoryTest {
         videoInspector: VideoInspector = FakeVideoInspector(),
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
+        mlsMessages: MlsApplicationMessages? = null,
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -202,6 +207,7 @@ class OfflineFirstMessageRepositoryTest {
             groupGate = groupGate,
             groupSession = groupSession,
             mlsRouting = MlsRoutingGate(mlsRemote, owner),
+            mlsMessages = mlsMessages,
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
@@ -267,8 +273,33 @@ class OfflineFirstMessageRepositoryTest {
         assertTrue(remote.sentRequests.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
         assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "An MLS draft cannot enter Room before routing")
         assertTrue(repository.requiresSealedSend(conversationId))
         assertFalse(repository.hasActiveGroupEncryption(conversationId))
+    }
+
+    @Test
+    fun `MLS text uses the native history and never stores a plaintext Room message or draft`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner), owner, backgroundScope,
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("only MLS sees this"))
+        runCurrent()
+
+        assertEquals(listOf("only MLS sees this"), latest.texts())
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(1, relay.sent.size)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "The legacy Room outbox must remain empty")
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty(), "Only native protected history holds MLS content")
     }
 
     @Test
@@ -303,12 +334,19 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertTrue(media.uploadedPaths.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "An unknown route cannot persist a plaintext draft")
     }
 
     @Test
     fun `an offline queued draft is stopped when the conversation requires MLS on reconnect`() = runTest {
         network.isOnline.value = false
-        val repository = repository()
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner), owner, backgroundScope,
+        )
+        val repository = repository(mlsMessages = mls)
         observe(repository)
         repository.sendMessage(conversationId, MessageDraft.Text("queued"))
         runCurrent()
@@ -320,6 +358,12 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "The stale legacy draft must be purged on cutover")
+        repository.retryMessage(conversationId, latest.outgoing.single().clientId)
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(relay.sent.isEmpty(), "Retry may not retarget a legacy client ID as MLS")
+        assertEquals(0, native.prepareCalls)
     }
 
     @Test

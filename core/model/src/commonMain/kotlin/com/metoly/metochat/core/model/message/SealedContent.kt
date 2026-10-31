@@ -99,7 +99,19 @@ public object SealedContent {
      */
     public fun open(plaintext: ByteArray, context: Context): Opened {
         if (plaintext.isEmpty() || plaintext[0] != VERSION_BOUND) return openLegacy(plaintext)
+        return openBound(plaintext, context, strict = false)
+    }
 
+    /** MLS has no pre-v2 message history. Unlike [open], reject raw text, v1 payloads and a v2
+     * envelope without the exact client ID. Only native-authenticated plaintext may reach here. */
+    public fun openMls(plaintext: ByteArray, context: Context): Opened {
+        if (context.clientId.isNullOrBlank() || context.conversationId.isBlank() ||
+            plaintext.firstOrNull() != VERSION_BOUND
+        ) return Opened.Refused("MLS content must have a bound v2 envelope")
+        return openBound(plaintext, context, strict = true)
+    }
+
+    private fun openBound(plaintext: ByteArray, context: Context, strict: Boolean): Opened {
         val bound = runCatching {
             json.decodeFromString(
                 Bound.serializer(),
@@ -113,7 +125,9 @@ public object SealedContent {
         if (bound.conversationId != context.conversationId) {
             return Opened.Refused("sealed for another conversation")
         }
-        if (context.clientId != null && bound.clientId != null && bound.clientId != context.clientId) {
+        if (strict && bound.clientId != context.clientId ||
+            !strict && context.clientId != null && bound.clientId != null && bound.clientId != context.clientId
+        ) {
             return Opened.Refused("sealed for another message")
         }
         return Opened.Content(bound.content)

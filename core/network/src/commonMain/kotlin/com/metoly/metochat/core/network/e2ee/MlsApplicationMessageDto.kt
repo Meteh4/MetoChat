@@ -23,4 +23,6 @@ public data class MlsApplicationMessageDto(
     val roster: List<MlsWireRecipientDto>,
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("created_at") val createdAt: Instant,
+    /** Committed send order, not display time. Assigned under the conversation write lock. */
+    @SerialName("delivery_order") val deliveryOrder: Long,
 )

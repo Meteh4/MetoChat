@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
@@ -22,8 +23,9 @@ internal interface MlsProtectedOutbox {
     /** Missing, corrupt or wrong-owner rows MUST NOT be reconstructed from a plaintext draft. */
     suspend fun load(clientId: String): MlsProtectedAttempt?
 
-    /** Keep protected history while marking the exact prepared attempt acknowledged. */
-    suspend fun acknowledge(clientId: String, messageId: String)
+    /** Keep protected history and attach the exact server ID/time, but do NOT move the receive
+     * cursor past peer messages this device has not opened. */
+    suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant)
 }
 
 @Serializable
@@ -43,9 +45,9 @@ internal sealed interface MlsDeliveryOutcome {
  * plaintext content or media, and never calls legacy send_message/send_encrypted_message.
  *
  * No native [MlsProtectedOutbox] is bound in the shipping app yet: this is not a working MLS
- * composer. Only after the SQLCipher/native bridge, group bootstrap, receive and media path are
- * implemented may the app route a real message here. Until then the existing verification gate
- * and all legacy-path cutover restrictions remain in force.
+ * composer. Text routing is wired only for a future verified SQLCipher/native store; bootstrap,
+ * trusted device enrollment, receive and encrypted media still need their platform integration.
+ * Until then the existing verification gate and all legacy-path restrictions remain in force.
  */
 internal class MlsApplicationDelivery(
     private val outbox: MlsProtectedOutbox,
@@ -129,7 +131,7 @@ internal class MlsApplicationDelivery(
     ): MlsDeliveryOutcome {
         val prepared = attempt.prepared
         if (owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
-        if (response.id.isBlank() || response.senderId != userId ||
+        if (response.id.isBlank() || response.deliveryOrder <= 0 || response.senderId != userId ||
             response.conversationId != prepared.conversationId ||
             response.clientId != prepared.clientId ||
             response.senderDeviceId != prepared.senderDeviceId ||
@@ -149,7 +151,7 @@ internal class MlsApplicationDelivery(
             return MlsDeliveryOutcome.SessionChanged
         }
         return try {
-            outbox.acknowledge(prepared.clientId, response.id)
+            outbox.acknowledge(prepared.clientId, response.id, response.createdAt)
             MlsDeliveryOutcome.Confirmed(response.id)
         } catch (cancelled: CancellationException) {
             throw cancelled

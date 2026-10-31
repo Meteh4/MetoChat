@@ -61,4 +61,15 @@ internal class SupabaseMlsApplicationRemoteDataSource(
             put("p_before_id", beforeId)
             put("p_limit", limit)
         }).decodeList<MlsApplicationMessageDto>()
+
+    override suspend fun fetchAfter(
+        conversationId: String,
+        afterDeliveryOrder: Long?,
+        limit: Int,
+    ): List<MlsApplicationMessageDto> =
+        supabase.postgrest.rpc("get_mls_application_messages_after", buildJsonObject {
+            put("p_conversation_id", conversationId)
+            put("p_after_delivery_order", afterDeliveryOrder)
+            put("p_limit", limit)
+        }).decodeList<MlsApplicationMessageDto>()
 }

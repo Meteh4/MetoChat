@@ -113,6 +113,61 @@ const sent = (await db.query(
   [device, group, messageId, key(4), JSON.stringify(roster), wire(10)],
 )).rows[0];
 assert.equal(sent.client_id, messageId);
+// The receive feed is a serialization order, not the server display timestamp: a waiting
+// writer's now() can predate an earlier COMMITTED writer. Do not cursor by created_at or UUID.
+const after = (deliveryOrder = null, limit = 50) => db.query(
+  "select * from get_mls_application_messages_after($1,$2::bigint,$3)",
+  [group, deliveryOrder, limit],
+);
+await fails(after(0), "ML028");
+await fails(after(-1), "ML028");
+await fails(after(null, 0), "ML028");
+await fails(after(null, 101), "ML028");
+const otherId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+const thirdId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+for (const [clientId, n] of [[otherId, 11], [thirdId, 12]]) {
+  await db.query("select * from send_mls_application_message($1,$2,$3,$4,1,1,$5::jsonb,$6,1::smallint)",
+    [device, group, clientId, key(4), JSON.stringify(roster), wire(n)]);
+}
+// Simulate a transaction that started earlier but inserted/committed later: timestamp order
+// disagrees with send order. Even a random UUID cannot repair this once the cursor advanced.
+await db.query("update mls_application_messages set created_at=$1::timestamptz+interval '5 minutes' where id=$2",
+  [sent.created_at, sent.id]);
+const expectedOrder = (await db.query(
+  "select id from mls_application_messages where conversation_id=$1 order by delivery_order", [group],
+)).rows.map((row) => row.id);
+const timestampOrder = (await db.query(
+  "select id from mls_application_messages where conversation_id=$1 order by created_at,id", [group],
+)).rows.map((row) => row.id);
+assert.notDeepEqual(timestampOrder, expectedOrder);
+const pages = [];
+let cursor = null;
+for (let page = 0; page < expectedOrder.length; page++) {
+  const row = (await after(cursor?.delivery_order, 1)).rows;
+  assert.equal(row.length, 1);
+  pages.push(row[0].id);
+  cursor = row[0];
+}
+assert.deepEqual(pages, expectedOrder);
+assert.deepEqual((await after(cursor.delivery_order, 1)).rows, []);
+await as(bob, bobSession);
+assert.deepEqual((await after()).rows.map((row) => row.id), expectedOrder);
+await as(third, thirdSession);
+await fails(after(), "ML006");
+await as(alice, aliceSession);
+// Joining after the sends must not expose old opaque wire metadata, even when the oldest
+// message's created_at is later than joined_at (a transaction-start clock anomaly).
+await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, third]);
+assert.equal((await db.query(
+  "select mls_join_delivery_order from conversation_participants where conversation_id=$1 and user_id=$2",
+  [group, third],
+)).rows[0].mls_join_delivery_order, cursor.delivery_order);
+await fails(db.query("update conversation_participants set mls_join_delivery_order=0 where conversation_id=$1 and user_id=$2",
+  [group, third]), "ML029");
+await as(third, thirdSession);
+assert.deepEqual((await after()).rows, []);
+assert.deepEqual((await db.query("select * from get_mls_application_messages($1)", [group])).rows, []);
+await as(alice, aliceSession);
 await fails(db.query("insert into messages(id,conversation_id,kind,body) values($1,$2,'text','fallback')",
   [wrongBootstrap, group]), "ML012");
 await db.exec("set role authenticated");

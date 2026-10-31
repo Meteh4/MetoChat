@@ -1,0 +1,190 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.time.Instant
+
+/** Orchestration fixtures only. No encryption, authentication, SQLCipher or native code lives
+ * here; these are never bound into an app or used to assert MLS cryptographic security. */
+internal class FakeMlsApplicationStore(
+    private val userId: String,
+    private val deviceId: String,
+    val groupId: String,
+) : MlsNativeApplicationStore {
+    private val prepared = mutableMapOf<String, MlsProtectedAttempt>()
+    private val content = mutableMapOf<String, ByteArray>()
+    private val history = mutableMapOf<String, MlsOpenedApplicationMessage>()
+    private val staged = mutableMapOf<String, MlsOpenedApplicationMessage>()
+    private val cursors = mutableMapOf<String, MlsReceiveCursor>()
+    val incomingContent = mutableMapOf<String, ByteArray>()
+    val authenticatedSenders = mutableMapOf<String, String>()
+    val received = mutableListOf<String>()
+    val completed = mutableListOf<String>()
+    var localGroup = true
+    var failNextStage = false
+    var loadError = false
+    var prepareCalls = 0
+
+    override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean =
+        ownerId == userId && localGroup
+
+    override suspend fun preparedForContent(
+        ownerId: String, conversationId: String, clientId: String, content: ByteArray,
+    ): MlsProtectedAttempt? {
+        if (loadError) error("test store locked")
+        val attempt = prepared[clientId] ?: return null
+        check(ownerId == userId && attempt.prepared.conversationId == conversationId &&
+            this.content[clientId]?.contentEquals(content) == true
+        )
+        return attempt
+    }
+
+    override suspend fun prepareContent(
+        ownerId: String, conversationId: String, clientId: String, content: ByteArray,
+        state: MlsConversationStateDto,
+    ): MlsProtectedAttempt {
+        check(ownerId == userId && localGroup && state.enabled && state.groupId == groupId)
+        check(clientId !in prepared)
+        prepareCalls++
+        val attempt = MlsProtectedAttempt(userId, MlsPreparedWireDto(
+            conversationId, clientId, deviceId, groupId, state.epoch, state.membershipRevision, 1,
+            listOf(MlsWireRecipientDto(userId, 1, deviceId, "pinned-test-key", "test")),
+            "fake-mls-wire-$clientId",
+        ))
+        prepared[clientId] = attempt
+        this.content[clientId] = content.copyOf()
+        return attempt
+    }
+
+    override suspend fun load(clientId: String): MlsProtectedAttempt? {
+        if (loadError) error("test store locked")
+        return prepared[clientId]
+    }
+
+    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
+        val attempt = prepared.getValue(clientId)
+        val wire = attempt.prepared
+        history[messageId] = MlsOpenedApplicationMessage(
+            messageId, wire.conversationId, clientId, userId, deviceId,
+            groupId, wire.epoch, createdAt, content.getValue(clientId).copyOf(),
+        )
+    }
+
+    override suspend fun receiveCursor(ownerId: String, conversationId: String): MlsReceiveCursor? {
+        check(ownerId == userId)
+        return cursors[conversationId]
+    }
+
+    override suspend fun stage(ownerId: String, row: MlsApplicationMessageDto): MlsOpenedApplicationMessage {
+        check(ownerId == userId && localGroup)
+        if (failNextStage) {
+            failNextStage = false
+            error("simulated native ratchet refusal")
+        }
+        received += row.id
+        val opened = MlsOpenedApplicationMessage(
+            row.id, row.conversationId, row.clientId,
+            authenticatedSenders[row.id] ?: row.senderId, row.senderDeviceId,
+            row.groupId, row.epoch, row.createdAt,
+            (incomingContent[row.id] ?: content[row.clientId] ?: error("no test plaintext")).copyOf(),
+        )
+        staged[row.id] = opened
+        return opened
+    }
+
+    override suspend fun complete(ownerId: String, row: MlsApplicationMessageDto): MlsOpenedApplicationMessage {
+        check(ownerId == userId)
+        val opened = staged.getValue(row.id)
+        val old = cursors[row.conversationId]
+        check(old == null || row.deliveryOrder > old.deliveryOrder)
+        val already = history[row.id]
+        check(already == null || already.content.contentEquals(opened.content))
+        history[row.id] = opened
+        cursors[row.conversationId] = MlsReceiveCursor(row.deliveryOrder, row.id)
+        completed += row.id
+        return opened
+    }
+
+    override suspend fun history(
+        ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
+    ): List<MlsOpenedApplicationMessage> {
+        check(ownerId == userId)
+        return history.values.asSequence().filter { it.conversationId == conversationId }
+            .filter { before == null || it.createdAt < before.createdAt ||
+                it.createdAt == before.createdAt && it.messageId < before.messageId }
+            .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
+                .thenByDescending { it.messageId })
+            .take(limit).toList()
+    }
+
+    override suspend fun pending(ownerId: String): List<MlsProtectedAttempt> {
+        check(ownerId == userId)
+        return prepared.values.filter { attempt -> history.values.none { it.clientId == attempt.prepared.clientId } }
+    }
+}
+
+internal class FakeMlsApplicationRemote(
+    private val userId: String,
+    private val groupId: String,
+) : MlsApplicationRemoteDataSource {
+    var current: MlsConversationStateDto? = MlsConversationStateDto(true, groupId, 1, 1)
+    var onFetch: () -> Unit = {}
+    var onSend: () -> Unit = {}
+    val rows = mutableListOf<MlsApplicationMessageDto>()
+    val sent = mutableListOf<MlsPreparedWireDto>()
+    val fetchCursors = mutableListOf<Long?>()
+
+    fun row(
+        id: String, clientId: String, conversationId: String, senderId: String,
+        senderDeviceId: String = "peer-phone-01", wire: String = "encrypted-test-wire-$id",
+        createdAt: Instant = Instant.parse("2026-12-08T12:00:00Z"),
+        deliveryOrder: Long = (rows.size + 1).toLong(),
+    ): MlsApplicationMessageDto = MlsApplicationMessageDto(
+        id, conversationId, senderId, senderDeviceId, clientId, groupId, 1, 1, 1, wire,
+        listOf(MlsWireRecipientDto(senderId, 1, senderDeviceId, "test-key", "test")), createdAt,
+        deliveryOrder,
+    )
+
+    override suspend fun state(conversationId: String): MlsConversationStateDto? = current
+
+    override suspend fun send(prepared: MlsPreparedWireDto): MlsApplicationMessageDto {
+        sent += prepared
+        onSend()
+        return rows.firstOrNull { it.clientId == prepared.clientId && it.senderId == userId }
+            ?: row(
+                id = "99999999-9999-9999-9999-${(rows.size + 1).toString().padStart(12, '0')}",
+                clientId = prepared.clientId,
+                conversationId = prepared.conversationId,
+                senderId = userId,
+                senderDeviceId = prepared.senderDeviceId,
+                wire = prepared.wire,
+            ).copy(roster = prepared.roster).also { rows += it }
+    }
+
+    override suspend fun confirm(conversationId: String, clientId: String): MlsApplicationMessageDto? =
+        rows.firstOrNull { it.conversationId == conversationId && it.clientId == clientId && it.senderId == userId }
+
+    override suspend fun fetch(
+        conversationId: String, beforeCreatedAt: Instant?, beforeId: String?, limit: Int,
+    ): List<MlsApplicationMessageDto> = rows.filter { it.conversationId == conversationId }
+        .filter { beforeCreatedAt == null || it.createdAt < beforeCreatedAt ||
+            it.createdAt == beforeCreatedAt && (beforeId == null || it.id < beforeId) }
+        .sortedWith(compareByDescending<MlsApplicationMessageDto> { it.createdAt }.thenByDescending { it.id })
+        .take(limit)
+
+    override suspend fun fetchAfter(
+        conversationId: String, afterDeliveryOrder: Long?, limit: Int,
+    ): List<MlsApplicationMessageDto> {
+        fetchCursors += afterDeliveryOrder
+        onFetch()
+        return rows.filter { it.conversationId == conversationId }
+            .filter { afterDeliveryOrder == null || it.deliveryOrder > afterDeliveryOrder }
+            .sortedBy { it.deliveryOrder }
+            .take(limit)
+    }
+}

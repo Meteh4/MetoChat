@@ -115,7 +115,7 @@ internal class MlsApplicationDeliveryTest {
             return attempt?.takeIf { it.prepared.clientId == clientId }
         }
 
-        override suspend fun acknowledge(clientId: String, messageId: String) {
+        override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
             acknowledgements += clientId to messageId
         }
     }
@@ -143,6 +143,7 @@ internal class MlsApplicationDeliveryTest {
             wire = prepared.wire,
             roster = prepared.roster,
             createdAt = Instant.parse("2026-12-03T12:00:00Z"),
+            deliveryOrder = 1,
         )
 
         override suspend fun state(conversationId: String): MlsConversationStateDto? {
@@ -167,6 +168,9 @@ internal class MlsApplicationDeliveryTest {
             beforeCreatedAt: Instant?,
             beforeId: String?,
             limit: Int,
+        ): List<MlsApplicationMessageDto> = emptyList()
+        override suspend fun fetchAfter(
+            conversationId: String, afterDeliveryOrder: Long?, limit: Int,
         ): List<MlsApplicationMessageDto> = emptyList()
     }
 }

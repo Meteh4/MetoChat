@@ -28,11 +28,12 @@ class MlsApplicationMessageDtoTest {
                  "credential_identity":"metochat:mls:v1:33333333-3333-3333-3333-333333333333:alice-phone-01"},
                 {"user_id":"44444444-4444-4444-4444-444444444444","revision":4,
                  "device_id":null,"signature_key":null,"credential_identity":null}
-              ],"created_at":"2026-12-03T12:00:00.123456+00:00"}]
+              ],"created_at":"2026-12-03T12:00:00.123456+00:00","delivery_order":42}]
         """.trimIndent()
         val message = SupabaseJson.decodeFromString<List<MlsApplicationMessageDto>>(payload).single()
 
         assertEquals(Instant.parse("2026-12-03T12:00:00.123456Z"), message.createdAt)
+        assertEquals(42L, message.deliveryOrder)
         assertEquals("AQIDBA==", message.wire)
         assertEquals(2, message.roster.size)
         assertNull(message.roster[1].signatureKey)

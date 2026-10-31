@@ -19,7 +19,10 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
@@ -406,6 +409,18 @@ public val dataModule: Module = module {
             groupSession = get(),
             groupGate = get(),
             mlsRouting = get(),
+            // Only a real platform SQLCipher/OpenMLS binding may register this native store.
+            // Absent on an unprepared platform: MLS-only messages fail closed, not via Room.
+            mlsMessages = getOrNull<MlsNativeApplicationStore>()?.let { native ->
+                val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
+                MlsApplicationMessages(
+                    native = native,
+                    remote = remote,
+                    delivery = MlsApplicationDelivery(native, remote, get()),
+                    owner = get(),
+                    applicationScope = get(named(APPLICATION_SCOPE)),
+                )
+            },
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

@@ -15,7 +15,8 @@ internal enum class MlsRoutingMode { Legacy, MlsOnly, Unavailable }
  * Checks MLS-from-birth BEFORE handing anything to the legacy message sender. A true answer is
  * sticky for the signed-in account; false is never cached. Even if another device activates a
  * pending conversation while this one is offline, the old sender cannot silently take over.
- * This is not a native MLS engine: MlsOnly currently stops the legacy path, it does not send.
+ * This is not a native MLS engine: MlsOnly only selects the separately protected native path
+ * when an authenticated platform provider is present; otherwise it stops the legacy sender.
  */
 internal class MlsRoutingGate(
     private val remote: MlsRoutingRemoteDataSource,

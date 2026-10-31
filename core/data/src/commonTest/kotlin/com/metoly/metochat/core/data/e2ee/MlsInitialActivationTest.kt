@@ -101,5 +101,8 @@ internal class MlsInitialActivationTest {
         override suspend fun fetch(
             conversationId: String, beforeCreatedAt: Instant?, beforeId: String?, limit: Int,
         ): List<MlsApplicationMessageDto> = error("unused")
+        override suspend fun fetchAfter(
+            conversationId: String, afterDeliveryOrder: Long?, limit: Int,
+        ): List<MlsApplicationMessageDto> = error("unused")
     }
 }

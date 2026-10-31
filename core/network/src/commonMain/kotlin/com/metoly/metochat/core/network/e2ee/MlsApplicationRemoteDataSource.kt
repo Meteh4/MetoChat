@@ -19,11 +19,19 @@ public interface MlsApplicationRemoteDataSource {
     /** Owner-scoped confirmation of a lost send response without producing another wire. */
     public suspend fun confirm(conversationId: String, clientId: String): MlsApplicationMessageDto?
 
-    /** Opaque feed; the native receiver must check signer, group, epoch and replay. */
+    /** Opaque newest-first history feed; the native receiver must authenticate every wire. */
     public suspend fun fetch(
         conversationId: String,
         beforeCreatedAt: Instant? = null,
         beforeId: String? = null,
+        limit: Int = 50,
+    ): List<MlsApplicationMessageDto>
+
+    /** Strictly increasing committed send order for offline ratchet catch-up. Null begins at
+     * the participant's join time. Do not cursor on transaction-start time or random UUID. */
+    public suspend fun fetchAfter(
+        conversationId: String,
+        afterDeliveryOrder: Long? = null,
         limit: Int = 50,
     ): List<MlsApplicationMessageDto>
 }

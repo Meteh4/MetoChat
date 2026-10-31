@@ -53,6 +53,12 @@ internal class OutboxWriter(
         ) : Operation
 
         class Remove(override val userId: String, val clientId: String) : Operation
+
+        class RemoveConfirmed(
+            override val userId: String,
+            val clientId: String,
+            val confirmed: CompletableDeferred<Boolean>,
+        ) : Operation
     }
 
     private val log = Logger.withTag("OutboxWriter")
@@ -63,7 +69,11 @@ internal class OutboxWriter(
             for (operation in operations) {
                 // Written for an account that is no longer the owner: its data is gone.
                 if (owner.userId.value != operation.userId) {
-                    if (operation is Operation.SaveConfirmed) operation.confirmed.complete(false)
+                    when (operation) {
+                        is Operation.SaveConfirmed -> operation.confirmed.complete(false)
+                        is Operation.RemoveConfirmed -> operation.confirmed.complete(false)
+                        else -> Unit
+                    }
                     continue
                 }
                 val result = suspendRunCatching {
@@ -71,9 +81,14 @@ internal class OutboxWriter(
                         is Operation.Save -> outbox.upsert(operation.entity)
                         is Operation.SaveConfirmed -> outbox.upsert(operation.entity)
                         is Operation.Remove -> outbox.delete(operation.clientId)
+                        is Operation.RemoveConfirmed -> outbox.delete(operation.clientId)
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
-                if (operation is Operation.SaveConfirmed) operation.confirmed.complete(result.isSuccess)
+                when (operation) {
+                    is Operation.SaveConfirmed -> operation.confirmed.complete(result.isSuccess)
+                    is Operation.RemoveConfirmed -> operation.confirmed.complete(result.isSuccess)
+                    else -> Unit
+                }
             }
         }
     }
@@ -91,6 +106,14 @@ internal class OutboxWriter(
 
     fun remove(userId: String, clientId: ClientMessageId) {
         operations.trySend(Operation.Remove(userId, clientId.value))
+    }
+
+    /** Remove a previous legacy draft before entering the native MLS path. Never re-encrypt an
+     * old Room outbox row as if its client ID were a new native, never-attempted MLS send. */
+    suspend fun removeDurably(userId: String, clientId: ClientMessageId): Boolean {
+        val confirmed = CompletableDeferred<Boolean>()
+        operations.send(Operation.RemoveConfirmed(userId, clientId.value, confirmed))
+        return confirmed.await()
     }
 
     /** Every stored message, oldest first. */
