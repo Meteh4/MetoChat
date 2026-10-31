@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 // Isolated PostgreSQL engine, with only the existing chat/session tables used by the real
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
-export async function createMlsDb({ withWelcomes = false } = {}) {
+export async function createMlsDb({ withWelcomes = false, withActivation = false } = {}) {
   const db = new PGlite();
   await db.exec(`
 create role anon;
@@ -83,11 +83,12 @@ create function public.signal_conversation_participants(uuid) returns void langu
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
     "20261203120000_mls_application_transport.sql",
-    ...(withWelcomes ? [
+    ...(withWelcomes || withActivation ? [
       "20261204120000_mls_initial_welcomes.sql",
       "20261205120000_mls_pending_legacy_guards.sql",
       "20261206120000_mls_client_routing_requirement.sql",
     ] : []),
+    ...(withActivation ? ["20261207120000_mls_initial_activation.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

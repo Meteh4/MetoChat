@@ -90,4 +90,11 @@ internal class SupabaseMlsInitialWelcomeRemoteDataSource(
             put("p_bootstrap_id", bootstrapId)
             put("p_recipient_device_id", recipientDeviceId)
         }).decodeAs<Boolean>()
+
+    override suspend fun activate(conversationId: String, bootstrapId: String, senderDeviceId: String): Boolean =
+        supabase.postgrest.rpc("activate_mls_initial_conversation", buildJsonObject {
+            put("p_sender_device_id", senderDeviceId)
+            put("p_conversation_id", conversationId)
+            put("p_bootstrap_id", bootstrapId)
+        }).decodeAs<Boolean>()
 }

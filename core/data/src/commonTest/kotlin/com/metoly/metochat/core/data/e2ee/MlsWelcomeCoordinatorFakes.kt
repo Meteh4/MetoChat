@@ -104,6 +104,7 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
     var joined = true
     var existing: MlsProtectedWelcome? = null
     var verifyCalls = 0
+    var loadCalls = 0
     var prepareCalls = 0
     var acceptCalls = 0
     var onAccept: () -> Unit = {}
@@ -131,7 +132,10 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
         existing = attempt
         return attempt
     }
-    override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? = existing
+    override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? {
+        loadCalls++
+        return existing
+    }
     override suspend fun acceptInitial(ownerId: String, recipientDeviceId: String, welcome: MlsReceivedWelcomeDto): Boolean {
         acceptCalls++
         onAccept()
@@ -152,6 +156,9 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     var inbox = emptyList<MlsReceivedWelcomeDto>()
     var acknowledgements = mutableListOf<String>()
     var rejectAck = false
+    var activated = mutableListOf<String>()
+    var rejectActivation = false
+    var onActivate: () -> Unit = {}
 
     override suspend fun claimInitialPackage(
         senderDeviceId: String, conversationId: String, bootstrapId: String,
@@ -184,6 +191,11 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     override suspend fun acknowledge(conversationId: String, bootstrapId: String, recipientDeviceId: String): Boolean {
         acknowledgements += recipientDeviceId
         return !rejectAck
+    }
+    override suspend fun activate(conversationId: String, bootstrapId: String, senderDeviceId: String): Boolean {
+        activated += senderDeviceId
+        onActivate()
+        return !rejectActivation
     }
 
     fun row(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto = MlsInitialWelcomeDto(

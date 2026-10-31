@@ -6,7 +6,8 @@ import kotlin.time.Instant
 
 /**
  * Transport for FIRST direct/group establishment only. Membership changes require an ordered
- * authenticated Commit path; neither a receipt nor this relay enables MLS application sends.
+ * authenticated Commit path. Publishing or acknowledging a Welcome never enables application
+ * sends; activation additionally requires every target's receipt and the exact original roster.
  */
 public interface MlsInitialWelcomeRemoteDataSource {
     /** Consume a KeyPackage, bound to the sender installation and conversation. */
@@ -39,4 +40,9 @@ public interface MlsInitialWelcomeRemoteDataSource {
 
     /** Routing receipt only; call AFTER a verified native join is durably stored and re-opened. */
     public suspend fun acknowledge(conversationId: String, bootstrapId: String, recipientDeviceId: String): Boolean
+
+    /** Only the original enrolled sender may enable the relay; SQL requires every exact
+     * recipient installation's receipt and an unchanged membership/directory snapshot. This
+     * does NOT attest the cryptographic correctness of the native group or unlock verification. */
+    public suspend fun activate(conversationId: String, bootstrapId: String, senderDeviceId: String): Boolean
 }
