@@ -146,7 +146,11 @@ be moved into an enabled group or upgraded to appear retroactively encrypted, an
 be relabelled as `system`. Existing ciphertext cannot be converted to plaintext or stripped of its
 group seal, even after the group flag is disabled. It serializes the INSERT flag
 check with rollout, leaving a content-clearing delete, harmless metadata changes and server-owned
-membership events possible; it also allows quote-link erasure during account deletion.
+membership events possible; it also allows quote-link erasure during account deletion. The trigger
+locks a conversation only for an edit that would add/change plaintext in a group. If another
+writer already holds that row (for example a reply send waiting on the edited message), the edit
+fails closed with PostgreSQL `55P03` rather than waiting in opposite lock order; the caller may
+retry. Metadata changes and deletions need no group flag lock.
 
 The fixture loads the actual migration into PGlite and checks both the original leak and refusal
 afterward, along with signed edits, tombstones, disabled groups and direct chats. **No live database,

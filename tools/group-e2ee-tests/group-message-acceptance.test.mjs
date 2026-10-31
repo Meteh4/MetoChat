@@ -540,7 +540,7 @@ await db.query("update messages set body=null,deleted_at=now(),updated_at=now() 
 assert.equal((await db.query("select body,deleted_at from messages where id=$1", [legacyId])).rows[0].body, null);
 await fails(
   db.query("update messages set deleted_at=null,body='resurrected' where id=$1", [legacyId]),
-  "group_encryption_required",
+  "invalid_message",
 );
 await db.query(
   "update messages set latitude=null,longitude=null,location_label=null,deleted_at=now() where id=$1",
@@ -640,6 +640,12 @@ await fails(
 await fails(
   db.query("update messages set signature='fake',group_epoch=1 where id=$1", [directSealedId]),
   "invalid_message",
+);
+await db.query("update messages set body=null,deleted_at=now() where id=$1", [directLegacyId]);
+await fails(
+  db.query("update messages set body='restored',deleted_at=null where id=$1", [directLegacyId]),
+  "invalid_message",
+  "EE008",
 );
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");

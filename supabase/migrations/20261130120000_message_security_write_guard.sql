@@ -73,6 +73,7 @@ begin
         or new.client_id is distinct from old.client_id
         or new.kind is distinct from old.kind
         or new.is_encrypted is distinct from old.is_encrypted
+        or (old.deleted_at is not null and new.deleted_at is null)
     then
         raise exception 'invalid_message' using errcode = 'EE008';
     end if;
@@ -80,8 +81,7 @@ begin
     -- Once ciphertext has been stored, never introduce unsealed content or remove a group seal,
     -- even if a group rollout flag is later disabled. Approved edits replace ciphertext only.
     if old.is_encrypted then
-        if (old.deleted_at is not null and new.deleted_at is null)
-            or (old.group_epoch is not null and (new.group_epoch is null or new.signature is null))
+        if (old.group_epoch is not null and (new.group_epoch is null or new.signature is null))
             or (old.group_epoch is null and (new.group_epoch is not null or new.signature is not null))
             or (new.deleted_at is null and (
                 (new.body is distinct from old.body and new.body is not null)
@@ -111,42 +111,40 @@ begin
             or new.nonce is distinct from old.nonce
             or new.sender_key_id is distinct from old.sender_key_id
         ) then
-            select c.kind, c.group_e2ee_enabled into conversation_kind, encryption_enabled
-            from public.conversations c where c.id = old.conversation_id for share;
-            if conversation_kind = 'group' and encryption_enabled then
-                raise exception 'group_encryption_required' using errcode = 'EG013';
+            select c.kind into conversation_kind
+            from public.conversations c where c.id = old.conversation_id;
+            if conversation_kind = 'group' then
+                select c.group_e2ee_enabled into encryption_enabled
+                from public.conversations c where c.id = old.conversation_id for share nowait;
+                if encryption_enabled then
+                    raise exception 'group_encryption_required' using errcode = 'EG013';
+                end if;
             end if;
         end if;
         return new;
     end if;
 
-    -- Serialize the decision with set_group_e2ee_enabled(). A racing edit must see either the
-    -- old disabled flag and finish before enablement, or the enabled flag and be refused.
-    select c.kind, c.group_e2ee_enabled into conversation_kind, encryption_enabled
-    from public.conversations c where c.id = old.conversation_id for share;
-    if conversation_kind is distinct from 'group' or not coalesce(encryption_enabled, false) then
-        return new;
-    end if;
-
-    if old.kind = 'system' then
-        return new;
-    end if;
-
-    -- Existing pre-release plaintext history cannot become private retroactively. Permit only
-    -- content erasure, including clearing a reply link during account deletion; never a new body,
-    -- location, quote, preview, or a cosmetic flip of is_encrypted on the same old client id.
+    -- Erasure needs no group flag: deletion cannot introduce content and must remain possible
+    -- even during a send. The same content-clearing rule applies to every plaintext tombstone.
     if new.deleted_at is not null then
         if new.body is not null or new.ciphertext is not null or new.nonce is not null
             or new.sender_key_id is not null or new.latitude is not null or new.longitude is not null
             or new.location_label is not null or new.link_preview is not null
             or new.reply_to_id is not null
         then
-            raise exception 'group_encryption_required' using errcode = 'EG013';
+            raise exception 'invalid_message' using errcode = 'EE008';
         end if;
         return new;
     end if;
-    if old.deleted_at is not null
-        or (new.body is distinct from old.body and new.body is not null)
+    if old.kind = 'system' then
+        return new;
+    end if;
+
+    -- Metadata refresh and content erasure add no plaintext. Avoid a conversation lock for
+    -- those UPDATEs: a send may hold that row while waiting on a reply FK to this message,
+    -- which an edit RPC already locked with FOR UPDATE. A second lock here could deadlock.
+    if not (
+        (new.body is distinct from old.body and new.body is not null)
         or (new.latitude is distinct from old.latitude and new.latitude is not null)
         or (new.longitude is distinct from old.longitude and new.longitude is not null)
         or (new.location_label is distinct from old.location_label and new.location_label is not null)
@@ -154,7 +152,21 @@ begin
         or (new.link_preview is distinct from old.link_preview and new.link_preview is not null)
         or (new.link_preview_suppressed is distinct from old.link_preview_suppressed
             and not new.link_preview_suppressed)
-    then
+    ) then
+        return new;
+    end if;
+
+    -- Only a new/changed plaintext value in a group needs the rollout decision. A fast failure
+    -- on lock contention is fail-closed and breaks the opposite lock order (message first in
+    -- edit_message, conversation first in send_message's INSERT guard). The caller can retry.
+    select c.kind into conversation_kind
+    from public.conversations c where c.id = old.conversation_id;
+    if conversation_kind is distinct from 'group' then
+        return new;
+    end if;
+    select c.group_e2ee_enabled into encryption_enabled
+    from public.conversations c where c.id = old.conversation_id for share nowait;
+    if encryption_enabled then
         raise exception 'group_encryption_required' using errcode = 'EG013';
     end if;
     return new;
