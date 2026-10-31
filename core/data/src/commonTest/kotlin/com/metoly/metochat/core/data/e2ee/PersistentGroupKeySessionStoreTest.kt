@@ -73,7 +73,8 @@ class PersistentGroupKeySessionStoreTest {
         assertNull(store.read("group/../../etc", 1, "alice", "identity-a"))
         assertNull(store.read("group", 0, "alice", "identity-a"))
         assertNull(store.read("group", 1, "", "identity-a"))
-        assertNull(store.read("group", 1, "alice", "identity-a"))
+        // Invalid writes are ignored, not allowed to erase a previously authenticated key.
+        assertEquals(signing.privateKey, assertNotNull(store.read("group", 1, "alice", "identity-a")).signingPrivateKey)
     }
 
     @Test

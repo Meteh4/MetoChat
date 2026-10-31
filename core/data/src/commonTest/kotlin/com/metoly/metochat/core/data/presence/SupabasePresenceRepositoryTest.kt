@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.presence
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
+import com.metoly.metochat.core.data.common.postgrestFailure
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
@@ -22,18 +23,10 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.dto.MyPresenceSettingsDto
 import com.metoly.metochat.core.network.presence.dto.PeerPresenceDto
-import io.github.jan.supabase.exceptions.RestException
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.Headers
-import io.ktor.http.HttpProtocolVersion
-import io.ktor.http.HttpStatusCode
-import io.ktor.util.date.GMTDate
-import io.ktor.utils.io.ByteReadChannel
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -111,7 +104,6 @@ class SupabasePresenceRepositoryTest {
         runTest {
             val authFlow = MutableStateFlow<AuthState>(AuthState.SignedIn(me))
             val remote = FakePresenceRemoteDataSource().apply {
-                globalOnline.value = setOf(blockedPeer.value, friend.value)
                 peerRows = listOf(
                     PeerPresenceDto(userId = blockedPeer.value, isOnline = false, lastSeenAt = null),
                     PeerPresenceDto(userId = friend.value, isOnline = true, lastSeenAt = null),
@@ -121,6 +113,8 @@ class SupabasePresenceRepositoryTest {
 
             val emissions = mutableListOf<Set<UserId>>()
             backgroundScope.launch { repository.observeOnlineUserIds().collect { emissions += it } }
+            runCurrent() // finish the initial seed before the global channel announces new peers
+            remote.globalOnline.value = setOf(blockedPeer.value, friend.value)
             runCurrent()
 
             assertTrue(emissions.none { blockedPeer in it })
@@ -141,6 +135,8 @@ class SupabasePresenceRepositoryTest {
                     serverNow = Instant.parse("2026-10-21T12:00:00Z"),
                 ),
             )
+            // The later verification must agree with the online-peer seed until the peer leaves.
+            peerRows = seededOnlinePeers
         }
         val clock = MutableTestClock(Instant.parse("2026-10-21T12:00:00Z"))
         val repository = createRepository(
@@ -181,16 +177,7 @@ class SupabasePresenceRepositoryTest {
                     serverNow = serverStart,
                 ),
             )
-            // Simulate peer crashing before renewing lease: server now reports offline at leaseEnd.
-            peerRows = listOf(
-                PeerPresenceDto(
-                    userId = friend.value,
-                    isOnline = false,
-                    lastSeenAt = serverStart,
-                    leaseExpiresAt = null,
-                    serverNow = leaseEnd,
-                ),
-            )
+            peerRows = seededOnlinePeers
         }
         val repository = createRepository(
             authFlow = authFlow,
@@ -204,6 +191,16 @@ class SupabasePresenceRepositoryTest {
         runCurrent()
         assertEquals(setOf(friend), onlineCollected.last())
 
+        // The client held a valid lease at startup; the server learns it crashed only later.
+        remote.peerRows = listOf(
+            PeerPresenceDto(
+                userId = friend.value,
+                isOnline = false,
+                lastSeenAt = serverStart,
+                leaseExpiresAt = null,
+                serverNow = leaseEnd,
+            ),
+        )
         clock.advance(91.seconds)
         advanceTimeBy(91.seconds)
         runCurrent()
@@ -241,22 +238,30 @@ class SupabasePresenceRepositoryTest {
         runCurrent()
 
         // Calibrated into client clock domain: `clientClock.now() - calibratedLastSeen` == 3 minutes!
-        assertEquals(3.minutes, clientClock.now() - collected.last().lastSeenAt!!)
+        val lastSeen = assertNotNull(collected.last().lastSeenAt, "Initial peer lookup was not observed: $collected")
+        assertEquals(3.minutes, clientClock.now() - lastSeen)
     }
 
     @Test
     fun `setOwnVisibility rolls back optimistic state and maps MC030 and MC028 errors cleanly`() = runTest {
         val authFlow = MutableStateFlow<AuthState>(AuthState.SignedIn(me))
         val remote = FakePresenceRemoteDataSource()
-        val repository = createRepository(authFlow = authFlow, remote = remote, scope = backgroundScope)
+        // The repository receives a classified PostgREST domain refusal. No fake HttpResponse:
+        // constructing RestException with an incomplete Ktor call throws before the assertion.
+        val repository = createRepository(
+            authFlow = authFlow,
+            remote = remote,
+            scope = backgroundScope,
+            mapError = { cause -> postgrestFailure(cause.message, 400).toPresenceError() },
+        )
         runCurrent()
 
-        remote.setVisibilityFailure = fakeRestException(RemoteErrorCodes.INVALID_PRESENCE_VISIBILITY)
+        remote.setVisibilityFailure = IllegalStateException(RemoteErrorCodes.INVALID_PRESENCE_VISIBILITY)
         val invalid = repository.setOwnVisibility(PresenceVisibility.FRIENDS)
         assertEquals(AppResult.Failure(PresenceError.InvalidVisibility), invalid)
         assertEquals(PresenceVisibility.EVERYONE, repository.observeOwnVisibility().value)
 
-        remote.setVisibilityFailure = fakeRestException(RemoteErrorCodes.DEVICE_SESSION_ENDED)
+        remote.setVisibilityFailure = IllegalStateException(RemoteErrorCodes.DEVICE_SESSION_ENDED)
         val unauthorized = repository.setOwnVisibility(PresenceVisibility.NOBODY)
         assertEquals(AppResult.Failure(PresenceError.Unauthorized), unauthorized)
         assertEquals(PresenceVisibility.EVERYONE, repository.observeOwnVisibility().value)
@@ -268,6 +273,7 @@ class SupabasePresenceRepositoryTest {
         scope: CoroutineScope,
         clock: Clock = MutableTestClock(Instant.parse("2026-10-21T12:00:00Z")),
         clientId: String = "test-client",
+        mapError: (Throwable) -> PresenceError = { it.toPresenceError() },
     ): SupabasePresenceRepository {
         val sessionRepository = object : SessionRepository {
             override val authState: StateFlow<AuthState> = authFlow
@@ -298,6 +304,7 @@ class SupabasePresenceRepositoryTest {
             clock = clock,
             clientId = clientId,
             heartbeatInterval = 30.seconds,
+            mapError = mapError,
         )
     }
 
@@ -348,19 +355,4 @@ class SupabasePresenceRepositoryTest {
         override suspend fun getMyOnlinePeers(): List<PeerPresenceDto> = seededOnlinePeers
     }
 
-    @OptIn(io.ktor.utils.io.InternalAPI::class)
-    private fun fakeRestException(message: String): RestException = RestException(
-        error = message,
-        description = message,
-        response = object : HttpResponse() {
-            override val call get() = error("Unused")
-            override val coroutineContext: CoroutineContext = EmptyCoroutineContext
-            override val headers: Headers = Headers.Empty
-            override val requestTime: GMTDate = GMTDate.START
-            override val responseTime: GMTDate = GMTDate.START
-            override val status: HttpStatusCode = HttpStatusCode.BadRequest
-            override val version: HttpProtocolVersion = HttpProtocolVersion.HTTP_1_1
-            override val rawContent: ByteReadChannel = ByteReadChannel.Empty
-        },
-    )
 }

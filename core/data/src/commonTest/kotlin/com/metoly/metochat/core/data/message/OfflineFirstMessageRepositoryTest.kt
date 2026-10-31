@@ -125,6 +125,10 @@ class OfflineFirstMessageRepositoryTest {
         deviceKeys.peerKeys.value = deviceKeys.peerKeys.value + (PEER to publicKey)
         metadata.put(MetadataEntity(E2eeKeyManager.PEER_ACCOUNT_PREFIX + conversationId.value, PEER))
         metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, publicKey))
+        // Sign-in assigns the identity to the local data owner before any safety-number check.
+        // Without this marker E2eeKeyManager.prepareIdentity() correctly treats the identity as
+        // belonging to an unknown account and replaces it, invalidating the fixture's verification.
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
         cryptoPlatform.ensureIdentity()
         if (verified) {
             val number = requireNotNull(cryptoPlatform.safetyNumberOf(publicKey))
@@ -425,11 +429,13 @@ class OfflineFirstMessageRepositoryTest {
         var cachedMessage: Message? = null
         val firstOpen = backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
-                cachedMessage = result.getOrNull()?.messages?.single()
+                // The pager may emit an empty/offline snapshot before the remote page completes.
+                // Cache the *loaded* row, not an intermediate empty emission.
+                result.getOrNull()?.takeIf { it.isLoaded }?.messages?.singleOrNull()?.let { cachedMessage = it }
             }
         }
         runCurrent()
-        val expected = assertNotNull(cachedMessage)
+        val expected = assertNotNull(cachedMessage, "The first page was not cached before reopening")
         firstOpen.cancel()
         runCurrent()
 
@@ -1280,12 +1286,14 @@ class OfflineFirstMessageRepositoryTest {
     fun theChangeCursorStepsBackByTheOverlap() = runTest {
         val repository = repository()
         observe(repository)
-        val stored = metadata.rows.value.values.single()
+        val storedCursor = metadata.rows.value.entries.single {
+            it.key.startsWith(OfflineFirstMessageRepository.CHANGES_CURSOR_PREFIX)
+        }.value
 
         remote.changes.emit(Unit)
         runCurrent()
 
-        assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
+        assertEquals(Instant.parse(storedCursor) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }
 
     @Test

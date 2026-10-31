@@ -92,7 +92,7 @@ class SealedPreviewOpenerTest {
     fun aPreviewSealedByAKeyTheChatIsNotPinnedToIsNotShown() = runTest {
         val mine = CryptoPlatform()
         val opener = openerOf(mine)
-        val impersonator = CryptoPlatform()
+        val impersonator = CryptoPlatform().also { it.ensureIdentity() }
         val myIdentity = mine.ensureIdentity()
         val pinned = CryptoPlatform().ensureIdentity().publicKey
         pinPeerKey(pinned)

@@ -76,13 +76,17 @@ class GroupSenderKeyDistributorTest {
         // Every member, including the sender, receives a sealed envelope; the sender's own copy is
         // the only one carrying the signing private key, and it is sealed to the account identity.
         val selfContext = GroupSenderKeyContext(GROUP, EPOCH.toLong(), ALICE, ALICE)
+        val selfDelivery = assertNotNull(remote.deliveryTo(ALICE, ALICE), "Missing Alice's self delivery")
         val self = assertNotNull(
-            GroupSenderKeyEnvelopeCodec(alice).open(assertNotNull(remote.deliveryTo(ALICE, ALICE)), selfContext, aliceKey),
+            GroupSenderKeyEnvelopeCodec(alice).open(selfDelivery, selfContext, aliceKey),
+            "Alice could not open her self-addressed signing key",
         )
         assertEquals(published.material.signingPrivateKey, self.signingPrivateKey)
         val bobContext = GroupSenderKeyContext(GROUP, EPOCH.toLong(), ALICE, BOB)
+        val peerDelivery = assertNotNull(remote.deliveryTo(ALICE, BOB), "Missing Bob's delivery")
         val peer = assertNotNull(
-            GroupSenderKeyEnvelopeCodec(bob).open(assertNotNull(remote.deliveryTo(ALICE, BOB)), bobContext, aliceKey),
+            GroupSenderKeyEnvelopeCodec(bob).open(peerDelivery, bobContext, aliceKey),
+            "Bob could not open Alice's private-key-free delivery",
         )
         assertNull(peer.signingPrivateKey)
         assertContentEquals(published.material.encryptionKey, peer.encryptionKey)
