@@ -23,18 +23,26 @@ create function public.chat_media_conversation_id(text) returns uuid language sq
 $$;
 
 create table public.profiles(id uuid primary key);
+create table public.friendships(requester_id uuid not null, addressee_id uuid not null, status text not null);
+create table public.user_blocks(blocker_id uuid not null, blocked_id uuid not null, unblocked_at timestamptz);
+create function public.users_block_each_other(uuid,uuid) returns boolean language sql stable as $$
+    select exists (select 1 from public.user_blocks b where b.unblocked_at is null and
+        ((b.blocker_id=$1 and b.blocked_id=$2) or (b.blocker_id=$2 and b.blocked_id=$1)))
+$$;
 create table auth.sessions(id uuid primary key, user_id uuid not null);
 create table public.device_sessions(
     user_id uuid not null, auth_session_id uuid not null, device_id text, revoked_at timestamptz
 );
 create table public.conversations(
-    id uuid primary key, group_sender_key_version integer not null default 1,
-    group_photo_path text, last_message_at timestamptz
+    id uuid primary key default gen_random_uuid(), kind text not null default 'group',
+    direct_key text unique, created_by uuid,
+    group_sender_key_version integer not null default 1,
+    title text, group_photo_path text, last_message_at timestamptz
 );
 create table public.conversation_participants(
     conversation_id uuid not null references public.conversations(id) on delete cascade,
     user_id uuid not null references public.profiles(id) on delete cascade,
-    joined_at timestamptz not null default now(),
+    joined_at timestamptz not null default now(), role text not null default 'member',
     primary key(conversation_id,user_id)
 );
 create table public.messages(
@@ -75,7 +83,10 @@ create function public.signal_conversation_participants(uuid) returns void langu
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
     "20261203120000_mls_application_transport.sql",
-    ...(withWelcomes ? ["20261204120000_mls_initial_welcomes.sql"] : []),
+    ...(withWelcomes ? [
+      "20261204120000_mls_initial_welcomes.sql",
+      "20261205120000_mls_pending_legacy_guards.sql",
+    ] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

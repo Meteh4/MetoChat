@@ -153,6 +153,9 @@ impl ExperimentalDevice {
             return Err(BootstrapError::Protocol);
         }
         self.check_members(group.members(), expected)?;
+        if !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own)) {
+            return Err(BootstrapError::WrongSigner);
+        }
         let recipients = encode_targets(&targets)?;
         for target in &targets {
             self.connection.execute(
@@ -222,6 +225,9 @@ impl ExperimentalDevice {
             return Err(BootstrapError::Conflict);
         }
         self.check_members(group.members(), expected)?;
+        if !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, sender)) {
+            return Err(BootstrapError::WrongSigner);
+        }
         transaction.commit().map_err(|_| BootstrapError::Storage)?;
         Ok(Some(PreparedWelcome { conversation_id, bootstrap_id, group_id,
             membership_revision, recipients: targets, wire }))
@@ -294,6 +300,9 @@ impl ExperimentalDevice {
                 return Err(BootstrapError::Conflict);
             }
             self.check_members(group.members(), expected)?;
+            if !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own)) {
+                return Err(BootstrapError::WrongWelcome);
+            }
             transaction.commit().map_err(|_| BootstrapError::Storage)?;
             return Ok(JoinOutcome::AlreadyStored);
         }
@@ -321,7 +330,9 @@ impl ExperimentalDevice {
         }
         self.check_members(staged.members(), expected)?;
         let group = staged.into_group(self).map_err(|_| BootstrapError::WrongWelcome)?;
-        if !group.is_active() || group.epoch().as_u64() != 1 {
+        if !group.is_active() || group.epoch().as_u64() != 1 ||
+            !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own))
+        {
             return Err(BootstrapError::WrongWelcome);
         }
         self.connection.execute(
@@ -341,6 +352,9 @@ impl ExperimentalDevice {
         let reloaded = MlsGroup::load(self.storage(), &GroupId::from_slice(&group_id))
             .map_err(|_| BootstrapError::Storage)?.ok_or(BootstrapError::Storage)?;
         self.check_members(reloaded.members(), expected)?;
+        if !reloaded.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own)) {
+            return Err(BootstrapError::WrongWelcome);
+        }
         Ok(JoinOutcome::Applied)
     }
 

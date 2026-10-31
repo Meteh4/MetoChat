@@ -161,7 +161,8 @@ credential, ciphersuite and computed reference. A single add-members Commit prod
 Welcome for all other devices. The group ratchet, conversation binding, single-use claimed refs
 and exact retryable Welcome wire commit in the same SQLite transaction. A recipient checks the
 entire Welcome secret-ref set and pinned member roster, signed sender leaf, own local KeyPackage,
-group ID and epoch before joining. The group and receipt commit atomically and are re-opened;
+group ID, epoch and **the native group's own leaf** before joining or replaying a receipt. The
+group and receipt commit atomically and are re-opened;
 failed joins roll back consumed local key material. An exact replay checks the saved wire,
 roster and binding instead of joining again. The new tests exercise independent Bob phone/tablet
 joins, authenticated application decryption after reopening, invalid packages, missing pins,

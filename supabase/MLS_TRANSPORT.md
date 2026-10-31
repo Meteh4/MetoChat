@@ -18,11 +18,22 @@ end-to-end tests exist. In particular, a database cannot prove an opaque MLS Wel
   per-installation keyset-paginated offline inbox, exact sender confirmation and a routing receipt.
   A receipt alone does not attest a successful native join and does not enable messaging. A later
   membership change requires ordered MLS Commits, not a second initial Welcome.
+- `20261205120000_mls_pending_legacy_guards.sql`: immutable MLS-from-creation marker, new
+  direct/group creation RPCs without plaintext group names or legacy member-added messages,
+  and legacy message/media/title/URL-unfurl guards **from creation onward** (including while a
+  Welcome is pending). A former legacy conversation cannot be relabelled MLS-only. A group must
+  use a future native-encrypted title path. A session cannot be inserted without a matching
+  initial Welcome or advanced beyond epoch 1 before an ordered Commit transport exists. These
+  are server-side *downgrade checks*, not a proof of MLS validity or readiness to activate.
 
-`core:network` has DTOs and RPC transport for these rows. `core:data` has fail-closed initial
-creation and receipt coordinators behind a **currently unimplemented** native store port;
-none is wired into the shipping composer. The Rust code under `tools/openmls-feasibility/` is an
-isolated experiment. Do not feed Welcome bytes to Room's plaintext JSON outbox.
+`core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
+`core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
+**before** the first KeyPackage claim; ratchets, trust pins and Welcome bytes must instead live
+in a separate OS-protected native store. The fail-closed creation and receipt coordinators still
+have a **currently unimplemented** native store port and are not wired into the shipping composer.
+Sign-out/account-switch cleanup now keeps the local owner unpublished when database or file
+wiping fails. The Rust code under `tools/openmls-feasibility/` is an isolated experiment. Do not
+feed Welcome bytes to Room's plaintext JSON outbox.
 
 The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verification) are:
 
@@ -32,5 +43,17 @@ npm test --prefix tools/group-e2ee-tests
 
 The `mls-initial-welcomes.test.mjs` suite checks multiple installations, cross-conversation and
 unbound KeyPackage rejection, exact retry, target permissions, inbox pagination, stale roster,
-revocation and **non-activation**. It uses placeholder ciphertext, not cryptographically valid
-OpenMLS messages. A separate native test must authenticate the actual MLS wire before any ack.
+revocation and **non-activation**. `mls-only-conversation-creation.test.mjs` checks new direct/group
+creation, immutable birth mode, plaintext rejection before a Welcome and refusal to convert a
+legacy chat. These use placeholder ciphertext, not cryptographically valid OpenMLS messages.
+The older application-transport-only suite loads migrations only through 20261203 and tests its
+isolated transport rules; it does **not** represent authorization to enable a complete MLS group.
+A separate native test must authenticate the actual MLS wire before any ack.
+
+Still missing before release: independently authenticated device pins, native owner-bound encrypted
+storage and platform bridges, ordered authenticated membership Commits, MLS application
+composer/receiver integration, encrypted attachments and group-title metadata, and real device
+and PostgreSQL concurrency tests. **The old creation/send RPCs still exist and can create legacy
+chats:** the MLS-only RPCs do not make the shipping app universally E2EE. A universal plaintext
+rejection/cutover is required before the first public release, but must not be deployed as a
+substitute for a working native send/receive path. The existing `verify_before_send` gate remains.

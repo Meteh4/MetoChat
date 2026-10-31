@@ -242,6 +242,26 @@ fn changed_reference_replay_cannot_turn_an_existing_native_group_into_an_ack() {
 }
 
 #[test]
+fn a_replayed_receipt_cannot_claim_a_different_local_leaf() {
+    let fixture = Fixture::new();
+    let prepared = fixture.prepare().unwrap();
+    assert_eq!(fixture.join(&fixture.bob, &prepared), Ok(JoinOutcome::Applied));
+    // Simulate a corrupt local receipt and even a leaked second installation signer. The
+    // signed roster still matches; only the native group's OWN leaf proves which device joined.
+    fixture.tablet.signer.store(fixture.bob.store.storage()).unwrap();
+    let tablet_ref = fixture.tablet.claimed().target.package_ref;
+    fixture.bob.store.connection.execute(
+        "update experimental_welcome_inbox set own_package_ref=?1 where conversation_id=?2",
+        params![tablet_ref.as_slice(), CONVERSATION.as_slice()],
+    ).unwrap();
+    assert_eq!(fixture.bob.store.accept_initial_welcome(
+        CONVERSATION, BOOTSTRAP, GROUP, REVISION, &fixture.tablet.member,
+        tablet_ref, &fixture.alice.member, &fixture.expected(),
+        &prepared.recipients, &prepared.wire,
+    ), Err(BootstrapError::WrongWelcome));
+}
+
+#[test]
 fn rejected_signed_sender_and_wrong_group_roll_back_consumed_local_key_package() {
     let fixture = Fixture::new();
     let prepared = fixture.prepare().unwrap();

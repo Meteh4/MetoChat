@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { createMlsDb } from "./mls-test-fixture.mjs";
+
+const db = await createMlsDb({ withWelcomes: true });
+const alice = "11111111-1111-1111-1111-111111111111";
+const bob = "22222222-2222-2222-2222-222222222222";
+const carol = "33333333-3333-3333-3333-333333333333";
+const aliceSession = "44444444-4444-4444-4444-444444444444";
+const bobSession = "55555555-5555-5555-5555-555555555555";
+const oldConversation = "66666666-6666-6666-6666-666666666666";
+const messageId = "77777777-7777-7777-7777-777777777777";
+const as = async (user, session) => {
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)", [user]);
+  await db.query("select set_config('request.jwt.claim.session_id',$1,false)", [session]);
+};
+const fails = (promise, code) => assert.rejects(promise, (error) => {
+  assert.equal(error.code, code, error.message);
+  return true;
+});
+const createDirect = (friend) => db.query("select create_mls_direct_conversation($1) as id", [friend]);
+const createGroup = (members) => db.query("select create_mls_group_conversation($1::uuid[]) as id", [members]);
+
+await db.query("insert into profiles(id) values($1),($2),($3)", [alice, bob, carol]);
+await db.query("insert into auth.sessions(id,user_id) values($1,$2),($3,$4)",
+  [aliceSession, alice, bobSession, bob]);
+await db.query("insert into friendships(requester_id,addressee_id,status) values($1,$2,'accepted')", [alice, bob]);
+await as(alice, aliceSession);
+await fails(createDirect(alice), "ML006");
+await fails(createDirect(carol), "ML006");
+await fails(createGroup([]), "ML017");
+await fails(createGroup([null]), "ML017");
+await fails(createGroup([carol]), "ML006");
+
+const direct = (await createDirect(bob)).rows[0].id;
+assert.equal((await createDirect(bob)).rows[0].id, direct); // Idempotent creation.
+assert.deepEqual((await db.query(
+  "select kind,title,mls_from_creation from conversations where id=$1", [direct],
+)).rows[0], { kind: "direct", title: null, mls_from_creation: true });
+assert.deepEqual((await db.query(
+  "select user_id from conversation_participants where conversation_id=$1 order by user_id", [direct],
+)).rows.map((row) => row.user_id), [alice, bob]);
+assert.equal((await db.query("select * from get_mls_conversation_state($1)", [direct])).rows.length, 0);
+await fails(db.query(
+  "insert into mls_conversation_sessions(conversation_id,group_id,epoch,membership_revision,roster,enabled) values($1,$2,1,1,$3::jsonb,true)",
+  [direct, Buffer.alloc(32, 8).toString("base64"), JSON.stringify([{ user_id: alice }])],
+), "ML024");
+await fails(db.query("update conversations set mls_from_creation=false where id=$1", [direct]), "ML018");
+await fails(db.query("insert into messages(id,conversation_id,kind,body) values($1,$2,'text','plaintext')",
+  [messageId, direct]), "ML012");
+await fails(db.query("update conversations set title='plaintext' where id=$1", [direct]), "ML012");
+await fails(db.query("update conversations set group_photo_path='raw-photo' where id=$1", [direct]), "ML012");
+
+const group = (await createGroup([bob, bob, alice])).rows[0].id;
+assert.deepEqual((await db.query(
+  "select kind,title,mls_from_creation from conversations where id=$1", [group],
+)).rows[0], { kind: "group", title: null, mls_from_creation: true });
+assert.deepEqual((await db.query(
+  "select user_id,role from conversation_participants where conversation_id=$1 order by user_id", [group],
+)).rows, [{ user_id: alice, role: "admin" }, { user_id: bob, role: "member" }]);
+assert.equal((await db.query("select count(*)::int as n from messages where conversation_id=$1", [group])).rows[0].n, 0);
+await fails(db.query("insert into messages(id,conversation_id,kind,body) values($1,$2,'system','member added')",
+  [messageId, group]), "ML012");
+await as(bob, bobSession);
+assert.equal((await createDirect(alice)).rows[0].id, direct);
+await as(alice, aliceSession);
+await db.exec("set role authenticated");
+await fails(db.query("select is_mls_conversation_protected($1)", [group]), "42501");
+await fails(db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)",
+  [`${group}/${alice}/${messageId}/raw.jpg`]), "42501");
+assert.equal((await createDirect(bob)).rows[0].id, direct);
+await db.exec("reset role");
+await db.exec("set role service_role");
+assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [direct])).rows[0].protected, true);
+assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [group])).rows[0].protected, true);
+await db.exec("reset role");
+await db.exec("set role anon");
+await fails(createDirect(bob), "42501");
+await fails(createGroup([bob]), "42501");
+await db.exec("reset role");
+
+// A previously opened direct chat cannot be relabelled as an MLS-from-birth conversation,
+// even if its messages and attachments have since been removed.
+await db.query("insert into friendships(requester_id,addressee_id,status) values($1,$2,'accepted')", [alice, carol]);
+await db.query("insert into conversations(id,kind,direct_key) values($1,'direct',$2)",
+  [oldConversation, `${alice}:${carol}`]);
+await fails(createDirect(carol), "ML024");
+await fails(db.query("update conversations set mls_from_creation=true where id=$1", [oldConversation]), "ML018");
+assert.equal((await db.query("select mls_from_creation from conversations where id=$1", [oldConversation])).rows[0].mls_from_creation, false);
+await fails(db.query(`
+  insert into mls_initial_welcomes(
+    conversation_id,bootstrap_id,sender_id,sender_device_id,group_id,
+    membership_revision,roster,recipients,wire_version,welcome_wire
+  ) values ($1,$2,$3,'alice-phone-01',$4,1,$5::jsonb,$6::jsonb,1,$7)`, [
+  oldConversation, messageId, alice, Buffer.alloc(32, 2).toString("base64"),
+  JSON.stringify([{ user_id: alice }, { user_id: carol }]),
+  JSON.stringify([{ user_id: carol }]), Buffer.alloc(64, 2).toString("base64"),
+]), "ML024");
+await db.query("insert into user_blocks(blocker_id,blocked_id) values($1,$2)", [alice, bob]);
+await fails(createDirect(bob), "ML006");
+
+await db.close();
+console.log("MLS-from-birth direct/group creation, legacy separation and permissions tests passed");

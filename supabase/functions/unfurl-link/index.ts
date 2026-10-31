@@ -1713,7 +1713,7 @@ export async function handleRequest(
     }
 
     // URL-only requests must name a conversation. An old client must not send the text or
-    // links of an activated MLS conversation to a server-side third-party unfurl worker.
+    // links of a pending or active MLS conversation to a third-party unfurl worker.
     if (!conversationId || !isUuid(conversationId) || !authenticatedUserId) {
       return json({ error: "Valid conversation_id required" }, 400);
     }
@@ -1721,7 +1721,7 @@ export async function handleRequest(
     if (!member) {
       return json({ error: "Forbidden" }, 403);
     }
-    if (await isMlsConversationEnabled(config, conversationId, deps.fetchFn)) {
+    if (await isMlsConversationProtected(config, conversationId, deps.fetchFn)) {
       return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
     }
 
@@ -1763,7 +1763,7 @@ async function handleMessageUnfurl(
     }
   }
 
-  if (await isMlsConversationEnabled(config, message.conversation_id, deps.fetchFn)) {
+  if (await isMlsConversationProtected(config, message.conversation_id, deps.fetchFn)) {
     return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
   }
 
@@ -1904,12 +1904,12 @@ async function verifyUserBearerToken(config: UnfurlConfig, token: string): Promi
 }
 
 /** Only the service-role worker can ask whether MLS blocks legacy server-side URL unfurling. */
-export async function isMlsConversationEnabled(
+export async function isMlsConversationProtected(
   config: UnfurlConfig,
   conversationId: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<boolean> {
-  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/is_mls_conversation_enabled`, {
+  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/is_mls_conversation_protected`, {
     method: "POST",
     headers: {
       apikey: config.serviceRoleKey,
@@ -1918,10 +1918,10 @@ export async function isMlsConversationEnabled(
     },
     body: JSON.stringify({ p_conversation_id: conversationId }),
   });
-  if (!response.ok) throw new Error("MLS mode unavailable");
-  const enabled: unknown = await response.json();
-  if (typeof enabled !== "boolean") throw new Error("Invalid MLS mode response");
-  return enabled;
+  if (!response.ok) throw new Error("MLS protection status unavailable");
+  const protectedConversation: unknown = await response.json();
+  if (typeof protectedConversation !== "boolean") throw new Error("Invalid MLS protection status response");
+  return protectedConversation;
 }
 
 async function isConversationParticipant(

@@ -17,19 +17,21 @@ import kotlinx.coroutines.CancellationException
  * FIRST direct/group bootstrap only. On a retry it loads an already committed native Welcome
  * instead of consuming another KeyPackage or advancing MLS again. The caller MUST persist the
  * bootstrap ID before the first claim for an interrupted partial-claim retry to be recoverable;
- * the shipping app does not yet do that. Neither a directory reply nor a publication result is
- * permission to bypass verify_before_send. This coordinator is not bound into the shipping
- * composer until an actual native store and receive/Commit path exist.
+ * [MlsBootstrapIntentStore] provides that durable owner/device-bound reservation. Neither a
+ * directory reply nor a publication result is permission to bypass verify_before_send. This
+ * coordinator is not bound into the shipping composer until an actual native store and
+ * receive/Commit path exist.
  */
 internal class MlsInitialGroupCreator(
     private val directory: MlsKeyPackageRemoteDataSource,
     private val welcome: MlsInitialWelcomeRemoteDataSource,
     private val native: MlsNativeInitialGroupStore,
+    private val intents: MlsBootstrapIntentStore,
     private val owner: LocalDataOwner,
 ) {
-    suspend fun start(conversationId: String, bootstrapId: String, senderDeviceId: String): MlsInitialGroupOutcome {
+    suspend fun start(conversationId: String, senderDeviceId: String): MlsInitialGroupOutcome {
         val userId = owner.userId.value ?: return MlsInitialGroupOutcome.SessionChanged
-        if (conversationId.isBlank() || bootstrapId.isBlank() || senderDeviceId.isBlank()) {
+        if (conversationId.isBlank() || senderDeviceId.isBlank()) {
             return MlsInitialGroupOutcome.IncompleteRoster
         }
         val existing = try {
@@ -40,13 +42,20 @@ internal class MlsInitialGroupCreator(
             return MlsInitialGroupOutcome.NativeStoreUnavailable
         }
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
-        if (existing != null) {
-            val prepared = existing.prepared
-            if (existing.ownerId != userId || prepared.conversationId != conversationId ||
-                prepared.senderDeviceId != senderDeviceId || prepared.bootstrapId != bootstrapId
-            ) return MlsInitialGroupOutcome.PublicationConflict
-            return publishExisting(userId, existing)
+        if (existing != null && (existing.ownerId != userId ||
+                existing.prepared.conversationId != conversationId ||
+                existing.prepared.senderDeviceId != senderDeviceId)
+        ) return MlsInitialGroupOutcome.PublicationConflict
+        val bootstrapId = try {
+            intents.reserve(userId, conversationId, senderDeviceId, existing?.prepared?.bootstrapId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsInitialGroupOutcome.NativeStoreUnavailable
         }
+        if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
+        if (bootstrapId == null) return MlsInitialGroupOutcome.PublicationConflict
+        if (existing != null) return publishExisting(userId, existing)
 
         val rows = try {
             directory.fetchDirectory(conversationId)

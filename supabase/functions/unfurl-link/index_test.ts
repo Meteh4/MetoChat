@@ -15,7 +15,7 @@ import {
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
   isHostInAllowlist,
-  isMlsConversationEnabled,
+  isMlsConversationProtected,
   parseAllowedHostPatterns,
   parseBlockedHostPatterns,
   parseIpv4,
@@ -58,7 +58,7 @@ function buildPngWithDimensions(width: number, height: number): Uint8Array<Array
   return bytes;
 }
 
-Deno.test("unfurling checks MLS cutover before sending any conversation URL to the preview worker", async () => {
+Deno.test("unfurling checks MLS-from-birth protection before sending any conversation URL to the preview worker", async () => {
   const config = {
     supabaseUrl: "https://project.supabase.co",
     serviceRoleKey: "service-role-key",
@@ -69,8 +69,8 @@ Deno.test("unfurling checks MLS cutover before sending any conversation URL to t
   };
   const conversationId = "11111111-1111-1111-1111-111111111111";
   const lookup = async (enabled: unknown, status = 200) =>
-    isMlsConversationEnabled(config, conversationId, async (input, init) => {
-      equal(String(input), "https://project.supabase.co/rest/v1/rpc/is_mls_conversation_enabled");
+    isMlsConversationProtected(config, conversationId, async (input, init) => {
+      equal(String(input), "https://project.supabase.co/rest/v1/rpc/is_mls_conversation_protected");
       equal(init?.method, "POST");
       equal((init?.headers as Record<string, string>)?.Authorization, "Bearer service-role-key");
       deepEqual(JSON.parse(String(init?.body)), { p_conversation_id: conversationId });
@@ -78,8 +78,8 @@ Deno.test("unfurling checks MLS cutover before sending any conversation URL to t
     });
   equal(await lookup(true), true);
   equal(await lookup(false), false);
-  await rejects(() => lookup(false, 503), /MLS mode unavailable/);
-  await rejects(() => lookup(null), /Invalid MLS mode response/);
+  await rejects(() => lookup(false, 503), /MLS protection status unavailable/);
+  await rejects(() => lookup(null), /Invalid MLS protection status response/);
 });
 
 Deno.test("IPv4 global unicast allowlist blocks every private, loopback, CGNAT, IMDS, and reserved CIDR", () => {

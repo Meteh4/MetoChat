@@ -51,6 +51,8 @@ internal class SessionLocalDataOwner(
 
     private val log = Logger.withTag("LocalDataOwner")
     private val owner = MutableStateFlow<String?>(null)
+    // A failed or interrupted wipe must not be bypassed by signing back in as the stored owner.
+    private var eraseRequired = false
 
     override val userId: StateFlow<String?> = owner.asStateFlow()
 
@@ -63,9 +65,13 @@ internal class SessionLocalDataOwner(
                     owner.value = null
                     when (decision) {
                         Decision.Wait -> Unit
-                        Decision.Erase -> erase(newOwner = null)
+                        Decision.Erase -> {
+                            erase(newOwner = null)
+                        }
                         is Decision.Own -> {
-                            if (storedOwner() != decision.userId) erase(newOwner = decision.userId)
+                            if (eraseRequired || storedOwner() != decision.userId) {
+                                if (!erase(newOwner = decision.userId)) return@collectLatest
+                            }
                             owner.value = decision.userId
                         }
                     }
@@ -92,20 +98,33 @@ internal class SessionLocalDataOwner(
             .onFailure { log.e(it) { "Reading the database owner failed" } }
             .getOrNull()
 
-    /** Erases everything and records [newOwner] (none after a sign-out). Failures are logged. */
-    private suspend fun erase(newOwner: String?) {
-        suspendRunCatching {
-            eraser.eraseAll()
-            if (newOwner != null) metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
-        }.onFailure { log.e(it) { "Erasing the local data failed" } }
-        suspendRunCatching { files.delete(files.outboxRoot()) }
-            .onFailure { log.w(it) { "Deleting the outbox files failed" } }
-        suspendRunCatching { files.delete(files.stickerLibraryDirectory()) }
-            .onFailure { log.w(it) { "Deleting the local sticker library files failed" } }
-        // Media another account downloaded is that account's, not this device's to keep.
-        suspendRunCatching { files.delete(files.mediaDirectory()) }
-            .onFailure { log.w(it) { "Deleting the downloaded media files failed" } }
-        suspendRunCatching { files.delete(files.exportsDirectory()) }
-            .onFailure { log.w(it) { "Deleting the exported data archives failed" } }
+    /** Publish a new owner only after the database AND all old owner's files were erased. */
+    private suspend fun erase(newOwner: String?): Boolean {
+        eraseRequired = true
+        // Invalidate the durable owner marker FIRST. If the process dies during a wipe, a later
+        // sign-in (even to the same account) must retry it instead of reopening old MLS secrets.
+        suspendRunCatching { metadata.delete(MetadataEntity.OWNER_USER_ID) }
+            .onFailure { log.e(it) { "Invalidating the local data owner failed" } }
+        val databaseCleared = suspendRunCatching { eraser.eraseAll() }
+            .onFailure { log.e(it) { "Erasing the local data failed" } }.isSuccess
+        val paths = listOf(
+            files.outboxRoot(), files.stickerLibraryDirectory(),
+            files.mediaDirectory(), files.exportsDirectory(),
+        )
+        var filesCleared = true
+        for (path in paths) {
+            val deleted = suspendRunCatching { files.delete(path) }
+                .onFailure { log.w(it) { "Deleting the previous owner's files failed" } }.isSuccess
+            if (!deleted) filesCleared = false
+        }
+        if (!databaseCleared || !filesCleared) return false
+        // Writing the ownership marker last also forces a fresh wipe after a restart if file
+        // cleanup stopped partway through. A failed write leaves userId unpublished.
+        if (newOwner != null && suspendRunCatching {
+                metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
+            }.onFailure { log.e(it) { "Recording the local data owner failed" } }.isFailure
+        ) return false
+        eraseRequired = false
+        return true
     }
 }

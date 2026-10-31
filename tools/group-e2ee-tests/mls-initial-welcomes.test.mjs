@@ -66,7 +66,7 @@ await db.query(
   [alice, aliceSession, aliceDevice, alice, aliceSecondSession, aliceTablet,
     bob, bobSession, bobDevice, outsider, outsiderSession, "outsider-01"],
 );
-await db.query("insert into conversations(id,group_sender_key_version) values($1,1)", [group]);
+await db.query("insert into conversations(id,group_sender_key_version,mls_from_creation) values($1,1,true)", [group]);
 await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2),($1,$3)",
   [group, alice, bob]);
 await as(alice, aliceSession);
@@ -116,6 +116,22 @@ await fails(post({ bootstrap: thirdId }), "ML021");
 await fails(post({ version: 2 }), "ML020");
 await fails(post({ gid: "not-a-group" }), "ML020");
 await fails(post({ senderDevice: bobDevice }), "ML002");
+
+// The birth-mode guard closes legacy writes BEFORE a Welcome exists, not only after the
+// first recipient has joined. A privileged orphan is still refused by the publication guard.
+await fails(db.query("insert into messages(id,conversation_id,kind,body) values($1,$2,'text','old text')",
+  [thirdId, group]), "ML012");
+const legacyPath = `${group}/${alice}/${bootstrapId}/raw.jpg`;
+await db.exec("set role authenticated");
+await fails(db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)", [legacyPath]), "42501");
+await db.exec("reset role");
+await fails(db.query("update conversations set group_photo_path='old-group-photo' where id=$1", [group]), "ML012");
+await fails(db.query("update conversations set title='Legacy plaintext group name' where id=$1", [group]), "ML012");
+// Model an orphan left by a privileged storage operation, not a client upload.
+await db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)", [legacyPath]);
+await fails(post(), "ML024");
+await db.query("delete from storage.objects where name=$1", [legacyPath]);
+
 const batch = (await post()).rows[0];
 assert.equal(batch.epoch, 1);
 assert.equal(batch.welcome_wire, wire(11));
@@ -126,6 +142,33 @@ await fails(post({ bootstrap: secondId }), "ML024");
 assert.equal((await db.query("select count(*)::int as n from mls_initial_welcome_recipients")).rows[0].n, 2);
 assert.equal((await db.query("select count(*)::int as n from mls_conversation_sessions")).rows[0].n, 0);
 assert.equal((await db.query("select * from get_mls_conversation_state($1)", [group])).rows.length, 0);
+await db.exec("set role service_role");
+assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [group])).rows[0].protected, true);
+assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [secondGroup])).rows[0].protected, false);
+await db.exec("reset role");
+
+// The one-way birth-mode guard still holds after publication, while MLS sends are
+// disabled and no recipient has joined or acknowledged the Welcome.
+await fails(db.query(
+  "insert into messages(id,conversation_id,kind,body) values($1,$2,'text','raw plaintext')",
+  [thirdId, group],
+), "ML012");
+await fails(db.query(
+  "insert into messages(id,conversation_id,kind,body) values($1,$2,'system','member added')",
+  [thirdId, group],
+), "ML012");
+await fails(db.query(
+  "insert into messages(id,conversation_id,kind,ciphertext,nonce,sender_key_id) values($1,$2,'text','old wire','nonce','key')",
+  [thirdId, group],
+), "ML012");
+await fails(db.query("update conversations set group_photo_path='raw-photo' where id=$1", [group]), "ML012");
+await fails(db.query("update conversations set title='unencrypted group name' where id=$1", [group]), "ML012");
+await db.query("update conversations set group_photo_path=null,title=null where id=$1", [group]);
+await db.exec("set role authenticated");
+await fails(db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)", [legacyPath]), "42501");
+await fails(db.query("select is_mls_conversation_protected($1)", [group]), "42501");
+await db.exec("reset role");
+
 await fails(db.query(
   "select * from send_mls_application_message($1,$2,$3,$4,1,1,$5::jsonb,$6,1::smallint)",
   [aliceDevice, group, bootstrapId, groupId, JSON.stringify(currentRoster), wire(9)],
@@ -179,7 +222,7 @@ await db.exec("reset role");
 
 // A second conversation exercises cold-start device inbox pagination, including the sender's
 // second installation and the recipient's own KeyPackage reference.
-await db.query("insert into conversations(id,group_sender_key_version) values($1,1)", [secondGroup]);
+await db.query("insert into conversations(id,group_sender_key_version,mls_from_creation) values($1,1,true)", [secondGroup]);
 await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2),($1,$3)",
   [secondGroup, alice, bob]);
 await as(bob, bobSession);

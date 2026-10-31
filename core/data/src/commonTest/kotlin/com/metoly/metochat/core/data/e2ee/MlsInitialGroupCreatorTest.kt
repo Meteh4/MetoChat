@@ -13,12 +13,13 @@ internal class MlsInitialGroupCreatorTest {
     private val remote = FakeMlsWelcomeRemote()
     private val native = FakeMlsNativeStore()
     private val owner = FakeLocalDataOwner(fixture.alice)
-    private val creator = MlsInitialGroupCreator(directory, remote, native, owner)
+    private val intents = FakeMlsBootstrapIntentStore()
+    private val creator = MlsInitialGroupCreator(directory, remote, native, intents, owner)
 
     @Test
     fun completeDirectoryClaimsEveryOtherInstallationAndPublishesOnlyNativeWelcome() = runTest {
         assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(listOf(fixture.tablet, fixture.bobDevice), remote.claims)
         assertEquals(1, native.verifyCalls)
         assertEquals(1, native.prepareCalls)
@@ -30,7 +31,7 @@ internal class MlsInitialGroupCreatorTest {
         assertEquals(1, directory.fetches)
         // A restart/retry loads the native outbox. No new package claim or MLS group is created.
         assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(2, remote.claims.size)
         assertEquals(1, native.prepareCalls)
         assertEquals(2, remote.published.size)
@@ -40,29 +41,29 @@ internal class MlsInitialGroupCreatorTest {
     fun lostPublicationResponseConfirmsExactWireAndNeverReencrypts() = runTest {
         remote.failPublish = true
         assertEquals(MlsInitialGroupOutcome.RetryExactWire,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         val original = remote.published.single()
         remote.confirmed = remote.row(original)
         assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(listOf(original, original), remote.published)
         assertEquals(1, native.prepareCalls)
         assertEquals(2, remote.claims.size)
         remote.confirmed = remote.row(original).copy(welcomeWire = "different")
         assertEquals(MlsInitialGroupOutcome.PublicationConflict,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
     }
 
     @Test
     fun missingInstallationOrUntrustedPinsCannotConsumePackages() = runTest {
         directory.rows = fixture.rows.map { if (it.deviceId == fixture.tablet) it.copy(signatureKey = null) else it }
         assertEquals(MlsInitialGroupOutcome.IncompleteRoster,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(0, native.verifyCalls)
         directory.rows = fixture.rows
         native.trusted = false
         assertEquals(MlsInitialGroupOutcome.UntrustedDirectory,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(emptyList(), remote.claims)
         assertEquals(emptyList(), remote.published)
     }
@@ -71,22 +72,51 @@ internal class MlsInitialGroupCreatorTest {
     fun changedPackageIdentityAndLocalAccountSwitchStopBeforePublication() = runTest {
         remote.changedPackage = true
         assertEquals(MlsInitialGroupOutcome.PackageUnavailable,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(0, native.prepareCalls)
         assertEquals(emptyList(), remote.published)
         remote.changedPackage = false
         remote.onPublish = { owner.userId.value = fixture.bob }
         assertEquals(MlsInitialGroupOutcome.SessionChanged,
-            creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(1, native.prepareCalls)
         assertEquals(1, remote.published.size)
     }
 
     @Test
-    fun differentBootstrapIdCannotReplaceAnAlreadyPreparedNativeGroup() = runTest {
-        creator.start(fixture.conversation, fixture.bootstrap, fixture.aliceDevice)
+    fun interruptedPartialClaimRetriesWithTheSameDurableBootstrapId() = runTest {
+        remote.failClaimDevice = fixture.bobDevice
+        assertEquals(MlsInitialGroupOutcome.PackageUnavailable,
+            creator.start(fixture.conversation, fixture.aliceDevice))
+        assertEquals(0, native.prepareCalls)
+        assertEquals(fixture.bootstrap, intents.saved?.bootstrapId)
+        remote.failClaimDevice = null
+        assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
+            creator.start(fixture.conversation, fixture.aliceDevice))
+        assertEquals(listOf(fixture.bootstrap, fixture.bootstrap, fixture.bootstrap, fixture.bootstrap),
+            remote.claimBootstrapIds)
+        assertEquals(1, native.prepareCalls)
+    }
+
+    @Test
+    fun unavailableOrChangedIntentNeverConsumesAKeyPackage() = runTest {
+        intents.unavailable = true
+        assertEquals(MlsInitialGroupOutcome.NativeStoreUnavailable,
+            creator.start(fixture.conversation, fixture.aliceDevice))
+        intents.unavailable = false
+        intents.saved = MlsBootstrapIntent(fixture.alice, fixture.tablet, fixture.bootstrap)
         assertEquals(MlsInitialGroupOutcome.PublicationConflict,
-            creator.start(fixture.conversation, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", fixture.aliceDevice))
+            creator.start(fixture.conversation, fixture.aliceDevice))
+        assertEquals(emptyList(), remote.claims)
+        assertEquals(0, directory.fetches)
+    }
+
+    @Test
+    fun differentBootstrapIdCannotReplaceAnAlreadyPreparedNativeGroup() = runTest {
+        creator.start(fixture.conversation, fixture.aliceDevice)
+        intents.saved = intents.saved?.copy(bootstrapId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+        assertEquals(MlsInitialGroupOutcome.PublicationConflict,
+            creator.start(fixture.conversation, fixture.aliceDevice))
         assertEquals(1, native.prepareCalls)
         assertEquals(2, remote.claims.size)
         assertEquals(1, remote.published.size)

@@ -60,6 +60,29 @@ internal object MlsWelcomeTestFixture {
     )
 }
 
+internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
+    var saved: MlsBootstrapIntent? = null
+    var unavailable = false
+    var reservations = 0
+
+    override suspend fun reserve(
+        ownerId: String, conversationId: String, senderDeviceId: String,
+        preparedBootstrapId: String?,
+    ): String? {
+        reservations++
+        if (unavailable) error("Bootstrap intent storage unavailable")
+        saved?.let { existing ->
+            if (existing.ownerId != ownerId || existing.senderDeviceId != senderDeviceId ||
+                preparedBootstrapId != null && existing.bootstrapId != preparedBootstrapId
+            ) return null
+            return existing.bootstrapId
+        }
+        val id = preparedBootstrapId ?: MlsWelcomeTestFixture.bootstrap
+        saved = MlsBootstrapIntent(ownerId, senderDeviceId, id)
+        return id
+    }
+}
+
 internal class FakeMlsDirectory : MlsKeyPackageRemoteDataSource {
     var rows = MlsWelcomeTestFixture.rows
     var fetches = 0
@@ -118,6 +141,8 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
 
 internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     val claims = mutableListOf<String>()
+    val claimBootstrapIds = mutableListOf<String>()
+    var failClaimDevice: String? = null
     val published = mutableListOf<MlsPreparedWelcomeDto>()
     var failPublish = false
     var onPublish: () -> Unit = {}
@@ -134,6 +159,8 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
         recipientDeviceId: String, expectedRevision: Long, expectedSignatureKey: String,
     ): MlsClaimedKeyPackageDto {
         claims += recipientDeviceId
+        claimBootstrapIds += bootstrapId
+        if (failClaimDevice == recipientDeviceId) error("Lost KeyPackage claim response")
         return MlsClaimedKeyPackageDto(
             packageRef = "ref-$recipientDeviceId", keyPackage = "key-package-$recipientDeviceId",
             expiresAt = "2027-01-01T00:00:00Z",

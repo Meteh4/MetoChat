@@ -19,8 +19,10 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
 import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
@@ -162,6 +164,10 @@ public val dataModule: Module = module {
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
     single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
+    // Only the public retry ID lives in Room. No native MLS key, ratchet or Welcome is stored here.
+    single<MlsBootstrapIntentStore> {
+        RoomMlsBootstrapIntentStore(metadata = get(), transactions = get(), owner = get())
+    }
     single { CryptoPlatform(keyStore = get()) }
     // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
     // used only for a group the server has switched on.
