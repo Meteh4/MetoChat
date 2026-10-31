@@ -35,9 +35,9 @@ output). No JVM, iOS, Android, process-crash or power-loss result follows from t
 
 ## Native host-loader probe (not an app bridge)
 
-A **new, unverified** version-1 C ABI exposes an ephemeral OpenMLS round trip: a native
-caller passes binary plaintext into a short-lived Alice/Bob in-memory exchange and gets
-a success/failure code. It deliberately returns no ciphertext, keys, group handle or
+A version-1 C ABI exposes an ephemeral OpenMLS round trip: a native caller passes
+binary plaintext into a short-lived Alice/Bob in-memory exchange and gets a
+success/failure code. It deliberately returns no ciphertext, keys, group handle or
 session state. The C header is under `include/`; a manual macOS script builds the Rust
 library and invokes the same ABI from C and Swift command-line programs:
 
@@ -45,11 +45,22 @@ library and invokes the same ABI from C and Swift command-line programs:
 bash tools/openmls-feasibility/run-macos-ffi-smoke.sh
 ```
 
-Run `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml` as well; it now
-includes a native-probe input-validation test. Share complete outputs before counting
-these as passes. A macOS Swift command-line call is **not** an iOS app build, and a C
-host call is **not** Android/JVM integration. No app target loads this probe. The
-version number belongs only to this disposable ABI, not to a deployable protocol.
+A macOS result was reported at `12cbee9`: the C and Swift host probes each printed
+`passed`. That is **not** an iOS app build. A new, **unverified** JNI wrapper uses
+the same ABI with a byte array from a Desktop JVM; it generates its JNI header via
+`javac -h` and never links to the app:
+
+```bash
+bash tools/openmls-feasibility/run-macos-jvm-smoke.sh
+```
+
+This requires a JDK (not just a JRE); set `JAVA_HOME` if `jni.h` is not found.
+Share the manual result before counting the JVM probe as passed. Also run
+`cargo test --manifest-path tools/openmls-feasibility/Cargo.toml` to check Rust
+input validation; no new Rust test result has been reported for the native probe.
+A Desktop JVM command-line call is **not** Android packaging or Kotlin Multiplatform
+integration. No app target loads this probe. The version number belongs only to
+this disposable ABI, not to a deployable protocol.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic
