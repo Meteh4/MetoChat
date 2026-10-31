@@ -12,7 +12,7 @@ create role anon; create role authenticated;
 create schema auth;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 create type public.conversation_kind as enum ('direct', 'group');
-create type public.message_kind as enum ('text', 'image', 'video', 'voice', 'document', 'location', 'sticker', 'poll', 'system');
+create type public.message_kind as enum ('text', 'image', 'multi_image', 'video', 'audio', 'audio_file', 'document', 'location', 'sticker', 'poll', 'system');
 create table public.profiles(id uuid primary key);
 create table public.conversations(id uuid primary key, kind public.conversation_kind not null, group_sender_key_version integer not null default 1);
 create table public.conversation_participants(conversation_id uuid not null references public.conversations(id) on delete cascade, user_id uuid not null references public.profiles(id) on delete cascade, role text default 'member', primary key(conversation_id,user_id));
@@ -23,15 +23,64 @@ create table public.messages(
     sender_id uuid not null references public.profiles(id) on delete cascade,
     client_id uuid not null,
     kind public.message_kind not null default 'text',
-    body text not null default '',
+    body text,
+    latitude double precision,
+    longitude double precision,
+    location_label text,
+    reply_to_id uuid,
+    link_preview jsonb,
+    link_preview_suppressed boolean not null default false,
     ciphertext text,
     nonce text,
     sender_key_id text,
     is_encrypted boolean not null default false,
     created_at timestamptz not null default now(),
-    constraint messages_sender_client_key unique (sender_id, client_id)
+    edited_at timestamptz,
+    deleted_at timestamptz,
+    updated_at timestamptz not null default now(),
+    constraint messages_sender_client_key unique (sender_id, client_id),
+    constraint messages_body_by_kind check (
+        case
+            when deleted_at is not null or is_encrypted then body is null
+            when kind = 'text' then body is not null
+            when kind in ('audio', 'location') then body is null
+            else true
+        end
+    ),
+    constraint messages_location_by_kind check (
+        (latitude is null) = (longitude is null)
+        and (kind = 'location' and deleted_at is null) = (latitude is not null)
+        and (latitude is null or latitude between -90 and 90)
+        and (longitude is null or longitude between -180 and 180)
+        and (location_label is null or (latitude is not null and char_length(location_label) between 1 and 200))
+    ),
+    constraint messages_deleted_not_edited check (deleted_at is null or edited_at is null),
+    constraint messages_deleted_no_reply check (deleted_at is null or reply_to_id is null),
+    -- A subset of the production shape check. A valid server preview may coexist with a sealed
+    -- text row in the old schema, so the new INSERT guard must reject it in an enabled group.
+    constraint messages_link_preview_shape check (
+        link_preview is null or (deleted_at is null and kind = 'text'
+            and not link_preview_suppressed and jsonb_typeof(link_preview) = 'object'
+            and jsonb_typeof(link_preview -> 'url') = 'string'
+            and jsonb_typeof(link_preview -> 'domain') = 'string')
+    ),
+    constraint e2ee_content_exclusivity check (
+        case
+            when deleted_at is not null then body is null and ciphertext is null and nonce is null and sender_key_id is null
+            when is_encrypted then body is null and ciphertext is not null and ciphertext <> ''
+                and nonce is not null and nonce <> '' and sender_key_id is not null and sender_key_id <> ''
+            else ciphertext is null and nonce is null and sender_key_id is null
+        end
+    )
 );
 `);
+
+async function loadMigration(name) {
+  const path = fileURLToPath(
+    new URL(`../../supabase/migrations/${name}`, import.meta.url),
+  );
+  await db.exec(await readFile(path, "utf8"));
+}
 
 for (const name of [
   "20261121120000_group_key_delivery.sql",
@@ -40,10 +89,7 @@ for (const name of [
   "20261124120000_group_e2ee_rollout.sql",
   "20261126120000_group_e2ee_system_rows.sql",
 ]) {
-  const path = fileURLToPath(
-    new URL(`../../supabase/migrations/${name}`, import.meta.url),
-  );
-  await db.exec(await readFile(path, "utf8"));
+  await loadMigration(name);
 }
 
 const group = "11111111-1111-1111-1111-111111111111";
@@ -89,10 +135,10 @@ const emptyEpoch = (
 async function as(id) {
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
 }
-async function fails(promise, part) {
+async function fails(promise, part, code) {
   await assert.rejects(promise, (error) => {
-    if (!error.message.includes(part)) {
-      console.error(`expected "${part}", got "${error.message}"`);
+    if (!error.message.includes(part) || (code && error.code !== code)) {
+      console.error(`expected "${part}" (${code ?? "any SQLSTATE"}), got "${error.message}" (${error.code})`);
       return false;
     }
     return true;
@@ -127,9 +173,68 @@ const plaintext = (conversationId, clientId, encrypted = false) =>
       null,
     ],
   );
+const mixedGroupLocation = (epoch) =>
+  db.query(
+    `insert into messages(
+        conversation_id,sender_id,client_id,kind,ciphertext,nonce,sender_key_id,
+        is_encrypted,signature,group_epoch,latitude,longitude,location_label
+     ) values($1,$2,$3,'location','cipher','nonce','key',true,'signature',$4,41.3,36.3,'Old location')
+     returning id`,
+    [group, alice, "00000000-0000-0000-0000-000000000024", epoch],
+  );
+const mixedGroupPreview = (epoch) =>
+  db.query(
+    `insert into messages(
+        conversation_id,sender_id,client_id,ciphertext,nonce,sender_key_id,
+        is_encrypted,signature,group_epoch,link_preview
+     ) values($1,$2,$3,'cipher','nonce','key',true,'signature',$4,$5::jsonb)
+     returning id`,
+    [
+      group,
+      alice,
+      "00000000-0000-0000-0000-000000000025",
+      epoch,
+      JSON.stringify({ url: "https://example.invalid", domain: "example.invalid", title: "Plaintext preview" }),
+    ],
+  );
 
 // Before the flag is flipped, legacy groups keep working and unsent groups cannot use the new RPC.
 await plaintext(group, "00000000-0000-0000-0000-000000000001");
+const legacyId = (
+  await db.query("select id from messages where sender_id=$1 and client_id=$2", [
+    alice,
+    "00000000-0000-0000-0000-000000000001",
+  ])
+).rows[0].id;
+await db.query(
+  `insert into messages(conversation_id,sender_id,client_id,kind,latitude,longitude,location_label)
+   values($1,$2,$3,'location',41.3,36.3,'Old location')`,
+  [group, alice, "00000000-0000-0000-0000-000000000018"],
+);
+const locationId = (
+  await db.query("select id from messages where sender_id=$1 and client_id=$2", [
+    alice,
+    "00000000-0000-0000-0000-000000000018",
+  ])
+).rows[0].id;
+await db.query(
+  "insert into messages(conversation_id,sender_id,client_id,body,reply_to_id) values($1,$2,$3,'Old quote',$4)",
+  [group, alice, "00000000-0000-0000-0000-000000000019", legacyId],
+);
+const quoteId = (
+  await db.query("select id from messages where sender_id=$1 and client_id=$2", [
+    alice,
+    "00000000-0000-0000-0000-000000000019",
+  ])
+).rows[0].id;
+// The old direct-encryption RPC could write unsigned ciphertext to a disabled group.
+const unsignedId = (
+  await db.query(
+    `insert into messages(conversation_id,sender_id,client_id,ciphertext,nonce,sender_key_id,is_encrypted)
+     values($1,$2,$3,'old-cipher','old-nonce','old-key',true) returning id`,
+    [group, alice, "00000000-0000-0000-0000-000000000023"],
+  )
+).rows[0].id;
 await as(alice);
 await fails(
   sendGroup("00000000-0000-0000-0000-000000000002"),
@@ -328,6 +433,213 @@ await fails(
     [group, bob],
   ),
   "group_encryption_required",
+);
+
+// Regression reproduction: the existing INSERT-only guard does not protect legacy plaintext
+// rows when an old client edits them after rollout. The real edit_message RPC also updates body.
+const unguardedEdit = await db.query(
+  "update messages set body='new plaintext from an old client',edited_at=now() where id=$1 returning body",
+  [legacyId],
+);
+assert.equal(unguardedEdit.rows[0].body, "new plaintext from an old client");
+await db.query("update messages set body='hello',edited_at=null where id=$1", [legacyId]);
+// Even a signed ciphertext could include cleartext coordinates or a server-visible preview.
+// Both insertions satisfy the old guard and the relevant production-shaped CHECKs.
+const mixedLocationId = (await mixedGroupLocation(rolloutEpoch)).rows[0].id;
+const mixedPreviewId = (await mixedGroupPreview(rolloutEpoch)).rows[0].id;
+await db.query("delete from messages where id in ($1,$2)", [mixedLocationId, mixedPreviewId]);
+// The INSERT-only guard also misses UPDATEs that *move* an old direct row into the group.
+await plaintext(direct, "00000000-0000-0000-0000-000000000027");
+const directLegacyId = (
+  await db.query("select id from messages where sender_id=$1 and client_id=$2", [
+    alice,
+    "00000000-0000-0000-0000-000000000027",
+  ])
+).rows[0].id;
+const unguardedMove = await db.query(
+  "update messages set conversation_id=$2 where id=$1 returning conversation_id",
+  [directLegacyId, group],
+);
+assert.equal(unguardedMove.rows[0].conversation_id, group);
+await db.query("update messages set conversation_id=$2 where id=$1", [directLegacyId, direct]);
+
+// Load the forward-only fix. The same raw UPDATE is now refused, even by the privileged SQL
+// writer used by this fixture. No live Supabase database or test data is touched.
+await loadMigration("20261130120000_message_security_write_guard.sql");
+await fails(
+  db.query(
+    "insert into messages (conversation_id,sender_id,client_id,body) values ($1,$2,gen_random_uuid(),'new plaintext')",
+    [group, alice],
+  ),
+  "group_encryption_required",
+);
+await fails(mixedGroupLocation(rolloutEpoch), "group_encryption_required", "EG013");
+await fails(mixedGroupPreview(rolloutEpoch), "group_encryption_required", "EG013");
+const postGuardSealed = await db.query(
+  `insert into messages(
+      conversation_id,sender_id,client_id,ciphertext,nonce,sender_key_id,
+      is_encrypted,signature,group_epoch
+   ) values($1,$2,$3,'new-cipher','new-nonce','new-key',true,'new-signature',$4) returning id`,
+  [group, alice, "00000000-0000-0000-0000-000000000026", rolloutEpoch],
+);
+assert.equal(postGuardSealed.rows.length, 1);
+await db.query(
+  `insert into messages (conversation_id,sender_id,client_id,kind,body)
+   values ($1,$2,gen_random_uuid(),'system','membership_changed')`,
+  [group, bob],
+);
+await fails(
+  db.query("update messages set body='new plaintext from an old client' where id=$1", [legacyId]),
+  "group_encryption_required",
+  "EG013",
+);
+await fails(
+  db.query("update messages set conversation_id=$2 where id=$1", [directLegacyId, group]),
+  "invalid_message",
+  "EE008",
+);
+await fails(
+  db.query(
+    "update messages set is_encrypted=true,body=null,ciphertext='c',nonce='n',sender_key_id='k' where id=$1",
+    [directLegacyId],
+  ),
+  "invalid_message",
+);
+await fails(
+  db.query("update messages set latitude=42.0 where id=$1", [locationId]),
+  "group_encryption_required",
+);
+await fails(
+  db.query("update messages set reply_to_id=$2 where id=$1", [legacyId, quoteId]),
+  "group_encryption_required",
+);
+await fails(
+  db.query("update messages set link_preview=$2::jsonb where id=$1", [legacyId, '{"title":"leak"}']),
+  "group_encryption_required",
+);
+await fails(
+  db.query("update messages set kind='system',body='bypass' where id=$1", [legacyId]),
+  "invalid_message",
+);
+await fails(
+  db.query(
+    `update messages set body=null,ciphertext='c',nonce='n',sender_key_id='k',
+        is_encrypted=true,signature='s',group_epoch=$2 where id=$1`,
+    [legacyId, epoch],
+  ),
+  "invalid_message",
+);
+assert.equal((await db.query("select body from messages where id=$1", [legacyId])).rows[0].body, "hello");
+
+// Normal metadata changes and erasure remain possible: account deletion can scrub reply links
+// without writing a new quote, and delete-for-everyone clears the content of the old row.
+await db.query("update messages set updated_at=now() where id=$1", [legacyId]);
+await db.query("update messages set reply_to_id=null,updated_at=now() where id=$1", [quoteId]);
+assert.equal((await db.query("select reply_to_id from messages where id=$1", [quoteId])).rows[0].reply_to_id, null);
+await db.query("update messages set body=null,deleted_at=now(),updated_at=now() where id=$1", [legacyId]);
+assert.equal((await db.query("select body,deleted_at from messages where id=$1", [legacyId])).rows[0].body, null);
+await fails(
+  db.query("update messages set deleted_at=null,body='resurrected' where id=$1", [legacyId]),
+  "group_encryption_required",
+);
+await db.query(
+  "update messages set latitude=null,longitude=null,location_label=null,deleted_at=now() where id=$1",
+  [locationId],
+);
+assert.equal((await db.query("select latitude,location_label from messages where id=$1", [locationId])).rows[0].latitude, null);
+
+// Server-owned membership events remain possible, but cannot be changed into user messages.
+const systemId = (
+  await db.query("select id from messages where conversation_id=$1 and kind='system'", [group])
+).rows[0].id;
+await db.query("update messages set body='member_changed' where id=$1", [systemId]);
+await fails(
+  db.query("update messages set kind='text',body='bypass' where id=$1", [systemId]),
+  "invalid_message",
+);
+
+// A previously unsigned ciphertext can be refreshed or deleted but not edited inside a group
+// that now requires group signatures. It cannot acquire a seal retroactively under the old id.
+await db.query("update messages set updated_at=now() where id=$1", [unsignedId]);
+await fails(
+  db.query("update messages set ciphertext='new-unsigned' where id=$1", [unsignedId]),
+  "group_encryption_required",
+);
+await fails(
+  db.query("update messages set signature='fake',group_epoch=$2 where id=$1", [unsignedId, rolloutEpoch]),
+  "invalid_message",
+);
+
+// Signed edits preserve the row's identity, but a sealed row can never be downgraded, lose its
+// group seal or keep ciphertext on a tombstone. This holds after a group rollout is turned off.
+await db.query(
+  `update messages set ciphertext='ciphertext-b',nonce='nonce-b',signature='signature-b',
+      group_epoch=$2,edited_at=now() where id=$1`,
+  [sent.rows[0].id, rolloutEpoch],
+);
+const editedSealed = (await db.query("select ciphertext from messages where id=$1", [sent.rows[0].id])).rows[0];
+assert.equal(editedSealed.ciphertext, "ciphertext-b");
+await fails(
+  db.query("update messages set signature=null,group_epoch=null where id=$1", [sent.rows[0].id]),
+  "invalid_message",
+  "EE008",
+);
+await fails(
+  db.query("update messages set reply_to_id=$2 where id=$1", [sent.rows[0].id, quoteId]),
+  "invalid_message",
+);
+await db.query("select set_group_e2ee_enabled($1,false)", [group]);
+await fails(
+  db.query(
+    `update messages set is_encrypted=false,ciphertext=null,nonce=null,sender_key_id=null,
+        signature=null,group_epoch=null,body='downgraded' where id=$1`,
+    [sent.rows[0].id],
+  ),
+  "invalid_message",
+);
+await db.query(
+  `update messages set deleted_at=now(),edited_at=null,ciphertext=null,nonce=null,
+      sender_key_id=null,updated_at=now() where id=$1`,
+  [sent.rows[0].id],
+);
+const tombstone = (
+  await db.query("select is_encrypted,ciphertext,deleted_at from messages where id=$1", [sent.rows[0].id])
+).rows[0];
+assert.equal(tombstone.is_encrypted, true);
+assert.equal(tombstone.ciphertext, null);
+assert.notEqual(tombstone.deleted_at, null);
+await fails(
+  db.query(
+    "update messages set deleted_at=null,ciphertext='resurrected',nonce='n',sender_key_id='k' where id=$1",
+    [sent.rows[0].id],
+  ),
+  "invalid_message",
+);
+
+// Still dual-mode before the protocol cutover: plain direct and disabled-group rows may be edited;
+// however a direct ciphertext cannot become plaintext on UPDATE either.
+await plaintext(direct, "00000000-0000-0000-0000-000000000020");
+await plaintext(group, "00000000-0000-0000-0000-000000000021");
+await db.query("update messages set body='updated before cutover' where client_id=$1", ["00000000-0000-0000-0000-000000000020"]);
+await db.query("update messages set body='updated before cutover' where client_id=$1", ["00000000-0000-0000-0000-000000000021"]);
+const directSealedId = (
+  await db.query(
+    `insert into messages(conversation_id,sender_id,client_id,ciphertext,nonce,sender_key_id,is_encrypted)
+     values($1,$2,$3,'cipher','nonce','key',true) returning id`,
+    [direct, alice, "00000000-0000-0000-0000-000000000022"],
+  )
+).rows[0].id;
+await db.query("update messages set ciphertext='edited-direct-cipher' where id=$1", [directSealedId]);
+await fails(
+  db.query(
+    "update messages set is_encrypted=false,ciphertext=null,nonce=null,sender_key_id=null,body='downgraded' where id=$1",
+    [directSealedId],
+  ),
+  "invalid_message",
+);
+await fails(
+  db.query("update messages set signature='fake',group_epoch=1 where id=$1", [directSealedId]),
+  "invalid_message",
 );
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");

@@ -99,10 +99,10 @@ weakening existing guarantees.
   Before release, group creation must default to E2EE and no group may remain plaintext-capable. An
   old client or a direct-message RPC cannot bypass the database guard. Do not enable the existing
   `group_e2ee_enabled` scaffold as if it were a completed group protocol.
-- **Every content surface.** Seal text, replies, edits, forwards, ballots, attachments and their file
-  keys before upload; keep notifications, chat-list previews, local search and DSAR export on the
-  appropriate ciphertext/local-decryption path. Server metadata (participants, time, routing, some
-  kind hints) remains visible and must be described honestly.
+- **Every content surface.** Seal text, replies, edits, forwards, ballots, reactions and attachments
+  and their file keys before upload; keep notifications, chat-list previews, local search and DSAR
+  export on the appropriate ciphertext/local-decryption path. Server metadata (participants, time,
+  routing, some kind hints) remains visible and must be described honestly.
 
 ## Interim pre-release send hardening (not a release gate substitute)
 
@@ -131,6 +131,33 @@ upload plaintext, and the server still accepts some plaintext user content.
 contract; universal ciphertext-only server rules, encrypted group creation and media flow, an
 approved protocol and cross-platform validation remain release blockers. Do not turn on or reset
 any group/test data as a side effect of this hardening.
+
+### Isolated database write hardening
+
+The group acceptance guard originally checked **INSERT only**. The isolated PostgreSQL fixture
+reproduced an old client's plaintext `body` UPDATE to a pre-rollout row after its group was enabled;
+the existing `edit_message` RPC makes this same update. It also allowed a privileged writer to move
+a direct plaintext row into that group, or store signed group ciphertext alongside cleartext
+coordinates or a server-visible link preview. A forward-only migration,
+`20261130120000_message_security_write_guard.sql`, adds an UPDATE guard and tightens INSERT: in an
+enabled group a legacy plaintext user row cannot acquire new body, coordinates, preview or reply
+content. Message identity and the encryption marker are immutable: a direct plaintext row cannot
+be moved into an enabled group or upgraded to appear retroactively encrypted, and a user row cannot
+be relabelled as `system`. Existing ciphertext cannot be converted to plaintext or stripped of its
+group seal, even after the group flag is disabled. It serializes the INSERT flag
+check with rollout, leaving a content-clearing delete, harmless metadata changes and server-owned
+membership events possible; it also allows quote-link erasure during account deletion.
+
+The fixture loads the actual migration into PGlite and checks both the original leak and refusal
+afterward, along with signed edits, tombstones, disabled groups and direct chats. **No live database,
+rollout flag, or existing rows were modified.** This is not a concurrent-writer, RLS, Storage or
+full-schema Supabase integration test; the lock ordering still needs staging concurrency tests.
+Encrypted `location` messages cannot currently be represented as a coordinate-free `location` row:
+the older `messages_location_by_kind` constraint requires server-visible coordinates. The interim
+guard **refuses** that mixed-content group row rather than accepting a location leak; revising the
+kind constraint, client format and all recipient renderers belongs to the protocol cutover. Media
+objects/attachment metadata, ballots, direct chats, disabled groups and old clients remain separate
+first-release gates. This migration is not a claim of universal plaintext rejection.
 
 ## Delivery stages and release gates
 

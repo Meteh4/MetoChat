@@ -198,6 +198,16 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
+**Pre-release message write guard:** `20261130120000_message_security_write_guard.sql` guards
+UPDATEs of previously sealed rows against plaintext downgrades and refuses new plaintext content
+in edits to legacy user rows inside enabled groups. Message identity and encryption markers are
+immutable across UPDATEs, preventing direct-to-group row moves or retroactive sealing. It also locks
+group INSERTs against the rollout
+switch and rejects signed rows that carry cleartext location coordinates or link previews. Metadata
+refresh, content-clearing deletes, quote scrubbing and server-authored membership events remain
+possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
+replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
+
 | RPC | Used by |
 | --- | --- |
 | `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
