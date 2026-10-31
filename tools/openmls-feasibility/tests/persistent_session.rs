@@ -1,12 +1,14 @@
 //! Isolated persistence experiment. Never use this unencrypted SQLite provider for app keys.
-//! No transaction joins MLS ratchet changes to an application outbox yet.
+//! A SQLite transaction can join MLS state and a local ciphertext outbox in this test; no
+//! production crash, concurrent-writer, rollback-detection or cross-device guarantee follows.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use openmls::prelude::{tls_codec::Deserialize, *};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::{OpenMlsRustCrypto, RustCrypto};
 use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
+use rusqlite::params;
 use serde::{de::DeserializeOwned, Serialize};
 
 #[derive(Default)]
@@ -26,16 +28,24 @@ impl Codec for JsonCodec {
 
 struct DiskProvider {
     crypto: RustCrypto,
-    storage: SqliteStorageProvider<JsonCodec, Connection>,
+    connection: Rc<Connection>,
+    storage: SqliteStorageProvider<JsonCodec, Rc<Connection>>,
 }
 
 impl DiskProvider {
     fn open(path: &Path) -> Self {
+        // Migrations need mutable access to an owned connection. Once initialized, OpenMLS
+        // and the outbox use the *same* SQLite connection so their writes can share a transaction.
         let connection = Connection::open(path).unwrap();
-        let mut storage = SqliteStorageProvider::<JsonCodec, Connection>::new(connection);
-        storage.run_migrations().unwrap();
+        let mut migration_storage = SqliteStorageProvider::<JsonCodec, Connection>::new(connection);
+        migration_storage.run_migrations().unwrap();
+        drop(migration_storage);
+
+        let connection = Rc::new(Connection::open(path).unwrap());
+        let storage = SqliteStorageProvider::<JsonCodec, Rc<Connection>>::new(Rc::clone(&connection));
         Self {
             crypto: RustCrypto::default(),
+            connection,
             storage,
         }
     }
@@ -44,7 +54,7 @@ impl DiskProvider {
 impl OpenMlsProvider for DiskProvider {
     type CryptoProvider = RustCrypto;
     type RandProvider = RustCrypto;
-    type StorageProvider = SqliteStorageProvider<JsonCodec, Connection>;
+    type StorageProvider = SqliteStorageProvider<JsonCodec, Rc<Connection>>;
 
     fn crypto(&self) -> &Self::CryptoProvider {
         &self.crypto
@@ -57,6 +67,19 @@ impl OpenMlsProvider for DiskProvider {
     fn storage(&self) -> &Self::StorageProvider {
         &self.storage
     }
+}
+
+// Reads opaque stored MLS state for equality only; never decode or log private material.
+// Coupled to the OpenMLS 0.9 SQLite schema, not an application storage contract.
+fn persisted_message_secrets(provider: &DiskProvider) -> Vec<u8> {
+    provider
+        .connection
+        .query_row(
+            "select group_data from openmls_group_data where data_type = 'message_secrets'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
 }
 
 fn open_alice_message(group: &mut MlsGroup, provider: &DiskProvider, wire: &[u8], expected: &[u8]) {
@@ -75,13 +98,22 @@ fn open_alice_message(group: &mut MlsGroup, provider: &DiskProvider, wire: &[u8]
     }
 }
 
-#[test]
-fn a_device_can_reopen_its_group_and_receive_a_delayed_message() {
-    let temporary = tempfile::tempdir().unwrap();
-    let database_path = temporary.path().join("device.sqlite");
+struct SessionFixture {
+    alice: OpenMlsRustCrypto,
+    alice_signer: SignatureKeyPair,
+    alice_group: MlsGroup,
+    bob: DiskProvider,
+    bob_signer: SignatureKeyPair,
+    bob_public_key: Vec<u8>,
+    bob_group: MlsGroup,
+    group_id: GroupId,
+    suite: Ciphersuite,
+}
+
+fn new_session(path: &Path) -> SessionFixture {
     let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
     let alice = OpenMlsRustCrypto::default();
-    let bob = DiskProvider::open(&database_path);
+    let bob = DiskProvider::open(path);
     let alice_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
     let bob_signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
     alice_signer.store(alice.storage()).unwrap();
@@ -126,10 +158,38 @@ fn a_device_can_reopen_its_group_and_receive_a_delayed_message() {
     let join_config = MlsGroupJoinConfig::builder()
         .use_ratchet_tree_extension(true)
         .build();
-    let mut bob_group = StagedWelcome::new_from_welcome(&bob, &join_config, welcome, None)
+    let bob_group = StagedWelcome::new_from_welcome(&bob, &join_config, welcome, None)
         .unwrap()
         .into_group(&bob)
         .unwrap();
+    SessionFixture {
+        alice,
+        alice_signer,
+        alice_group,
+        bob,
+        bob_signer,
+        bob_public_key,
+        bob_group,
+        group_id,
+        suite,
+    }
+}
+
+#[test]
+fn a_device_can_reopen_its_group_and_receive_a_delayed_message() {
+    let temporary = tempfile::tempdir().unwrap();
+    let database_path = temporary.path().join("device.sqlite");
+    let SessionFixture {
+        alice,
+        alice_signer,
+        mut alice_group,
+        bob,
+        bob_signer,
+        bob_public_key,
+        mut bob_group,
+        group_id,
+        suite,
+    } = new_session(&database_path);
 
     let before_restart = alice_group
         .create_message(&alice, &alice_signer, b"first encrypted message")
@@ -182,5 +242,137 @@ fn a_device_can_reopen_its_group_and_receive_a_delayed_message() {
             assert_eq!(message.into_bytes(), b"reply after restart");
         }
         _ => panic!("unexpected MLS reply message type"),
+    }
+}
+
+#[test]
+fn committed_ratchet_and_outbox_survive_reopen_but_uncommitted_work_does_not() {
+    let temporary = tempfile::tempdir().unwrap();
+    let database_path = temporary.path().join("sender.sqlite");
+    let SessionFixture {
+        alice,
+        mut alice_group,
+        bob,
+        bob_signer,
+        bob_public_key,
+        mut bob_group,
+        group_id,
+        suite,
+        ..
+    } = new_session(&database_path);
+    // This local table is only a stand-in for the app outbox. It stores ciphertext, not text.
+    bob.connection
+        .execute_batch(
+            "create table test_outbox(client_id text primary key, wire blob not null check(length(wire) > 0))",
+        )
+        .unwrap();
+    let before_ratchet = persisted_message_secrets(&bob);
+
+    // Simulate process death after encrypting and queueing, but before COMMIT. The ciphertext
+    // must never leave the device; the in-memory group has advanced and MUST be discarded.
+    bob.connection.execute_batch("begin immediate").unwrap();
+    {
+        let not_published = bob_group
+            .create_message(&bob, &bob_signer, b"never published")
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        bob.connection
+            .execute(
+                "insert into test_outbox(client_id, wire) values (?1, ?2)",
+                params!["interrupted", not_published],
+            )
+            .unwrap();
+    }
+    drop(bob_group);
+    drop(bob_signer);
+    drop(bob); // SQLite rolls back its open transaction when the last connection closes.
+
+    let bob = DiskProvider::open(&database_path);
+    let empty: i64 = bob
+        .connection
+        .query_row("select count(*) from test_outbox", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(empty, 0, "uncommitted ciphertext must not enter the retry outbox");
+    assert_eq!(persisted_message_secrets(&bob), before_ratchet);
+    let mut bob_group = MlsGroup::load(bob.storage(), &group_id)
+        .unwrap()
+        .expect("the last committed MLS state must still exist");
+    let bob_signer = SignatureKeyPair::read(bob.storage(), &bob_public_key, suite.signature_algorithm())
+        .expect("the device signer must still exist");
+
+    // The same SQLite connection is shared by the OpenMLS provider and the local outbox.
+    // A retry must load committed wire bytes, not encrypt again under an old client id.
+    bob.connection.execute_batch("begin immediate").unwrap();
+    let committed = bob_group
+        .create_message(&bob, &bob_signer, b"queued for delivery")
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    bob.connection
+        .execute(
+            "insert into test_outbox(client_id, wire) values (?1, ?2)",
+            params!["client-1", &committed],
+        )
+        .unwrap();
+    bob.connection.execute_batch("commit").unwrap();
+    drop(bob_group);
+    drop(bob_signer);
+    drop(bob);
+
+    let bob = DiskProvider::open(&database_path);
+    assert_ne!(persisted_message_secrets(&bob), before_ratchet);
+    let saved: Vec<u8> = bob
+        .connection
+        .query_row(
+            "select wire from test_outbox where client_id = ?1",
+            params!["client-1"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let retry: Vec<u8> = bob
+        .connection
+        .query_row(
+            "select wire from test_outbox where client_id = ?1",
+            params!["client-1"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, committed);
+    assert_eq!(retry, saved);
+    let incoming = MlsMessageIn::tls_deserialize_exact(&saved)
+        .unwrap()
+        .try_into_protocol_message()
+        .unwrap();
+    let opened = alice_group.process_message(&alice, incoming).unwrap();
+    assert_eq!(opened.credential().serialized_content(), b"bob/device-1");
+    match opened.into_content() {
+        ProcessedMessageContent::ApplicationMessage(message) => {
+            assert_eq!(message.into_bytes(), b"queued for delivery");
+        }
+        _ => panic!("unexpected MLS queued message type"),
+    }
+
+    // The sender ratchet was committed too: the next generation can be opened after restart.
+    let mut bob_group = MlsGroup::load(bob.storage(), &group_id)
+        .unwrap()
+        .expect("committed group state must survive a restart");
+    let bob_signer = SignatureKeyPair::read(bob.storage(), &bob_public_key, suite.signature_algorithm())
+        .expect("the device signer must survive a restart");
+    let next = bob_group
+        .create_message(&bob, &bob_signer, b"next ratchet step")
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let next = MlsMessageIn::tls_deserialize_exact(next)
+        .unwrap()
+        .try_into_protocol_message()
+        .unwrap();
+    let opened = alice_group.process_message(&alice, next).unwrap();
+    match opened.into_content() {
+        ProcessedMessageContent::ApplicationMessage(message) => {
+            assert_eq!(message.into_bytes(), b"next ratchet step");
+        }
+        _ => panic!("unexpected MLS next message type"),
     }
 }

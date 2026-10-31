@@ -6,17 +6,23 @@ message and group-state load with the **in-memory** Rust provider. The second mo
 two installations of one account using separate providers, signing keys and key packages:
 both open a pre-removal message, a remove commit advances the epoch, the remaining
 installation can receive and reply, and the removed installation can neither open
-a new message nor send one. A third, **not yet verified on Rust**, uses the matching
-MIT-licensed OpenMLS SQLite provider to reopen a device's group and signer from a
-disposable test database, receive a delayed message and send a reply. All three use
-public protocol APIs, not OpenMLS's `test-utils` convenience methods.
+a new message nor send one. Two more checks use the matching MIT-licensed OpenMLS
+SQLite provider: one reopens a device's group and signer from a disposable test
+database to receive a delayed message and reply; the other, **not yet verified on
+Rust**, puts MLS sender-state changes and a ciphertext-only retry outbox on one
+connection. It drops an uncommitted transaction without publishing, then commits
+a new ciphertext and checks that a restart reads the exact same wire bytes and
+can advance the sender ratchet. All tests use public protocol APIs, not OpenMLS's
+`test-utils` convenience methods.
 
-The SQLite test's temporary file stores test secrets **without at-rest encryption** and is
-deleted when the test finishes. It must never be used as app storage. A graceful
-restart does not prove crash consistency, rollback protection, or an atomic ratchet/outbox
-transaction. These tests do **not** authenticate the account-to-device directory, prove
-delivery ordering, implement the MetoChat protocol, or create a Kotlin/iOS binding.
-No OpenMLS artifact is linked into `core:crypto` or any app target.
+The SQLite tests' temporary files store test secrets **without at-rest encryption** and
+are deleted when the tests finish. They must never be used as app storage. Dropping a
+connection with an open transaction is *not* a power-loss test, and this prototype
+has no durable delivery service, rollback protection, encrypted key store, authenticated
+device directory, process-level crash injection, or cross-platform binding. A failed
+transaction also poisons the in-memory MLS group: the test drops and reloads it before
+another send. These tests do not implement the MetoChat protocol. No OpenMLS artifact
+is linked into `core:crypto` or any app target.
 
 On a machine with Rust 1.91+ and access to crates.io:
 
@@ -24,9 +30,10 @@ On a machine with Rust 1.91+ and access to crates.io:
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
-Manual macOS result reported for `bca8803`: the first two Rust tests compiled and passed
-(2 passed, 0 failed). The new SQLite restart test has not been run or built in this
-workspace; please share its full manual output before counting it as passed.
+Manual macOS results reported through `45ce81c`: the two in-memory tests and the
+SQLite restart test compiled and passed (3 passed, 0 failed). The new transaction
+probe has not been run or built in this workspace; please share its full manual
+output before counting it as passed.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic
