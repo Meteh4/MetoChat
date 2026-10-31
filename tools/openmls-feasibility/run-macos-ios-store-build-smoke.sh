@@ -8,7 +8,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "The iOS store build probe requires macOS with full Xcode" >&2
     exit 1
 fi
-for tool in cargo rustup xcrun; do
+for tool in cargo rustc xcrun; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Required tool is missing: $tool" >&2
         exit 1
@@ -35,13 +35,29 @@ fi
 device_target="aarch64-apple-ios"
 device_swift_target="arm64-apple-ios${deployment}"
 
-installed="$(rustup target list --installed)"
+# rustup is not required when an alternate Rust distribution already ships these targets.
+# Check the active rustc's target stdlibs, not an unrelated rustup installation's target list.
+sysroot="$(rustc --print sysroot)"
+missing_targets=()
 for target in "$simulator_target" "$device_target"; do
-    if ! grep -Fxq "$target" <<< "$installed"; then
-        echo "Rust target is missing: $target (install manually: rustup target add $target)" >&2
-        exit 1
+    target_libdir="$(rustc --print target-libdir --target "$target" 2>/dev/null || true)"
+    if [[ -z "$target_libdir" ]] ||
+       ! compgen -G "$target_libdir/libstd-*.rlib" >/dev/null; then
+        missing_targets+=("$target")
     fi
 done
+if (( ${#missing_targets[@]} != 0 )); then
+    echo "The active rustc has no standard library for these iOS targets:" >&2
+    printf '  %s\n' "${missing_targets[@]}" >&2
+    echo "Active rustc sysroot: $sysroot" >&2
+    if command -v rustup >/dev/null 2>&1 && [[ "$sysroot" == *"/.rustup/toolchains/"* ]]; then
+        echo "Install manually for this toolchain: rustup target add ${missing_targets[*]}" >&2
+    else
+        echo "Use a Rust toolchain that supplies those targets (for example rustup with matching cargo/rustc)." >&2
+        echo "Do not mix target libraries from another compiler installation. No targets were installed." >&2
+    fi
+    exit 1
+fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 probe="$root/tools/openmls-feasibility"

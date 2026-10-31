@@ -36,10 +36,11 @@ At `0f65947`, **all 14 unit tests and both SQLite integration tests passed**,
 including receiver rollback, sealed local cache, replay and within-epoch reordering.
 At `31dcdac`, the opt-in SQLCipher build passed **17 unit tests and both SQLite
 integration tests** on macOS. At `1d9129d`, the expanded SQLCipher suite passed
-**20 unit tests and both SQLite integration tests** (zero failures, zero doc-tests),
-including sender-history rollback, restart, protected retry and shared cache domain
-separation. These are host test results, not iOS, Android, process-crash or power-loss
-results.
+**20 unit tests and both SQLite integration tests**, including sender-history
+rollback, restart, protected retry and shared cache domain separation. At
+`bf145c5`, the new native-store ABI test also passed: **21/21 unit and 2/2 SQLite
+integration tests**, zero failures or doc-tests. These are macOS host results, not
+iOS, Android, process-crash or power-loss results.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -205,9 +206,9 @@ probe nor the Rust crate is linked to any app target. A manual macOS run of the
 script at `bf145c5` built the SQLCipher-feature release library and reported both
 `OpenMLS encrypted store C host smoke passed` and
 `OpenMLS encrypted store Swift host smoke passed`. This proves that macOS C/Swift
-can call the encrypted-store entry points, **not** iOS or Android. The
-SQLCipher-feature Rust suite now has one new ABI test (expected 21 unit + 2
-integration tests), still pending a Mac run.
+can call the encrypted-store entry points, **not** iOS or Android. The added
+SQLCipher-feature ABI test passed on macOS at `bf145c5` (**21 unit + 2 integration
+tests** overall).
 
 A second **manual** script uses the installed full-Xcode SDKs and Rust targets to
 build arm64 iOS-device and host-architecture iOS-simulator static libraries with
@@ -220,11 +221,14 @@ bash tools/openmls-feasibility/run-macos-ios-store-build-smoke.sh
 
 It requires Rust's `aarch64-apple-ios` target plus `aarch64-apple-ios-sim` on Apple
 Silicon, or `x86_64-apple-ios` for an Intel simulator. It uses the app's iOS 18.2
-minimum deployment target. The script reports missing prerequisites rather than
-skipping a target and calling the result successful. **This new script has not run
-on the user's Mac yet.** Even a successful compile/link is not an iOS device test,
-Kotlin/Native bridge, packaged XCFramework, OS-protected key, or approval to enable
-MLS in the app. Android/Desktop packaging and real E2EE sends remain separate gates.
+minimum deployment target. A first manual attempt stopped before any build because
+`rustup` was absent; the corrected script now checks for the required iOS standard
+libraries **in the active rustc sysroot** instead of requiring a specific toolchain
+manager. It never installs targets or skips a target and calls the result successful.
+**No iOS compilation or link has been verified yet.** A successful compile/link
+would still not be an iOS device test, Kotlin/Native bridge, packaged XCFramework,
+OS-protected key, or approval to enable MLS in the app. Android/Desktop packaging
+and real E2EE sends remain separate gates.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic
