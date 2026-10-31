@@ -184,7 +184,7 @@ OpenSSL/SQLCipher license notice packaging, or app integration. The older
 `ExperimentalDevice::open` remains deliberately unencrypted for disposable
 non-shipping tests; do not use it for app data.
 
-### Feature-gated native store interoperability checks (new; manual results pending)
+### Feature-gated native store interoperability checks (macOS host passed; iOS pending)
 
 `include/metochat_openmls_store_probe.h` adds a **separate, disposable** C ABI (version
 1, unrelated to the older ephemeral probe or an app protocol). Its two calls accept a
@@ -201,10 +201,13 @@ bash tools/openmls-feasibility/run-macos-store-ffi-smoke.sh
 The ABI deliberately has **no** message, transport, trust-directory, production
 device-enrollment, platform key-lifecycle or secret recovery operation. The callers use hard-coded
 throwaway fixtures; Rust never saves the supplied SQLCipher key. Neither this native-loader
-probe nor the Rust crate is linked to any app target. Passing the new
-host smoke would prove only that macOS C/Swift can call the encrypted-store entry
-points, **not** iOS or Android. The SQLCipher-feature Rust suite now has one new
-ABI test (expected 21 unit + 2 integration tests), still pending a Mac run.
+probe nor the Rust crate is linked to any app target. A manual macOS run of the
+script at `bf145c5` built the SQLCipher-feature release library and reported both
+`OpenMLS encrypted store C host smoke passed` and
+`OpenMLS encrypted store Swift host smoke passed`. This proves that macOS C/Swift
+can call the encrypted-store entry points, **not** iOS or Android. The
+SQLCipher-feature Rust suite now has one new ABI test (expected 21 unit + 2
+integration tests), still pending a Mac run.
 
 A second **manual** script uses the installed full-Xcode SDKs and Rust targets to
 build arm64 iOS-device and host-architecture iOS-simulator static libraries with
