@@ -35,6 +35,7 @@ internal sealed interface MlsDeliveryOutcome {
     @Serializable data object ProtectedStoreUnavailable : MlsDeliveryOutcome
     @Serializable data object SessionChanged : MlsDeliveryOutcome
     @Serializable data object NotEnabled : MlsDeliveryOutcome
+    @Serializable data object VerificationRequired : MlsDeliveryOutcome
     @Serializable data object StaleEpoch : MlsDeliveryOutcome
     @Serializable data object RetryExactWire : MlsDeliveryOutcome
     @Serializable data object ConfirmationUnknown : MlsDeliveryOutcome
@@ -53,6 +54,7 @@ internal class MlsApplicationDelivery(
     private val outbox: MlsProtectedOutbox,
     private val remote: MlsApplicationRemoteDataSource,
     private val owner: LocalDataOwner,
+    private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
 ) {
     suspend fun sendCommitted(clientId: String): MlsDeliveryOutcome {
         val userId = owner.userId.value ?: return MlsDeliveryOutcome.SessionChanged
@@ -91,6 +93,22 @@ internal class MlsApplicationDelivery(
                 Confirmation.Missing -> MlsDeliveryOutcome.StaleEpoch
                 Confirmation.Unavailable -> MlsDeliveryOutcome.RetryExactWire
             }
+        }
+
+        // A prepared ciphertext is not permission to transmit it. Recheck independently pinned
+        // native identities on EVERY attempt, including after a restart. If a previous attempt
+        // actually committed, a read-only exact confirmation is still safe after trust changed.
+        val authorized = try {
+            verifiedForSend(userId, prepared.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
+        if (!authorized) return when (val confirmed = confirm(prepared)) {
+            is Confirmation.Found -> acknowledgeIfExact(userId, attempt, confirmed.message)
+            Confirmation.Missing, Confirmation.Unavailable -> MlsDeliveryOutcome.VerificationRequired
         }
 
         val response = try {

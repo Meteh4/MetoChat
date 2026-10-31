@@ -10,6 +10,8 @@ import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
+import com.metoly.metochat.core.data.e2ee.MlsCreationOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -83,6 +85,7 @@ internal class OfflineFirstConversationRepository(
     private val network: NetworkMonitor,
     private val clock: Clock,
     private val applicationScope: CoroutineScope,
+    private val mlsProvisioner: MlsConversationProvisioner? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -316,41 +319,23 @@ internal class OfflineFirstConversationRepository(
             }
     }.distinctUntilChanged()
 
-    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
-        suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
-            onSuccess = { id ->
-                val conversationId = ConversationId(id)
-                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
-                // must persist before we let the composer open: a failed write is not a plaintext
-                // fallback. The peer key is pinned in the background (it needs the network), and
-                // verification is still required before the first send. Existing history is not
-                // converted, which keeps legacy chats exactly as they were.
-                val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
-                    .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
-                if (designation.isFailure) {
-                    // Do not hand a newly created chat to the composer as a plaintext fallback.
-                    AppResult.Failure(ConversationError.Unknown)
-                } else {
-                    pinPeerKey(conversationId)
-                    AppResult.Success(conversationId)
-                }
-            },
-            onFailure = { error ->
-                log.w(error) { "Creating a direct conversation failed" }
-                AppResult.Failure(error.toConversationError())
-            },
-        )
-
-    /**
-     * Pins the peer key of a freshly created chat when the network allows it.
-     *
-     * Runs in the application scope so the chat opens immediately; the pin is retried on the next
-     * send and whenever a ciphertext arrives in the conversation.
-     */
-    private fun pinPeerKey(conversationId: ConversationId) {
-        applicationScope.launch {
-            suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
-                .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
+    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+        // The old create_direct_conversation RPC creates a legacy chat even if the client later
+        // writes an E2EE designation. Never use it for a new conversation. A missing native MLS
+        // installation cannot be fixed by requiring a QR or silently falling back to that RPC.
+        val provisioner = mlsProvisioner ?: return AppResult.Failure(ConversationError.EncryptionUnavailable)
+        return when (val result = provisioner.createDirect(friendId.value)) {
+            is MlsCreationOutcome.Ready -> AppResult.Success(ConversationId(result.conversationId))
+            is MlsCreationOutcome.WaitingForOtherDevices ->
+                AppResult.Failure(ConversationError.EncryptionSetupPending)
+            MlsCreationOutcome.Unavailable, MlsCreationOutcome.UntrustedDirectory ->
+                AppResult.Failure(ConversationError.EncryptionUnavailable)
+            MlsCreationOutcome.RemoteUnavailable -> AppResult.Failure(ConversationError.Network)
+            // ML006 intentionally merges blocked and non-friend peers. Never reveal a block.
+            MlsCreationOutcome.PeerUnavailable -> AppResult.Failure(ConversationError.Unknown)
+            MlsCreationOutcome.SessionChanged -> AppResult.Failure(ConversationError.SessionExpired)
         }
     }
 

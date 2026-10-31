@@ -52,6 +52,21 @@ internal class MlsBootstrapIntentStoreTest {
     }
 
     @Test
+    fun coldStartRetriesOnlyTheExactOwnerAndDeviceAndCompletesOnceActivated() = runTest {
+        val id = assertNotNull(store().reserve(fixture.alice, fixture.conversation, fixture.aliceDevice, null))
+        assertEquals(listOf(MlsPendingBootstrap(fixture.conversation, id)),
+            store().pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(emptyList(), store().pending(fixture.alice, fixture.tablet))
+        assertEquals(emptyList(), store().pending(fixture.bob, fixture.aliceDevice))
+        assertEquals(false, store().complete(fixture.alice, fixture.conversation, fixture.tablet, id))
+        assertEquals(false, store().complete(fixture.alice, fixture.conversation, fixture.aliceDevice,
+            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"))
+        assertEquals(true, store().complete(fixture.alice, fixture.conversation, fixture.aliceDevice, id))
+        assertEquals(true, store().complete(fixture.alice, fixture.conversation, fixture.aliceDevice, id))
+        assertEquals(emptyList(), store().pending(fixture.alice, fixture.aliceDevice))
+    }
+
+    @Test
     fun ownerSwitchMissingMarkerOrCorruptionFailsClosed() = runTest {
         owner.userId.value = fixture.bob
         assertNull(store().reserve(fixture.alice, fixture.conversation, fixture.aliceDevice, null))

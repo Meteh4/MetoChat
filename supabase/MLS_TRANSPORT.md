@@ -31,15 +31,31 @@ end-to-end tests exist. In particular, a database cannot prove an opaque MLS Wel
   the exact epoch-1 group after **every** target installation has acknowledged its Welcome and
   the participant and device snapshot still matches. A server receipt is not native MLS proof;
   a native group must first be re-opened with independently authenticated device pins.
+- `20261208120000_mls_forward_inbox.sql`: ordered application-message cursor and join boundary;
+  a new device cannot read earlier opaque wire rows. This is separate from UI timeline paging.
+- `20261209120000_mls_only_new_conversations.sql`: revoke authenticated access to legacy
+  plaintext-capable direct/group creation and old group title/photo/membership RPCs. These
+  permissions must not be deployed alone as a purported working E2EE release. The protected
+  creation RPCs remain available but cannot encrypt a group title or run without a native store.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
-**before** the first KeyPackage claim; ratchets, trust pins and Welcome bytes must instead live
-in a separate OS-protected native store. The fail-closed creation and receipt coordinators still
-  have a **currently unimplemented** native store port and are not wired into the shipping composer.
-Sign-out/account-switch cleanup now keeps the local owner unpublished when database or file
-wiping fails. The Rust code under `tools/openmls-feasibility/` is an isolated experiment. Do not
-feed Welcome bytes to Room's plaintext JSON outbox.
+**before** the first KeyPackage claim; ratchets, trust pins, encrypted drafts and Welcome bytes
+must instead live in ONE OS-protected native session store. The used direct-chat repository now
+calls only the MLS-from-birth provisioner. If that native store has not enrolled this owner and
+installation, it refuses creation **before** calling any RPC. A conditional foreground/reconnect
+loop joins and ACKs recipient Welcomes and retries durable sender activation when a native store
+is installed. MLS text send, including replay of a previously committed wire, requires an
+independent native `isVerifiedForSend` check while the verify-before-send policy remains in force.
+The group repository refuses a new group with a plaintext title instead of silently dropping
+its name or using a legacy RPC; old group mutation and unencrypted group-photo upload are also
+blocked before sending content. This is **not a usable first-public-release group experience**.
+
+No Android/iOS/Desktop native provider is registered, and the Rust code under
+`tools/openmls-feasibility/` is an isolated experiment. These coordinated code paths have not
+been compiled or device-tested. Sign-out/account-switch cleanup keeps the local owner
+unpublished when database or file wiping fails. Do not feed Welcome bytes or MLS drafts to
+Room's plaintext JSON outbox or store.
 
 The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verification) are:
 
@@ -53,15 +69,19 @@ revocation and **non-activation before the cutover RPC**. `mls-initial-activatio
 all-device receipts, account/session permissions, directory changes, idempotent activation,
 application-wire acceptance after cutover and plaintext refusal. `mls-only-conversation-creation.test.mjs` checks new direct/group
 creation, immutable birth mode, plaintext rejection before a Welcome and refusal to convert a
-legacy chat. These use placeholder ciphertext, not cryptographically valid OpenMLS messages.
+legacy chat and authenticated clients' loss of legacy creation/group-management EXECUTE
+privileges. These use placeholder ciphertext, not cryptographically valid OpenMLS messages.
 The older application-transport-only suite loads migrations only through 20261203 and tests its
 isolated transport rules; it does **not** represent authorization to enable a complete MLS group.
-A separate native test must authenticate the actual MLS wire before any ack.
+A separate native test must authenticate the actual MLS wire before any ack. KMP coordinator and
+repository tests have been added but could not be compiled in this sandbox (no JDK/Gradle).
 
-Still missing before release: independently authenticated device pins, native owner-bound encrypted
-storage and platform bridges, ordered authenticated membership Commits, MLS application
-composer/receiver integration, encrypted attachments and group-title metadata, and real device
-and PostgreSQL concurrency tests. **The old creation/send RPCs still exist and can create legacy
-chats:** the MLS-only RPCs do not make the shipping app universally E2EE. A universal plaintext
-rejection/cutover is required before the first public release, but must not be deployed as a
-substitute for a working native send/receive path. The existing `verify_before_send` gate remains.
+Still missing before release: independently authenticated device pins, production native
+owner-bound SQLCipher/OpenMLS storage and Android/iOS/Desktop bridges, ordered authenticated
+membership Commits, encrypted attachments and group-title metadata, durable offline native
+outbox for unsent user drafts, and real device and PostgreSQL concurrency tests. The old RPC
+*definitions* remain for historical compatibility, but `20261209120000` removes their client
+EXECUTE privileges **only if applied**. This is not a working universal E2EE cutover: a
+missing native provider refuses new chats; a group cannot yet be created with a name. The
+`verify_before_send` policy remains in place. Do not deploy these migrations to the linked
+project as a substitute for working native send/receive on every target.

@@ -90,39 +90,23 @@ class OfflineFirstConversationRepositoryTest {
         applicationScope = backgroundScope,
     )
 
-    /**
-     * The migration rule of ADR 0048: a chat is E2EE from the moment it exists, so the very first
-     * message cannot go out in the clear. The designation is written before
-     * [OfflineFirstConversationRepository.createDirectConversation] returns — a send that starts
-     * right after the returned id exists already sees it.
-     */
+    /** No native MLS store may ever create a legacy direct chat, even as an intermediate ID. */
     @Test
-    fun aNewChatIsMarkedEndToEndEncryptedBeforeItCanBeUsed() = runTest {
-        val repository = repository()
+    fun noNativeStoreRefusesBeforeCreatingAnyConversationOrWritingDesignation() = runTest {
+        val result = repository().createDirectConversation(UserId(PEER))
 
-        val result = repository.createDirectConversation(UserId(PEER))
-
-        val created = assertIs<AppResult.Success<ConversationId>>(result).data
-        assertEquals(listOf(PEER), remote.createDirectCalls)
-        assertEquals(
-            PEER,
-            metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + created.value],
-        )
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable), result)
+        assertEquals(emptyList(), remote.createDirectCalls)
+        assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + remote.createdConversationId])
     }
 
     @Test
-    fun aFailedE2eeDesignationDoesNotOpenAPlaintextChat() = runTest {
-        val manager = e2eeManager()
-        val repository = repository(manager)
-        metadata.failDesignations = true
+    fun offlineNewChatCannotAccidentallyUseLegacyCreation() = runTest {
+        isOnline.isOnline.value = false
+        val result = repository().createDirectConversation(UserId(PEER))
 
-        val result = repository.createDirectConversation(UserId(PEER))
-
-        assertEquals(AppResult.Failure(ConversationError.Unknown), result)
-        assertEquals(listOf(PEER), remote.createDirectCalls)
-        assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + remote.createdConversationId])
-        assertTrue(manager.isEndToEnd(ConversationId(remote.createdConversationId)),
-            "the current process must not see an unrecorded new chat as plaintext")
+        assertEquals(AppResult.Failure(ConversationError.Network), result)
+        assertEquals(emptyList(), remote.createDirectCalls)
     }
 
     @Test

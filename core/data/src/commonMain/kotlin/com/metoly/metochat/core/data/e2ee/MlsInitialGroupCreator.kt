@@ -18,9 +18,9 @@ import kotlinx.coroutines.CancellationException
  * instead of consuming another KeyPackage or advancing MLS again. The caller MUST persist the
  * bootstrap ID before the first claim for an interrupted partial-claim retry to be recoverable;
  * [MlsBootstrapIntentStore] provides that durable owner/device-bound reservation. Neither a
- * directory reply nor a publication result is permission to bypass verify_before_send. This
- * coordinator is not bound into the shipping composer until an actual native store and
- * receive/Commit path exist.
+ * directory reply nor a publication result is permission to bypass verify_before_send. New
+ * chat creation only calls this coordinator when a single native session store is installed;
+ * platform implementations and the subsequent membership Commit path are not yet available.
  */
 internal class MlsInitialGroupCreator(
     private val directory: MlsKeyPackageRemoteDataSource,

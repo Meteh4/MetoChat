@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createMlsDb } from "./mls-test-fixture.mjs";
 
 const db = await createMlsDb({ withWelcomes: true });
@@ -115,5 +116,43 @@ await fails(db.query(`
 await db.query("insert into user_blocks(blocker_id,blocked_id) values($1,$2)", [alice, bob]);
 await fails(createDirect(bob), "ML006");
 
+// The compact MLS fixture deliberately omits legacy RPC bodies; provide inert signatures to
+// exercise the production migration's EXECUTE privileges (no legacy function is ever called as
+// owner). Old authenticated clients must not be able to create plaintext-capable chats after
+// cutover. The MLS-only RPCs remain callable by an authenticated device.
+await db.exec(`
+create function public.create_direct_conversation(uuid) returns uuid language sql as $$ select $1 $$;
+create function public.create_group_conversation(text, uuid[]) returns uuid language sql as $$ select gen_random_uuid() $$;
+create function public.rename_group_conversation(uuid, text) returns void language plpgsql as $$ begin end $$;
+create function public.set_group_photo(uuid, text) returns void language plpgsql as $$ begin end $$;
+create function public.add_group_members(uuid, uuid[]) returns void language plpgsql as $$ begin end $$;
+create function public.remove_group_member(uuid, uuid) returns void language plpgsql as $$ begin end $$;
+create function public.set_group_member_role(uuid, uuid, text) returns void language plpgsql as $$ begin end $$;
+create function public.leave_group_conversation(uuid) returns void language plpgsql as $$ begin end $$;
+grant execute on function public.create_direct_conversation(uuid) to authenticated;
+grant execute on function public.create_group_conversation(text, uuid[]) to authenticated;
+grant execute on function public.rename_group_conversation(uuid, text) to authenticated;
+grant execute on function public.set_group_photo(uuid, text) to authenticated;
+grant execute on function public.add_group_members(uuid, uuid[]) to authenticated;
+grant execute on function public.remove_group_member(uuid, uuid) to authenticated;
+grant execute on function public.set_group_member_role(uuid, uuid, text) to authenticated;
+grant execute on function public.leave_group_conversation(uuid) to authenticated;
+`);
+await db.exec(await readFile(new URL(
+  "../../supabase/migrations/20261209120000_mls_only_new_conversations.sql", import.meta.url,
+), "utf8"));
+await db.exec("set role authenticated");
+await fails(db.query("select create_direct_conversation($1) as id", [bob]), "42501");
+await fails(db.query("select create_group_conversation('plaintext', $1::uuid[]) as id", [[bob]]), "42501");
+await fails(db.query("select rename_group_conversation($1,'plaintext')", [group]), "42501");
+await fails(db.query("select set_group_photo($1,'raw-image')", [group]), "42501");
+await fails(db.query("select add_group_members($1,$2::uuid[])", [group, [carol]]), "42501");
+await fails(db.query("select remove_group_member($1,$2)", [group, bob]), "42501");
+await fails(db.query("select set_group_member_role($1,$2,'admin')", [group, bob]), "42501");
+await fails(db.query("select leave_group_conversation($1)", [group]), "42501");
+assert.equal((await db.query("select has_function_privilege('create_mls_direct_conversation(uuid)', 'execute') as permitted")).rows[0].permitted, true);
+assert.equal((await db.query("select has_function_privilege('create_mls_group_conversation(uuid[])', 'execute') as permitted")).rows[0].permitted, true);
+await db.exec("reset role");
+
 await db.close();
-console.log("MLS-from-birth direct/group creation, legacy separation and permissions tests passed");
+console.log("MLS-from-birth direct/group creation, legacy cutover and permissions tests passed");

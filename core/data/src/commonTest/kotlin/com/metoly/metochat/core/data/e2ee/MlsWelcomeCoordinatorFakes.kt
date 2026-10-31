@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeDto
@@ -81,6 +82,22 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
         saved = MlsBootstrapIntent(ownerId, senderDeviceId, id)
         return id
     }
+
+    override suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap> =
+        saved?.takeIf { it.ownerId == ownerId && it.senderDeviceId == senderDeviceId }
+            ?.let { listOf(MlsPendingBootstrap(MlsWelcomeTestFixture.conversation, it.bootstrapId)) }
+            ?: emptyList()
+
+    override suspend fun complete(
+        ownerId: String, conversationId: String, senderDeviceId: String, bootstrapId: String,
+    ): Boolean {
+        val attempt = saved ?: return true
+        if (attempt != MlsBootstrapIntent(ownerId, senderDeviceId, bootstrapId) ||
+            conversationId != MlsWelcomeTestFixture.conversation
+        ) return false
+        saved = null
+        return true
+    }
 }
 
 internal class FakeMlsDirectory : MlsKeyPackageRemoteDataSource {
@@ -140,6 +157,39 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
         acceptCalls++
         onAccept()
         return joined
+    }
+}
+
+internal class FakeMlsSessionStore(
+    initial: MlsNativeInitialGroupStore,
+    application: MlsNativeApplicationStore,
+    private val ownerId: String = MlsWelcomeTestFixture.alice,
+    private val deviceId: String = MlsWelcomeTestFixture.aliceDevice,
+) : MlsNativeSessionStore,
+    MlsNativeInitialGroupStore by initial,
+    MlsNativeApplicationStore by application {
+    var enrolled = true
+    var verified = false
+    var onEnrollment: () -> Unit = {}
+    val draftRows = mutableMapOf<Pair<String, String>, ComposerDraft>()
+    override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean {
+        onEnrollment()
+        return enrolled && ownerId == this.ownerId && deviceId == this.deviceId
+    }
+    override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean =
+        enrolled && verified && ownerId == this.ownerId && conversationId.isNotBlank()
+
+    override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? {
+        check(enrolled && ownerId == this.ownerId)
+        return draftRows[ownerId to conversationId]
+    }
+    override suspend fun saveDraft(ownerId: String, conversationId: String, draft: ComposerDraft) {
+        check(enrolled && ownerId == this.ownerId)
+        draftRows[ownerId to conversationId] = draft
+    }
+    override suspend fun clearDraft(ownerId: String, conversationId: String) {
+        check(enrolled && ownerId == this.ownerId)
+        draftRows.remove(ownerId to conversationId)
     }
 }
 

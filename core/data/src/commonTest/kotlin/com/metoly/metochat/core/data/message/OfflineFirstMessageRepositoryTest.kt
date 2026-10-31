@@ -285,7 +285,8 @@ class OfflineFirstMessageRepositoryTest {
         val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
         val relay = FakeMlsApplicationRemote(ME, groupId)
         val mls = MlsApplicationMessages(
-            native, relay, MlsApplicationDelivery(native, relay, owner), owner, backgroundScope,
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
         )
         val repository = repository(mlsMessages = mls)
         observe(repository)
@@ -344,7 +345,8 @@ class OfflineFirstMessageRepositoryTest {
         val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
         val relay = FakeMlsApplicationRemote(ME, groupId)
         val mls = MlsApplicationMessages(
-            native, relay, MlsApplicationDelivery(native, relay, owner), owner, backgroundScope,
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
         )
         val repository = repository(mlsMessages = mls)
         observe(repository)

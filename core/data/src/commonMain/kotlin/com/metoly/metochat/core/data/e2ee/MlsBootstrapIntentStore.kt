@@ -21,7 +21,18 @@ internal interface MlsBootstrapIntentStore {
         ownerId: String, conversationId: String, senderDeviceId: String,
         preparedBootstrapId: String?,
     ): String?
+
+    /** Cold-start activation retries for the current owner/installation, not a list of keys. */
+    suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap>
+
+    /** Forget only the exact attempt after native and server state both confirm activation. */
+    suspend fun complete(
+        ownerId: String, conversationId: String, senderDeviceId: String, bootstrapId: String,
+    ): Boolean
 }
+
+@Serializable
+internal data class MlsPendingBootstrap(val conversationId: String, val bootstrapId: String)
 
 @Serializable
 internal data class MlsBootstrapIntent(
@@ -62,6 +73,45 @@ internal class RoomMlsBootstrapIntentStore(
             metadata.put(MetadataEntity(name, Json.encodeToString(MlsBootstrapIntent(ownerId, senderDeviceId, id))))
             if (owner.userId.value != ownerId) return@write null
             id
+        }
+    }
+
+    override suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap> {
+        if (owner.userId.value != ownerId || !DEVICE_ID.matches(senderDeviceId) ||
+            metadata.get(MetadataEntity.OWNER_USER_ID) != ownerId
+        ) return emptyList()
+        // Do not skip malformed rows: a corrupt retry reservation needs recovery, not a fresh
+        // claim with a different ID. Values here are only public random retry IDs, never keys.
+        val entries = metadata.listByPrefix(PREFIX).map { row ->
+            val conversationId = row.name.removePrefix(PREFIX)
+            val intent = Json.decodeFromString<MlsBootstrapIntent>(row.value)
+            if (!canonicalUuid(conversationId) || !canonicalUuid(intent.bootstrapId) ||
+                intent.ownerId != ownerId || !DEVICE_ID.matches(intent.senderDeviceId)
+            ) error("Invalid MLS bootstrap intent")
+            intent.senderDeviceId to MlsPendingBootstrap(conversationId, intent.bootstrapId)
+        }
+        if (owner.userId.value != ownerId) return emptyList()
+        return entries.filter { it.first == senderDeviceId }.map { it.second }
+    }
+
+    override suspend fun complete(
+        ownerId: String, conversationId: String, senderDeviceId: String, bootstrapId: String,
+    ): Boolean {
+        if (owner.userId.value != ownerId || !canonicalUuid(conversationId) ||
+            !canonicalUuid(bootstrapId) || !DEVICE_ID.matches(senderDeviceId)
+        ) return false
+        return transactions.write {
+            if (owner.userId.value != ownerId || metadata.get(MetadataEntity.OWNER_USER_ID) != ownerId) {
+                return@write false
+            }
+            val name = PREFIX + conversationId
+            val saved = metadata.get(name)?.let { Json.decodeFromString<MlsBootstrapIntent>(it) }
+                ?: return@write true // Idempotent post-activation cleanup.
+            if (saved.ownerId != ownerId || saved.senderDeviceId != senderDeviceId ||
+                saved.bootstrapId != bootstrapId
+            ) return@write false
+            metadata.delete(name)
+            owner.userId.value == ownerId
         }
     }
 

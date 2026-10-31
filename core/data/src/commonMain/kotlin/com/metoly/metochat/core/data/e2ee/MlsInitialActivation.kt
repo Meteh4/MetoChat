@@ -28,8 +28,9 @@ internal sealed interface MlsInitialActivationOutcome {
  * durable group and its independent device pins. Run again after reconnection/receipt changes:
  * activation is idempotent, and an unknown RPC result is confirmed by reading the exact state.
  *
- * This path does not handle a later membership change or eliminate verify_before_send. It is
- * intentionally not wired into the shipping UI without a production native store on each OS.
+ * This path does not handle a later membership change or eliminate verify_before_send. The
+ * creation path invokes it only with the same native session store used for Welcome and text;
+ * no production provider is registered on any OS yet.
  */
 internal class MlsInitialActivation(
     private val welcome: MlsInitialWelcomeRemoteDataSource,

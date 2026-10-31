@@ -11,7 +11,8 @@ import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
  * eventual Android/iOS/Desktop implementation must use an owner-bound SQLCipher store and
  * OS-protected keys. A server directory response alone must NOT seed trusted signing-key pins;
  * first-use trust, identity changes, independent device authentication and rollback checks are
- * unsolved product requirements. Until implemented, no MLS coordinator is bound to the composer.
+ * unsolved product requirements. Until implemented, no MLS coordinator has a native production
+ * provider; the composer refuses to use MLS rather than downgrade to legacy messaging.
  */
 internal interface MlsNativeInitialGroupStore {
     /** Reject a missing, changed or incomplete independently authenticated per-device pin set. */

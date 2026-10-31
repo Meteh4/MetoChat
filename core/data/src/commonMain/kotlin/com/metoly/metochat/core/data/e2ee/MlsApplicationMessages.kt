@@ -63,6 +63,7 @@ internal class MlsApplicationMessages(
     private val delivery: MlsApplicationDelivery,
     private val owner: LocalDataOwner,
     applicationScope: CoroutineScope,
+    private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -115,6 +116,17 @@ internal class MlsApplicationMessages(
                 return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
             }
             if (existing == null) {
+                // The old verify-before-send policy is not a UI decoration. An initial Welcome
+                // or a server directory result cannot authorize a new native ratchet step.
+                val verified = try {
+                    verifiedForSend(userId, conversationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                if (!verified) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
                 // Do not advance this sender ratchet again while an earlier committed wire may
                 // still be missing from the relay. Re-encrypting a later draft could strand a
                 // peer at a generation gap. The native store MUST enforce this atomically too.
@@ -172,6 +184,7 @@ internal class MlsApplicationMessages(
                     MlsTextSendOutcome.Confirmed(result.messageId)
                 }
                 MlsDeliveryOutcome.SessionChanged -> MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                MlsDeliveryOutcome.VerificationRequired -> MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
                 MlsDeliveryOutcome.StaleEpoch -> MlsTextSendOutcome.Failed(MessageError.KeyChangedDuringSend)
                 MlsDeliveryOutcome.RetryExactWire -> MlsTextSendOutcome.Failed(MessageError.Network)
                 MlsDeliveryOutcome.NotEnabled, MlsDeliveryOutcome.ProtectedStoreUnavailable ->

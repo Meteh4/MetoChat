@@ -32,7 +32,10 @@ internal class MlsApplicationDeliveryTest {
     private val owner = FakeLocalDataOwner(userId)
     private val outbox = FakeProtectedOutbox(MlsProtectedAttempt(userId, prepared))
     private val remote = FakeRemote()
-    private val delivery = MlsApplicationDelivery(outbox, remote, owner)
+    private var verified = true
+    private val delivery = MlsApplicationDelivery(outbox, remote, owner) { user, chat ->
+        verified && user == userId && chat == conversationId
+    }
 
     @Test
     fun preparedWireIsSentOnceAndAcknowledgedOnlyOnExactResponse() = runTest {
@@ -64,6 +67,16 @@ internal class MlsApplicationDeliveryTest {
         assertEquals(MlsDeliveryOutcome.RetryExactWire, delivery.sendCommitted(clientId))
         assertEquals(emptyList(), remote.sent)
         assertEquals(emptyList(), outbox.acknowledgements)
+    }
+
+    @Test
+    fun changedTrustStopsEvenPreviouslyCommittedWireFromBeingTransmitted() = runTest {
+        verified = false
+        assertEquals(MlsDeliveryOutcome.VerificationRequired, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        remote.confirmed = remote.reply()
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent) // Read-only exact confirmation is still safe.
     }
 
     @Test

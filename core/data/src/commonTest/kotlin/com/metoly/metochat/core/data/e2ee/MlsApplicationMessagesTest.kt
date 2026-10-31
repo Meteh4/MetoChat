@@ -35,10 +35,15 @@ internal class MlsApplicationMessagesTest {
     private val remote = FakeMlsApplicationRemote(alice, groupId)
     private val online = MutableStateFlow(true)
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var verified = true
+    private val checkVerified: suspend (String, String) -> Boolean = { user, chat ->
+        verified && user == alice && chat == conversation
+    }
 
     private fun TestScope.service(): MlsApplicationMessages = MlsApplicationMessages(
-        native = native, remote = remote, delivery = MlsApplicationDelivery(native, remote, owner),
-        owner = owner, applicationScope = backgroundScope,
+        native = native, remote = remote,
+        delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
+        owner = owner, applicationScope = backgroundScope, verifiedForSend = checkVerified,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -68,6 +73,15 @@ internal class MlsApplicationMessagesTest {
             .last().data.messages.map { (it.content as MessageContent.Text).body })
         assertEquals(1, native.completed.size, "Own wire is opened in receive order after the ack")
         assertEquals(remote.rows.single().id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun unverifiedMlsGroupCannotAdvanceRatchetOrSendEvenWithActivatedServerState() = runTest {
+        verified = false
+        val result = service().sendText(conversation, client, "do not transmit")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired), result)
+        assertEquals(0, native.prepareCalls)
+        assertTrue(remote.sent.isEmpty())
     }
 
     @Test
