@@ -26,6 +26,10 @@ supabase/
 > export is a legal obligation, so run `supabase db push` first, then `supabase functions deploy`.
 
 > **Never** use the `service_role` / secret key in the app. It bypasses Row Level Security.
+>
+> **Pre-release MLS work:** [MLS_TRANSPORT.md](MLS_TRANSPORT.md) lists the un-deployed,
+> disabled-by-default migrations and their non-activation/verification limits. Do not deploy
+> them as a shortcut to enabling messaging or remove the current verification gate.
 
 ## 2. Apply the configuration
 

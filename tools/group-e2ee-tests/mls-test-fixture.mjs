@@ -1,0 +1,83 @@
+import { PGlite } from "@electric-sql/pglite";
+import { readFile } from "node:fs/promises";
+
+// Isolated PostgreSQL engine, with only the existing chat/session tables used by the real
+// migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
+export async function createMlsDb({ withWelcomes = false } = {}) {
+  const db = new PGlite();
+  await db.exec(`
+create role anon;
+create role authenticated;
+create role service_role;
+create schema auth;
+create schema storage;
+create table storage.objects(bucket_id text not null, name text not null);
+alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated;
+grant insert, select on storage.objects to authenticated;
+create function storage.foldername(text) returns text[] language sql immutable as $$
+    select (string_to_array($1,'/'))[1:3]
+$$;
+create function public.chat_media_conversation_id(text) returns uuid language sql immutable as $$
+    select (string_to_array($1,'/'))[1]::uuid
+$$;
+
+create table public.profiles(id uuid primary key);
+create table auth.sessions(id uuid primary key, user_id uuid not null);
+create table public.device_sessions(
+    user_id uuid not null, auth_session_id uuid not null, device_id text, revoked_at timestamptz
+);
+create table public.conversations(
+    id uuid primary key, group_sender_key_version integer not null default 1,
+    group_photo_path text, last_message_at timestamptz
+);
+create table public.conversation_participants(
+    conversation_id uuid not null references public.conversations(id) on delete cascade,
+    user_id uuid not null references public.profiles(id) on delete cascade,
+    joined_at timestamptz not null default now(),
+    primary key(conversation_id,user_id)
+);
+create table public.messages(
+    id uuid primary key, conversation_id uuid not null references public.conversations(id),
+    kind text not null, body text, ciphertext text, nonce text, sender_key_id text,
+    signature text, group_epoch integer, is_encrypted boolean not null default false,
+    reply_to_id uuid, deleted_at timestamptz, latitude double precision, longitude double precision,
+    location_label text, link_preview jsonb
+);
+create table public.message_attachments(
+    message_id uuid not null references public.messages(id), storage_path text not null
+);
+create function auth.uid() returns uuid language sql stable as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+create function public.is_conversation_participant(uuid) returns boolean language sql stable security definer as $$
+    select exists (select 1 from public.conversation_participants cp
+        where cp.conversation_id=$1 and cp.user_id=auth.uid())
+$$;
+create policy "Participants can upload chat media into their own folder"
+    on storage.objects for insert to authenticated
+    with check (bucket_id='chat-media' and
+        (storage.foldername(name))[2]=(select auth.uid())::text and
+        array_length(storage.foldername(name),1)=3 and
+        public.is_conversation_participant(public.chat_media_conversation_id(name)));
+create function public.require_auth_session() returns uuid language plpgsql stable as $$
+declare session_id uuid := nullif(current_setting('request.jwt.claim.session_id', true), '')::uuid;
+begin
+    if not exists (select 1 from auth.sessions s where s.id = session_id and s.user_id = auth.uid()) then
+        raise exception 'device_session_ended' using errcode = 'MC028';
+    end if;
+    return session_id;
+end;
+$$;
+create function public.broadcast_signal(text, text, jsonb) returns void language plpgsql as $$ begin end; $$;
+create function public.signal_conversation_participants(uuid) returns void language plpgsql as $$ begin end; $$;
+  `);
+  for (const name of [
+    "20261202120000_mls_device_key_packages.sql",
+    "20261203120000_mls_application_transport.sql",
+    ...(withWelcomes ? ["20261204120000_mls_initial_welcomes.sql"] : []),
+  ]) {
+    await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
+  }
+  return db;
+}
