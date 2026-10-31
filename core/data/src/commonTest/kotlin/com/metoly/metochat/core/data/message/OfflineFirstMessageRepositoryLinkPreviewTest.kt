@@ -7,6 +7,8 @@ import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
@@ -62,6 +64,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
+    private val mlsRemote = FakeMlsRoutingRemoteDataSource()
     private val timelines = mutableListOf<MessageTimeline>()
 
     private fun e2eeManager(scope: CoroutineScope) = E2eeKeyManager(
@@ -100,6 +103,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             groupGate = groupGate,
+            mlsRouting = MlsRoutingGate(mlsRemote, owner),
             newClientId = { "client-link-1" },
         )
 
@@ -139,6 +143,18 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, "pinned-public-key"))
         assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
         assertEquals(listOf(url), remote.unfurledUrls)
+    }
+
+    @Test
+    fun `MLS-from-birth URL never reaches the server even after a legacy preview cache hit`() = runTest {
+        val repository = createRepository()
+        val url = "https://kotlinlang.org/private"
+        remote.unfurlResponses[url] = LinkPreviewDto(url = url, domain = "kotlinlang.org", title = "Public card")
+        assertEquals("Public card", (repository.unfurlLink(url, conversationId) as AppResult.Success).data?.title)
+        mlsRemote.protectedConversations += CONVERSATION
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        assertEquals(listOf(url), remote.unfurledUrls)
+        assertTrue(mlsRemote.checked.size >= 2)
     }
 
     @Test

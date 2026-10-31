@@ -86,6 +86,7 @@ create function public.signal_conversation_participants(uuid) returns void langu
     ...(withWelcomes ? [
       "20261204120000_mls_initial_welcomes.sql",
       "20261205120000_mls_pending_legacy_guards.sql",
+      "20261206120000_mls_client_routing_requirement.sql",
     ] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));

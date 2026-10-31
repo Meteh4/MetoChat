@@ -32,6 +32,7 @@ import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
@@ -344,6 +345,7 @@ class ChatViewModelTest {
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
                 security = security,
                 verifySafetyNumber = if (encrypted) VerifySafetyNumberUseCase(cryptoPlatform) else null,
+                sealed = IsSealedConversationUseCase(messages),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -401,6 +403,30 @@ class ChatViewModelTest {
 
         assertFalse(reopened.state.value.isLoading)
         assertEquals(expected, reopened.state.value.items)
+    }
+
+    @Test
+    fun `MLS-required pending chat blocks server-side work without claiming an encryption lock`() = runTest(dispatcher) {
+        messages.requiresSealedSend = true
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(IsSealedConversationUseCase(messages)(conversationId))
+        assertFalse(viewModel.state.value.isEncrypted)
+    }
+
+    @Test
+    fun `an active group cipher may show the lock only after establishment`() = runTest(dispatcher) {
+        messages.requiresSealedSend = true
+        messages.activeGroupEncryption = true
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isEncrypted)
     }
 
     @Test

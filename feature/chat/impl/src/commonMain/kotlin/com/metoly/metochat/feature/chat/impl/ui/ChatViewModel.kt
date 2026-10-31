@@ -929,9 +929,12 @@ internal class ChatViewModel(
                     val security = securityOf(peerId)
                     // Answered separately: a chat created as E2EE has no safety number until its
                     // peer key is pinned, and it is already encrypted for all that.
+                    // A required-but-not-yet-established MLS chat (or a failed mode lookup) must
+                    // not display an E2EE lock. The fail-closed send/privacy policy is different
+                    // from evidence that a group cipher is actually active.
                     val isEncrypted = security != null ||
                         useCases.security?.isEndToEnd(conversationId) == true ||
-                        useCases.sealed?.invoke(conversationId) == true
+                        useCases.sealed?.hasActiveGroupEncryption(conversationId) == true
                     localState.update { local ->
                         val changed = security?.changedSafetyNumber
                         local.copy(

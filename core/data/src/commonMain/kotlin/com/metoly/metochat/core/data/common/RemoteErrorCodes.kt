@@ -126,4 +126,10 @@ internal object RemoteErrorCodes {
 
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"
+
+    /** The old message/media path was used for an MLS-only conversation (ML012). */
+    const val MLS_REQUIRED: String = "ML012"
+
+    /** MLS routing was requested for a conversation the caller cannot access (ML006). */
+    const val MLS_CONVERSATION_NOT_FOUND: String = "ML006"
 }

@@ -121,6 +121,13 @@ public interface MessageRepository {
      */
     public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
 
+    /**
+     * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
+     * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming
+     * messages are already protected. Direct-chat key state is exposed by E2eeDeviceKeys.
+     */
+    public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = false
+
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**

@@ -40,6 +40,8 @@ assert.deepEqual((await db.query(
   "select user_id from conversation_participants where conversation_id=$1 order by user_id", [direct],
 )).rows.map((row) => row.user_id), [alice, bob]);
 assert.equal((await db.query("select * from get_mls_conversation_state($1)", [direct])).rows.length, 0);
+// An empty MLS-from-birth conversation still requires MLS before any Welcome/session exists.
+assert.equal((await db.query("select get_conversation_mls_requirement($1) as required", [direct])).rows[0].required, true);
 await fails(db.query(
   "insert into mls_conversation_sessions(conversation_id,group_id,epoch,membership_revision,roster,enabled) values($1,$2,1,1,$3::jsonb,true)",
   [direct, Buffer.alloc(32, 8).toString("base64"), JSON.stringify([{ user_id: alice }])],
@@ -65,15 +67,20 @@ assert.equal((await createDirect(alice)).rows[0].id, direct);
 await as(alice, aliceSession);
 await db.exec("set role authenticated");
 await fails(db.query("select is_mls_conversation_protected($1)", [group]), "42501");
+assert.equal((await db.query("select get_conversation_mls_requirement($1) as required", [group])).rows[0].required, true);
+await fails(db.query("select get_conversation_mls_requirement($1)", [oldConversation]), "ML006");
+await fails(db.query("select get_conversation_mls_requirement(null)"), "ML006");
 await fails(db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)",
   [`${group}/${alice}/${messageId}/raw.jpg`]), "42501");
 assert.equal((await createDirect(bob)).rows[0].id, direct);
 await db.exec("reset role");
 await db.exec("set role service_role");
+await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "42501");
 assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [direct])).rows[0].protected, true);
 assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [group])).rows[0].protected, true);
 await db.exec("reset role");
 await db.exec("set role anon");
+await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "42501");
 await fails(createDirect(bob), "42501");
 await fails(createGroup([bob]), "42501");
 await db.exec("reset role");
@@ -83,6 +90,16 @@ await db.exec("reset role");
 await db.query("insert into friendships(requester_id,addressee_id,status) values($1,$2,'accepted')", [alice, carol]);
 await db.query("insert into conversations(id,kind,direct_key) values($1,'direct',$2)",
   [oldConversation, `${alice}:${carol}`]);
+await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)",
+  [oldConversation, alice]);
+await db.exec("set role authenticated");
+assert.equal((await db.query("select get_conversation_mls_requirement($1) as required", [oldConversation])).rows[0].required, false);
+await as(bob, bobSession);
+await fails(db.query("select get_conversation_mls_requirement($1)", [oldConversation]), "ML006");
+await as(alice, bobSession);
+await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "MC028");
+await as(alice, aliceSession);
+await db.exec("reset role");
 await fails(createDirect(carol), "ML024");
 await fails(db.query("update conversations set mls_from_creation=true where id=$1", [oldConversation]), "ML018");
 assert.equal((await db.query("select mls_from_creation from conversations where id=$1", [oldConversation])).rows[0].mls_from_creation, false);

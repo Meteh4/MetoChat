@@ -14,6 +14,8 @@ import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -165,6 +167,8 @@ internal class OfflineFirstMessageRepository(
     private val groupSession: GroupMessageCipherSession? = null,
     /** Server rollout switch for groups (ADR 0057); `null` keeps every group on its legacy path. */
     private val groupGate: GroupEncryptionGate? = null,
+    /** The MLS-from-birth status is checked before EVERY legacy send or upload. */
+    private val mlsRouting: MlsRoutingGate,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
@@ -588,7 +592,12 @@ internal class OfflineFirstMessageRepository(
      * forward/edit/search must not silently copy or expose plaintext on an unknown answer.
      */
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
-        e2ee.stateFor(conversationId).isE2ee || groupRequiresLocalSend(conversationId)
+        mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy ||
+            e2ee.stateFor(conversationId).isE2ee || groupRequiresLocalSend(conversationId)
+
+    override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
+        groupSession != null && mlsRouting.mode(conversationId.value) == MlsRoutingMode.Legacy &&
+            groupGate?.sendMode(conversationId.value) == GroupSendMode.SealedGroup
 
     /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
@@ -650,6 +659,9 @@ internal class OfflineFirstMessageRepository(
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
             val stored = storedMessage(messageId)
+            if (stored != null && mlsRouting.mode(stored.conversationId.value) != MlsRoutingMode.Legacy) {
+                throw MessagePreparationException(MessageError.EncryptionFailed)
+            }
             val content = stored?.content
             if (stored != null && content is MessageContent.Encrypted) {
                 // A sealed row has no body the server could write into (ADR 0048 §2.3): the edit is
@@ -814,6 +826,9 @@ internal class OfflineFirstMessageRepository(
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         val before = messages.get(messageId.value)
+        if (before != null && mlsRouting.mode(before.conversationId) != MlsRoutingMode.Legacy) {
+            return AppResult.Failure(MessageError.EncryptionFailed)
+        }
         val previewed = before?.toDomain()?.withReaction(UserId(viewerId), emoji)?.toEntity()
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.setReaction(messageId.value, emoji).toDomain() }
@@ -879,6 +894,9 @@ internal class OfflineFirstMessageRepository(
     ): EmptyResult<MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+            return AppResult.Failure(MessageError.EncryptionFailed)
+        }
         val before = messages.get(messageId.value)
         val stored = before?.toDomain()
         if (stored?.content is MessageContent.Encrypted) {
@@ -981,6 +999,11 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
         runAction("Forwarding a message") {
+            // The server-side forward copies content. It can never generate a device MLS wire or
+            // re-seal content for a pinned direct/group chat. No plaintext fallback on unknown mode.
+            if (requiresSealedSend(targetConversationId)) {
+                throw MessagePreparationException(MessageError.ActionNotAllowed)
+            }
             val clientId = clientIdForForward(sourceMessageId, targetConversationId)
             val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, clientId).toDomain()
             pendingForward.value = null
@@ -1061,7 +1084,8 @@ internal class OfflineFirstMessageRepository(
         // only a known plaintext direct chat may ask the server for a card. Check BEFORE the cache.
         if (conversationId == null) return AppResult.Success(null)
         val mayUnfurl = try {
-            !e2ee.isEndToEnd(conversationId) &&
+            mlsRouting.mode(conversationId.value) == MlsRoutingMode.Legacy &&
+                !e2ee.isEndToEnd(conversationId) &&
                 (groupGate == null || groupGate.sendMode(conversationId.value) == GroupSendMode.Direct)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1256,6 +1280,19 @@ internal class OfflineFirstMessageRepository(
             return
         }
         val plan = initial.plan ?: prepare(store, clientId, initial.draft) ?: return
+        // A pending MLS-from-birth chat has no session row yet. Checking ONLY the MLS session or
+        // the legacy group flag would send this draft in plaintext (and possibly upload raw media).
+        // Wait when offline; never treat a lookup error or missing authorization as legacy.
+        // SQL guards still decide atomically if the status changes after this lookup.
+        network.awaitOnline()
+        if (mlsRouting.mode(store.conversationId.value) != MlsRoutingMode.Legacy) {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return
+        }
+        if (owner.userId.value != store.userId) {
+            fail(store, clientId, MessageError.SessionExpired)
+            return
+        }
         // A direct pin or designation is local and works offline. A fresh group attempt needs a
         // definite rollout answer *before* Storage sees any bytes; an unknown answer is not a
         // plaintext fallback. Offline drafts wait for connectivity instead of failing immediately.

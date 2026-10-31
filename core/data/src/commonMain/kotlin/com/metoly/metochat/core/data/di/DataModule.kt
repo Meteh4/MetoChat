@@ -20,6 +20,7 @@ import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
@@ -168,6 +169,8 @@ public val dataModule: Module = module {
     single<MlsBootstrapIntentStore> {
         RoomMlsBootstrapIntentStore(metadata = get(), transactions = get(), owner = get())
     }
+    // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
+    single { MlsRoutingGate(remote = get(), owner = get()) }
     single { CryptoPlatform(keyStore = get()) }
     // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
     // used only for a group the server has switched on.
@@ -402,6 +405,7 @@ public val dataModule: Module = module {
             clock = get(),
             groupSession = get(),
             groupGate = get(),
+            mlsRouting = get(),
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

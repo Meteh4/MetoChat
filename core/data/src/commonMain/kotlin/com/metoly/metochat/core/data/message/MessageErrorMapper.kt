@@ -36,7 +36,9 @@ internal fun RemoteFailure.toMessageError(): MessageError = when (this) {
     is RemoteFailure.Domain -> when (code) {
         RemoteErrorCodes.CONVERSATION_NOT_FOUND,
         RemoteErrorCodes.E2EE_CONVERSATION_NOT_FOUND,
+        RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND,
         -> MessageError.ConversationNotFound
+        RemoteErrorCodes.MLS_REQUIRED -> MessageError.EncryptionFailed
         RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
         RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
         RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked

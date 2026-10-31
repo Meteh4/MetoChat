@@ -18,6 +18,8 @@ import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsConversationCreationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsInitialWelcomeRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsRoutingRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
@@ -79,6 +81,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseMlsConversationCreationRemoteDataSource) { bind<MlsConversationCreationRemoteDataSource>() }
     singleOf(::SupabaseMlsInitialWelcomeRemoteDataSource) { bind<MlsInitialWelcomeRemoteDataSource>() }
     singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
+    singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseDeviceSessionRemoteDataSource) { bind<DeviceSessionRemoteDataSource>() }

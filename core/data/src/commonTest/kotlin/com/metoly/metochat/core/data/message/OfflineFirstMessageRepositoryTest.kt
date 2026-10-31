@@ -11,6 +11,7 @@ import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
@@ -20,6 +21,7 @@ import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
@@ -110,6 +112,7 @@ class OfflineFirstMessageRepositoryTest {
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
+    private val mlsRemote = FakeMlsRoutingRemoteDataSource()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
     private val timelines: List<MessageTimeline>
@@ -198,6 +201,7 @@ class OfflineFirstMessageRepositoryTest {
             },
             groupGate = groupGate,
             groupSession = groupSession,
+            mlsRouting = MlsRoutingGate(mlsRemote, owner),
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
@@ -248,6 +252,87 @@ class OfflineFirstMessageRepositoryTest {
             val shownTwice = timeline.outgoing.map { it.clientId }.intersect(timeline.messages.map { it.clientId }.toSet())
             assertTrue(shownTwice.isEmpty(), "A message was shown twice: $shownTwice")
         }
+    }
+
+    @Test
+    fun `pending MLS chat never sends text through a legacy RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("private"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(repository.requiresSealedSend(conversationId))
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+    }
+
+    @Test
+    fun `MLS-from-birth group cannot be mistaken for the older sealed-group transport`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }))
+        observe(repository)
+
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        repository.sendMessage(conversationId, MessageDraft.Text("group secret"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(remote.sentRequests.isEmpty())
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun `unknown MLS routing fails before even a raw attachment upload`() = runTest {
+        mlsRemote.failure = IllegalStateException("MLS routing unavailable")
+        val repository = repository()
+        observe(repository)
+        files.files["picked/private.pdf"] = ByteArray(100)
+
+        repository.sendMessage(conversationId, MessageDraft.Document(
+            LocalFile("picked/private.pdf", "private.pdf", 100, "application/pdf"),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun `an offline queued draft is stopped when the conversation requires MLS on reconnect`() = runTest {
+        network.isOnline.value = false
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("queued"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+
+        mlsRemote.protectedConversations += CONVERSATION
+        network.isOnline.value = true
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun `a protected forward is not copied by the server`() = runTest {
+        remote.storeFromPeer("Private source")
+        mlsRemote.protectedConversations += TARGET
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(remote.stored.none { it.conversationId == TARGET })
     }
 
     @Test
@@ -797,6 +882,7 @@ class OfflineFirstMessageRepositoryTest {
         files.files["picked/group.jpg"] = ByteArray(128) { it.toByte() }
 
         assertTrue(repository.requiresSealedSend(conversationId))
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
         repository.sendMessage(conversationId, MessageDraft.Images(
             listOf(LocalFile("picked/group.jpg", "group.jpg", 128, "image/jpeg")),
         ))
@@ -871,6 +957,7 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Text("sealed group text"))
         runCurrent()
 
+        assertTrue(repository.hasActiveGroupEncryption(conversationId))
         assertEquals(1, remote.sentGroupRequests.size)
         assertTrue(remote.stored.single().isEncrypted)
         assertNotNull(remote.stored.single().signature)
