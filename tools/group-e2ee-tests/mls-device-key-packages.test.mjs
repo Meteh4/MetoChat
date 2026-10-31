@@ -14,8 +14,9 @@ create table auth.sessions(id uuid primary key, user_id uuid not null);
 create table public.device_sessions(
     user_id uuid not null,
     auth_session_id uuid not null,
-    device_id text not null,
-    revoked_at timestamptz
+    device_id text,
+    revoked_at timestamptz,
+    last_seen_at timestamptz not null default now()
 );
 create table public.conversations(
     id uuid primary key,
@@ -55,9 +56,12 @@ const aliceSession = "66666666-6666-6666-6666-666666666666";
 const aliceSecondSession = "77777777-7777-7777-7777-777777777777";
 const bobSession = "88888888-8888-8888-8888-888888888888";
 const outsiderSession = "99999999-9999-9999-9999-999999999999";
+const bobSecondSession = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const legacyAliceSession = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const aliceDevice = "alice-phone-01";
 const aliceSecondDevice = "alice-laptop-02";
 const bobDevice = "bob-phone-01";
+const bobSecondDevice = "bob-laptop-02";
 const outsiderDevice = "outsider-01";
 const signingKey = (number) => Buffer.alloc(32, number).toString("base64");
 const packageRef = (number) => Buffer.alloc(32, number).toString("base64");
@@ -117,8 +121,9 @@ await fails(register(aliceDevice, signingKey(1)), "MC028");
 await fails(directory(), "MC028");
 await as(alice, aliceSession);
 const missing = await directory();
-assert.equal(missing.length, 2, "a member without a device must not vanish from the roster");
-assert.ok(missing.every((row) => row.device_id === null && row.revision === 0));
+assert.equal(missing.length, 3, "all three live sessions need a directory row before enrollment");
+assert.ok(missing.every((row) => row.signature_key === null && row.revision === 0));
+assert.deepEqual(missing.map((row) => row.device_id), [aliceSecondDevice, aliceDevice, bobDevice]);
 await fails(register(bobDevice, signingKey(3)), "ML002");
 await fails(register(aliceDevice, "not a valid Ed25519 public key"), "ML001");
 assert.equal((await register(aliceDevice, signingKey(1))).rows[0].revision, 1);
@@ -130,6 +135,8 @@ assert.equal((await register(aliceSecondDevice, signingKey(2))).rows[0].revision
 await as(bob, bobSession);
 assert.equal((await register(bobDevice, signingKey(3))).rows[0].revision, 1);
 await fails(register("bob-laptop-02", signingKey(3)), "ML002");
+await db.query("update device_sessions set last_seen_at=now() where auth_session_id=$1", [bobSession]);
+assert.equal((await directory()).find((row) => row.user_id === bob).revision, 1);
 
 await as(alice, aliceSession);
 const roster = await directory();
@@ -151,17 +158,53 @@ await fails(publish(bobDevice, [{ ...item(4), package_ref: "invalid!" }]), "ML00
 await publish(bobDevice, [item(4), item(5)]);
 await publish(bobDevice, [item(4)]); // exact, unclaimed re-publish is idempotent
 await as(alice, aliceSession);
-await fails(claim(bobDevice, 2, signingKey(3)), "ML007");
-await fails(claim(bobDevice, 1, signingKey(2)), "ML007");
-await fails(claim(bobDevice, 1, signingKey(3), group, outsider), "ML006");
-const first = (await claim(bobDevice, 1, signingKey(3))).rows[0];
+await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, outsider]);
+await fails(claim(bobDevice, 1, signingKey(3)), "ML011"); // another group member lacks MLS keys
+await db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, outsider]);
+
+// A second signed-in device must NOT disappear, even before the mirror has a device row.
+// Even a valid KeyPackage for Bob's phone cannot be claimed until the new laptop enrolls.
+await db.query("insert into auth.sessions(id,user_id) values ($1,$2)", [bobSecondSession, bob]);
+await as(alice, aliceSession);
+const missingMirror = (await directory()).find((row) => row.user_id === bob && row.device_id === null);
+assert.equal(missingMirror.signature_key, null);
+await fails(claim(bobDevice, 1, signingKey(3)), "ML011");
+await db.query(
+  "insert into device_sessions(user_id,auth_session_id,device_id) values ($1,$2,$3)",
+  [bob, bobSecondSession, bobSecondDevice],
+);
+const missingBob = (await directory()).find((row) => row.device_id === bobSecondDevice);
+assert.equal(missingBob.signature_key, null);
+assert.equal(missingBob.credential_identity, null);
+assert.equal(missingBob.revision, 2);
+await fails(claim(bobDevice, 2, signingKey(3)), "ML011");
+await as(bob, bobSecondSession);
+assert.equal((await register(bobSecondDevice, signingKey(7))).rows[0].revision, 3);
+await as(alice, aliceSession);
+await fails(claim(bobDevice, 1, signingKey(3)), "ML007");
+assert.equal((await directory()).find((row) => row.device_id === bobSecondDevice).signature_key, signingKey(7));
+await fails(claim(bobDevice, 4, signingKey(3)), "ML007");
+await fails(claim(bobDevice, 3, signingKey(2)), "ML007");
+await fails(claim(bobDevice, 3, signingKey(3), group, outsider), "ML006");
+const first = (await claim(bobDevice, 3, signingKey(3))).rows[0];
 assert.equal(first.package_ref, packageRef(4));
 assert.equal(first.key_package, packageBytes(4));
 assert.equal(first.signature_key, signingKey(3));
 assert.equal(first.credential_identity, `metochat:mls:v1:${bob}:${bobDevice}`);
-const second = (await claim(bobDevice, 1, signingKey(3))).rows[0];
+const second = (await claim(bobDevice, 3, signingKey(3))).rows[0];
 assert.equal(second.package_ref, packageRef(5));
-await fails(claim(bobDevice, 1, signingKey(3)), "ML009");
+await fails(claim(bobDevice, 3, signingKey(3)), "ML009");
+
+// A pre-MLS session without a device ID also stays visible and blocks a one-device send.
+await db.query("insert into auth.sessions(id,user_id) values ($1,$2)", [legacyAliceSession, alice]);
+await db.query(
+  "insert into device_sessions(user_id,auth_session_id,device_id) values ($1,$2,null)",
+  [alice, legacyAliceSession],
+);
+assert.ok((await directory()).some((row) => row.user_id === alice && row.device_id === null && row.signature_key === null));
+await fails(claim(bobDevice, 3, signingKey(3)), "ML011");
+await db.query("update device_sessions set revoked_at=now() where auth_session_id=$1", [legacyAliceSession]);
+assert.equal((await directory()).find((row) => row.device_id === aliceDevice).revision, 4);
 await as(bob, bobSession);
 await fails(publish(bobDevice, [item(4)]), "ML005");
 await fails(publish(bobDevice, [{ ...item(5), key_package: packageBytes(7) }]), "ML005");
@@ -184,15 +227,20 @@ await db.exec("reset role");
 // The account owner can revoke an installation from another signed-in device. Neither replay nor
 // a new sign-in under the same ID can resurrect its signing key or its already claimed packages.
 await as(bob, bobSession);
-assert.equal((await revoke(bobDevice)).rows[0].revision, 2);
-assert.equal((await revoke(bobDevice)).rows[0].revision, 2);
+assert.equal((await revoke(bobDevice)).rows[0].revision, 4);
+assert.equal((await revoke(bobDevice)).rows[0].revision, 4);
 await fails(register(bobDevice, signingKey(3)), "ML003");
 await fails(publish(bobDevice, [item(6)]), "ML002");
 await fails(claim(aliceDevice, 1, signingKey(1), group, alice, bobDevice), "ML002");
 await as(alice, aliceSession);
 const afterRevoke = await directory();
-assert.deepEqual(afterRevoke.filter((row) => row.user_id === bob).map((row) => row.device_id), [null]);
-await fails(claim(bobDevice, 1, signingKey(3)), "ML007");
+assert.deepEqual(afterRevoke.filter((row) => row.user_id === bob).map((row) => row.device_id), [bobSecondDevice, bobDevice]);
+assert.equal(afterRevoke.find((row) => row.device_id === bobDevice).signature_key, null);
+await fails(claim(bobDevice, 2, signingKey(3)), "ML007");
+// A revoked MLS key still belongs to a signed-in device until that session also ends; it must
+// prevent a group claim. Bob's remaining enrolled laptop remains eligible afterwards.
+await db.query("update device_sessions set revoked_at=now() where auth_session_id=$1", [bobSession]);
+assert.deepEqual((await directory()).filter((row) => row.user_id === bob).map((row) => row.device_id), [bobSecondDevice]);
 
 // Signing out also removes a device from the live directory, even without an explicit MLS revoke.
 await db.query("update device_sessions set revoked_at=now() where auth_session_id=$1", [aliceSecondSession]);
@@ -208,7 +256,7 @@ await publish(aliceDevice, [item(200), item(201)]);
 await db.query("update mls_key_packages set expires_at=now()-interval '1 second' where package_ref=$1", [packageRef(200)]);
 await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, outsider]);
 await as(outsider, outsiderSession);
-assert.equal((await claim(aliceDevice, 2, signingKey(1), group, alice, outsiderDevice)).rows[0].package_ref, packageRef(201));
+assert.equal((await claim(aliceDevice, 5, signingKey(1), group, alice, outsiderDevice)).rows[0].package_ref, packageRef(201));
 await db.query("delete from profiles where id=$1", [outsider]);
 const consumed = (await db.query(
   "select claimed_by,claimed_at from mls_key_packages where package_ref=$1", [packageRef(201)],

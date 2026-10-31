@@ -1054,12 +1054,28 @@ internal class OfflineFirstMessageRepository(
     ): AppResult<LinkPreview?, MessageError> {
         val candidate = url.trim().takeIf { MessageLinks.isPreviewablePublicWebUrl(it) }
             ?: return AppResult.Success(null)
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        // The ViewModel suppresses previews in encrypted chats, but it is not a privacy boundary:
+        // other callers, restored drafts and a cached result could still leak a private URL to the
+        // server. Even a group still marked "legacy" can become encrypted during this request, so
+        // only a known plaintext direct chat may ask the server for a card. Check BEFORE the cache.
+        if (conversationId == null) return AppResult.Success(null)
+        val mayUnfurl = try {
+            !e2ee.isEndToEnd(conversationId) &&
+                (groupGate == null || groupGate.sendMode(conversationId.value) == GroupSendMode.Direct)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Cannot confirm plaintext link preview policy" }
+            false
+        }
+        if (!mayUnfurl) return AppResult.Success(null)
+        if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
         unfurlCache.getOrMiss(candidate)?.let { hit -> return AppResult.Success(hit.value) }
-        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
 
         return suspendRunCatching {
-            remote.unfurlLink(candidate, conversationId?.value)?.toDomain()
+            remote.unfurlLink(candidate, conversationId.value)?.toDomain()
         }.fold(
             onSuccess = { preview ->
                 unfurlCache.put(candidate, preview)

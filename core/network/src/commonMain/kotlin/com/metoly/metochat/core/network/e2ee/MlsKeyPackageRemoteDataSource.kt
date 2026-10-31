@@ -6,9 +6,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * One UNTRUSTED directory row. A member without a live registered device has a null device ID and
- * signing key; do not silently drop that member when building an MLS group. The credential is the
- * required UTF-8 MLS credential identity, not independent proof that this is the right person.
+ * One UNTRUSTED directory row. A participant without a live session has a null device ID;
+ * an active session with no enrolled MLS key may have a device ID but has a null signing key.
+ * Neither row may be dropped when building an MLS group. The credential is the required UTF-8
+ * MLS credential identity, not independent proof that this is the right person.
  */
 @Serializable
 public data class MlsDeviceDirectoryRowDto(

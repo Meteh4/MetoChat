@@ -13,7 +13,9 @@ import com.metoly.metochat.core.model.message.MessageError
  * Asks the server's `unfurl-link` Edge Function for the Open Graph card of [url] (ADR 0045).
  *
  * Non-public, non-HTTP(S), or malformed URLs are short-circuited locally to `Success(null)` without
- * making a network call, and third-party HTML is never fetched on the client.
+ * making a network call. The repository only sends URLs for known plaintext direct chats; any
+ * group, encrypted/unknown chat or missing conversation ID is suppressed. HTML is never fetched
+ * on the client.
  */
 public class UnfurlLinkUseCase(
     private val repository: MessageRepository,

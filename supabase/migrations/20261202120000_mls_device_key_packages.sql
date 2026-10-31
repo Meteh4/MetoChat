@@ -52,6 +52,56 @@ alter table public.mls_key_packages enable row level security;
 revoke all on table public.mls_device_directory, public.mls_directory_revisions,
     public.mls_key_packages from public, anon, authenticated;
 
+-- Sign-in, sign-out, device ID repair and session revocation all change the device roster even
+-- when the MLS key table itself did not change. Advance existing MLS revisions at the source of
+-- the installation lifecycle, so stale snapshots cannot authorize a new package claim.
+-- Accounts with no MLS registration need no revision until their first key is published.
+create function public.bump_mls_directory_on_device_session_change()
+returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+    if tg_op = 'INSERT' then
+        if new.revoked_at is null then
+            update public.mls_directory_revisions r set revision = r.revision + 1
+            where r.user_id = new.user_id;
+        end if;
+        return new;
+    elsif tg_op = 'DELETE' then
+        if old.revoked_at is null then
+            update public.mls_directory_revisions r set revision = r.revision + 1
+            where r.user_id = old.user_id;
+        end if;
+        return old;
+    end if;
+
+    if old.user_id is distinct from new.user_id then
+        if old.revoked_at is null then
+            update public.mls_directory_revisions r set revision = r.revision + 1
+            where r.user_id = old.user_id;
+        end if;
+        if new.revoked_at is null then
+            update public.mls_directory_revisions r set revision = r.revision + 1
+            where r.user_id = new.user_id;
+        end if;
+    elsif (old.revoked_at is null) is distinct from (new.revoked_at is null) or
+        (new.revoked_at is null and (
+            old.device_id is distinct from new.device_id or
+            old.auth_session_id is distinct from new.auth_session_id
+        ))
+    then
+        update public.mls_directory_revisions r set revision = r.revision + 1
+        where r.user_id = new.user_id;
+    end if;
+    return new;
+end;
+$$;
+
+create trigger mls_directory_device_session_revision
+    after insert or update or delete on public.device_sessions
+    for each row execute function public.bump_mls_directory_on_device_session_change();
+revoke execute on function public.bump_mls_directory_on_device_session_change()
+    from public, anon, authenticated;
+
 -- Register exactly the device belonging to this GoTrue session. A re-publish with the same key
 -- is idempotent; changing a key or reusing a revoked device ID is forbidden. A new installation
 -- must enroll with a NEW device ID, and recipients must notice the directory revision change.
@@ -109,10 +159,12 @@ begin
 end;
 $$;
 
--- One row per current conversation participant and live installation; a participant with NO
--- registered device is returned with NULL device columns, so clients fail closed rather than
--- mistakenly concluding that everyone in the group has keys. An auth session must still be live.
--- This is a directory snapshot, not identity verification or a claim that an MLS group is ready.
+-- One row per current conversation participant and live installation. An active GoTrue session
+-- without a device_sessions row, a legacy session without a device ID, or an enrolled device
+-- without a signing key MUST remain in the answer with a NULL signing key: omitting any of them
+-- would let a sender silently skip a peer device. A participant with no live installation also
+-- gets a NULL device row. This is a directory snapshot, not identity verification or proof that
+-- an MLS group is ready.
 create function public.get_mls_device_directory(p_conversation_id uuid)
 returns table (
     user_id uuid, revision bigint, device_id text, signature_key text,
@@ -133,25 +185,28 @@ begin
         raise exception 'conversation_not_found' using errcode = 'ML006';
     end if;
     return query
-    select cp.user_id, coalesce(r.revision, 0::bigint), d.device_id,
+    select cp.user_id, coalesce(r.revision, 0::bigint), active.device_id,
         d.signature_key,
-        case when d.device_id is not null then
-            'metochat:mls:v1:' || cp.user_id::text || ':' || d.device_id
+        case when d.signature_key is not null then
+            'metochat:mls:v1:' || cp.user_id::text || ':' || active.device_id
         end,
         c.group_sender_key_version
     from public.conversation_participants cp
     join public.conversations c on c.id = cp.conversation_id
     left join public.mls_directory_revisions r on r.user_id = cp.user_id
+    -- Start from GoTrue sessions, NOT published keys or the device_sessions mirror. A newly
+    -- authenticated installation may not have registered in the mirror yet. A deliberately
+    -- revoked mirror row is excluded even if GoTrue has not removed its session yet.
+    left join lateral (
+        select distinct ds.device_id from auth.sessions s
+        left join public.device_sessions ds on ds.auth_session_id = s.id and ds.user_id = s.user_id
+        where s.user_id = cp.user_id
+          and (ds.auth_session_id is null or ds.revoked_at is null)
+    ) active on true
     left join public.mls_device_directory d on d.user_id = cp.user_id
-        and d.revoked_at is null
-        and exists (
-            select 1 from public.device_sessions ds
-            join auth.sessions s on s.id = ds.auth_session_id and s.user_id = ds.user_id
-            where ds.user_id = d.user_id and ds.device_id = d.device_id
-              and ds.revoked_at is null
-        )
+        and d.device_id = active.device_id and d.revoked_at is null
     where cp.conversation_id = p_conversation_id
-    order by cp.user_id, d.device_id;
+    order by cp.user_id, active.device_id;
 end;
 $$;
 
@@ -306,6 +361,30 @@ begin
     where r.user_id = p_recipient_user_id for share;
     if current_revision is distinct from p_expected_revision then
         raise exception 'mls_directory_changed' using errcode = 'ML007';
+    end if;
+    -- A valid key for ONE device cannot justify leaving another participant or installation
+    -- behind. Check every member before consuming a one-time package, including a member with
+    -- no live installation at all. The eventual MLS message send must recheck the full roster.
+    if exists (
+        select 1 from public.conversation_participants cp
+        where cp.conversation_id = p_conversation_id and not exists (
+            select 1 from auth.sessions s
+            join public.device_sessions ds on ds.user_id = s.user_id and ds.auth_session_id = s.id
+            join public.mls_device_directory d on d.user_id = ds.user_id
+                and d.device_id = ds.device_id and d.revoked_at is null
+            where s.user_id = cp.user_id and ds.revoked_at is null
+        )
+    ) or exists (
+        select 1 from public.conversation_participants cp
+        join auth.sessions s on s.user_id = cp.user_id
+        left join public.device_sessions ds on ds.auth_session_id = s.id and ds.user_id = s.user_id
+        left join public.mls_device_directory d on d.user_id = s.user_id
+            and d.device_id = ds.device_id and d.revoked_at is null
+        where cp.conversation_id = p_conversation_id
+          and (ds.auth_session_id is null or ds.revoked_at is null)
+          and (ds.device_id is null or d.signature_key is null)
+    ) then
+        raise exception 'mls_device_not_enrolled' using errcode = 'ML011';
     end if;
     select kp.* into chosen from public.mls_key_packages kp
     where kp.user_id = p_recipient_user_id and kp.device_id = p_recipient_device_id

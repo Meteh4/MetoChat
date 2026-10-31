@@ -168,8 +168,10 @@ public interface MessageRepository {
 
     /**
      * Resolves server-side Open Graph metadata for [url] via the SSRF-allowlisted `unfurl-link`
-     * Edge Function (ADR 0045). Returns `Success(null)` when the URL carries no previewable
-     * metadata or is blocked by the server's SSRF policy; never fetches third-party HTML on device.
+     * Edge Function (ADR 0045). Only a known plaintext direct chat may request a card. Any
+     * encrypted chat, group (including one still in rollout), unknown chat or missing conversation
+     * ID returns `Success(null)` without sending the URL to the server. Non-previewable and
+     * SSRF-blocked URLs also return null. HTML is never fetched on device.
      */
     public suspend fun unfurlLink(
         url: String,
