@@ -5,6 +5,7 @@ package com.metoly.metochat.core.network.e2ee
 import com.metoly.metochat.core.network.SupabaseJson
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlin.time.Instant
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -50,13 +51,13 @@ internal class SupabaseMlsApplicationRemoteDataSource(
 
     override suspend fun fetch(
         conversationId: String,
-        beforeCreatedAt: String?,
+        beforeCreatedAt: Instant?,
         beforeId: String?,
         limit: Int,
     ): List<MlsApplicationMessageDto> =
         supabase.postgrest.rpc("get_mls_application_messages", buildJsonObject {
             put("p_conversation_id", conversationId)
-            put("p_before_created_at", beforeCreatedAt)
+            put("p_before_created_at", beforeCreatedAt?.toString())
             put("p_before_id", beforeId)
             put("p_limit", limit)
         }).decodeList<MlsApplicationMessageDto>()

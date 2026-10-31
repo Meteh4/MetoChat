@@ -7,6 +7,7 @@ import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 
 /**
  * A native, owner-bound, encrypted store's committed outbox row. The native implementation MUST
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CancellationException
  * SQLCipher transaction as the ratchet and locally protected sent history. A Kotlin/Room draft
  * must never implement this interface; the feasibility tool is not a production implementation.
  */
+@Serializable
 internal data class MlsProtectedAttempt(val ownerId: String, val prepared: MlsPreparedWireDto)
 
 internal interface MlsProtectedOutbox {
@@ -24,15 +26,16 @@ internal interface MlsProtectedOutbox {
     suspend fun acknowledge(clientId: String, messageId: String)
 }
 
+@Serializable
 internal sealed interface MlsDeliveryOutcome {
-    data class Confirmed(val messageId: String) : MlsDeliveryOutcome
-    data object NoPreparedWire : MlsDeliveryOutcome
-    data object ProtectedStoreUnavailable : MlsDeliveryOutcome
-    data object SessionChanged : MlsDeliveryOutcome
-    data object NotEnabled : MlsDeliveryOutcome
-    data object StaleEpoch : MlsDeliveryOutcome
-    data object RetryExactWire : MlsDeliveryOutcome
-    data object ConfirmationUnknown : MlsDeliveryOutcome
+    @Serializable data class Confirmed(val messageId: String) : MlsDeliveryOutcome
+    @Serializable data object NoPreparedWire : MlsDeliveryOutcome
+    @Serializable data object ProtectedStoreUnavailable : MlsDeliveryOutcome
+    @Serializable data object SessionChanged : MlsDeliveryOutcome
+    @Serializable data object NotEnabled : MlsDeliveryOutcome
+    @Serializable data object StaleEpoch : MlsDeliveryOutcome
+    @Serializable data object RetryExactWire : MlsDeliveryOutcome
+    @Serializable data object ConfirmationUnknown : MlsDeliveryOutcome
 }
 
 /**
@@ -103,10 +106,11 @@ internal class MlsApplicationDelivery(
         return acknowledgeIfExact(userId, attempt, response)
     }
 
+    @Serializable
     private sealed interface Confirmation {
-        data class Found(val message: MlsApplicationMessageDto) : Confirmation
-        data object Missing : Confirmation
-        data object Unavailable : Confirmation
+        @Serializable data class Found(val message: MlsApplicationMessageDto) : Confirmation
+        @Serializable data object Missing : Confirmation
+        @Serializable data object Unavailable : Confirmation
     }
 
     private suspend fun confirm(prepared: MlsPreparedWireDto): Confirmation = try {

@@ -10,6 +10,7 @@ import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 import kotlinx.coroutines.test.runTest
 
 internal class MlsApplicationDeliveryTest {
@@ -141,7 +142,7 @@ internal class MlsApplicationDeliveryTest {
             wireVersion = prepared.wireVersion,
             wire = prepared.wire,
             roster = prepared.roster,
-            createdAt = "2026-12-03T12:00:00Z",
+            createdAt = Instant.parse("2026-12-03T12:00:00Z"),
         )
 
         override suspend fun state(conversationId: String): MlsConversationStateDto? {
@@ -163,7 +164,7 @@ internal class MlsApplicationDeliveryTest {
 
         override suspend fun fetch(
             conversationId: String,
-            beforeCreatedAt: String?,
+            beforeCreatedAt: Instant?,
             beforeId: String?,
             limit: Int,
         ): List<MlsApplicationMessageDto> = emptyList()

@@ -1,0 +1,170 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
+import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
+import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageWriteDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsWelcomeRecipientDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.time.Instant
+
+internal object MlsWelcomeTestFixture {
+    const val conversation = "11111111-1111-1111-1111-111111111111"
+    const val bootstrap = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    const val alice = "33333333-3333-3333-3333-333333333333"
+    const val bob = "44444444-4444-4444-4444-444444444444"
+    const val aliceDevice = "alice-phone-01"
+    const val tablet = "alice-tablet-02"
+    const val bobDevice = "bob-phone-01"
+    const val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+    val createdAt = Instant.parse("2026-12-04T12:00:00Z")
+    val rows = listOf(
+        row(alice, aliceDevice, 2), row(alice, tablet, 2), row(bob, bobDevice, 1),
+    )
+
+    fun row(userId: String, deviceId: String, revision: Long): MlsDeviceDirectoryRowDto =
+        MlsDeviceDirectoryRowDto(
+            userId = userId, revision = revision, deviceId = deviceId,
+            signatureKey = "signature-$deviceId",
+            credentialIdentity = "metochat:mls:v1:$userId:$deviceId",
+            membershipRevision = 4,
+        )
+
+    fun received(prepared: MlsPreparedWelcomeDto, recipient: MlsWelcomeRecipientDto): MlsReceivedWelcomeDto =
+        MlsReceivedWelcomeDto(
+            conversationId = prepared.conversationId, bootstrapId = prepared.bootstrapId,
+            senderId = alice, senderDeviceId = prepared.senderDeviceId,
+            groupId = prepared.groupId, epoch = 1, membershipRevision = prepared.membershipRevision,
+            roster = prepared.roster, recipients = prepared.recipients,
+            welcomeWire = prepared.welcomeWire, wireVersion = prepared.wireVersion,
+            packageRef = recipient.packageRef, createdAt = createdAt,
+        )
+
+    fun prepared(): MlsPreparedWelcomeDto = MlsPreparedWelcomeDto(
+        conversationId = conversation, bootstrapId = bootstrap, senderDeviceId = aliceDevice,
+        groupId = groupId, membershipRevision = 4,
+        roster = rows.map { MlsWireRecipientDto(
+            it.userId, it.revision, it.deviceId, it.signatureKey, it.credentialIdentity,
+        ) },
+        recipients = listOf(
+            MlsWelcomeRecipientDto(alice, tablet, "ref-tablet"),
+            MlsWelcomeRecipientDto(bob, bobDevice, "ref-bob"),
+        ),
+        welcomeWire = "authenticated-MLS-Welcome-fixture",
+    )
+}
+
+internal class FakeMlsDirectory : MlsKeyPackageRemoteDataSource {
+    var rows = MlsWelcomeTestFixture.rows
+    var fetches = 0
+    override suspend fun registerDevice(deviceId: String, signatureKey: String): Long = error("unused")
+    override suspend fun fetchDirectory(conversationId: String): List<MlsDeviceDirectoryRowDto> {
+        fetches++
+        return rows
+    }
+    override suspend fun publishPackages(deviceId: String, packages: List<MlsKeyPackageWriteDto>): Unit = error("unused")
+    override suspend fun claimPackage(
+        senderDeviceId: String, conversationId: String, recipientUserId: String,
+        recipientDeviceId: String, expectedRevision: Long, expectedSignatureKey: String,
+    ): MlsClaimedKeyPackageDto = error("use bound Welcome claims")
+    override suspend fun revokeDevice(deviceId: String): Long = error("unused")
+}
+
+internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
+    var trusted = true
+    var joined = true
+    var existing: MlsProtectedWelcome? = null
+    var verifyCalls = 0
+    var prepareCalls = 0
+    var acceptCalls = 0
+    var onAccept: () -> Unit = {}
+    override suspend fun verifyDirectory(
+        ownerId: String, conversationId: String, senderDeviceId: String,
+        roster: List<MlsWireRecipientDto>,
+    ): Boolean {
+        verifyCalls++
+        return trusted
+    }
+    override suspend fun prepareInitial(
+        ownerId: String, conversationId: String, bootstrapId: String, senderDeviceId: String,
+        membershipRevision: Int, roster: List<MlsWireRecipientDto>,
+        claimed: List<MlsClaimedKeyPackageDto>,
+    ): MlsProtectedWelcome {
+        prepareCalls++
+        val recipients = roster.filterNot { it.userId == ownerId && it.deviceId == senderDeviceId }
+            .mapIndexed { index, row ->
+                MlsWelcomeRecipientDto(row.userId, row.deviceId.orEmpty(), claimed[index].packageRef)
+            }
+        val attempt = MlsProtectedWelcome(ownerId, MlsPreparedWelcomeDto(
+            conversationId, bootstrapId, senderDeviceId, MlsWelcomeTestFixture.groupId,
+            membershipRevision, roster, recipients, "authenticated-MLS-Welcome-fixture",
+        ))
+        existing = attempt
+        return attempt
+    }
+    override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? = existing
+    override suspend fun acceptInitial(ownerId: String, recipientDeviceId: String, welcome: MlsReceivedWelcomeDto): Boolean {
+        acceptCalls++
+        onAccept()
+        return joined
+    }
+}
+
+internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
+    val claims = mutableListOf<String>()
+    val published = mutableListOf<MlsPreparedWelcomeDto>()
+    var failPublish = false
+    var onPublish: () -> Unit = {}
+    var changedPackage = false
+    var confirmed: MlsInitialWelcomeDto? = null
+    var fetched: MlsReceivedWelcomeDto? = null
+    var inbox = emptyList<MlsReceivedWelcomeDto>()
+    var acknowledgements = mutableListOf<String>()
+    var rejectAck = false
+
+    override suspend fun claimInitialPackage(
+        senderDeviceId: String, conversationId: String, bootstrapId: String,
+        recipientUserId: String,
+        recipientDeviceId: String, expectedRevision: Long, expectedSignatureKey: String,
+    ): MlsClaimedKeyPackageDto {
+        claims += recipientDeviceId
+        return MlsClaimedKeyPackageDto(
+            packageRef = "ref-$recipientDeviceId", keyPackage = "key-package-$recipientDeviceId",
+            expiresAt = "2027-01-01T00:00:00Z",
+            signatureKey = if (changedPackage) "different-signature" else expectedSignatureKey,
+            credentialIdentity = "metochat:mls:v1:$recipientUserId:$recipientDeviceId",
+            revision = expectedRevision,
+        )
+    }
+
+    override suspend fun publish(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto {
+        published += prepared
+        onPublish()
+        if (failPublish) error("lost server response")
+        return row(prepared)
+    }
+    override suspend fun confirm(conversationId: String, bootstrapId: String): MlsInitialWelcomeDto? = confirmed
+    override suspend fun fetch(conversationId: String, recipientDeviceId: String): MlsReceivedWelcomeDto? = fetched
+    override suspend fun fetchInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant?, beforeConversationId: String?, limit: Int,
+    ): List<MlsReceivedWelcomeDto> = inbox
+    override suspend fun acknowledge(conversationId: String, bootstrapId: String, recipientDeviceId: String): Boolean {
+        acknowledgements += recipientDeviceId
+        return !rejectAck
+    }
+
+    fun row(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto = MlsInitialWelcomeDto(
+        conversationId = prepared.conversationId, bootstrapId = prepared.bootstrapId,
+        senderId = MlsWelcomeTestFixture.alice, senderDeviceId = prepared.senderDeviceId,
+        groupId = prepared.groupId, epoch = 1, membershipRevision = prepared.membershipRevision,
+        roster = prepared.roster, recipients = prepared.recipients,
+        welcomeWire = prepared.welcomeWire, wireVersion = prepared.wireVersion,
+        createdAt = MlsWelcomeTestFixture.createdAt,
+    )
+}

@@ -12,8 +12,10 @@ import com.metoly.metochat.core.network.e2ee.DeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsInitialWelcomeRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
@@ -72,6 +74,7 @@ public val networkModule: Module = module {
     // MLS directory and opaque message relay are transport only. The shipping message repository
     // must not consume them before native trust, transactional ratchet/outbox and receive exist.
     singleOf(::SupabaseMlsKeyPackageRemoteDataSource) { bind<MlsKeyPackageRemoteDataSource>() }
+    singleOf(::SupabaseMlsInitialWelcomeRemoteDataSource) { bind<MlsInitialWelcomeRemoteDataSource>() }
     singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
