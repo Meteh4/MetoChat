@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use openmls::prelude::*;
+    use openmls::prelude::tls_codec::Deserialize;
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_rust_crypto::OpenMlsRustCrypto;
 
@@ -52,7 +53,16 @@ mod tests {
             .add_members(&alice, &alice_signer, &[bob_package.key_package().clone()])
             .unwrap();
         alice_group.merge_pending_commit(&alice).unwrap();
-        let welcome = MlsMessageIn::from(welcome).into_welcome().unwrap();
+        // `into_welcome()` is only available with OpenMLS's test-utils feature. Parse the
+        // serialized transport message using its public, production API instead.
+        let welcome_wire = welcome.to_bytes().unwrap();
+        let welcome = match MlsMessageIn::tls_deserialize_exact(welcome_wire)
+            .unwrap()
+            .extract()
+        {
+            MlsMessageBodyIn::Welcome(welcome) => welcome,
+            _ => panic!("unexpected MLS welcome message type"),
+        };
         let join_config = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(true)
             .build();
