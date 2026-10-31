@@ -208,6 +208,13 @@ refresh, content-clearing deletes, quote scrubbing and server-authored membershi
 possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
 replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
 
+**Encrypted location shape:** `20261201120000_encrypted_location_shape.sql` permits `location`
+messages whose coordinates and label are only in the sealed envelope and requires public location
+columns to be null for every encrypted row, including direct chats. Plaintext locations retain
+mandatory coordinates. The atomic constraint change refuses to apply if existing sealed rows have
+public coordinates: inspect them in staging and do not silently erase data. Isolated SQL and client
+fixture tests are not a protocol/security review, nor evidence this migration is live.
+
 | RPC | Used by |
 | --- | --- |
 | `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |

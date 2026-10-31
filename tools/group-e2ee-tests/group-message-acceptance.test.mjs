@@ -91,6 +91,17 @@ for (const name of [
 ]) {
   await loadMigration(name);
 }
+// The encrypted-polls migration defines the latest direct send RPC, but its ballot tables and
+// other functions need production-only tables. Load just the actual RPC body into this fixture.
+const pollMigration = await readFile(
+  new URL("../../supabase/migrations/20261120120000_encrypted_polls.sql", import.meta.url),
+  "utf8",
+);
+const directRpc = pollMigration.match(
+  /^create or replace function public\.send_encrypted_message\([\s\S]*?^\$\$;/m,
+)?.[0];
+assert.ok(directRpc, "production direct send RPC must be present in the polls migration");
+await db.exec(directRpc);
 
 const group = "11111111-1111-1111-1111-111111111111";
 const emptyGroup = "55555555-5555-5555-5555-555555555555";
@@ -646,6 +657,105 @@ await fails(
   db.query("update messages set body='restored',deleted_at=null where id=$1", [directLegacyId]),
   "invalid_message",
   "EE008",
+);
+
+// The existing shape constraint requires *plaintext coordinates* for every live location row,
+// even one with ciphertext. Both encrypted RPCs send only the sealed envelope, so neither can
+// persist a location until the constraint distinguishes plaintext from sealed messages.
+const sendDirectLocation = (clientId) =>
+  db.query("select * from send_encrypted_message($1,$2,$3,$4,$5,$6)", [
+    direct, clientId, "cipher", "nonce", "key", "location",
+  ]);
+const directLocationId = "00000000-0000-0000-0000-000000000028";
+await fails(sendDirectLocation(directLocationId), "messages_location_by_kind");
+
+await db.query("select set_group_e2ee_enabled($1,true)", [group]);
+const locationEpoch = (
+  await db.query("select group_sender_key_version as e from conversations where id=$1", [group])
+).rows[0].e;
+const thirdMember = "88888888-8888-8888-8888-888888888888";
+await as(alice);
+await db.query("select publish_group_key_deliveries($1,$2,$3)", [
+  group,
+  locationEpoch,
+  JSON.stringify([alice, bob, thirdMember].map((recipient_id) => ({
+    recipient_id, ciphertext: "key-envelope", nonce: "nonce", sender_key_id: "sender-key",
+  }))),
+]);
+const groupLocationId = "00000000-0000-0000-0000-000000000029";
+await fails(sendGroup(groupLocationId, { kind: "location", epoch: locationEpoch }), "messages_location_by_kind");
+
+// A privileged direct-chat writer could satisfy the old constraint only by leaking coordinates.
+// An existing row of this shape must block the migration rather than being silently rewritten.
+const leakedDirectLocation = (clientId) =>
+  db.query(
+    `insert into messages(conversation_id,sender_id,client_id,kind,is_encrypted,
+                          ciphertext,nonce,sender_key_id,latitude,longitude,location_label)
+     values($1,$2,$3,'location',true,'cipher','nonce','key',41.3,36.3,'Cleartext place')
+     returning id`,
+    [direct, alice, clientId],
+  );
+const leakedId = (await leakedDirectLocation("00000000-0000-0000-0000-000000000030")).rows[0].id;
+const locationConstraint = async () => (
+  await db.query(`select pg_get_constraintdef(oid) as definition from pg_constraint
+                  where conrelid = 'messages'::regclass and conname = 'messages_location_by_kind'`)
+).rows[0].definition;
+const oldDefinition = await locationConstraint();
+await fails(loadMigration("20261201120000_encrypted_location_shape.sql"), "messages_location_by_kind");
+assert.equal(await locationConstraint(), oldDefinition, "failed migration must preserve the old constraint");
+assert.equal((await db.query("select latitude from messages where id=$1", [leakedId])).rows[0].latitude, 41.3);
+await db.query("delete from messages where id=$1", [leakedId]); // Isolated, disposable PGlite row only.
+
+await loadMigration("20261201120000_encrypted_location_shape.sql");
+const sealedDirectLocation = (await sendDirectLocation(directLocationId)).rows[0];
+assert.equal(sealedDirectLocation.kind, "location");
+assert.equal(sealedDirectLocation.is_encrypted, true);
+assert.equal(sealedDirectLocation.body, null);
+assert.equal(sealedDirectLocation.latitude, null);
+assert.equal(sealedDirectLocation.longitude, null);
+assert.equal(sealedDirectLocation.location_label, null);
+const sealedGroupLocation = await sendGroup(groupLocationId, { kind: "location", epoch: locationEpoch });
+assert.equal(sealedGroupLocation.rows[0].is_encrypted, true);
+assert.equal(sealedGroupLocation.rows[0].latitude, null);
+assert.equal(sealedGroupLocation.rows[0].longitude, null);
+assert.equal(sealedGroupLocation.rows[0].location_label, null);
+await fails(
+  leakedDirectLocation("00000000-0000-0000-0000-000000000031"),
+  "messages_location_by_kind",
+);
+// Direct and group UPDATEs are additionally guarded before the new constraint is evaluated.
+await fails(
+  db.query("update messages set latitude=41.3, longitude=36.3 where id=$1", [sealedDirectLocation.id]),
+  "invalid_message",
+  "EE008",
+);
+await fails(
+  db.query("update messages set location_label='Public place' where id=$1", [sealedDirectLocation.id]),
+  "invalid_message",
+  "EE008",
+);
+
+// Legacy plaintext locations continue to require a valid coordinate pair, and deleted sealed
+// locations are still content-free tombstones.
+await db.query(
+  `insert into messages(conversation_id,sender_id,client_id,kind,latitude,longitude,location_label)
+   values($1,$2,$3,'location',41.3,36.3,'Public place')`,
+  [direct, alice, "00000000-0000-0000-0000-000000000032"],
+);
+await fails(
+  db.query(
+    "insert into messages(conversation_id,sender_id,client_id,kind) values($1,$2,$3,'location')",
+    [direct, alice, "00000000-0000-0000-0000-000000000033"],
+  ),
+  "messages_location_by_kind",
+);
+await db.query(
+  "update messages set ciphertext=null,nonce=null,sender_key_id=null,deleted_at=now() where id=$1",
+  [sealedGroupLocation.rows[0].id],
+);
+assert.equal(
+  (await db.query("select ciphertext,latitude from messages where id=$1", [sealedGroupLocation.rows[0].id])).rows[0].ciphertext,
+  null,
 );
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");

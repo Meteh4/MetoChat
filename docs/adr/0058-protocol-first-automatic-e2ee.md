@@ -156,12 +156,20 @@ The fixture loads the actual migration into PGlite and checks both the original 
 afterward, along with signed edits, tombstones, disabled groups and direct chats. **No live database,
 rollout flag, or existing rows were modified.** This is not a concurrent-writer, RLS, Storage or
 full-schema Supabase integration test; the lock ordering still needs staging concurrency tests.
-Encrypted `location` messages cannot currently be represented as a coordinate-free `location` row:
-the older `messages_location_by_kind` constraint requires server-visible coordinates. The interim
-guard **refuses** that mixed-content group row rather than accepting a location leak; revising the
-kind constraint, client format and all recipient renderers belongs to the protocol cutover. Media
-objects/attachment metadata, ballots, direct chats, disabled groups and old clients remain separate
-first-release gates. This migration is not a claim of universal plaintext rejection.
+The earlier `messages_location_by_kind` constraint required server-visible coordinates for *every*
+live `location`, even though the client already seals the complete `MessageContent.Location` and the
+encrypted send RPCs transmit only ciphertext. The guard refused mixed-content group INSERTs, so an
+encrypted group location failed instead of leaking. The forward-only
+`20261201120000_encrypted_location_shape.sql` makes a sealed `location` row coordinate-free in both
+chat types, while keeping coordinates mandatory for pre-release plaintext locations. It rejects
+server-visible location fields on every sealed row. Its atomic constraint replacement **fails on
+existing sealed rows that already carry coordinates**; review these on staging and obtain separate
+approval before any test-data cleanup. PGlite covers both the old failure and new shape, and
+repository tests check that the current client transports no plaintext coordinates and opens the
+sealed location. JVM/real-device results are still required. Neither change selects a protocol or
+makes location messages safe to ship under an unreviewed stateless cipher. Media objects/attachment
+metadata, ballots, reactions, direct chats, disabled groups and old clients remain separate
+first-release gates; this is not universal plaintext rejection.
 
 ## Delivery stages and release gates
 

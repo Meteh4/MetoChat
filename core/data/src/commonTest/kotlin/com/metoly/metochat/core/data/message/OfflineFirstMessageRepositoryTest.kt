@@ -879,6 +879,38 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun aSealedGroupLocationTransmitsOnlyCiphertextAndOpensOnTheDevice() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        val location = MessageContent.Location(GeoPoint(41.2867, 36.33), "Meeting place")
+
+        repository.sendMessage(conversationId, MessageDraft.Location(location.point, location.label))
+        runCurrent()
+
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertEquals(MessageKindDto.LOCATION, remote.sentGroupRequests.single().kind)
+        assertTrue(remote.sentRequests.isEmpty())
+        val stored = remote.stored.single()
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertNull(stored.latitude)
+        assertNull(stored.longitude)
+        assertNull(stored.locationLabel)
+        assertNotNull(stored.ciphertext)
+        assertEquals(location, repository.openGroupContent(stored.toDomain()))
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
     fun aPlaintextDuplicateCannotConfirmASealedGroupSend() = runTest {
         metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
         val ownKey = cryptoPlatform.ensureIdentity().publicKey
@@ -1374,6 +1406,40 @@ class OfflineFirstMessageRepositoryTest {
 
         assertTrue(media.uploadedPaths.isEmpty())
         assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().content)
+    }
+
+    @Test
+    fun aSealedDirectLocationKeepsCoordinatesOutOfTheRpc() = runTest {
+        val peer = CryptoPlatform()
+        pinPeer(peer.ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        val location = MessageContent.Location(GeoPoint(41.2867, 36.33), "Meeting place")
+
+        repository.sendMessage(conversationId, MessageDraft.Location(location.point, location.label))
+        runCurrent()
+
+        assertTrue(remote.sentRequests.isEmpty())
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.LOCATION, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertNull(stored.latitude)
+        assertNull(stored.longitude)
+        assertNull(stored.locationLabel)
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(
+                ciphertext = assertNotNull(stored.ciphertext),
+                nonce = assertNotNull(stored.nonce),
+                senderKeyId = assertNotNull(stored.senderKeyId),
+            ),
+            expectedSenderKeys = null,
+        )
+        val opened = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, stored.clientId)),
+        )
+        assertEquals(location, opened.content)
+        assertTrue(latest.outgoing.isEmpty())
     }
 
     @Test
