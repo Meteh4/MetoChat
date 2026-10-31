@@ -19,7 +19,7 @@ use serde::{de::DeserializeOwned, Serialize};
 pub const EXPERIMENTAL_VERSION: u8 = 1;
 const MAGIC: &[u8; 4] = b"MCML";
 const HEADER_LEN: usize = 4 + 1 + 16 + 16 + 8 + 4;
-const MAX_CONTENT: usize = 64 * 1024;
+pub(crate) const MAX_CONTENT: usize = 64 * 1024;
 const MAX_MEMBERS: usize = 256;
 const MAX_CREDENTIAL: usize = 256;
 const MAX_SIGNATURE_KEY: usize = 256;
@@ -41,6 +41,19 @@ const SCHEMA: &str = "
         version integer not null check(version = 1),
         roster blob not null check(length(roster) > 2),
         wire blob not null check(length(wire) > 0)
+    );
+    create table if not exists experimental_inbox (
+        group_id blob not null check(length(group_id) between 1 and 256),
+        client_id blob not null check(length(client_id) = 16),
+        conversation_id blob not null check(length(conversation_id) = 16),
+        epoch blob not null check(length(epoch) = 8),
+        version integer not null check(version = 1),
+        sender_credential blob not null check(length(sender_credential) between 1 and 256),
+        sender_signature_key blob not null check(length(sender_signature_key) between 1 and 256),
+        wire blob not null check(length(wire) > 0),
+        sealed_content blob not null check(length(sealed_content) >= 29),
+        primary key (group_id, client_id),
+        unique (group_id, wire)
     );
 ";
 
@@ -148,7 +161,7 @@ impl Codec for JsonCodec {
 /// A single-connection experiment. NEVER point it at an app database: MLS secrets are unsealed.
 pub struct ExperimentalDevice {
     crypto: RustCrypto,
-    connection: Rc<Connection>,
+    pub(crate) connection: Rc<Connection>,
     storage: SqliteStorageProvider<JsonCodec, Rc<Connection>>,
 }
 
@@ -316,7 +329,11 @@ impl ExperimentalDevice {
         })
     }
 
-    fn check_binding(&self, conversation_id: &[u8; 16], group_id: &[u8]) -> Result<(), SendError> {
+    pub(crate) fn check_binding(
+        &self,
+        conversation_id: &[u8; 16],
+        group_id: &[u8],
+    ) -> Result<(), SendError> {
         let bound: Option<Vec<u8>> = self.connection.query_row(
             "select group_id from experimental_group_bindings where conversation_id = ?1",
             params![conversation_id.as_slice()],
@@ -328,7 +345,7 @@ impl ExperimentalDevice {
         Ok(())
     }
 
-    fn trusted_roster(&self, group: &MlsGroup) -> Result<(Vec<u8>, Vec<u8>), SendError> {
+    pub(crate) fn trusted_roster(&self, group: &MlsGroup) -> Result<(Vec<u8>, Vec<u8>), SendError> {
         let mut members: Vec<_> = group.members().collect();
         if members.is_empty() || members.len() > MAX_MEMBERS {
             return Err(SendError::UntrustedMember);
@@ -391,13 +408,13 @@ impl OpenMlsProvider for ExperimentalDevice {
     }
 }
 
-struct SendTransaction<'a> {
+pub(crate) struct SendTransaction<'a> {
     connection: &'a Connection,
     committed: bool,
 }
 
 impl<'a> SendTransaction<'a> {
-    fn begin(connection: &'a Connection) -> Result<Self, SendError> {
+    pub(crate) fn begin(connection: &'a Connection) -> Result<Self, SendError> {
         connection.execute_batch("begin immediate")?;
         Ok(Self {
             connection,
@@ -405,7 +422,7 @@ impl<'a> SendTransaction<'a> {
         })
     }
 
-    fn commit(mut self) -> Result<(), SendError> {
+    pub(crate) fn commit(mut self) -> Result<(), SendError> {
         self.connection.execute_batch("commit")?;
         self.committed = true;
         Ok(())

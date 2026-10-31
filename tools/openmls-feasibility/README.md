@@ -30,9 +30,10 @@ cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
 Manual macOS results: both in-memory tests passed at `bca8803`; after `df1bdbf`
-the two SQLite tests also passed (2 passed, 0 failed in the reported integration-test
-output). The native probe's Rust input-validation test has not been reported. No iOS,
-Android, process-crash or power-loss result follows from this.
+the two SQLite tests also passed. A later run at `1a333f6` passed all 9 unit tests
+(including the six new pinned-sender/input-validation tests) and both SQLite
+integration tests; there were no failures. This does not validate iOS, Android,
+process crashes or power loss.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -60,14 +61,13 @@ A manual run at `a422b9e` printed `OpenMLS probe Desktop JVM host smoke passed`.
 Its JDK warned that `System.load` needs native access enabled in future Java
 releases; the warning did not fail this run. For supported JDKs, invoking Java with
 `--enable-native-access=ALL-UNNAMED` permits this unnamed-module loader; a future
-app bridge would need its own module/native-access configuration. Also run
-`cargo test --manifest-path tools/openmls-feasibility/Cargo.toml` to check Rust
-input validation; no new Rust test result has been reported for the native probe.
-A Desktop JVM command-line call is **not** Android packaging or Kotlin Multiplatform
+app bridge would need its own module/native-access configuration. The Rust input
+validation passed in the separate `1a333f6` macOS `cargo test` run. A Desktop JVM
+command-line call is **not** Android packaging or Kotlin Multiplatform
 integration. No app target loads this probe. The version number belongs only to
 this disposable ABI, not to a deployable protocol.
 
-## Experimental stateful sender (not shipped; manual results pending)
+## Experimental stateful sender and receiver (not shipped)
 
 `src/experimental_sender.rs` begins a separate, feature-gated sender/outbox path.
 The default C/Swift/JNI probe build does **not** compile it. Its test database
@@ -84,7 +84,32 @@ A database write error rolls both back and discards the mutated in-memory group.
 `retry` returns the committed bytes without encrypting again, but refuses a changed
 binding, key pin, roster or local group epoch. Tests cover binary payloads,
 restart/retry, duplicate client IDs, refused pins, a failed outbox write and stale
-epoch. This is **not** a deployable wire format or a network sender.
+epoch. The six sender tests passed on macOS at `1a333f6`. This is **not** a
+deployable wire format or a network sender.
+
+`src/experimental_receiver.rs` now adds a **new, unverified** receive path on the
+same disposable SQLite connection. It requires an external 32-byte local-cache key
+(the experiment supplies no Keystore/Keychain lifecycle), a trusted binding and
+exact pins for the current MLS roster. It rejects untrusted senders, mismatched
+server routing fields, unsupported versions, handshake messages and unknown/past
+epochs, rather than advancing the receive ratchet on such input. It seals the
+received plaintext with AES-256-GCM using OpenMLS's Rust crypto provider: the
+random nonce and ciphertext are stored in the inbox; the key is not. Associated
+data binds the local conversation, client ID, group, sender credential and signing
+key, epoch, and original wire ciphertext. MLS state and the sealed local copy
+commit atomically; only then can the caller acknowledge or display the message.
+An exact replay reads that protected local copy instead of processing the MLS
+ciphertext again; a wrong key or modified record fails closed. New tests exercise
+restart/replay, rollback on failed inbox write, altered server metadata, pin changes
+and reversed within-epoch delivery. Their macOS result is **pending**.
+
+The current-epoch restriction is deliberately conservative: a production delivery
+service must handle delayed messages across membership commits using authenticated
+historic membership, and preserve forward secrecy without retaining all old keys.
+The sender still does not save its **own** local history, and old MLS SQLite private
+keys remain unencrypted at rest; even with a sealed inbox this is NOT a safe app
+storage solution or an approved protocol. Do not turn this experiment into a
+messaging path or ship its test-only cache key.
 
 On a machine with Rust 1.91+ and crates.io, please run:
 
@@ -92,17 +117,20 @@ On a machine with Rust 1.91+ and crates.io, please run:
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
-This includes the new sender tests even though the default release probe leaves the
-sender module out. To compile the experimental sender into the Rust library for
-manual inspection only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
-**Neither command enables it in the app.** No output from these newly added tests
-has been reported yet. The SQLite provider stores MLS secrets **unencrypted**;
-there is no OS-protected key, directory authentication, rollback detection,
-receive-side transactional local history, controlled commit publication, server
-acknowledgment, media, cross-process lock/physical crash test, or safe way to
-re-target a stale outbox. A retry must not be published without an authenticated
-fresh directory/group check outside this isolated slice. Do not use this storage
-or envelope for real user content.
+After the receiver addition, the expected unit-test discovery count is **14**
+(9 previously reported + 5 new receiver tests), plus the two SQLite integration
+tests. This includes the sender/receiver tests even though the default release
+probe leaves those modules out. To compile both experimental paths into the Rust
+library for manual inspection only, use
+`cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
+**Neither command enables it in the app.** The receiving tests above have not
+been reported yet. The SQLite provider stores MLS secrets **unencrypted**; the
+receive cache key is only a test fixture. There is no OS-protected MLS state,
+authenticated device directory, rollback detection, own-message history, commit
+delivery, server acknowledgment, media, cross-process/physical-crash test or safe
+way to re-target a stale outbox. A retry must not be published without an
+authenticated fresh directory/group check outside this isolated slice. Do not use
+this storage or envelope for real user content.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic

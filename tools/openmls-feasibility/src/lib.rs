@@ -11,6 +11,11 @@ mod native_probe;
 #[doc(hidden)]
 pub mod experimental_sender;
 
+/// Feature-gated transactional receive with a caller-supplied local cache key (still not shipped).
+#[cfg(any(test, feature = "experimental-persistence"))]
+#[doc(hidden)]
+pub mod experimental_receiver;
+
 #[cfg(test)]
 mod tests {
     use openmls::prelude::*;
