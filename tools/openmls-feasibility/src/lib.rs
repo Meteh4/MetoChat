@@ -19,6 +19,10 @@ pub mod experimental_sender;
 #[doc(hidden)]
 pub mod experimental_receiver;
 
+/// Opt-in C/Swift interoperability check for an owner-bound SQLCipher store, not an app ABI.
+#[cfg(feature = "experimental-sqlcipher")]
+mod experimental_store_probe;
+
 #[cfg(test)]
 mod tests {
     use openmls::prelude::*;

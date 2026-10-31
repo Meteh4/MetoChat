@@ -18,8 +18,8 @@ The SQLite tests' temporary files store test secrets **without at-rest encryptio
 are deleted when the tests finish. They must never be used as app storage. Dropping a
 connection with an open transaction is *not* a power-loss test, and this prototype
 has no durable delivery service, rollback protection, OS-protected key store,
-authenticated device directory, process-level crash injection, or cross-platform binding. A failed
-transaction also poisons the in-memory MLS group: the test drops and reloads it before
+authenticated device directory, process-level crash injection, or cross-platform app binding.
+A failed transaction also poisons the in-memory MLS group: the test drops and reloads it before
 another send. These tests do not implement the MetoChat protocol. No OpenMLS artifact
 is linked into `core:crypto` or any app target.
 
@@ -35,9 +35,11 @@ pinned sender and native input validation) and both SQLite integration tests pas
 At `0f65947`, **all 14 unit tests and both SQLite integration tests passed**,
 including receiver rollback, sealed local cache, replay and within-epoch reordering.
 At `31dcdac`, the opt-in SQLCipher build passed **17 unit tests and both SQLite
-integration tests** on macOS. The sender-history changes below have **not yet
-been run on macOS**. These are host test results, not iOS, Android, process-crash
-or power-loss results.
+integration tests** on macOS. At `1d9129d`, the expanded SQLCipher suite passed
+**20 unit tests and both SQLite integration tests** (zero failures, zero doc-tests),
+including sender-history rollback, restart, protected retry and shared cache domain
+separation. These are host test results, not iOS, Android, process-crash or power-loss
+results.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -101,8 +103,8 @@ returning the original ciphertext. Missing history, a changed key, modified wire
 or tampered cache stops that retry. The unencrypted `open` store still exposes
 MLS secret state, even though it seals this one cache column. The opt-in SQLCipher
 store provides at-rest encryption for the entire experimental database, **not**
-platform key protection or secure deletion. The new tests are pending manual macOS
-compilation and execution; no app calls these APIs.
+platform key protection or secure deletion. The 20-unit, two-integration-test
+SQLCipher suite passed manually on macOS at `1d9129d`; no app calls these APIs.
 
 `src/experimental_receiver.rs` adds a receive path on the same disposable SQLite
 connection; its five unit tests passed on macOS at `0f65947`. It requires an external 32-byte local-cache key
@@ -134,9 +136,11 @@ cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
 Without extra features, the previous macOS run at `0f65947` discovered **14 unit
-tests** and two SQLite integration tests. The updated suite has three more unit
-tests (shared AEAD domain separation, sender restart/tampering and failed-history
-rollback); their execution is pending. The default release probe leaves the sender
+tests** and two SQLite integration tests. The newer SQLCipher-feature run at
+`1d9129d` includes three more unit tests (shared AEAD domain separation, sender
+restart/tampering and failed-history rollback), plus three SQLCipher-specific
+tests. That run does **not** separately verify a new no-feature build. The default
+release probe leaves the sender
 and receiver modules out; to compile them into the Rust library for manual
 inspection only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
 **Neither command enables them in the app.** The ordinary SQLite provider stores
@@ -172,13 +176,52 @@ At `31dcdac`, the three opt-in SQLCipher tests plus the previous 14 unit tests
 and two SQLite integration tests **all passed on macOS (17 + 2)**. They covered
 keyed sender restart/immutable outbox, encrypted receiver restart with sealed
 local history, wrong key/owner/plaintext-file refusal and the absence of a clear
-SQLite header. The sender-history changes since that commit extend the keyed
-sender test; **the new version still needs a manual run**. A macOS result does not
-prove Android NDK/iOS builds, platform key provisioning, secure deletion on flash,
+SQLite header. At `1d9129d`, the expanded keyed sender-history suite also passed
+manually on macOS (**20 unit + 2 integration tests**). This does not prove Android
+NDK/iOS builds, platform key provisioning, secure deletion on flash,
 backup/restore, anti-rollback, crash durability, simultaneous writer behavior,
 OpenSSL/SQLCipher license notice packaging, or app integration. The older
 `ExperimentalDevice::open` remains deliberately unencrypted for disposable
 non-shipping tests; do not use it for app data.
+
+### Feature-gated native store interoperability checks (new; manual results pending)
+
+`include/metochat_openmls_store_probe.h` adds a **separate, disposable** C ABI (version
+1, unrelated to the older ephemeral probe or an app protocol). Its two calls accept a
+host-owned UTF-8 scratch path, 16-byte owner ID and 32-byte SQLCipher key. The first
+creates a *new* owner-bound SQLCipher file and stores a fixture MLS group and signer;
+the second reopens that file and checks the group and signer on a separate call.
+Invalid pointer/length combinations, missing files, wrong keys/owners and an existing
+path are refused. A C caller and a Swift caller each exercise these calls:
+
+```bash
+bash tools/openmls-feasibility/run-macos-store-ffi-smoke.sh
+```
+
+The ABI deliberately has **no** message, transport, trust-directory, production
+device-enrollment, platform key-lifecycle or secret recovery operation. The callers use hard-coded
+throwaway fixtures; Rust never saves the supplied SQLCipher key. Neither this native-loader
+probe nor the Rust crate is linked to any app target. Passing the new
+host smoke would prove only that macOS C/Swift can call the encrypted-store entry
+points, **not** iOS or Android. The SQLCipher-feature Rust suite now has one new
+ABI test (expected 21 unit + 2 integration tests), still pending a Mac run.
+
+A second **manual** script uses the installed full-Xcode SDKs and Rust targets to
+build arm64 iOS-device and host-architecture iOS-simulator static libraries with
+SQLCipher enabled, then *links* the Swift scratch caller on both targets. It does
+not install Rust targets, sign a bundle or execute the result:
+
+```bash
+bash tools/openmls-feasibility/run-macos-ios-store-build-smoke.sh
+```
+
+It requires Rust's `aarch64-apple-ios` target plus `aarch64-apple-ios-sim` on Apple
+Silicon, or `x86_64-apple-ios` for an Intel simulator. It uses the app's iOS 18.2
+minimum deployment target. The script reports missing prerequisites rather than
+skipping a target and calling the result successful. **This new script has not run
+on the user's Mac yet.** Even a successful compile/link is not an iOS device test,
+Kotlin/Native bridge, packaged XCFramework, OS-protected key, or approval to enable
+MLS in the app. Android/Desktop packaging and real E2EE sends remain separate gates.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic
@@ -187,8 +230,8 @@ concurrent commit ordering, and recovery on physical devices. OpenMLS states
 that previously used key material must be securely deleted for forward secrecy,
 and that it trusts stored state. It also discards an author's send key immediately:
 retrieving one's own message from ciphertext requires a separate, protected
-local-history/recovery design. The
-new local cache is only a disposable experiment toward that requirement, **not**
+local-history/recovery design. The new local cache is only a disposable
+experiment toward that requirement, **not**
 a device restore, multi-device sync, or anti-rollback solution. Its new outbox
 column is not a migration for previously created experimental files: a pre-change
 store may fail closed rather than retry or send until handled explicitly. These
