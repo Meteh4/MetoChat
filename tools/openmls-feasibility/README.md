@@ -185,7 +185,7 @@ OpenSSL/SQLCipher license notice packaging, or app integration. The older
 `ExperimentalDevice::open` remains deliberately unencrypted for disposable
 non-shipping tests; do not use it for app data.
 
-### Feature-gated native store interoperability checks (macOS host passed; iOS pending)
+### Feature-gated native store interoperability checks (macOS host and iOS compile/link passed)
 
 `include/metochat_openmls_store_probe.h` adds a **separate, disposable** C ABI (version
 1, unrelated to the older ephemeral probe or an app protocol). Its two calls accept a
@@ -225,10 +225,12 @@ minimum deployment target. A first manual attempt stopped before any build becau
 `rustup` was absent; the corrected script now checks for the required iOS standard
 libraries **in the active rustc sysroot** instead of requiring a specific toolchain
 manager. It never installs targets or skips a target and calls the result successful.
-**No iOS compilation or link has been verified yet.** A successful compile/link
-would still not be an iOS device test, Kotlin/Native bridge, packaged XCFramework,
-OS-protected key, or approval to enable MLS in the app. Android/Desktop packaging
-and real E2EE sends remain separate gates.
+A subsequent manual macOS run completed the SQLCipher-enabled OpenMLS static-library
+build and Swift caller link for both `aarch64-apple-ios-sim` and `aarch64-apple-ios`.
+The script explicitly reported **not executed**: this is NOT an iOS runtime/device
+test, Kotlin/Native bridge, packaged XCFramework, OS-protected key, or approval to
+enable MLS in the app. Android/Desktop packaging and real E2EE sends remain
+separate gates.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic

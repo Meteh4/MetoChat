@@ -14,3 +14,12 @@ uses production-shaped message constraints and the current direct send RPC body,
 full schema or RPC suite. These tests are
 not a substitute for Supabase integration, RLS, concurrent-writer tests, load tests or a security
 review. The migration is not a complete or enabled group-encryption implementation.
+
+`mls-device-key-packages.test.mjs` exercises the real ADR 0058 per-device directory and
+single-use KeyPackage migration against a minimal PostgreSQL session fixture: distinct device
+keys, revision pinning, missing devices, owner/participant authorization, expiry, package replay,
+revocation, RLS, quota, rollback and account-deletion behavior. The matching KMP RPC client is in
+`core/network/e2ee`; it is transport, not an MLS engine. Package signatures, credential identity,
+reference hashes, native key lifecycle, complete roster validation at send time, multi-connection
+races and staging integration are not proved here. The migration has not been applied to the live
+database and does not enable MLS messaging.
