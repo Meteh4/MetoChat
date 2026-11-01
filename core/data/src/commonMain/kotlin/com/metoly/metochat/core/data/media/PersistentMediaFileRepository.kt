@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.entity.MediaFileEntity
@@ -13,6 +14,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlin.time.Clock
@@ -46,12 +48,18 @@ internal class PersistentMediaFileRepository(
     private val clock: Clock,
     private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
+    private val owner: LocalDataOwner,
 ) : MediaFileRepository {
 
+    private class OwnerChanged : Exception("Media owner changed during download")
     private val log = Logger.withTag("MediaFileRepository")
     private val locks = MutableStateFlow<Map<String, Mutex>>(emptyMap())
 
     override suspend fun localFileFor(path: String): String? = withContext(ioDispatcher) {
+        if (owner.userId.value == null) return@withContext null
+        // This API has only a path, not the authenticated key/length. Never return a plaintext
+        // MLS cache copy without that binding, and never read an MLS filename out of Room.
+        if (path.startsWith(MlsMediaPath.PREFIX)) return@withContext null
         val record = readRecord(path) ?: return@withContext null
         if (files.exists(record.localPath)) return@withContext record.localPath
         // The copy is gone (deleted outside the app): forget it instead of going on promising it.
@@ -73,11 +81,26 @@ internal class PersistentMediaFileRepository(
         key: FileKey?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> = withContext(ioDispatcher) {
-        localFileFor(path)?.let { return@withContext AppResult.Success(it) }
-        // One download per file: a second caller waits for it and then finds the finished copy.
+        val userId = owner.userId.value ?: return@withContext AppResult.Failure(MediaError.SessionExpired)
+        // Never adopt an older plaintext cache entry or download an MLS object without the
+        // key AND the authenticated length that detects a chunk-boundary truncation.
+        if (path.startsWith(MlsMediaPath.PREFIX) &&
+            (key == null || sizeBytes == null || sizeBytes < 0 || MlsMediaPath.objectNameOrNull(path) == null)
+        ) {
+            return@withContext AppResult.Failure(MediaError.Unknown)
+        }
+        localFileFor(path)?.let {
+            return@withContext if (owner.userId.value == userId) AppResult.Success(it)
+                else AppResult.Failure(MediaError.SessionExpired)
+        }
+        // One download per file: a second caller waits and then finds the finished copy.
         lockFor(path).withLock {
-            localFileFor(path)?.let { return@withLock AppResult.Success(it) }
-            download(path, fileName, kind, mimeType, sizeBytes, key, onProgress)
+            if (owner.userId.value != userId) return@withLock AppResult.Failure(MediaError.SessionExpired)
+            localFileFor(path)?.let {
+                return@withLock if (owner.userId.value == userId) AppResult.Success(it)
+                    else AppResult.Failure(MediaError.SessionExpired)
+            }
+            download(path, fileName, kind, mimeType, sizeBytes, key, onProgress, userId)
         }
     }
 
@@ -85,9 +108,11 @@ internal class PersistentMediaFileRepository(
         withContext(ioDispatcher) {
             lockFor(path).withLock {
                 // The file's whole directory: its copy and any partial download of it.
-                suspendRunCatching { files.delete(directoryFor(path)) }
-                    .onFailure { log.w(it) { "Deleting the copy of $path failed" } }
-                forget(path)
+                val directory = if (path.startsWith(MlsMediaPath.PREFIX)) MlsMediaCache.directory(files, path)
+                    else directoryFor(path)
+                suspendRunCatching { files.delete(directory) }
+                    .onFailure { log.w(it) { "Deleting a media copy failed" } }
+                if (!path.startsWith(MlsMediaPath.PREFIX)) forget(path)
             }
         }
     }
@@ -96,6 +121,8 @@ internal class PersistentMediaFileRepository(
         withContext(ioDispatcher) {
             suspendRunCatching { files.delete(files.mediaDirectory()) }
                 .onFailure { log.w(it) { "Deleting the media directory failed" } }
+            suspendRunCatching { files.delete(MlsMediaCache.root(files)) }
+                .onFailure { log.w(it) { "Deleting the MLS media cache failed" } }
             suspendRunCatching { files.delete(files.exportsDirectory()) }
                 .onFailure { log.w(it) { "Deleting the exports directory failed" } }
             suspendRunCatching { records.deleteAll() }
@@ -104,6 +131,7 @@ internal class PersistentMediaFileRepository(
     }
 
     override suspend fun markSavedToDevice(path: String) {
+        if (path.startsWith(MlsMediaPath.PREFIX)) return // No plaintext MLS metadata in Room.
         withContext(ioDispatcher) {
             suspendRunCatching { records.markSavedToDevice(path) }
                 .onFailure { log.w(it) { "Recording a gallery save of $path failed" } }
@@ -125,11 +153,18 @@ internal class PersistentMediaFileRepository(
         sizeBytes: Long?,
         key: FileKey?,
         onProgress: (Float?) -> Unit,
+        userId: String,
     ): AppResult<String, MediaError> {
-        val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
+        val mls = path.startsWith(MlsMediaPath.PREFIX)
+        val target = if (mls) MlsMediaCache.target(
+            files, crypto, path, requireNotNull(key), requireNotNull(sizeBytes),
+            MimeTypes.safeExtension(fileName, fallback = "bin"),
+        ) else files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
         if (files.exists(target)) {
-            // A complete copy whose record was lost: adopt it instead of downloading it again.
-            record(path, target, fileName, kind, mimeType)
+            if (owner.userId.value != userId) return AppResult.Failure(MediaError.SessionExpired)
+            // MLS copies are cache-only and keyed to the encrypted reference. Never write the
+            // original name, type or storage path into a Room media_files row.
+            if (!mls) record(path, target, fileName, kind, mimeType)
             onProgress(1f)
             return AppResult.Success(target)
         }
@@ -152,8 +187,13 @@ internal class PersistentMediaFileRepository(
                     }
                 }
             }
+            if (owner.userId.value != userId) throw OwnerChanged()
             files.move(partial, target)
-            record(path, target, fileName, kind, mimeType)
+            if (owner.userId.value != userId) {
+                files.delete(target)
+                throw OwnerChanged()
+            }
+            if (!mls) record(path, target, fileName, kind, mimeType)
             onProgress(1f)
             AppResult.Success(target)
         } catch (cancelled: CancellationException) {
@@ -162,7 +202,7 @@ internal class PersistentMediaFileRepository(
         } catch (error: Exception) {
             log.w(error) { "Downloading $path failed" }
             withContext(NonCancellable) { files.delete(partial) }
-            AppResult.Failure(error.toMediaError())
+            AppResult.Failure(if (error is OwnerChanged) MediaError.SessionExpired else error.toMediaError())
         } finally {
             if (key != null) withContext(NonCancellable) { files.delete(sealedCopy) }
         }

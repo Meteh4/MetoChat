@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -90,6 +91,24 @@ internal class SessionLocalDataOwnerTest {
         runCurrent()
         assertEquals("new-account", owner.userId.value)
         assertFalse(files.delegate.contains(previousMedia))
+    }
+
+    @Test
+    fun anUnwipedMlsMediaCacheKeepsTheNewOwnerLockedOut() = runTest {
+        val privateCopy = files.delegate.seed("${files.downloadsDirectory()}/mls-cache/private.jpg", byteArrayOf(1))
+        files.failPath = files.downloadsDirectory()
+        val owner = SessionLocalDataOwner(sessions, metadata, eraser, files, backgroundScope)
+        sessions.authState.value = AuthState.SignedIn(AuthUser("new-account"))
+        runCurrent()
+        assertNull(owner.userId.value)
+        assertTrue(files.delegate.contains(privateCopy), "Failed erasure must leave the file detectable")
+        files.failPath = null
+        sessions.authState.value = AuthState.SignedOut
+        runCurrent()
+        sessions.authState.value = AuthState.SignedIn(AuthUser("new-account"))
+        runCurrent()
+        assertEquals("new-account", owner.userId.value)
+        assertFalse(files.delegate.contains(privateCopy))
     }
 
     @Test

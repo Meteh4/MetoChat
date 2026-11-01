@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.network.media
 
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.network.SupabaseCredentials
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -21,9 +22,18 @@ import kotlinx.io.Source
 
 internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClient) : MediaRemoteDataSource {
 
-    private val bucket: BucketApi get() = supabase.storage.from(StorageBuckets.CHAT_MEDIA)
+    private data class ObjectLocation(val bucket: BucketApi, val name: String)
 
-    override fun authenticatedUrl(path: String): String = bucket.authenticatedUrl(path)
+    private fun location(path: String): ObjectLocation = if (path.startsWith(MlsMediaPath.PREFIX)) {
+        ObjectLocation(
+            supabase.storage.from(StorageBuckets.MLS_MEDIA),
+            requireNotNull(MlsMediaPath.objectNameOrNull(path)) { "Invalid MLS media path" },
+        )
+    } else {
+        ObjectLocation(supabase.storage.from(StorageBuckets.CHAT_MEDIA), path)
+    }
+
+    override fun authenticatedUrl(path: String): String = location(path).let { it.bucket.authenticatedUrl(it.name) }
 
     override fun authorizationHeaders(): Map<String, String> {
         // Without a session the publishable key is sent: Storage then refuses private files (401).
@@ -41,8 +51,9 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
         contentType: String,
         onProgress: (sentBytes: Long) -> Unit,
     ) {
+        val objectLocation = location(path)
         try {
-            bucket.uploadAsFlow(path, UploadData(ByteReadChannel(content), size)) {
+            objectLocation.bucket.uploadAsFlow(objectLocation.name, UploadData(ByteReadChannel(content), size)) {
                 this.contentType = ContentType.parse(contentType)
                 upsert = false
             }.collect { status ->
@@ -59,16 +70,19 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
     }
 
     override suspend fun signedUrl(path: String, expiresIn: Duration): String = try {
-        bucket.createSignedUrl(path, expiresIn)
+        location(path).let { it.bucket.createSignedUrl(it.name, expiresIn) }
     } catch (error: RestException) {
         throw error.toStorageException(path, badRequestMeansNotFound = true)
     }
 
     override suspend fun download(path: String, destination: RawSink) {
         try {
+            val objectLocation = location(path)
             // The streaming download writes whatever the server answers, so a missing file is ruled out first.
-            if (!bucket.exists(path)) throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
-            bucket.downloadAuthenticated(path, destination.asByteWriteChannel())
+            if (!objectLocation.bucket.exists(objectLocation.name)) {
+                throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
+            }
+            objectLocation.bucket.downloadAuthenticated(objectLocation.name, destination.asByteWriteChannel())
         } catch (error: RestException) {
             throw error.toStorageException(path, badRequestMeansNotFound = true)
         } finally {
@@ -78,7 +92,10 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
     }
 
     override suspend fun delete(paths: List<String>) {
-        if (paths.isNotEmpty()) bucket.delete(paths)
+        // Never delete an MLS ciphertext object: a native pending wire may still reference it.
+        // This is enforced again by Storage RLS, not just by this honest-client guard.
+        require(paths.none { it.startsWith(MlsMediaPath.PREFIX) }) { "MLS ciphertext media is immutable" }
+        if (paths.isNotEmpty()) supabase.storage.from(StorageBuckets.CHAT_MEDIA).delete(paths)
     }
 
     private companion object {

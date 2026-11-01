@@ -62,6 +62,14 @@ class EncryptedFilesTest {
     }
 
     @Test
+    fun zeroCiphertextIsNeverAnAuthenticatedEmptyFile() {
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        assertFailsWith<CryptoException> {
+            EncryptedFiles.open(crypto, key, Buffer(), Buffer(), expectedPlaintextBytes = 0)
+        }
+    }
+
+    @Test
     fun aTruncatedObjectDoesNotOpen() {
         val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
         val sealedBytes = seal(key, bytes(chunkSize + 10)).readByteArray()

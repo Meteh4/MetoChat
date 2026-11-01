@@ -15,6 +15,7 @@ import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsMediaContent
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
@@ -66,6 +67,7 @@ import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.isSealableEndToEnd
 import com.metoly.metochat.core.model.message.withEditedText
 import com.metoly.metochat.core.model.media.FileKey
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
@@ -73,6 +75,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.media.EncryptedFiles
+import com.metoly.metochat.core.data.media.MlsMediaCache
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
@@ -259,11 +262,26 @@ internal class OfflineFirstMessageRepository(
     init {
         applicationScope.launch {
             var resumedFor: String? = null
+            var previousCacheOwner: String? = null
             owner.userId.collect { userId ->
+                if (previousCacheOwner != null && previousCacheOwner != userId) {
+                    suspendRunCatching { files.delete(MlsMediaCache.root(files)) }
+                        .onFailure { log.w(it) { "Clearing MLS media cache on account change failed" } }
+                }
+                previousCacheOwner = userId
                 // Nothing of a previous user survives a sign-out or an account switch.
                 val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
                     .values.filter { it.userId != userId }
-                for (store in dropped) store.jobs.value.values.forEach { it.cancel() }
+                for (store in dropped) {
+                    store.jobs.value.values.forEach { it.cancel() }
+                    // MLS drafts never enter Room. Clear their plaintext cache copies when the
+                    // account changes; a committed native wire needs only remote ciphertext.
+                    for (clientId in store.localOnly.value) {
+                        suspendRunCatching {
+                            files.delete(files.child(files.downloadsDirectory(), "mls-${clientId.value}"))
+                        }.onFailure { log.w(it) { "Clearing an MLS media scratch directory failed" } }
+                    }
+                }
                 if (userId != resumedFor) {
                     unfurlCache.clear()
                     attemptedUnfurlMessageIds.value = emptySet()
@@ -1394,17 +1412,17 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.ConfirmationUnknown)
                     return
                 }
-                val inlinePlan = initial.plan?.takeIf { it.uploads.isEmpty() && it.poll == null }
-                if (mlsMessages == null || inlinePlan == null || initial.sealedContent != null ||
+                val native = mlsMessages
+                if (native == null || initial.plan?.poll != null || initial.sealedContent != null ||
                     initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null
                 ) {
-                    // A file, poll ballot, stale legacy ciphertext or unprepared draft must not
-                    // enter an MLS RPC or leak into Storage/Room by taking the old sender path.
+                    // A poll ballot or a pre-upgrade ciphertext cannot enter the MLS application
+                    // protocol. Neither one may take the old sender/Storage path either.
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
-                // Preserve an offline draft in memory until the relay is reachable; never ask
-                // native to advance a ratchet for a wire that cannot yet be confirmed.
+                // Keep an offline draft ONLY in memory. MLS file preparation uses the cache, not
+                // the backed-up legacy Room outbox or the persistent plaintext outbox directory.
                 network.awaitOnline()
                 if (owner.userId.value != store.userId ||
                     mlsMode(store.conversationId.value) != MlsRoutingMode.MlsOnly
@@ -1412,16 +1430,49 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
+                val needsFiles = initial.plan == null
+                if (needsFiles) {
+                    native.preflightMediaUpload(store.conversationId.value, clientId.value)?.let { error ->
+                        fail(store, clientId, error)
+                        return
+                    }
+                }
+                val plan = initial.plan ?: prepareMls(store, clientId, initial.draft) ?: return
+                if (plan.poll != null || (needsFiles && plan.uploads.isEmpty())) {
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
+                val mediaContent = if (plan.uploads.isNotEmpty()) {
+                    native.preflightMediaUpload(store.conversationId.value, clientId.value)?.let { error ->
+                        fail(store, clientId, error)
+                        return
+                    }
+                    uploadMls(store, clientId, plan) ?: return
+                } else null
+                if (owner.userId.value != store.userId ||
+                    mlsMode(store.conversationId.value) != MlsRoutingMode.MlsOnly
+                ) {
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
                 if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
-                val text = initial.draft as? MessageDraft.Text
-                when (val result = mlsMessages.sendInline(
-                    store.conversationId.value, clientId.value, inlinePlan.content,
-                    replyTo = initial.replyTo, mentions = text?.mentions.orEmpty(),
-                )) {
+                val quote = initial.replyTo?.copy(thumbnail = null) // Never put an old raw thumbnail in MLS.
+                val result = if (mediaContent != null) {
+                    native.sendMedia(store.conversationId.value, clientId.value, mediaContent, quote)
+                } else {
+                    native.sendInline(
+                        store.conversationId.value, clientId.value, plan.content,
+                        replyTo = quote, mentions = (initial.draft as? MessageDraft.Text)?.mentions.orEmpty(),
+                    )
+                }
+                when (result) {
                     is MlsTextSendOutcome.Confirmed -> {
                         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
                         store.deliveries.update { it - clientId }
                         store.localOnly.update { it - clientId }
+                        // A confirmed native wire contains only remote sealed objects. Remove
+                        // plaintext preparation/recording copies even if the send job is canceled.
+                        withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
                     }
                     is MlsTextSendOutcome.Failed -> fail(store, clientId, result.reason)
                 }
@@ -1560,6 +1611,126 @@ internal class OfflineFirstMessageRepository(
                 persist(store, clientId)
             }
         }
+    }
+
+    /** MLS plaintext scratch is cache-only, never a persistent/backup-able legacy outbox record. */
+    private suspend fun prepareMls(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
+        val workDirectory = files.child(files.downloadsDirectory(), "mls-${clientId.value}")
+        val folder = MlsMediaPath.folder(store.conversationId.value, store.userId, clientId.value)
+        val prepared = preparer.prepare(draft, folder, workDirectory) { progress ->
+            store.updateOutgoing(clientId) {
+                it.copy(status = OutgoingMessageStatus.Preparing(progress.coerceIn(0f, 1f)))
+            }
+        }
+        // Never let a JPEG/MP4/PDF extension or user-supplied filename reach Storage. These
+        // paths are only for the MLS upload; the preparer's legacy request is NEVER sent.
+        val plan = prepared.copy(uploads = prepared.uploads.mapIndexed { index, file ->
+            file.copy(remotePath = "$folder/$index.bin")
+        })
+        if (!store.updateDelivery(clientId) { it.copy(plan = plan) }) {
+            withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
+            return null
+        }
+        store.updateOutgoing(clientId) { it.copy(content = plan.content) }
+        return plan // Do not call persist(): the legacy Room outbox is plaintext JSON.
+    }
+
+    /**
+     * MLS media upload. Each object has its own random AES-GCM key/nonce prefix, and Storage
+     * receives ONLY the ciphertext scratch copy. The path is routed to the separate MLS bucket;
+     * the key and plaintext length are encrypted inside the exact native application wire.
+     *
+     * Before native commit, keys and the draft live only in memory and cache. After commit the
+     * SQLCipher outbox contains the exact protected payload; a crash before that point may leave
+     * an undecryptable ciphertext orphan, but can never retarget a key or send plaintext via Room.
+     */
+    private suspend fun uploadMls(store: ConversationStore, clientId: ClientMessageId, plan: DeliveryPlan): MessageContent? {
+        val attempt = store.deliveries.value[clientId] ?: return null
+        val paths = plan.uploads.map { it.remotePath }
+        if (paths.isEmpty() || paths.distinct().size != paths.size ||
+            plan.uploads.map { it.localUri }.distinct().size != paths.size ||
+            attempt.uploadedPaths.any { it !in attempt.mediaKeys || it !in paths } ||
+            paths.any { !MlsMediaPath.isForMessage(it, store.conversationId.value, store.userId, clientId.value) }
+        ) {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return null
+        }
+        val keys = attempt.mediaKeys + paths.filterNot { it in attempt.mediaKeys }
+            .associateWith { crypto.newFileKey() }
+        if (!store.updateDelivery(clientId) { it.copy(mediaKeys = keys) }) return null
+        if (plan.uploads.any { file -> file.sizeBytes !in 1..MessageLimits.MAX_FILE_BYTES ||
+                crypto.sealedFileSize(file.sizeBytes, keys.getValue(file.remotePath)) > MessageLimits.MAX_SEALED_FILE_BYTES
+            }
+        ) throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+        val pathByUri = plan.uploads.associate { it.localUri to it.remotePath }
+        val sealed = plan.content.withSealedFiles(pathByUri::get, keys::get)
+        if (!MlsMediaContent.valid(sealed, store.conversationId.value, store.userId, clientId.value)) {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return null
+        }
+        val total = plan.uploads.sumOf { crypto.sealedFileSize(it.sizeBytes, keys.getValue(it.remotePath)) }.coerceAtLeast(1L)
+        var done = plan.uploads.filter { it.remotePath in attempt.uploadedPaths }
+            .sumOf { crypto.sealedFileSize(it.sizeBytes, keys.getValue(it.remotePath)) }
+        val scratchDirectory = plan.scratchFiles.singleOrNull() ?: run {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return null
+        }
+        if (!scratchDirectory.startsWith(files.downloadsDirectory())) {
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return null
+        }
+        var reported = -1
+        fun report(bytes: Long) {
+            val percent = (bytes * PERCENT / total).toInt().coerceIn(0, PERCENT)
+            if (percent == reported) return
+            reported = percent
+            store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Uploading(percent / PERCENT.toFloat())) }
+        }
+        report(done)
+        uploadPermits.withPermit {
+            for (file in plan.uploads) {
+                if (file.remotePath in attempt.uploadedPaths) continue
+                if (store.deliveries.value[clientId] == null || owner.userId.value != store.userId) return null
+                val key = keys.getValue(file.remotePath)
+                val sealedSize = crypto.sealedFileSize(file.sizeBytes, key)
+                if (file.sizeBytes !in 1..MessageLimits.MAX_FILE_BYTES || sealedSize > MessageLimits.MAX_SEALED_FILE_BYTES) {
+                    throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+                }
+                val scratch = files.child(scratchDirectory, file.remotePath.substringAfterLast('/') + SEALED_SUFFIX)
+                if (!files.exists(scratch)) {
+                    if (!files.exists(file.localUri) || files.size(file.localUri) != file.sizeBytes) {
+                        throw MessagePreparationException(MessageError.FileUnreadable)
+                    }
+                    val partial = "$scratch.part"
+                    try {
+                        files.open(file.localUri).buffered().use { source ->
+                            files.create(partial).use { sink ->
+                                if (EncryptedFiles.seal(crypto, key, source, sink) != sealedSize) {
+                                    throw MessagePreparationException(MessageError.EncryptionFailed)
+                                }
+                            }
+                        }
+                        files.move(partial, scratch)
+                    } finally {
+                        files.delete(partial)
+                    }
+                }
+                if (files.size(scratch) != sealedSize) throw MessagePreparationException(MessageError.EncryptionFailed)
+                val before = done
+                withNetworkRetry {
+                    files.open(scratch).buffered().use { source ->
+                        media.upload(file.remotePath, source, sealedSize, SEALED_CONTENT_TYPE) { sent -> report(before + sent) }
+                    }
+                }
+                done += sealedSize
+                if (!store.updateDelivery(clientId) { it.copy(uploadedPaths = it.uploadedPaths + file.remotePath) }) return null
+                // On network failure keep the immutable sealed scratch for the *same* key's retry.
+                // Never re-encrypt modified plaintext under an already-used AES-GCM nonce.
+                files.delete(scratch)
+            }
+        }
+        store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Sending) }
+        return sealed
     }
 
     /**
@@ -2017,10 +2188,14 @@ internal class OfflineFirstMessageRepository(
     private suspend fun cleanUp(clientId: ClientMessageId, delivery: Delivery) {
         delivery.plan?.let { deleteScratchFiles(clientId, it) } ?: run {
             files.delete(files.outboxDirectory(clientId.value))
+            files.delete(files.child(files.downloadsDirectory(), "mls-${clientId.value}"))
             (delivery.draft as? MessageDraft.VoiceNote)?.let { files.delete(it.recording.file.uri) }
         }
-        if (delivery.uploadedPaths.isNotEmpty()) {
-            suspendRunCatching { media.delete(delivery.uploadedPaths.toList()) }
+        // MLS native outbox attempts may still publish after a lost response. Their encrypted
+        // objects are immutable and must NOT be deleted by an optimistic UI discard.
+        val legacyPaths = delivery.uploadedPaths.filterNot { it.startsWith(MlsMediaPath.PREFIX) }
+        if (legacyPaths.isNotEmpty()) {
+            suspendRunCatching { media.delete(legacyPaths) }
                 .onFailure { log.w(it) { "Deleting the files of a discarded message failed" } }
         }
     }

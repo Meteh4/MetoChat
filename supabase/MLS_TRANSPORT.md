@@ -3,8 +3,8 @@
 These migrations are **not deployed to the linked Supabase project**. They are not a messaging
 security approval, a release switch, or a replacement for `verify_before_send`. Do not apply
 or enable them in production until native Android, iOS and Desktop implementations, a complete
-membership-Commit protocol, encrypted media, authenticated per-device identity, and full
-end-to-end tests exist. In particular, a database cannot prove an opaque MLS Welcome is valid.
+membership-Commit protocol, independently verified encrypted-media handling, authenticated
+per-device identity, and full end-to-end tests exist. In particular, a database cannot prove an opaque MLS Welcome is valid.
 
 - `20261202120000_mls_device_key_packages.sql`: current GoTrue installation directory, Ed25519
   key registration and single-use KeyPackage publication/claim. An unregistered or new session
@@ -49,6 +49,15 @@ end-to-end tests exist. In particular, a database cannot prove an opaque MLS Wel
   its unclaimed, unexpired KeyPackages and confirm the exact public ref/wire/expiry after a lost
   publish response, even if one was subsequently claimed. No other installation can inspect
   or confirm its inventory; the server's answer is not independent identity proof.
+- `20261212120000_mls_encrypted_media.sql`: separate private `mls-media` bucket, strict
+  conversation/sender/client/generated-index `.bin` paths, active-session/member checks,
+  session-bound uploads and ciphertext-only MIME. Legacy `chat-media` uploads stay blocked for MLS-from-birth
+  conversations. An honest client encrypts before upload and keeps the per-object key, real
+  filename, caption, MIME and plaintext length inside the MLS application wire; the server **cannot
+  attest** that a malicious authorized uploader supplied ciphertext rather than raw bytes. MLS
+  objects cannot be updated or deleted by a client: a native outbox attempt may publish later.
+  Unreferenced encrypted-upload retention needs a reviewed lifecycle policy; no existing Storage
+  data is deleted by this migration.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -63,17 +72,28 @@ The group repository refuses a new group with a plaintext title instead of silen
 its name or using a legacy RPC; old group mutation and unencrypted group-photo upload are also
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
-No Android/iOS/Desktop native provider is registered. `core/mls-native` now has a SQLCipher-only
-signer/KeyPackage store, epoch-1 group/Welcome and application send/receive/history/draft code,
-plus bounded v1 enrollment and v2 session C ABIs. `NativeMlsSessionAdapter` maps these to the
-KMP session contract, but has no platform bridge implementation or DI registration. Native Rust
-and KMP tests were written but could not be compiled/run here. There is still no app-connected
-session provider, platform host binding, independent identity verification, OS vault binding or
-membership Commit transport;
-`tools/openmls-feasibility/` remains an isolated plaintext-capable experiment.
-These coordinated code paths have not been compiled or device-tested. Sign-out/account-switch cleanup keeps the local owner
-unpublished when database or file wiping fails. Do not feed Welcome bytes or MLS drafts to
-Room's plaintext JSON outbox or store.
+`core/mls-native` now provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
+protected draft/outbox/history and native application send/receive. Android, iOS and Desktop
+bridges are registered. Earlier native smoke tests and a signed iOS data suite ran; this is
+**not** a cross-installation product acceptance, security review or approval to send before
+independent identity verification. Ordered membership Commits, recovery and epoch rotation
+are still missing; `verify_before_send` remains false. `tools/openmls-feasibility/` is an
+isolated plaintext-capable experiment, not the shipping provider.
+
+The composer now prepares MLS media in a cache-only scratch directory after native verification,
+seals each object under its own random key, and sends a bound MLS application payload containing
+only sealed paths, keys, file extensions and authenticated plaintext lengths. Every Storage
+object has a generated `.bin` name; the encrypted extension is restored only for local playback.
+The shared media reader routes the
+`mls/` prefix to the separate bucket and rejects missing keys/lengths. Decrypted cache entries
+are keyed by a digest of key, nonce prefix and length, not only by the Storage path. Manual MLS
+media downloads remain **cache-only**: original filenames and MIME types are not written to
+Room; the cache may be evicted by the OS, so downloaded/offline indicators and retention still
+need a protected native index. Account erasure clears the cache and MLS scratch before a new
+owner can be published. A crash before native send may leave an undecryptable encrypted object
+orphan; client deletion is disabled to avoid deleting an object a native pending wire may still
+reference. This new media path has not been built or tested on Android/iOS/Desktop. Do not feed
+Welcome bytes, plaintext media keys or MLS drafts to Room's JSON outbox.
 
 The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verification) are:
 
@@ -93,16 +113,18 @@ The older application-transport-only suite loads migrations only through 2026120
 isolated transport rules; it does **not** represent authorization to enable a complete MLS group.
 `mls-notifications-and-reads.test.mjs` covers the exact SQL event, active/legacy read cursors,
 post-join and clear boundaries, badge counts, and revoked-session failures with opaque fixture
-wires. The Edge Function's pure recipient/payload tests run via
+wires. `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
+active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
+It cannot prove the uploaded bytes really are ciphertext. The Edge Function's pure
+recipient/payload tests run via
 `deno test supabase/functions/send-push/mls_test.ts`. They do not call real FCM/APNs.
 A separate native test must authenticate the actual MLS wire before any ack. KMP coordinator and
 repository tests have been added but could not be compiled in this sandbox (no JDK/Gradle).
 
-Still missing before release: independently authenticated device pins, a complete production
-SQLCipher/OpenMLS **group/session** store with resolved lockfile and Android/iOS/Desktop bridges,
-ordered authenticated membership Commits, encrypted attachments and group-title metadata,
-durable offline native outbox for unsent user drafts, and real device and PostgreSQL concurrency
-tests. The old RPC
+Still missing before release: independent device-identity verification, a resolved native
+lockfile/artifact review, authenticated membership Commits, group-title/photo metadata, protected
+persistent media metadata and orphan retention, durable offline unsent user drafts, verified
+cross-installation encrypted-media transfer, and real device and PostgreSQL concurrency tests. The old RPC
 *definitions* remain for historical compatibility, but `20261209120000` removes their client
 EXECUTE privileges **only if applied**. This is not a working universal E2EE cutover: a
 missing native provider refuses new chats; a group cannot yet be created with a name. The

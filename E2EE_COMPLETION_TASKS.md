@@ -18,8 +18,8 @@ plaintext fallback.
 - The repository contains MLS SQL/RPC transport, KMP coordination/interfaces, isolated PGlite/Deno
   tests, and an **experimental** Rust/OpenMLS probe. `core/mls-native` now contains a SQLCipher-only
   device identity/KeyPackage store, initial Welcome/group, epoch-1 application state and a v2
-  native session ABI. It is wired to Android/iOS product DI but NOT a complete or releasable
-  cross-platform session engine. The probe still has a plaintext-store mode and disposable
+  native session ABI. It is wired to Android/iOS/Desktop product DI but NOT a complete or
+  releasable cross-platform session engine. The probe still has a plaintext-store mode and disposable
   identities; never register the probe or ship the incomplete new engine.
 - Android has a Keystore/JNI `MlsNativeSessionStore` registered and guarded post-session enrollment;
   its native `.so` files still require manual NDK packaging. An iOS Keychain/C-interop host is now
@@ -289,8 +289,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       not the server RPC or only the visible timeline. Local groups veto false legacy routing for
       sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
       authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. Edits, reactions,
-      forwards, polls, encrypted group metadata, Commit events and user media are NOT implemented
-      over MLS.
+      forwards, polls, encrypted group metadata and Commit events are NOT implemented over MLS.
+    - [x] **Code written (not device-accepted):** photos/albums, video/poster, audio/voice,
+      documents and uploaded stickers now enter a separate MLS ciphertext bucket through the
+      native protected message outbox. Plaintext captions, original filenames and per-file keys
+      travel inside the bound MLS payload; a media reply drops any unsealed thumbnail. The
+      authenticated receive side rejects keyless, local, legacy-bucket and cross-sender objects.
 - [ ] **T13 — Encrypt files before Storage upload.** Generate independent authenticated per-object
       keys; seal bytes, captions, filenames/sensitive metadata, thumbnail/previews, and recipient
       key envelopes as appropriate. Bind authorization and conversation/epoch context; handle upload
@@ -298,9 +302,20 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** honest clients upload only encrypted objects for new chats; old
       upload/reference routes cannot attach plaintext to an MLS conversation. A server cannot prove
       that arbitrary opaque bytes supplied by a malicious client are encrypted; document this limit.
-    - [x] **Code written (fail closed, not media support):** MLS message attachments and group-photo
-      uploads cannot enter legacy Storage paths, including if an existing local MLS group is
-      misreported as legacy. Encrypted upload/download/key envelopes are still missing.
+    - [x] **Code written:** MLS message attachments use fresh per-object AES-GCM keys, a dedicated
+      private `mls-media` bucket and a strict conversation/sender/client path; the legacy upload
+      policy still rejects MLS-from-birth media, including a false legacy route. KMP prepares
+      plaintext only in app cache after the native verification preflight, uploads ciphertext,
+      authenticates key/length/path in the MLS application wire and rechecks trust and epoch before
+      commit. Receive/download refuses missing key or length and verifies all chunks/total length.
+      Storage object names are generated indices with an invariant `.bin` suffix; the playback
+      extension is sealed inside MLS and only reconstructed in local cache. Immutable ciphertext
+      scratch is reused on retry to prevent AES-GCM nonce reuse. PGlite RLS
+      tests exercise member, pending, removed, malformed-path and legacy-bucket denial.
+    - **Still open:** no cross-installation/device media acceptance or release review; unconfirmed
+      ciphertext orphans need a reviewed retention policy; group photos and protected persistent
+      download metadata are not implemented. A malicious client can upload raw bytes declared as
+      `application/octet-stream`, which SQL cannot attest as encryption.
 - [ ] **T14 — Preserve privacy in local and peripheral surfaces.** Native encrypted drafts/history
       and protected temporary media must not leak into Room JSON, logs, shared preferences, widgets,
       notification payloads, exports, app backups, or desktop caches. Push may carry routing
@@ -315,6 +330,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       repository also vetoes a false legacy routing answer when a native MLS group is present;
       a locked native store blocks new Room drafts and legacy uploads. Actual device storage,
       backup/log/export/widget inspection and product app acceptance remain open.
+    - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
+      unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
+      Cache hits bind the exact per-object key, nonce prefix and declared plaintext length. Cache
+      and recording directories are wiped before a new account is published, and an in-flight
+      download refuses to publish after owner change. Cache-only manual downloads can be evicted
+      and lack a protected native index; offline indicators after restart, backup and Desktop cache
+      inspection remain open.
 ## 4. Enforce the protocol at the server boundary — blocking
 
 - [ ] **T15 — Complete transport for Commit epochs and device lifecycle.** Add forward-only SQL/RPC
@@ -332,7 +354,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       detect plaintext deliberately disguised as opaque ciphertext by a malicious authorized client;
       inspect actual client uploads in end-to-end tests. Supabase can still see documented routing
       metadata; do not claim metadata secrecy.
-    - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed.
+    - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
 - [ ] **T17 — Finish generic notification/read delivery.** Verify join/read/clear cursors,
       mute/preferences, and no preview/inline reply downgrade for MLS on Android, iOS, and Desktop.
       Complete **F01** with signed real-device APNs delivery and negative/privacy tests; existing
@@ -349,7 +371,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** encrypted direct/group messages and media work across *three independently
       enrolled installations* on Android, iOS, and Desktop; offline/restart, KeyPackage depletion,
       add/remove, revocation, corruption, and malicious wire cases pass.
-    - [x] **Code written:** Nine isolated PGlite test groups pass locally; this is not native, PostgreSQL-concurrency, or device validation.
+    - [x] **Code written:** Ten isolated PGlite test groups pass locally (including MLS media RLS); this is not native, PostgreSQL-concurrency, or device validation.
     - [x] **Android device smoke passed (user log, 2026-11-01):** the arm64-v8a Rust release
       cross-build packaged the native/JNI libraries and
       `./gradlew :core:data:connectedAndroidDeviceTest --stacktrace` finished BUILD SUCCESSFUL on

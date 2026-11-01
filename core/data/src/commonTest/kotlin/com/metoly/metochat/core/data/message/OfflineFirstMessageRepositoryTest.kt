@@ -177,6 +177,7 @@ class OfflineFirstMessageRepositoryTest {
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
         mlsMessages: MlsApplicationMessages? = null,
+        clientIds: (() -> String)? = null,
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -208,7 +209,7 @@ class OfflineFirstMessageRepositoryTest {
             groupSession = groupSession,
             mlsRouting = MlsRoutingGate(mlsRemote, owner),
             mlsMessages = mlsMessages,
-            newClientId = { "client-${++nextClientId}" },
+            newClientId = clientIds ?: { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
     }
@@ -395,6 +396,93 @@ class OfflineFirstMessageRepositoryTest {
         val search = assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "reply", null))
         assertTrue((search.data as com.metoly.metochat.core.model.paging.SearchPage<*, *>).items.isNotEmpty())
         assertTrue(remote.searchedQueries.isEmpty(), "Even the quote and search term stay off the old RPC")
+    }
+
+    @Test
+    fun `MLS photo and uploaded sticker use sealed objects and native history without a Room draft`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var next = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "aaaaaaaa-aaaa-aaaa-aaaa-${(++next).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val photo = ByteArray(196) { it.toByte() }
+        files.files["picked/secret.jpg"] = photo
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/secret.jpg", "secret.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+
+        val firstPath = media.uploadedPaths.single()
+        assertTrue(firstPath.startsWith("mls/$CONVERSATION/$ME/"))
+        assertEquals("0.bin", firstPath.substringAfterLast('/'))
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertFalse(media.objects.getValue(firstPath).contentEquals(photo))
+        val received = assertIs<MessageContent.Image>(latest.messages.single().content)
+        val source = assertIs<MediaSource.Remote>(received.image.source)
+        assertEquals(firstPath, source.path)
+        assertEquals("jpg", source.fileExtension)
+        val opened = kotlinx.io.Buffer()
+        EncryptedFiles.open(cryptoPlatform, assertNotNull(source.key),
+            kotlinx.io.Buffer().apply { write(media.objects.getValue(firstPath)) }, opened, source.sizeBytes)
+        assertTrue(photo.contentEquals(opened.readByteArray()))
+        assertEquals(photo.size.toLong(), source.sizeBytes)
+        assertTrue(files.files.keys.none { it.startsWith("cache/downloads/mls-") })
+
+        // A media quote keeps only authenticated metadata, never a raw URL/thumbnail.
+        repository.sendMessage(conversationId, MessageDraft.Text("re: photo"), latest.messages.single().toReplyPreview())
+        runCurrent()
+        assertNull(latest.messages.first { it.content == MessageContent.Text("re: photo") }.replyTo?.thumbnail)
+        assertEquals(1, media.uploadedPaths.size)
+
+        val sticker = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50)
+        files.files["picked/sticker.webp"] = sticker
+        repository.sendMessage(conversationId, MessageDraft.UploadedSticker(
+            LocalFile("picked/sticker.webp", "sticker.webp", sticker.size.toLong(), "image/webp"),
+        ))
+        runCurrent()
+        assertEquals(2, media.uploadedPaths.size)
+        assertEquals(3, relay.sent.size)
+        assertTrue(latest.messages.any { (it.content as? MessageContent.Sticker)?.art is
+            com.metoly.metochat.core.model.message.StickerArt.Uploaded })
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+    }
+
+    @Test
+    fun `MLS unverified media never makes a plaintext scratch or uploads a byte`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
+            owner, backgroundScope, verifiedForSend = { _, _ -> false },
+        )
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        })
+        observe(repository)
+        files.files["picked/private.pdf"] = ByteArray(32) { it.toByte() }
+        repository.sendMessage(conversationId, MessageDraft.Document(
+            LocalFile("picked/private.pdf", "private.pdf", 32, "application/pdf"),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.VerificationRequired), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(files.files.keys.none { it.startsWith("cache/downloads/mls-") })
+        assertTrue(outboxDao.rows.value.isEmpty())
+        assertEquals(0, native.prepareCalls)
+        assertTrue(relay.sent.isEmpty())
     }
 
     @Test

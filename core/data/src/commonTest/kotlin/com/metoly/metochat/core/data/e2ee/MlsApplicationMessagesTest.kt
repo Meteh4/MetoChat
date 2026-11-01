@@ -6,6 +6,9 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.FileKey
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -168,6 +171,55 @@ internal class MlsApplicationMessagesTest {
         assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
         assertTrue(native.completed.isEmpty(), "A fabricated event cannot advance the native cursor")
         assertEquals(null, native.receiveCursor(alice, conversation))
+    }
+
+    @Test
+    fun sealedPeerPhotoIsAcceptedOnlyWithBoundSenderPathKeyAndPlaintextSize() = runTest {
+        val peerClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val row = remote.row("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", peerClient, conversation, bob)
+        remote.rows += row
+        val valid = MediaSource.Remote(
+            path = "mls/$conversation/$bob/$peerClient/0.bin",
+            key = FileKey("a".repeat(43), "b".repeat(11), 4 * 1024 * 1024), sizeBytes = 36,
+            fileExtension = "jpg",
+        )
+        fun photo(source: MediaSource.Remote): ByteArray = SealedContent.encodeMls(
+            MessageContent.Image(ImageAttachment(source, sizeBytes = 36, mimeType = "image/jpeg")),
+            SealedContent.Context(conversation, peerClient),
+        )
+        native.incomingContent[row.id] = photo(valid)
+        val seen = watch(service())
+        assertEquals(valid, (seen.filterIsInstance<AppResult.Success<MessageTimeline>>().last()
+            .data.messages.single().content as MessageContent.Image).image.source)
+        assertEquals(row.id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun forgedOrKeylessMlsMediaStopsTheOrderedCursorInsteadOfDisplayingLegacyBytes() = runTest {
+        val peerClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val row = remote.row("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", peerClient, conversation, bob)
+        remote.rows += row
+        fun inject(source: MediaSource.Remote) {
+            native.incomingContent[row.id] = SealedContent.encodeMls(
+                MessageContent.Image(ImageAttachment(source, sizeBytes = 36, mimeType = "image/jpeg")),
+                SealedContent.Context(conversation, peerClient),
+            )
+        }
+        val path = "mls/$conversation/$bob/$peerClient/0.bin"
+        inject(MediaSource.Remote(path, fileExtension = "jpg")) // No key, even though the path names the right bucket.
+        val service = service()
+        val results = watch(service)
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertEquals(null, native.receiveCursor(alice, conversation))
+        val key = FileKey("a".repeat(43), "b".repeat(11), 4 * 1024 * 1024)
+        inject(MediaSource.Remote("mls/$conversation/$alice/$peerClient/0.bin", key, 36, "jpg"))
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(null, native.receiveCursor(alice, conversation))
+        inject(MediaSource.Remote(path, key, 36, "jpg"))
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(row.id, native.receiveCursor(alice, conversation)?.messageId)
     }
 
     @Test

@@ -15,6 +15,14 @@ full schema or RPC suite. These tests are
 not a substitute for Supabase integration, RLS, concurrent-writer tests, load tests or a security
 review. The migration is not a complete or enabled group-encryption implementation.
 
+`mls-encrypted-media.test.mjs` loads the ciphertext-only bucket migration into isolated
+PostgreSQL and checks authenticated Storage RLS for pending/active/legacy chats, sender-folder
+spoofing, extra/traversal paths, non-opaque extensions, removal, and the old `chat-media`
+downgrade guard. The bucket
+accepts only the declared `application/octet-stream` MIME, but a database cannot inspect opaque
+bytes to prove a malicious uploader actually encrypted them; native/cross-device tests remain
+required. No live Storage objects are created, changed or deleted by this test.
+
 `mls-device-key-packages.test.mjs` exercises the real ADR 0058 per-device directory and
 single-use KeyPackage migration against a minimal PostgreSQL session fixture: distinct device
 keys, revision pinning, missing devices, owner/participant authorization, expiry, package replay,

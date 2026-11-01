@@ -290,6 +290,7 @@ internal class MessagePreparer(
             durationMillis = details.durationMillis,
             sizeBytes = sizeBytes,
             mimeType = contentType,
+            thumbnailSizeBytes = uploads.getOrNull(1)?.sizeBytes,
         )
         val request = SendMessageRequestDto(
             kind = MessageKindDto.VIDEO,

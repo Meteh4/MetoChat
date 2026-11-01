@@ -30,6 +30,12 @@ public sealed interface MediaSource {
          * stopped on a chunk boundary from a complete one (ADR 0048 §2.6).
          */
         val sizeBytes: Long? = null,
+        /**
+         * MLS-only: the generated local file's extension, encrypted with the attachment metadata.
+         * The Storage object has only an opaque `.bin` name, so it does not disclose its type.
+         * Legacy objects keep this `null` (their extension was already part of the object path).
+         */
+        val fileExtension: String? = null,
     ) : MediaSource {
         /** True when the stored object is ciphertext this app has to open before showing it. */
         public val isSealed: Boolean get() = key != null

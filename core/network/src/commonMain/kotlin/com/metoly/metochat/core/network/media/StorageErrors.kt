@@ -38,8 +38,8 @@ internal fun RestException.toStorageError(): StorageError {
         this is UnauthorizedRestException || statusCode == HTTP_UNAUTHORIZED || mentions("jwt") -> StorageError.Unauthorized
         mentions("Bucket not found") -> {
             log.e {
-                "The chat-media bucket does not exist: apply supabase/migrations/20261009120000_media_messages.sql " +
-                    "(`supabase db push`). See supabase/README.md."
+                "A message media bucket is missing: apply the pending Storage migrations " +
+                    "(chat-media or mls-media) only after deployment review. See supabase/README.md."
             }
             StorageError.Other
         }

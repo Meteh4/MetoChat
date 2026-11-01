@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.media
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.fake.FakeMediaFileDao
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
 import com.metoly.metochat.core.model.media.FileKey
@@ -51,7 +52,41 @@ class PersistentMediaFileRepositoryTest {
         clock = clock,
         crypto = crypto,
         ioDispatcher = StandardTestDispatcher(testScheduler),
+        owner = FakeLocalDataOwner("11111111-1111-1111-1111-111111111111"),
     )
+
+    @Test
+    fun mlsObjectsRequireBothTheKeyAndBoundLengthBeforeTheyCanBeDownloaded() = runTest {
+        val store = store()
+        val path = "mls/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/" +
+            "33333333-3333-3333-3333-333333333333/0.bin"
+        val key = crypto.newFileKey(sealedChunkSize)
+        val plaintext = ByteArray(72) { it.toByte() }
+        val sealed = Buffer()
+        EncryptedFiles.seal(crypto, key, Buffer().apply { write(plaintext) }, sealed)
+        remote.objects[path] = sealed.readByteArray()
+        assertEquals(AppResult.Failure(MediaError.Unknown),
+            store.ensureDownloaded(path, "0.jpg", MediaFileKind.Image, sizeBytes = 72))
+        assertEquals(AppResult.Failure(MediaError.Unknown),
+            store.ensureDownloaded(path, "0.jpg", MediaFileKind.Image, key = key))
+        assertTrue(files.files.isEmpty())
+        val downloaded = store.ensureDownloaded(path, "0.jpg", MediaFileKind.Image, sizeBytes = 72, key = key)
+        assertTrue(downloaded is AppResult.Success)
+        val copy = (downloaded as AppResult.Success).data
+        assertTrue(plaintext.contentEquals(files.files[copy]))
+        assertTrue(copy.startsWith("cache/downloads/mls-cache/"))
+        assertNull(store.localFileFor(path), "A path without its key cannot identify a trusted MLS copy")
+        assertTrue(records.rows.value.isEmpty(), "Original MLS filename and MIME must not enter Room")
+        remote.objects.clear()
+        assertEquals(copy, (store.ensureDownloaded(path, "private-name.jpg", MediaFileKind.Image,
+            sizeBytes = 72, key = key) as AppResult.Success).data)
+        assertEquals(AppResult.Failure(MediaError.NotFound), store.ensureDownloaded(
+            path, "0.jpg", MediaFileKind.Image, sizeBytes = 72, key = crypto.newFileKey(sealedChunkSize),
+        ), "A changed key cannot reuse the existing plaintext copy")
+        assertEquals(AppResult.Failure(MediaError.NotFound), store.ensureDownloaded(
+            path, "0.jpg", MediaFileKind.Image, sizeBytes = 73, key = key,
+        ), "A changed declared length cannot reuse the existing plaintext copy")
+    }
 
     @Test
     fun aFileIsDownloadedOnceAndThenServedFromTheDevice() = runTest {

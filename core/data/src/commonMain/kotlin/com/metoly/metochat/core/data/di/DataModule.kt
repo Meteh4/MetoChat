@@ -415,6 +415,7 @@ public val dataModule: Module = module {
             clock = get(),
             crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            owner = get(),
         )
     }
     single<MediaFileRepository> {
@@ -425,6 +426,7 @@ public val dataModule: Module = module {
             clock = get(),
             crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            owner = get(),
         )
     }
     single<LocationRepository> {

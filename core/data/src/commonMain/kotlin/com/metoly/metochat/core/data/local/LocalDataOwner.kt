@@ -120,6 +120,9 @@ internal class SessionLocalDataOwner(
         val paths = listOf(
             files.outboxRoot(), files.stickerLibraryDirectory(),
             files.mediaDirectory(), files.exportsDirectory(),
+            // MLS preparation and decrypted attachments are cache-only. A signed-out owner
+            // cannot leave plaintext scratch/downloads for the next account or an app backup.
+            files.downloadsDirectory(), files.recordingsDirectory(),
         )
         var filesCleared = true
         for (path in paths) {

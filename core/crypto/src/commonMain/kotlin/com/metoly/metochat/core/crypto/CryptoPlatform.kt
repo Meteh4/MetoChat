@@ -516,6 +516,19 @@ public class CryptoPlatform(
     }
 
     /**
+     * An opaque cache discriminator for a decrypted file, not its decryption key or a public
+     * identity fingerprint. A forged second MLS reference to the same Storage path but with a
+     * different key/nonce/declared length must NOT reuse previously authenticated plaintext.
+     * The key has 256 bits of entropy; its domain-separated SHA-256 digest is not a key leak.
+     */
+    public fun fileCacheTag(fileKey: FileKey, plainSizeBytes: Long): String {
+        require(plainSizeBytes >= 0)
+        val binding = "MetoChat sealed file cache v1|${fileKey.key}|${fileKey.noncePrefix}|" +
+            "${fileKey.chunkSizeBytes}|$plainSizeBytes"
+        return Bytes.hex(CryptoPrimitives.sha256(binding.encodeToByteArray()))
+    }
+
+    /**
      * Seals one chunk of a file: AES-256-GCM under [fileKey], with the chunk's index bound both in
      * the nonce and as associated data — so a server that reorders, drops or duplicates chunks
      * cannot make the file open as anything but a failure.

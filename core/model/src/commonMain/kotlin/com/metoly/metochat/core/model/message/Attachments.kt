@@ -36,6 +36,8 @@ public data class VideoAttachment(
     val durationMillis: Long? = null,
     val sizeBytes: Long? = null,
     val mimeType: String? = null,
+    /** Plaintext poster size, separately authenticated when the poster is a sealed MLS object. */
+    val thumbnailSizeBytes: Long? = null,
 )
 
 /**

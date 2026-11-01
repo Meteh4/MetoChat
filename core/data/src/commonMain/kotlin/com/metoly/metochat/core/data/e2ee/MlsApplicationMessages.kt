@@ -106,17 +106,49 @@ internal class MlsApplicationMessages(
     suspend fun sendText(conversationId: String, clientId: String, text: String): MlsTextSendOutcome =
         sendInline(conversationId, clientId, MessageContent.Text(text))
 
-    /** File-free MLS content. Poll ballots, uploaded stickers, and media remain unavailable until
-     * their encrypted storage and authenticated receive protocols exist. Quotes and mentions are
-     * never copied to server metadata fields; they travel in the exact bound v2 MLS ciphertext. */
+    /** Check the native trust policy *before* preparing or uploading a single media byte.
+     * The final send repeats these checks after the upload; this is not an authorization token. */
+    suspend fun preflightMediaUpload(conversationId: String, clientId: String): MessageError? {
+        val userId = owner.userId.value ?: return MessageError.SessionExpired
+        if (conversationId.isBlank() || clientId.isBlank()) return MessageError.EncryptionFailed
+        return try {
+            if (!native.hasLocalGroup(userId, conversationId)) return MessageError.EncryptionFailed
+            if (!verifiedForSend(userId, conversationId)) return MessageError.VerificationRequired
+            if (owner.userId.value != userId) return MessageError.SessionExpired
+            if (native.pending(userId).any { it.ownerId != userId ||
+                    it.prepared.conversationId == conversationId && it.prepared.clientId != clientId
+                }) return MessageError.Network
+            if (remote.state(conversationId)?.enabled != true) return MessageError.EncryptionFailed
+            if (owner.userId.value != userId) MessageError.SessionExpired else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MessageError.EncryptionFailed
+        }
+    }
+
+    /** File-free MLS content. Poll ballots remain unavailable until their authenticated vote
+     * protocol exists. Quotes and mentions travel only in the bound v2 MLS ciphertext. */
     suspend fun sendInline(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview? = null, mentions: List<UserId> = emptyList(),
+    ): MlsTextSendOutcome = sendContent(conversationId, clientId, plaintext, replyTo, mentions, media = false)
+
+    /** A fully sealed MLS media plan. Raw local files, missing per-object keys or a legacy bucket
+     * path cannot cross this boundary, even when a caller bypasses the composer. */
+    suspend fun sendMedia(
+        conversationId: String, clientId: String, plaintext: MessageContent,
+        replyTo: ReplyPreview? = null,
+    ): MlsTextSendOutcome = sendContent(conversationId, clientId, plaintext, replyTo, emptyList(), media = true)
+
+    private suspend fun sendContent(
+        conversationId: String, clientId: String, plaintext: MessageContent,
+        replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-        if (conversationId.isBlank() || clientId.isBlank()) {
-            return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-        }
+        if (conversationId.isBlank() || clientId.isBlank() ||
+            media && !MlsMediaContent.valid(plaintext, conversationId, userId, clientId)
+        ) return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
         val supported = when (plaintext) {
             is MessageContent.Text -> {
                 val text = MessageValidator.normalize(plaintext.body)
@@ -126,9 +158,14 @@ internal class MlsApplicationMessages(
             is MessageContent.Location -> if (plaintext.point.isValid &&
                 (plaintext.label == null || plaintext.label.isNotBlank() && plaintext.label.length <= MAX_LOCATION_LABEL)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-            is MessageContent.Sticker -> if (plaintext.art is StickerArt.Bundled &&
-                StickerIds.isValid(plaintext.art.id)) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-            else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            is MessageContent.Sticker -> when {
+                !media && plaintext.art is StickerArt.Bundled && StickerIds.isValid(plaintext.art.id) -> plaintext
+                media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
+                else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            }
+            else -> if (media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId)) {
+                plaintext
+            } else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
         }
         if (replyTo?.thumbnail != null || (replyTo?.text?.length ?: 0) > ReplyPreviewDefaults.MAX_TEXT_LENGTH ||
             mentions.size > MessageMentions.MAX_MENTIONS || mentions.distinct().size != mentions.size ||
@@ -454,9 +491,14 @@ internal class MlsApplicationMessages(
                 MessageValidator.normalize(value.body) == value.body }
             is MessageContent.Location -> value.takeIf { it.point.isValid &&
                 (it.label == null || it.label.isNotBlank() && it.label.length <= MAX_LOCATION_LABEL) }
-            is MessageContent.Sticker -> value.takeIf { it.art is StickerArt.Bundled &&
-                StickerIds.isValid(it.art.id) }
-            else -> null // No unsealed media, forged system event or unimplemented poll ballot.
+            is MessageContent.Sticker -> value.takeIf {
+                it.art is StickerArt.Bundled && StickerIds.isValid(it.art.id) ||
+                    MlsMediaContent.valid(it, conversationId, senderId, clientId)
+            }
+            is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
+            is MessageContent.Audio, is MessageContent.AudioFile, is MessageContent.Document ->
+                value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
+            else -> null // Forged system event, unimplemented poll ballot or unknown content.
         } ?: throw MlsContentRejected()
         if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
             opened.mentions.distinct().size != opened.mentions.size ||

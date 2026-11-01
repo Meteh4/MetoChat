@@ -12,6 +12,10 @@ create role authenticated;
 create role service_role;
 create schema auth;
 create schema storage;
+create table storage.buckets(
+    id text primary key, name text not null, public boolean not null,
+    file_size_limit bigint, allowed_mime_types text[]
+);
 create table storage.objects(bucket_id text not null, name text not null);
 alter table storage.objects enable row level security;
 grant usage on schema storage to authenticated;
