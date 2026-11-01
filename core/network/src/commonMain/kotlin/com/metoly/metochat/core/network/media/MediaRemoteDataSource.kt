@@ -7,9 +7,11 @@ import kotlinx.io.RawSink
 import kotlinx.io.Source
 
 /**
- * Files of messages in the private `chat-media` Storage bucket. Methods throw
- * [StorageRejectedException] for rejections the app handles, otherwise Supabase/Ktor exceptions;
- * `core:data` maps them.
+ * Private message files: historical reads/erasure from `chat-media`, and encrypted uploads and
+ * reads from the separate `mls-media` bucket. First-release production transport refuses ALL
+ * legacy uploads before reading their bytes; the backend also drops the raw upload policy.
+ * Methods throw [StorageRejectedException] for rejections the app handles, otherwise Supabase/Ktor
+ * exceptions; `core:data` maps them.
  */
 public interface MediaRemoteDataSource {
 

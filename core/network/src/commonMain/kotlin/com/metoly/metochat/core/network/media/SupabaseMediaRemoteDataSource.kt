@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.network.media
 
 import com.metoly.metochat.core.model.media.MlsMediaPath
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.SupabaseCredentials
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -51,6 +52,9 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
         contentType: String,
         onProgress: (sentBytes: Long) -> Unit,
     ) {
+        // The old bucket accepts raw content. Reject before opening a request or reading even
+        // one byte from the source; the private MLS bucket keeps its separate active-session RLS.
+        if (!path.startsWith(MlsMediaPath.PREFIX)) throw LegacyContentDisabledException()
         val objectLocation = location(path)
         try {
             objectLocation.bucket.uploadAsFlow(objectLocation.name, UploadData(ByteReadChannel(content), size)) {

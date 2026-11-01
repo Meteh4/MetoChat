@@ -11,6 +11,7 @@ import {
   extractFirstHttpUrl,
   extractYouTubeVideoId,
   fetchImageBytesSafely,
+  handleRequest,
   isBotChallengeOrEmptyShellTitle,
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
@@ -57,6 +58,23 @@ function buildPngWithDimensions(width: number, height: number): Uint8Array<Array
   bytes[23] = height & 0xff;
   return bytes;
 }
+
+Deno.test("first-release HTTP entry refuses old-client URLs and webhooks before reading JSON or fetching", async () => {
+  let calls = 0;
+  const unavailable = () => {
+    calls++;
+    throw new Error("The unfurl worker must not reach DNS or HTTP");
+  };
+  const response = await handleRequest(new Request("https://project.supabase.co/functions/v1/unfurl-link", {
+    method: "POST",
+    headers: { Authorization: "Bearer old-client-token" },
+    body: "{not-json", // A 400 or config error would prove the body was parsed before the guard.
+  }), { fetchFn: unavailable, dns: { resolveA: unavailable, resolveAaaa: unavailable } });
+  equal(response.status, 410);
+  equal(calls, 0);
+  equal((await response.json()).error, "Legacy link unfurl is disabled for MLS-only conversations");
+  equal((await handleRequest(new Request("https://project.supabase.co", { method: "GET" }))).status, 405);
+});
 
 Deno.test("unfurling checks MLS-from-birth protection before sending any conversation URL to the preview worker", async () => {
   const config = {

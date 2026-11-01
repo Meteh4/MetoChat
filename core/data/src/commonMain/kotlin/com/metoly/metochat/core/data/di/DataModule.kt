@@ -358,13 +358,8 @@ public val dataModule: Module = module {
             remote = get(),
             media = get(),
             files = get(),
-            imageCompressor = get(),
             conversationsRemote = get(),
             conversations = get(),
-            messages = get(),
-            outbox = get(),
-            drafts = get(),
-            pendingReads = get(),
             pagingStates = get(),
             transactions = get(),
             owner = get(),
@@ -496,6 +491,8 @@ public val dataModule: Module = module {
             mlsRouting = get(),
             // The inbox uses exactly this native receiver; no parallel MLS ratchet or Room send.
             mlsMessages = get<MlsApplicationRuntime>().messages,
+            // No first-release product path may re-enable the historical fake-remote transport.
+            legacyWriteFixturesEnabled = false,
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
@@ -504,6 +501,7 @@ public val dataModule: Module = module {
         OfflineFirstComposerDraftRepository(
             drafts = get(), owner = get(), clock = get(), mlsRouting = get(),
             native = getOrNull<MlsNativeSessionStore>(),
+            legacyWriteFixturesEnabled = false,
         )
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }

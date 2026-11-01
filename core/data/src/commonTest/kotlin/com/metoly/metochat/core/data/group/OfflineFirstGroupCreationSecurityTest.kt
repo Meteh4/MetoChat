@@ -11,28 +11,24 @@ import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
-import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
-import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
-import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
-import com.metoly.metochat.core.data.fake.FakePendingReadDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.fake.NoGroupRemote
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
-import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
@@ -68,11 +64,9 @@ internal class OfflineFirstGroupCreationSecurityTest {
         remote = groupRemote, // All other legacy group RPCs throw in these tests.
         media = FakeMediaRemoteDataSource(),
         files = FileKitLocalFileStore(),
-        imageCompressor = ImageCompressor { bytes, _, _, _ -> bytes },
         conversationsRemote = FakeConversationRemote(rows = { emptyList() }),
         conversations = cached,
-        messages = FakeMessageDao(), outbox = FakeOutboxDao(), drafts = FakeComposerDraftDao(),
-        pendingReads = FakePendingReadDao(), pagingStates = FakePagingStateDao(),
+        pagingStates = FakePagingStateDao(),
         transactions = ImmediateTransactions, owner = owner, network = network,
         applicationScope = backgroundScope,
         mlsRouting = MlsRoutingGate(routingRemote, owner),
@@ -87,6 +81,18 @@ internal class OfflineFirstGroupCreationSecurityTest {
             repo.createGroup("Private family plans", listOf(UserId("friend"))))
         assertEquals(AppResult.Failure(GroupError.InvalidTitle), repo.createGroup("  ", listOf(UserId("friend"))))
         assertEquals(emptyList(), cached.rows.value.values.toList())
+    }
+
+    @Test
+    fun firstReleaseRefusesMetadataAndRosterWritesEvenForAnExplicitLegacyRoute() = runTest {
+        val repo = repository() // Fake routing reports Legacy; remote throws if any writer is called.
+        val unavailable = AppResult.Failure(GroupError.EncryptionUnavailable)
+        assertEquals(unavailable, repo.renameGroup(chatId, "Never send this title"))
+        assertEquals(unavailable, repo.addMembers(chatId, listOf(UserId("peer"))))
+        assertEquals(unavailable, repo.removeMember(chatId, UserId("peer")))
+        assertEquals(unavailable, repo.leaveGroup(chatId))
+        assertEquals(unavailable, repo.updateGroupPhoto(chatId,
+            LocalFile("picked/unsent.jpg", "unsent.jpg", 12, "image/jpeg")))
     }
 
     @Test

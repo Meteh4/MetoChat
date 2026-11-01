@@ -53,6 +53,7 @@ class OfflineFirstComposerDraftRepositoryTest {
     private val repository = OfflineFirstComposerDraftRepository(
         drafts = drafts, owner = owner, clock = clock,
         mlsRouting = MlsRoutingGate(routingRemote, owner), native = native,
+        legacyWriteFixturesEnabled = true, // Historical Room-draft tests exercise the old path.
     )
 
     private val quote = ReplyPreview(
@@ -68,6 +69,25 @@ class OfflineFirstComposerDraftRepositoryTest {
 
         assertEquals(ComposerDraft(text = "On my way", replyTo = quote), repository.readDraft(conversationId))
         assertEquals(UPDATED_AT_SECONDS * 1_000_000, drafts.rows.value[conversationId.value]?.updatedAtMicros)
+    }
+
+    @Test
+    fun firstReleaseDoesNotReadOrWriteRoomDraftsForAnExplicitLegacyChat() = runTest {
+        val release = OfflineFirstComposerDraftRepository(
+            drafts, owner, clock, MlsRoutingGate(routingRemote, owner), native,
+        )
+        release.saveDraft(conversationId, ComposerDraft(text = "unsendable plaintext", replyTo = quote))
+        assertTrue(drafts.rows.value.isEmpty())
+        assertNull(release.readDraft(conversationId))
+        // Read/erasure of historical user data remains possible via the dedicated clear action.
+        repository.saveDraft(conversationId, ComposerDraft("historical row"))
+        assertNull(release.readDraft(conversationId))
+        release.clearDraft(conversationId)
+        assertTrue(drafts.rows.value.isEmpty())
+        routingRemote.protectedConversations += conversationId.value
+        release.saveDraft(conversationId, ComposerDraft("native only"))
+        assertEquals("native only", release.readDraft(conversationId)?.text)
+        assertTrue(drafts.rows.value.isEmpty())
     }
 
     @Test

@@ -2,15 +2,13 @@
 
 package com.metoly.metochat.core.network.group
 
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.conversation.MlsUnreadCounts
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -49,34 +47,14 @@ internal class SupabaseGroupRemoteDataSource(
             ?.let { mlsUnread.enrich(listOf(it)).single() }
 
     override suspend fun createGroup(title: String, memberIds: List<String>): String =
-        supabase.postgrest
-            .rpc(
-                "create_group_conversation",
-                buildJsonObject {
-                    put("p_title", title)
-                    put("p_member_ids", memberIds.toJsonArray())
-                },
-            )
-            .decodeAs<String>()
+        throw LegacyContentDisabledException()
 
     override suspend fun renameGroup(conversationId: String, title: String) {
-        supabase.postgrest.rpc(
-            "rename_group_conversation",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_title", title)
-            },
-        )
+        throw LegacyContentDisabledException()
     }
 
     override suspend fun setGroupPhoto(conversationId: String, photoPath: String) {
-        supabase.postgrest.rpc(
-            "set_group_photo",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_photo_path", photoPath)
-            },
-        )
+        throw LegacyContentDisabledException()
     }
 
     override suspend fun removeGroupPhoto(conversationId: String) {
@@ -84,39 +62,18 @@ internal class SupabaseGroupRemoteDataSource(
     }
 
     override suspend fun addMembers(conversationId: String, memberIds: List<String>) {
-        supabase.postgrest.rpc(
-            "add_group_members",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_member_ids", memberIds.toJsonArray())
-            },
-        )
+        throw LegacyContentDisabledException()
     }
 
     override suspend fun removeMember(conversationId: String, memberId: String) {
-        supabase.postgrest.rpc(
-            "remove_group_member",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_member_id", memberId)
-            },
-        )
+        throw LegacyContentDisabledException()
     }
 
     override suspend fun updateMemberRole(conversationId: String, memberId: String, role: String) {
-        supabase.postgrest.rpc(
-            "set_group_member_role",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_member_id", memberId)
-                put("p_role", role)
-            },
-        )
+        throw LegacyContentDisabledException()
     }
 
     override suspend fun leaveGroup(conversationId: String) {
-        supabase.postgrest.rpc("leave_group_conversation", buildJsonObject { put("p_conversation_id", conversationId) })
+        throw LegacyContentDisabledException()
     }
 }
-
-private fun List<String>.toJsonArray(): JsonArray = buildJsonArray { forEach { add(JsonPrimitive(it)) } }

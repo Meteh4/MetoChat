@@ -5,7 +5,11 @@ package com.metoly.metochat.core.network.group
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 
-/** Group-conversation RPCs. Methods throw Supabase/Ktor exceptions; `core:data` maps them to domain errors. */
+/**
+ * Group conversation reads and historical erasure. First-release production transport refuses
+ * legacy creation, metadata and membership writers until native encrypted events/Commits exist.
+ * `core:data` maps these refusals to domain errors.
+ */
 public interface GroupRemoteDataSource {
 
     /** A page of groups the signed-in user belongs to, most recent activity first. */

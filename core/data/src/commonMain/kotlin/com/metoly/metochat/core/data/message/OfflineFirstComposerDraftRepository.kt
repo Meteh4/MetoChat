@@ -28,7 +28,8 @@ import kotlinx.serialization.serializer
  * send draft content over the network. A routing check may use the participant-scoped server
  * requirement; if it is unavailable, saving is withheld instead of persisting an MLS draft in
  * plaintext Room. MLS drafts live only in the owner-bound encrypted native session store, never
- * the legacy composer table. A failed draft write is logged and left out, not retried in Room.
+ * the legacy composer table. A first-release client also refuses new Room drafts in historical
+ * legacy chats. A failed protected write is logged and left out, not retried in Room.
  */
 internal class OfflineFirstComposerDraftRepository(
     private val drafts: ComposerDraftDao,
@@ -37,6 +38,8 @@ internal class OfflineFirstComposerDraftRepository(
     private val mlsRouting: MlsRoutingGate,
     private val native: MlsNativeDraftStore?,
     private val nativeGroups: MlsNativeApplicationStore? = native as? MlsNativeApplicationStore,
+    /** Only historical fake-remote unit fixtures may continue using the pre-cutover Room path. */
+    private val legacyWriteFixturesEnabled: Boolean = false,
 ) : ComposerDraftRepository {
 
     private val log = Logger.withTag("ComposerDraftRepository")
@@ -52,9 +55,11 @@ internal class OfflineFirstComposerDraftRepository(
                     .onFailure { error -> log.w(error) { "Reading the protected draft failed" } }
                     .getOrNull()?.takeIf { owner.userId.value == userId }
             }
-            MlsRoutingMode.Legacy -> suspendRunCatching { drafts.get(conversationId.value) }
-                .onFailure { error -> log.w(error) { "Reading the composer draft failed" } }
-                .getOrNull()?.toDomain()?.takeIf { owner.userId.value == userId }
+            MlsRoutingMode.Legacy -> {
+                if (!legacyWriteFixturesEnabled) null else suspendRunCatching { drafts.get(conversationId.value) }
+                    .onFailure { error -> log.w(error) { "Reading the composer draft failed" } }
+                    .getOrNull()?.toDomain()?.takeIf { owner.userId.value == userId }
+            }
             MlsRoutingMode.Unavailable -> null
         }
     }
@@ -72,16 +77,21 @@ internal class OfflineFirstComposerDraftRepository(
                     if (owner.userId.value == userId) native?.saveDraft(userId, conversationId.value, draft)
                 }.onFailure { error -> log.w(error) { "Saving the protected draft failed" } }
             }
-            MlsRoutingMode.Legacy -> suspendRunCatching {
-                if (owner.userId.value == userId) drafts.upsert(
-                    ComposerDraftEntity(
-                        conversationId = conversationId.value,
-                        text = draft.text,
-                        replyJson = draft.replyTo?.let { reply -> LocalJson.encodeToString(serializer<ReplyPreview>(), reply) },
-                        updatedAtMicros = clock.now().toEpochMicros(),
-                    ),
-                )
-            }.onFailure { error -> log.w(error) { "Saving the composer draft failed" } }
+            MlsRoutingMode.Legacy -> {
+                // A first-release chat cannot publish through the old transport, so it cannot
+                // create a new unencrypted Room draft either. Retain historical rows until the
+                // owner explicitly clears them; do not silently reclassify them as MLS data.
+                if (legacyWriteFixturesEnabled) suspendRunCatching {
+                    if (owner.userId.value == userId) drafts.upsert(
+                        ComposerDraftEntity(
+                            conversationId = conversationId.value,
+                            text = draft.text,
+                            replyJson = draft.replyTo?.let { reply -> LocalJson.encodeToString(serializer<ReplyPreview>(), reply) },
+                            updatedAtMicros = clock.now().toEpochMicros(),
+                        ),
+                    )
+                }.onFailure { error -> log.w(error) { "Saving the composer draft failed" } }
+            }
             MlsRoutingMode.Unavailable -> Unit // Never assume an offline ID is legacy.
         }
     }

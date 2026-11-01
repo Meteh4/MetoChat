@@ -182,6 +182,9 @@ internal class OfflineFirstMessageRepository(
     private val mlsMessages: MlsApplicationMessages? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Pre-cutover fake-remote unit fixtures only. Shipped DI never opts in; the real network and
+     * server reject legacy content even if a caller mistakenly constructs this repository so. */
+    private val legacyWriteFixturesEnabled: Boolean = false,
 ) : MessageRepository {
 
     private inner class ConversationStore(val userId: String, val conversationId: ConversationId) {
@@ -782,6 +785,7 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
+            if (!legacyWriteFixturesEnabled) throw MessagePreparationException(MessageError.EncryptionFailed)
             // The legacy edit RPC takes only an ID and the new plaintext. An MLS message is not
             // stored in Room; with no known local row we cannot classify its conversation before
             // sending the edit text. Stop here rather than leak it to the old RPC.
@@ -975,6 +979,7 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (!legacyWriteFixturesEnabled) return AppResult.Failure(MessageError.EncryptionFailed)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         // The old RPC sends the emoji in plaintext and takes only a message ID. An MLS message
         // is not in Room, so without a known legacy row there is no conversation to verify before
@@ -1072,6 +1077,7 @@ internal class OfflineFirstMessageRepository(
         optionIds: List<String>,
     ): EmptyResult<MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!legacyWriteFixturesEnabled) return AppResult.Failure(MessageError.EncryptionFailed)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         if (mlsMode(conversationId.value) != MlsRoutingMode.Legacy) {
             return AppResult.Failure(MessageError.EncryptionFailed)
@@ -1198,7 +1204,9 @@ internal class OfflineFirstMessageRepository(
                     return@runAction
                 }
                 MlsRoutingMode.Unavailable -> throw MessagePreparationException(MessageError.ActionNotAllowed)
-                MlsRoutingMode.Legacy -> Unit
+                MlsRoutingMode.Legacy -> {
+                    if (!legacyWriteFixturesEnabled) throw MessagePreparationException(MessageError.EncryptionFailed)
+                }
             }
             // A protected source is not a legacy message even when the destination is legacy.
             // Never ask the relay to copy a native message (or guess at its plaintext).
@@ -1367,7 +1375,9 @@ internal class OfflineFirstMessageRepository(
             return mlsMessages?.search(conversationId.value, term, after)
                 ?: AppResult.Failure(MessageError.ActionNotAllowed)
         }
-        if (route == MlsRoutingMode.Unavailable) return AppResult.Failure(MessageError.ActionNotAllowed)
+        if (route == MlsRoutingMode.Unavailable || !legacyWriteFixturesEnabled) {
+            return AppResult.Failure(MessageError.ActionNotAllowed)
+        }
         // A search query can contain private message text; never pass it to the legacy server
         // search when direct E2EE or group sealing is required. This is a repository boundary,
         // not just a disabled ViewModel action.
@@ -1405,6 +1415,7 @@ internal class OfflineFirstMessageRepository(
         url: String,
         conversationId: ConversationId?,
     ): AppResult<LinkPreview?, MessageError> {
+        if (!legacyWriteFixturesEnabled) return AppResult.Success(null)
         val candidate = url.trim().takeIf { MessageLinks.isPreviewablePublicWebUrl(it) }
             ?: return AppResult.Success(null)
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
@@ -1590,8 +1601,8 @@ internal class OfflineFirstMessageRepository(
         // group and protected outbox; even a missing native library is not a legacy fallback.
         var routing = mlsMode(store.conversationId.value)
         if (routing == MlsRoutingMode.Unavailable) {
-            // Keep an unclassified draft in memory while offline. Existing legacy chats can
-            // still enter the durable outbox if the routing service positively answers Legacy.
+            // Keep an unclassified draft in memory while offline. A definite legacy answer
+            // still cannot authorize a new Room outbox write in the MLS-only release.
             network.awaitOnline()
             routing = mlsMode(store.conversationId.value)
         }
@@ -1685,6 +1696,22 @@ internal class OfflineFirstMessageRepository(
                 return
             }
             MlsRoutingMode.Legacy -> {
+                if (!legacyWriteFixturesEnabled) {
+                    // A definite legacy route is no longer permission to prepare, persist or
+                    // upload content. Retire a pre-cutover durable attempt before failing it;
+                    // never re-key/reuse its client ID as a native MLS send. New attempts stay
+                    // memory-only and show a visible failure, including media and poll drafts.
+                    if (clientId !in store.localOnly.value) {
+                        store.retiredLegacyIds.update { it + clientId }
+                        store.localOnly.update { it + clientId }
+                        if (!outbox.removeDurably(store.userId, clientId)) {
+                            fail(store, clientId, MessageError.EncryptionFailed)
+                            return
+                        }
+                    }
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
                 if (clientId in store.localOnly.value) {
                     if (!persistDurably(store, clientId)) {
                         fail(store, clientId, MessageError.Unknown)
@@ -2304,7 +2331,7 @@ internal class OfflineFirstMessageRepository(
         suppressLinkPreview: Boolean,
         optimisticFallback: LinkPreview? = null,
     ) {
-        if (suppressLinkPreview || message.linkPreview != null) return
+        if (!legacyWriteFixturesEnabled || suppressLinkPreview || message.linkPreview != null) return
         val textContent = message.content as? MessageContent.Text ?: return
         if (MessageLinks.firstPreviewableUrl(textContent.body) == null) return
         var claimed = false

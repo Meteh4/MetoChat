@@ -18,9 +18,7 @@ import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
-import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
-import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
@@ -30,14 +28,9 @@ import com.metoly.metochat.core.data.paging.StoredKey
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
-import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.ConversationDao
-import com.metoly.metochat.core.database.dao.MessageDao
-import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
-import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
-import com.metoly.metochat.core.domain.group.MAX_GROUP_PHOTO_SOURCE_BYTES
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -53,8 +46,6 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,7 +55,6 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlinx.io.buffered
 
 /** Group membership and metadata, cached on-device and refreshed from Supabase while online. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -72,13 +62,8 @@ internal class OfflineFirstGroupRepository(
     private val remote: GroupRemoteDataSource,
     private val media: MediaRemoteDataSource,
     private val files: LocalFileStore,
-    private val imageCompressor: ImageCompressor,
     private val conversationsRemote: ConversationRemoteDataSource,
     private val conversations: ConversationDao,
-    private val messages: MessageDao,
-    private val outbox: OutboxDao,
-    private val drafts: ComposerDraftDao,
-    private val pendingReads: PendingReadDao,
     private val pagingStates: PagingStateDao,
     private val transactions: LocalTransactions,
     private val owner: LocalDataOwner,
@@ -228,103 +213,22 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Failure(GroupError.EncryptionUnavailable)
     }
 
+    // MLS group metadata must be published as an authenticated native event. A legacy title or
+    // raw JPEG cannot be prepared/uploaded first and rejected only after Storage has seen it.
     override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> =
-        mutate(conversationId) { remote.renameGroup(conversationId.value, title.trim()) }
+        AppResult.Failure(GroupError.EncryptionUnavailable)
 
     override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
         try {
-            return uploadGroupPhoto(conversationId, photo)
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
         } finally {
+            // The picker may have staged a temporary local copy. Do not leave it behind on a
+            // refused operation; never read, compress or upload its plaintext bytes.
             withContext(NonCancellable) {
                 suspendRunCatching { files.delete(photo.uri) }
                     .onFailure { log.w(it) { "Deleting the picked group photo failed" } }
             }
         }
-    }
-
-    @OptIn(ExperimentalUuidApi::class)
-    private suspend fun uploadGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
-        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
-        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        // An MLS group's photo must be sealed and referenced through an authenticated MLS
-        // message. The legacy Storage bucket accepts raw JPEG bytes; guard BEFORE reading any
-        // picked file, compressing, or uploading even if the server rejects the path later.
-        if (!mayUseLegacyGroupRpc(conversationId)) {
-            return AppResult.Failure(GroupError.EncryptionUnavailable)
-        }
-
-        val error = suspendRunCatching {
-            val current = remote.fetchGroup(conversationId.value)
-                ?: throw GroupOperationException(GroupError.NotFound)
-            if (current.currentUserRole != ConversationRole.Admin.value) {
-                throw GroupOperationException(GroupError.PermissionDenied)
-            }
-
-            val sourceSize = suspendRunCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
-            if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
-                throw GroupOperationException(GroupError.PhotoTooLarge)
-            }
-            val source = suspendRunCatching { files.readBytes(photo.uri) }
-                .getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
-            if (source.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
-            if (source.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
-                throw GroupOperationException(GroupError.PhotoTooLarge)
-            }
-
-            val jpeg = suspendRunCatching {
-                imageCompressor.compress(
-                    bytes = source,
-                    keepTransparency = false,
-                    maxDimension = GROUP_PHOTO_MAX_DIMENSION,
-                    quality = GROUP_PHOTO_QUALITY,
-                )
-            }.getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
-            if (jpeg.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
-            if (jpeg.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
-                throw GroupOperationException(GroupError.PhotoTooLarge)
-            }
-
-            val photoId = Uuid.random().toString()
-            val photoPath = "${conversationId.value}/$userId/$photoId/group-photo.jpg"
-            val temporaryPath = files.write(files.downloadsDirectory(), "group-photo-$photoId.jpg", jpeg)
-            try {
-                try {
-                    files.open(temporaryPath).buffered().use { content ->
-                        media.upload(
-                            path = photoPath,
-                            content = content,
-                            size = jpeg.size.toLong(),
-                            contentType = JPEG_CONTENT_TYPE,
-                            onProgress = {},
-                        )
-                    }
-                } finally {
-                    withContext(NonCancellable) {
-                        suspendRunCatching { files.delete(temporaryPath) }
-                            .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
-                    }
-                }
-
-                remote.setGroupPhoto(conversationId.value, photoPath)
-            } catch (error: Throwable) {
-                withContext(NonCancellable) {
-                    suspendRunCatching { media.delete(listOf(photoPath)) }
-                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
-                }
-                throw error
-            }
-            current.groupPhotoPath?.let { oldPath ->
-                suspendRunCatching { media.delete(listOf(oldPath)) }
-                    .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
-            }
-        }.exceptionOrNull()
-
-        if (error != null) {
-            log.w(error) { "Updating a group photo failed" }
-            return AppResult.Failure(error.toGroupError())
-        }
-        refreshCachedGroup(conversationId.value)
-        return AppResult.Success(Unit)
     }
 
     override suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError> {
@@ -353,41 +257,23 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
+    // No membership change or leave is safe without a native Commit and ordered epoch
+    // transport. Never call a server-only roster RPC, even if the relay claims a legacy group.
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> =
-        mutate(conversationId) {
-            remote.addMembers(conversationId.value, memberIds.distinct().map(UserId::value))
-        }
+        AppResult.Failure(GroupError.EncryptionUnavailable)
 
     override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> =
-        mutate(conversationId) { remote.removeMember(conversationId.value, memberId.value) }
+        AppResult.Failure(GroupError.EncryptionUnavailable)
 
     override suspend fun updateMemberRole(
-        conversationId: ConversationId,
-        memberId: UserId,
-        role: ConversationRole,
-    ): EmptyResult<GroupError> = mutate(conversationId) {
-        remote.updateMemberRole(conversationId.value, memberId.value, role.value)
-    }
+        conversationId: ConversationId, memberId: UserId, role: ConversationRole,
+    ): EmptyResult<GroupError> = AppResult.Failure(GroupError.EncryptionUnavailable)
 
-    override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> {
-        val result = mutate(conversationId, refreshAfterSuccess = false) { remote.leaveGroup(conversationId.value) }
-        if (result is AppResult.Failure) return result
-        suspendRunCatching {
-            transactions.write {
-                conversations.delete(listOf(conversationId.value))
-                messages.deleteConversation(conversationId.value)
-                outbox.deleteConversation(conversationId.value)
-                // The chat is gone for this user: its unsent text goes with it (ADR 0034).
-                drafts.delete(conversationId.value)
-                pendingReads.deleteConversation(conversationId.value)
-                pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
-            }
-        }.onFailure { log.w(it) { "Clearing the cached messages after leaving a group failed" } }
-        return AppResult.Success(Unit)
-    }
+    override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> =
+        AppResult.Failure(GroupError.EncryptionUnavailable)
 
-    /** A protected local group outranks a server claiming legacy. If the OS vault cannot be
-     * checked, no plaintext metadata, member RPC or Storage upload may be attempted. */
+    /** Only an explicitly legacy-routed group may erase an old plaintext photo. A protected
+     * local group outranks a server claiming legacy; a locked vault denies even this old RPC. */
     private suspend fun mayUseLegacyGroupRpc(conversationId: ConversationId): Boolean {
         val userId = owner.userId.value ?: return false
         if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) return false
@@ -399,28 +285,6 @@ internal class OfflineFirstGroupRepository(
         } catch (_: Exception) {
             false
         }
-    }
-
-    private suspend fun mutate(
-        conversationId: ConversationId,
-        refreshAfterSuccess: Boolean = true,
-        operation: suspend () -> Unit,
-    ): EmptyResult<GroupError> {
-        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
-        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        // Old metadata/member RPCs write plaintext or change the roster without an MLS Commit.
-        // Unknown routing is not permission to invoke them. A future native membership coordinator
-        // must publish an authenticated Commit before offering these actions in MLS chats.
-        if (!mayUseLegacyGroupRpc(conversationId)) {
-            return AppResult.Failure(GroupError.EncryptionUnavailable)
-        }
-        val error = suspendRunCatching { operation() }.exceptionOrNull()
-        if (error != null) {
-            log.w(error) { "A group change failed" }
-            return AppResult.Failure(error.toGroupError())
-        }
-        if (refreshAfterSuccess) refreshCachedGroup(conversationId.value)
-        return AppResult.Success(Unit)
     }
 
     private suspend fun refreshCachedGroup(conversationId: String) {
@@ -437,9 +301,6 @@ internal class OfflineFirstGroupRepository(
         const val LIST_KEY: String = "groups"
         const val PAGE_SIZE: Int = 50
         const val MAX_STORED: Int = 500
-        const val GROUP_PHOTO_MAX_DIMENSION: Int = 640
-        const val GROUP_PHOTO_QUALITY: Int = 84
-        const val JPEG_CONTENT_TYPE: String = "image/jpeg"
     }
 }
 

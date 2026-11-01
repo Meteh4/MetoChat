@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.network.conversation
 
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
@@ -48,9 +49,7 @@ internal class SupabaseConversationRemoteDataSource(
             ?.let { mlsUnread.enrich(listOf(it)).single() }
 
     override suspend fun createDirectConversation(friendId: String): String =
-        supabase.postgrest
-            .rpc("create_direct_conversation", buildJsonObject { put("p_friend_id", friendId) })
-            .decodeAs<String>()
+        throw LegacyContentDisabledException()
 
     override suspend fun deleteConversation(conversationId: String) {
         supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conversation_id", conversationId) })

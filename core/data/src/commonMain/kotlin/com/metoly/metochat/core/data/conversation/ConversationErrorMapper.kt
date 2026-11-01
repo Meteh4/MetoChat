@@ -8,15 +8,18 @@ import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.logBlockedRefusal
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 
 /**
  * The boundary every real failure passes through. ADR 0029 §3: the block reason is recorded here,
  * once, in a Kermit line — never handed to a UI surface as a distinguishable sentence.
  */
-internal fun Throwable.toConversationError(): ConversationError =
-    toRemoteFailure().toConversationError().also { error ->
+internal fun Throwable.toConversationError(): ConversationError = when (this) {
+    is LegacyContentDisabledException -> ConversationError.EncryptionUnavailable
+    else -> toRemoteFailure().toConversationError().also { error ->
         if (error == ConversationError.Blocked) logBlockedRefusal(BlockedAction.Conversation)
     }
+}
 
 /**
  * A pure `when` over the sealed [RemoteFailure]: no side effects, so tests can assert the typed

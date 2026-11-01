@@ -14,7 +14,12 @@ import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
-/** Message RPCs and change signals. Methods throw Supabase/Ktor exceptions; `core:data` maps them. */
+/**
+ * Message RPCs and change signals. First-release production transport refuses the historical
+ * write/search/URL-unfurl methods with [com.metoly.metochat.core.network.LegacyContentDisabledException];
+ * signatures remain for historical fake-remote tests and legacy read/erasure compatibility.
+ * Native MLS uses its own transport. `core:data` maps transport refusals to domain errors.
+ */
 public interface MessageRemoteDataSource {
 
     /** Up to [limit] messages older than [before] (or the newest ones), newest first. */

@@ -187,6 +187,8 @@ class OfflineFirstMessageRepositoryTest {
         groupSession: GroupMessageCipherSession? = null,
         mlsMessages: MlsApplicationMessages? = null,
         clientIds: (() -> String)? = null,
+        // Historical fake-remote tests still exercise the old transport. Shipped DI uses false.
+        legacyWriteFixturesEnabled: Boolean = true,
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -220,6 +222,7 @@ class OfflineFirstMessageRepositoryTest {
             mlsMessages = mlsMessages,
             newClientId = clientIds ?: { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
+            legacyWriteFixturesEnabled = legacyWriteFixturesEnabled,
         )
     }
 
@@ -278,6 +281,39 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(emptyList(), remote.starCalls)
         assertEquals(emptyList(), remote.deletionCalls)
         assertEquals(emptyList(), remote.hiddenIds)
+    }
+
+    @Test
+    fun firstReleaseRefusesLegacyContentBeforeRoomStorageOrAnyUpload() = runTest {
+        val oldRow = remote.storeFromPeer("historical message")
+        val repository = repository(legacyWriteFixturesEnabled = false)
+        observe(repository)
+        files.files["picked/old.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("never send plaintext"))
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/old.jpg", "old.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(2, latest.outgoing.size)
+        assertTrue(latest.outgoing.all { it.status == OutgoingMessageStatus.Failed(MessageError.EncryptionFailed) })
+        assertTrue(outboxDao.rows.value.isEmpty(), "the first-release client must not persist legacy drafts")
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed), repository.editMessage(MessageId(oldRow.id), "new text"))
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed), repository.setReaction(MessageId(oldRow.id), "heart"))
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed),
+            repository.voteOnPoll(conversationId, MessageId(oldRow.id), listOf("option")))
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed),
+            repository.forwardMessage(MessageId(oldRow.id), targetId))
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            repository.searchMessages(conversationId, "private term", null))
+        assertTrue(remote.searchedQueries.isEmpty())
+        assertEquals(AppResult.Success(null), repository.unfurlLink("https://example.com/private", conversationId))
+        assertTrue(remote.unfurledUrls.isEmpty())
     }
 
     @Test

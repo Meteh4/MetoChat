@@ -76,7 +76,10 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         applicationScope = scope,
     )
 
-    private fun TestScope.createRepository(groupGate: GroupEncryptionGate? = null): OfflineFirstMessageRepository =
+    private fun TestScope.createRepository(
+        groupGate: GroupEncryptionGate? = null,
+        legacyWriteFixturesEnabled: Boolean = true,
+    ): OfflineFirstMessageRepository =
         OfflineFirstMessageRepository(
             remote = remote,
             media = media,
@@ -105,6 +108,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             groupGate = groupGate,
             mlsRouting = MlsRoutingGate(mlsRemote, owner),
             newClientId = { "client-link-1" },
+            legacyWriteFixturesEnabled = legacyWriteFixturesEnabled,
         )
 
     @Test

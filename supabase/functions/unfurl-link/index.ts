@@ -1650,12 +1650,23 @@ function readConfig(): UnfurlConfig {
   };
 }
 
+// The first-release product has no server-readable conversation content. Keep the reviewed
+// parser/SSRF helpers for historical tests, but the deployed HTTP entry point must reject even
+// an old authenticated client or webhook BEFORE reading its URL/message id, service credentials,
+// cache, or external network. Re-enabling requires an explicit protocol/privacy design change.
+function legacyUnfurlIsDisabled(): boolean {
+  return true;
+}
+
 export async function handleRequest(
   request: Request,
   deps: UnfurlDependencies = { fetchFn: fetch, dns: defaultDnsResolver },
 ): Promise<Response> {
   if (request.method !== "POST") {
     return json({ error: "Method not allowed" }, 405);
+  }
+  if (legacyUnfurlIsDisabled()) {
+    return json({ error: "Legacy link unfurl is disabled for MLS-only conversations" }, 410);
   }
 
   let config: UnfurlConfig;

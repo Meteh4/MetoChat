@@ -6,10 +6,12 @@ import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.media.StorageRejectedException
 
 internal fun Throwable.toGroupError(): GroupError = when (this) {
     is GroupOperationException -> groupError
+    is LegacyContentDisabledException -> GroupError.EncryptionUnavailable
     is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> GroupError.PhotoTooLarge
         StorageRejectedException.Reason.UnsupportedType -> GroupError.InvalidPhoto
