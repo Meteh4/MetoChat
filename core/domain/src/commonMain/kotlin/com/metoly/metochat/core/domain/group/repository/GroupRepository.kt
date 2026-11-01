@@ -30,7 +30,8 @@ public interface GroupRepository {
     /** Adds the next page to [observeGroups]. */
     public suspend fun loadMoreGroups(): EmptyResult<GroupError>
 
-    /** Searches all group titles, not only the pages stored on this device. */
+    /** Searches titles after they are opened on this device, walking membership-scoped pages
+     * without ever sending the term to the server (including when a title is MLS-protected). */
     public suspend fun searchGroups(query: String, after: ConversationCursor?): AppResult<SearchPage<ConversationPreview, ConversationCursor>, GroupError> =
         AppResult.Failure(GroupError.Unknown)
 

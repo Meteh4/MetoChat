@@ -299,6 +299,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       MLS group permits the legacy sealed opener only after an explicit legacy routing answer;
       an unknown/MLS-only route or locked vault blanks the preview. Tests for the opener, receiver
       and both repository lists are written but have not been run in this sandbox.
+    - [x] **Code written (Kotlin tests not run):** direct inbox and group-title search no longer
+      transmit terms to `search_my_conversations` / `search_my_group_conversations`. They scan
+      membership-scoped unfiltered pages (including archive), open previews, and match only on
+      the device, beyond Room's stored pages. Pagination uses the last match cursor; account
+      changes cancel results, and Turkish case folding agrees with the displayed chat list. The
+      list/header opener blanks server-supplied MLS group titles and photos (including locked/
+      unjoined MLS chats) rather than trusting relay metadata. Legacy groups retain their explicit
+      legacy-route titles. Encrypted MLS group metadata is NOT implemented yet, so an MLS group
+      still has no searchable title or photo; Kotlin/device tests have not run here.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,

@@ -21,20 +21,6 @@ public interface ConversationRemoteDataSource {
         archived: Boolean = false,
     ): List<ConversationPreviewDto>
 
-    /**
-     * One page of the user's conversations matching [query] — the peer's name or handle, or the
-     * newest message's text — pinned chats first and then most recent activity: the first page, or
-     * the matches after [before] (R-PAGE-8; the device holds only the pages it has shown, so a
-     * search is the server's question). [archived] asks inside the Archive instead of the Chats
-     * list, so a search answers for the list the user is looking at.
-     */
-    public suspend fun searchMyConversations(
-        query: String,
-        before: ConversationCursorDto?,
-        limit: Int,
-        archived: Boolean = false,
-    ): List<ConversationPreviewDto>
-
     /** The conversation, or `null` when it does not exist or [conversationId] is not the user's. */
     public suspend fun fetchConversation(conversationId: String): ConversationPreviewDto?
 

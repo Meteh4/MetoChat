@@ -37,7 +37,7 @@ internal class MlsNativePreviewOpener(
             throw cancelled
         } catch (_: Exception) {
             ensureOwner(userId)
-            return conversation.copy(lastMessage = null)
+            return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
         if (!nativeGroup) return routedLegacy(conversation, userId)
@@ -48,7 +48,7 @@ internal class MlsNativePreviewOpener(
                 throw cancelled
             } catch (_: Exception) {
                 ensureOwner(userId)
-                return conversation.copy(lastMessage = null)
+                return conversation.withoutUntrustedMlsMetadata()
             }
             ensureOwner(userId)
         }
@@ -64,16 +64,16 @@ internal class MlsNativePreviewOpener(
             throw cancelled
         } catch (_: Exception) {
             ensureOwner(userId)
-            return conversation.copy(lastMessage = null)
+            return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
-        if (last == null) return conversation.copy(lastMessage = null)
+        if (last == null) return conversation.withoutUntrustedMlsMetadata()
         if (!senderBelongsToConversation(last, conversation, userId)) {
-            return conversation.copy(lastMessage = null)
+            return conversation.withoutUntrustedMlsMetadata()
         }
         val shown = last.toPreview(userId)
         ensureOwner(userId)
-        return conversation.copy(lastMessage = shown)
+        return conversation.withoutUntrustedMlsMetadata(shown)
     }
 
     /** No local group is not proof of a legacy chat (e.g. an unjoined MLS device). The server
@@ -81,9 +81,20 @@ internal class MlsNativePreviewOpener(
     private suspend fun routedLegacy(conversation: ConversationPreview, userId: String): ConversationPreview {
         val mode = routing.mode(conversation.id.value)
         ensureOwner(userId)
-        if (mode != MlsRoutingMode.Legacy) return conversation.copy(lastMessage = null)
+        if (mode != MlsRoutingMode.Legacy) return conversation.withoutUntrustedMlsMetadata()
         return legacy(conversation, userId)
     }
+
+    /** MLS group titles/photos are not authenticated by the server's list row. The current
+     * native protocol has no encrypted metadata event yet; show no title/photo rather than
+     * relabeling a verified group with a server-authored value. Legacy groups retain theirs. */
+    private fun ConversationPreview.withoutUntrustedMlsMetadata(
+        openedLastMessage: LastMessagePreview? = null,
+    ): ConversationPreview = copy(
+        lastMessage = openedLastMessage,
+        title = if (kind == ConversationKind.Group) null else title,
+        groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
+    )
 
     private suspend fun legacy(conversation: ConversationPreview, userId: String): ConversationPreview {
         val opened = sealed.open(conversation)

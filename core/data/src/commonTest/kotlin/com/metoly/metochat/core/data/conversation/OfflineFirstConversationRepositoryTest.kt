@@ -29,6 +29,7 @@ import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationList
@@ -37,14 +38,20 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,8 +118,9 @@ class OfflineFirstConversationRepositoryTest {
         e2ee: E2eeKeyManager = e2eeManager(),
         nativePreviews: MlsNativePreviewOpener? = null,
         readCommits: MlsReadCommitListener? = null,
+        remoteOverride: ConversationRemoteDataSource = remote,
     ): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
-        remote = remote,
+        remote = remoteOverride,
         messageRepository = readAuth,
         e2ee = e2ee,
         sealedPreviews = SealedPreviewOpener(
@@ -167,6 +175,128 @@ class OfflineFirstConversationRepositoryTest {
         assertEquals("native-message", list.items.single().lastMessage?.id?.value)
         assertEquals("untrusted Room body", conversations.get(CHAT)?.lastMessageText)
         assertEquals("old-id", conversations.get(CHAT)?.lastMessageId)
+    }
+
+    @Test
+    fun privateInboxSearchScansUnfilteredPagesAndKeepsPinnedOrder() = runTest {
+        val matching = setOf(0, 51, 100)
+        val pages = DirectPages(List(115) { index -> directRow(index,
+            if (index in matching) "Private family plans" else "Other chat",
+            pinned = index < 2) })
+        val result = repository(remoteOverride = pages).searchConversations("PRIVATE", list = ConversationList.Chats)
+        val page = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(result).data
+        assertEquals(matching.sorted().map(::searchChatId), page.items.map { it.id.value })
+        assertEquals(false, page.hasMore)
+        assertNull(page.nextCursor)
+        assertEquals(3, pages.requests.size)
+        assertEquals(listOf(null, searchChatId(49), searchChatId(99)), pages.requests.map { it.first?.id })
+    }
+
+    @Test
+    fun privateInboxSearchPagesByLastMatchAndScopesArchiveSeparately() = runTest {
+        val pages = DirectPages(List(71) { index -> directRow(index, "Private plan",
+            pinned = index < 3, archived = index == 70) })
+        val repository = repository(remoteOverride = pages)
+        val first = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("private", list = ConversationList.Chats),
+        ).data
+        assertEquals(30, first.items.size)
+        assertEquals(searchChatId(29), first.nextCursor?.id?.value)
+        val second = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("private", first.nextCursor, ConversationList.Chats),
+        ).data
+        assertEquals(30, second.items.size)
+        assertEquals(searchChatId(59), second.nextCursor?.id?.value)
+        val last = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("private", second.nextCursor, ConversationList.Chats),
+        ).data
+        assertEquals((60..69).map(::searchChatId), last.items.map { it.id.value })
+        assertEquals(false, last.hasMore)
+
+        val archived = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("private", list = ConversationList.Archive),
+        ).data
+        assertEquals(listOf(searchChatId(70)), archived.items.map { it.id.value })
+        assertEquals(true, pages.requests.last().second)
+    }
+
+    @Test
+    fun inboxSearchOnlyMatchesAuthenticatedNativePreviewNotRelayBody() = runTest {
+        val pages = DirectPages(listOf(directRow(0, "Forged server-only text", id = CHAT)))
+        val native = FakeMlsApplicationStore(USER_ID, "device", "group-id")
+        native.groupConversations = setOf(CHAT)
+        val row = FakeMlsApplicationRemote(USER_ID, "group-id").row(
+            "native-id", "native-client", CHAT, PEER,
+        )
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Text("İstanbul verified plan"), SealedContent.Context(CHAT, row.clientId),
+        )
+        native.stage(USER_ID, row)
+        native.complete(USER_ID, row)
+        val opener = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2eeManager(), owner), isOnline,
+            MlsRoutingGate(FakeMlsRoutingRemoteDataSource(), owner))
+        val repository = repository(nativePreviews = opener, remoteOverride = pages)
+        val opened = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("istanbul"),
+        ).data
+        assertEquals(listOf(CHAT), opened.items.map { it.id.value })
+        assertEquals("İstanbul verified plan", opened.items.single().lastMessage?.text)
+        val forged = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("server-only"),
+        ).data
+        assertEquals(emptyList(), forged.items)
+    }
+
+    @Test
+    fun privateInboxSearchStopsOnAccountChangeWithoutPublishingOldRows() = runTest {
+        val pages = DirectPages(listOf(directRow(0, "Private plan")))
+        pages.afterFetch = { owner.userId.value = "other-user" }
+        assertFailsWith<CancellationException> {
+            repository(remoteOverride = pages).searchConversations("private")
+        }
+    }
+
+    private fun searchChatId(index: Int): String = "00000000-0000-0000-0000-${index.toString().padStart(12, '0')}"
+
+    private fun directRow(
+        index: Int, body: String, pinned: Boolean = false, archived: Boolean = false,
+        id: String = searchChatId(index),
+    ): ConversationPreviewDto {
+        val at = Instant.fromEpochSeconds(1_800_000_000L - index)
+        return ConversationPreviewDto(
+            conversationId = id, createdAt = at, lastMessageAt = at,
+            peerId = PEER, peerUsername = "peer_$index", lastMessageId = "message_$index",
+            lastMessageSenderId = PEER, lastMessageKind = "text", lastMessageBody = body,
+            lastMessageCreatedAt = at,
+            pinnedAt = if (pinned) at else null,
+            archivedAt = if (archived) at else null,
+        )
+    }
+
+    /** The fake accepts only exact list cursors, and has no term-bearing search method. */
+    private class DirectPages(private val rows: List<ConversationPreviewDto>) :
+        ConversationRemoteDataSource by FakeConversationRemote() {
+        val requests = mutableListOf<Pair<ConversationCursorDto?, Boolean>>()
+        var afterFetch: (() -> Unit)? = null
+
+        override suspend fun fetchMyConversations(
+            before: ConversationCursorDto?, limit: Int, archived: Boolean,
+        ): List<ConversationPreviewDto> {
+            requests += before to archived
+            val ordered = rows.filter { (it.archivedAt != null) == archived }
+                .sortedWith(compareByDescending<ConversationPreviewDto> { it.pinnedAt != null }
+                    .thenByDescending { it.lastMessageAt ?: it.createdAt }
+                    .thenByDescending { it.conversationId })
+            val start = if (before == null) 0 else ordered.indexOfFirst {
+                it.conversationId == before.id && (it.lastMessageAt ?: it.createdAt) == before.lastActivityAt &&
+                    (it.pinnedAt != null) == before.pinned
+            }.let { index ->
+                check(index >= 0) { "Unexpected chat cursor" }
+                index + 1
+            }
+            return ordered.drop(start).take(limit).also { afterFetch?.invoke() }
+        }
     }
 
     /** No native MLS store may ever create a legacy direct chat, even as an intermediate ID. */

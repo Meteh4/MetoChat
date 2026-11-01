@@ -169,13 +169,6 @@ internal class FakeConversationRemote(
         .take(limit)
         .map { it.toPreviewDto() }
 
-    override suspend fun searchMyConversations(
-        query: String,
-        before: ConversationCursorDto?,
-        limit: Int,
-        archived: Boolean,
-    ): List<ConversationPreviewDto> = emptyList()
-
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? = null
 
     /** The id [createDirectConversation] answers with; the E2EE designation test uses it. */

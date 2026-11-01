@@ -101,9 +101,9 @@ internal class ConversationsViewModel(
     )
 
     /**
-     * The server's side of the search (R-PAGE-8): the device holds only the pages it has shown, so
-     * a term is asked of the server, page by page. A network failure is not reported — it is the
-     * signal that the stored pages answer instead.
+     * The network-backed search scans unfiltered membership pages and matches opened previews
+     * locally; no typed MLS text is sent to the old server search RPC. A network failure is not
+     * reported — it signals that only the stored pages can answer instead.
      */
     private val search = ConversationSearchController(
         scope = viewModelScope,
@@ -166,12 +166,12 @@ internal class ConversationsViewModel(
 
     val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
         val searchState = control.search
-        // Online the term is the server's question, offline it is matched against the stored pages
-        // (R-PAGE-8, §8.8); `displayedConversations` holds that decision and its tests.
+        // Online searches scan membership pages without the term and open/filter them locally;
+        // offline only the already stored pages can answer (§8.8).
         val shown = displayedConversations(paged, searchState, env.isOnline)
-        // A server answer already matched its rows on the peer's name, the handle and the newest
-        // message, so the device's own pass — which reads a formatted preview, not the message text
-        // — would drop rows the server found. It runs only for the stored pages, the offline answer.
+        // The repository's online matches used the authenticated newest message text. The UI
+        // formats it into a row that may no longer contain that exact text; do not filter those
+        // matches a second time. The UI filter applies only to the offline stored-page answer.
         val term = if (shown.isServerAnswer) "" else control.listing.query
         val zone = timeZone()
         val now = clock.now()
@@ -230,7 +230,7 @@ internal class ConversationsViewModel(
             }
             is ConversationsAction.SearchQueryChanged -> {
                 listing.update { current -> current.copy(query = action.query) }
-                // The server answers it (R-PAGE-8); the action arrives already debounced (R-PERF-10).
+                // The repository filters unfiltered pages locally; this is already debounced.
                 search.search(action.query)
             }
             is ConversationsAction.SelectFilter -> selectFilter(action.filter)

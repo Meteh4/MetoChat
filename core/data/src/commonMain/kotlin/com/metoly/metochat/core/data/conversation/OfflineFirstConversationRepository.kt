@@ -43,6 +43,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
@@ -50,6 +51,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -239,36 +241,48 @@ internal class OfflineFirstConversationRepository(
         after: ConversationCursor?,
         list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
-        // What the search field sends: trimmed, without the handle's `@`, never longer than the
-        // server reads.
-        val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT)
-        // A blank search box is the list itself, not a query.
+        val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT).foldConversationSearch()
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
-
-        // Nothing is stored for a search, so offline there is nothing to ask: the screens match the
-        // stored pages instead (R-PAGE-8, §8.8), and reporting Network is what tells them so.
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        // Offline, the screen matches the stored, opened pages and labels that limited scope.
         if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
 
-        // One row more than a page: getting it means there is another page (R-PAGE-1).
         return suspendRunCatching {
-            val rows = remote.searchMyConversations(
-                term,
-                after?.toCursorDto(),
-                SEARCH_PAGE_SIZE + 1,
-                list == ConversationList.Archive,
-            )
-            val page = rows.take(SEARCH_PAGE_SIZE)
+            val matches = mutableListOf<ConversationPreview>()
+            var cursor = after
+            // A global search term can be an MLS message's plaintext. Never send it to the old
+            // search_my_conversations RPC, even when the peer's public name would also match.
+            // Walk unfiltered, membership-scoped list pages (including Archive) and match only
+            // after opening native/legacy previews in memory. Keep scanning an empty match page
+            // so the UI cannot report "no results" while older chats remain unexamined.
+            do {
+                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+                val rows = remote.fetchMyConversations(cursor?.toCursorDto(), PAGE_SIZE,
+                    list == ConversationList.Archive)
+                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+                check(rows.size <= PAGE_SIZE) { "Oversized conversation list page" }
+                var previous = cursor
+                for (row in rows) {
+                    val untrusted = row.toDomain()
+                    val key = untrusted.searchCursor()
+                    val last = previous
+                    check(last == null || key.follows(last)) { "Conversation list cursor did not advance" }
+                    previous = key
+                    val opened = openPreview(untrusted)
+                    if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+                    if (opened.kind == ConversationKind.Direct && opened.matchesSearch(term)) {
+                        matches += opened
+                        if (matches.size > SEARCH_PAGE_SIZE) break
+                    }
+                }
+                if (matches.size > SEARCH_PAGE_SIZE || rows.size < PAGE_SIZE) break
+                cursor = previous
+            } while (true)
+            val page = matches.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                // Search results are not cached: open MLS/legacy previews only in memory.
-                items = page.map { row -> openPreview(row.toDomain()) },
-                nextCursor = page.lastOrNull()?.let { row ->
-                    ConversationCursor(
-                        lastActivityAt = row.lastMessageAt ?: row.createdAt,
-                        id = ConversationId(row.conversationId),
-                        isPinned = row.pinnedAt != null,
-                    )
-                },
-                hasMore = rows.size > page.size,
+                items = page,
+                nextCursor = if (matches.size > SEARCH_PAGE_SIZE) page.last().searchCursor() else null,
+                hasMore = matches.size > SEARCH_PAGE_SIZE,
             )
         }.fold(
             onSuccess = { AppResult.Success(it) },
@@ -277,6 +291,23 @@ internal class OfflineFirstConversationRepository(
                 AppResult.Failure(error.toConversationError())
             },
         )
+    }
+
+    private fun ConversationPreview.matchesSearch(term: String): Boolean =
+        peer?.username?.foldConversationSearch()?.contains(term) == true ||
+            peer?.displayName?.foldConversationSearch()?.contains(term) == true ||
+            lastMessage?.text?.foldConversationSearch()?.contains(term) == true
+
+    private fun ConversationPreview.searchCursor(): ConversationCursor =
+        ConversationCursor(lastActivityAt, id, isPinned)
+
+    /** The server sorts pinned first, then (activity, UUID) descending. Check every row to
+     * prevent a broken/hostile relay from looping forever during a local-only search. */
+    private fun ConversationCursor.follows(earlier: ConversationCursor): Boolean = when {
+        earlier.isPinned && !isPinned -> true
+        !earlier.isPinned && isPinned -> false
+        else -> lastActivityAt < earlier.lastActivityAt ||
+            lastActivityAt == earlier.lastActivityAt && id.value < earlier.id.value
     }
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =

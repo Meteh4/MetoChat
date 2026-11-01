@@ -28,16 +28,25 @@ import com.metoly.metochat.core.data.fake.NoGroupRemote
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -54,8 +63,9 @@ internal class OfflineFirstGroupCreationSecurityTest {
     private fun TestScope.repository(
         nativeGroups: MlsNativeApplicationStore? = null,
         nativePreviews: MlsNativePreviewOpener? = null,
+        groupRemote: GroupRemoteDataSource = NoGroupRemote(),
     ) = OfflineFirstGroupRepository(
-        remote = NoGroupRemote(), // Every legacy group RPC throws if accidentally invoked.
+        remote = groupRemote, // All other legacy group RPCs throw in these tests.
         media = FakeMediaRemoteDataSource(),
         files = FileKitLocalFileStore(),
         imageCompressor = ImageCompressor { bytes, _, _, _ -> bytes },
@@ -137,5 +147,105 @@ internal class OfflineFirstGroupCreationSecurityTest {
             repo.addMembers(chatId, listOf(UserId("new member"))))
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.leaveGroup(chatId))
         assertEquals(listOf(chatId.value), routingRemote.checked) // Positive MLS routing is sticky.
+    }
+
+    @Test
+    fun titleSearchScansUnfilteredPagesBeyondStoredGroupsWithoutSendingTheTerm() = runTest {
+        val indexes = setOf(1, 51, 100)
+        val remote = GroupPages(List(120) { index -> groupRow(index,
+            if (index in indexes) "Private family plans" else "Public group") })
+        val page = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository(groupRemote = remote).searchGroups("private family", null),
+        ).data
+        assertEquals(indexes.sorted().map(::groupId), page.items.map { it.id.value })
+        assertEquals(false, page.hasMore)
+        assertNull(page.nextCursor)
+        assertEquals(3, remote.requests.size) // The match on the third server page was found.
+        assertEquals(listOf(null, groupId(49), groupId(99)), remote.requests.map { it?.id })
+    }
+
+    @Test
+    fun localTitleSearchUsesLastMatchCursorAcrossResultPages() = runTest {
+        val remote = GroupPages(List(110) { groupRow(it, "Private title") })
+        val repo = repository(groupRemote = remote)
+        val first = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", null),
+        ).data
+        assertEquals(50, first.items.size)
+        assertEquals(true, first.hasMore)
+        val cursor1 = first.nextCursor!!
+        assertEquals(groupId(49), cursor1.id.value)
+        val second = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", cursor1),
+        ).data
+        assertEquals(50, second.items.size)
+        assertEquals(true, second.hasMore)
+        val cursor2 = second.nextCursor!!
+        assertEquals(groupId(99), cursor2.id.value)
+        val last = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", cursor2),
+        ).data
+        assertEquals((100..109).map(::groupId), last.items.map { it.id.value })
+        assertEquals(false, last.hasMore)
+    }
+
+    @Test
+    fun groupSearchFoldsTurkishCaseBeforeLocalMatching() = runTest {
+        val remote = GroupPages(listOf(groupRow(0, "İstanbul family")))
+        val page = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository(groupRemote = remote).searchGroups("istanbul", null),
+        ).data
+        assertEquals(listOf(groupId(0)), page.items.map { it.id.value })
+    }
+
+    @Test
+    fun searchNeverMatchesAServerSuppliedTitleForAMlsGroup() = runTest {
+        val remote = GroupPages(listOf(
+            groupRow(0, "Private server-supplied MLS name"),
+            groupRow(1, "Private legacy name"),
+        ))
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        native.groupConversations = setOf(groupId(0))
+        routingRemote.protectedConversations += groupId(0)
+        val e2ee = E2eeKeyManager(CryptoPlatform(), FakeDeviceKeyRemoteDataSource(),
+            cached::get, FakeMetadataDao(), owner, backgroundScope)
+        val opener = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2ee, owner), network,
+            MlsRoutingGate(routingRemote, owner))
+        val result = repository(native, opener, remote).searchGroups("private", null)
+        val page = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(result).data
+        assertEquals(listOf(groupId(1)), page.items.map { it.id.value })
+    }
+
+    @Test
+    fun ownerSwitchDuringUnfilteredSearchCannotPublishThePreviousAccountsGroup() = runTest {
+        val remote = GroupPages(listOf(groupRow(0, "Private group")))
+        remote.afterFetch = { owner.userId.value = "99999999-9999-9999-9999-999999999999" }
+        assertFailsWith<CancellationException> { repository(groupRemote = remote).searchGroups("private", null) }
+    }
+
+    private fun groupId(index: Int): String = "00000000-0000-0000-0000-${index.toString().padStart(12, '0')}"
+
+    private fun groupRow(index: Int, title: String): ConversationPreviewDto = ConversationPreviewDto(
+        conversationId = groupId(index),
+        createdAt = Instant.fromEpochSeconds(1_800_000_000L - index),
+        conversationKind = "group",
+        conversationTitle = title,
+    )
+
+    private class GroupPages(private val rows: List<ConversationPreviewDto>) : GroupRemoteDataSource by NoGroupRemote() {
+        val requests = mutableListOf<ConversationCursorDto?>()
+        var afterFetch: (() -> Unit)? = null
+
+        override suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> {
+            requests += before
+            val start = if (before == null) 0 else rows.indexOfFirst {
+                it.conversationId == before.id && it.createdAt == before.lastActivityAt
+            }.let { index ->
+                check(index >= 0) { "Unexpected group cursor" }
+                index + 1
+            }
+            return rows.drop(start).take(limit).also { afterFetch?.invoke() }
+        }
     }
 }

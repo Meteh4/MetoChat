@@ -44,6 +44,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
@@ -159,17 +160,49 @@ internal class OfflineFirstGroupRepository(
     }
 
     override suspend fun searchGroups(query: String, after: ConversationCursor?): AppResult<SearchPage<ConversationPreview, ConversationCursor>, GroupError> {
-        val term = query.trim().take(64)
+        val term = query.trim().take(64).foldConversationSearch()
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
-        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
         return suspendRunCatching {
-            val rows = remote.searchMyGroups(term, after?.toCursorDto(), PAGE_SIZE + 1)
-            val page = rows.take(PAGE_SIZE).map { openPreview(it.toDomain()) }
+            val matches = mutableListOf<ConversationPreview>()
+            var cursor = after
+            // A group title may eventually be an opened MLS value. Never send even a fragment of
+            // the user's search term to the legacy title-search RPC. Walk the membership-scoped,
+            // unfiltered group list and match ONLY titles after the native preview opener has
+            // decided which metadata can be displayed. Continue beyond a page with no matches:
+            // the UI's load-more footer cannot advance an empty search page on its own.
+            do {
+                if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+                val rows = remote.fetchMyGroups(cursor?.toCursorDto(), PAGE_SIZE)
+                if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+                check(rows.size <= PAGE_SIZE) { "Oversized group list page" }
+                var previous = cursor
+                for (row in rows) {
+                    val untrusted = row.toDomain()
+                    val key = ConversationCursor(untrusted.lastActivityAt, untrusted.id)
+                    val last = previous
+                    check(last == null || key.lastActivityAt < last.lastActivityAt ||
+                        key.lastActivityAt == last.lastActivityAt && key.id.value < last.id.value
+                    ) { "Group list cursor did not advance" }
+                    previous = key
+                    val group = openPreview(untrusted)
+                    if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+                    if (group.kind == ConversationKind.Group && group.title?.foldConversationSearch()?.contains(term) == true) {
+                        matches += group
+                        if (matches.size > PAGE_SIZE) break
+                    }
+                }
+                if (matches.size > PAGE_SIZE || rows.size < PAGE_SIZE) break
+                cursor = previous
+            } while (true)
+            val page = matches.take(PAGE_SIZE)
             SearchPage(
                 items = page,
-                nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },
-                hasMore = rows.size > PAGE_SIZE,
+                nextCursor = if (matches.size > PAGE_SIZE) page.last().let {
+                    ConversationCursor(it.lastActivityAt, it.id)
+                } else null,
+                hasMore = matches.size > PAGE_SIZE,
             )
         }.fold(
             onSuccess = { AppResult.Success(it) },

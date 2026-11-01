@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationList
+import com.metoly.metochat.core.model.conversation.foldConversationSearch
 
 /**
  * Which chats the Chats tab shows: everything, only the ones with unread messages, only the
@@ -75,13 +76,4 @@ private const val MAX_QUERY_LENGTH = 64
  * dotless i never hide a chat from a query typed the other way. A plain `lowercase` would map "İ"
  * to "i" plus a combining dot and silently break the match.
  */
-internal fun String.searchFold(): String = buildString(length) {
-    for (char in this@searchFold) {
-        append(
-            when (char) {
-                'İ', 'I', 'ı' -> 'i'
-                else -> char.lowercaseChar()
-            },
-        )
-    }
-}
+internal fun String.searchFold(): String = foldConversationSearch()

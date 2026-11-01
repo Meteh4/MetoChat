@@ -29,6 +29,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.MuteDuration
@@ -204,7 +205,9 @@ internal class GroupsViewModel(
         val serverSearch = groupSearchState.isActive && online
         val visibleGroups = when {
             serverSearch -> groupSearchState.conversations
-            groupSearchState.isActive -> cachedGroups.filter { it.title.orEmpty().contains(groupSearchState.query, ignoreCase = true) }
+            groupSearchState.isActive -> cachedGroups.filter {
+                it.title.orEmpty().foldConversationSearch().contains(groupSearchState.query.foldConversationSearch())
+            }
             else -> cachedGroups
         }
         val now = clock.now()

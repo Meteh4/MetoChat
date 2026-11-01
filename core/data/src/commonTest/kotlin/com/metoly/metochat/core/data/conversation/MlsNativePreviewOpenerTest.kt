@@ -169,6 +169,35 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun relayCannotSupplyTheTitleOrPhotoOfANativeOrUncertainMlsGroup() = runTest {
+        completed()
+        val group = preview(kind = ConversationKind.Group).copy(groupPhotoPath = "server/legacy-photo")
+        val opened = opener().open(group)
+        assertEquals("Opened only locally second line", opened.lastMessage?.text)
+        assertNull(opened.title)
+        assertNull(opened.groupPhotoPath)
+
+        native.localGroupError = true
+        val locked = opener().open(group)
+        assertNull(locked.title)
+        assertNull(locked.groupPhotoPath)
+        assertNull(locked.lastMessage)
+        native.localGroupError = false
+        native.localGroup = false
+        routingRemote.protectedConversations += chat
+        val unjoined = opener().open(group)
+        assertNull(unjoined.title)
+        assertNull(unjoined.groupPhotoPath)
+        assertNull(unjoined.lastMessage)
+
+        // An explicitly routed, pre-existing legacy group is still allowed its server metadata.
+        routingRemote.protectedConversations.clear()
+        val legacyChat = group.copy(id = ConversationId(other))
+        assertEquals("My group", opener().open(legacyChat).title)
+        assertEquals("server/legacy-photo", opener().open(legacyChat).groupPhotoPath)
+    }
+
+    @Test
     fun aLockedVaultCannotResurrectAStaleRoomRowButAConfirmedLegacyChatStillCan() = runTest {
         native.localGroupError = true
         assertNull(opener().open(preview()).lastMessage)

@@ -7,9 +7,9 @@ import kotlinx.serialization.Serializable
 /**
  * One page of a search over a paginated list (PROJECT_RULES §8.4, R-PAGE-8).
  *
- * Legacy plaintext search asks the server because the device holds only the pages it has shown.
- * MLS search scans authenticated native history locally and never sends the query to the server.
- * Either way, the answer is ordered like the list and carries a cursor for continued scanning.
+ * Legacy message search may ask the server. MLS message search scans authenticated native history,
+ * while group-title search scans server membership pages but filters opened titles locally; neither
+ * sends a potentially protected query to the server. Results carry a list-order cursor.
  *
  * @property items the matches of the query, in the list's order.
  * @property nextCursor where the next page of the same query starts; `null` when there is nothing

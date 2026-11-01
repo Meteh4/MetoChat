@@ -53,10 +53,10 @@ public interface ConversationRepository {
     public fun observeArchivedUnreadCount(): Flow<Int>
 
     /**
-     * One page of the chats matching [query], in the list's own order (R-PAGE-8): the peer's name
-     * or handle, or the newest message's text. The server answers it — the device holds only the
-     * pages it has shown, so matching those would miss the rest of the list. Nothing is stored; a
-     * search is a question, not a list of its own.
+     * One page of the chats matching [query], in the list's own order: the peer's name or handle,
+     * or the newest opened message's text. The server pages through membership without seeing the
+     * term; the device opens and filters each page, including groups of chats not stored locally.
+     * Nothing is stored; a search is a question, not a list of its own.
      *
      * A blank term is not a search: it answers an empty page. While the device is offline the
      * answer fails with [ConversationError.Network] without a request — the screens then fall back
