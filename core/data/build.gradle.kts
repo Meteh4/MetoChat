@@ -2,11 +2,33 @@
 
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.gradle.api.plugins.ExtensionAware
+import org.gradle.api.tasks.Exec
 import org.gradle.kotlin.dsl.configure
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 
 plugins {
     alias(libs.plugins.metochat.kmp.library)
     alias(libs.plugins.kotlinSerialization)
+}
+
+// The disposable simulator test app must carry Keychain entitlements in its Mach-O, not
+// its ad-hoc code signature. Only the debug TEST executable gets these linker sections;
+// production frameworks and device binaries keep their existing signing/configuration.
+val iosMlsTestEntitlements = rootProject.file("scripts/ios-mls-signed-tests.entitlements")
+val iosMlsTestEncoder = rootProject.file("scripts/ios_mls_simulator_entitlements.py")
+val iosMlsTestDer = layout.buildDirectory.file("ios-mls-signed-tests/MetoChatMlsTests.entitlements.der")
+val generateIosMlsTestDer = tasks.register<Exec>("generateIosMlsTestDer") {
+    inputs.file(iosMlsTestEntitlements)
+    inputs.file(iosMlsTestEncoder)
+    outputs.file(iosMlsTestDer)
+    commandLine("python3", iosMlsTestEncoder.absolutePath, "write",
+        iosMlsTestEntitlements.absolutePath, iosMlsTestDer.get().asFile.absolutePath)
+}
+tasks.matching { it.name == "linkDebugTestIosSimulatorArm64" }.configureEach {
+    dependsOn(generateIosMlsTestDer)
+    inputs.file(iosMlsTestEntitlements)
+    inputs.file(iosMlsTestDer)
 }
 
 kotlin {
@@ -37,6 +59,20 @@ kotlin {
         // to that binary too; an absent/mismatched simulator archive must fail the build.
         target.binaries.all {
             linkerOpts(archive.absolutePath, "-framework", "Security")
+        }
+        if (target.name == "iosSimulatorArm64") {
+            target.binaries.withType<TestExecutable>().configureEach {
+                if (buildType == NativeBuildType.DEBUG) {
+                    // Xcode's simulator signing layout: the XML/DER are linker sections.
+                    // Never place this test-only group in the production framework or device.
+                    linkerOpts(
+                        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                        "-Xlinker", "__entitlements", "-Xlinker", iosMlsTestEntitlements.absolutePath,
+                        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                        "-Xlinker", "__ents_der", "-Xlinker", iosMlsTestDer.get().asFile.absolutePath,
+                    )
+                }
+            }
         }
     }
 

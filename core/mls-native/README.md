@@ -42,12 +42,14 @@ owner-switch erasure. A user reported a successful simulator Rust static archive
 linked simulator test binary executing 501 tests (497 passed, four failed). The adapter pinning
 failure has a source fix awaiting rerun; the other three failures exposed `-25291` (Keychain
 unavailable) during cleanup in the standalone simulator runner. The first app-hosted rerun
-launched the three tests but returned `-34018` (missing Keychain entitlement) at `hasAny`;
-its ad-hoc signature did not contain an app identity/group. A second Mac run with a **test-only**
-application identifier and Keychain group installed the app, but SpringBoard denied the launch
-before any tests ran; the underlying reason is not yet known. The runner now reinstalls only its
-disposable test app and records its embedded signing data and simulator launch diagnostics for
-the next Mac run. The iOS device archive, frameworks and app remain unverified;
+launched the three tests but returned `-34018` (missing Keychain entitlement) at `hasAny`.
+Subsequent Mac runs with **test-only** Keychain entitlements in the ad-hoc signature installed
+but SpringBoard denied launch before any tests ran (`FBProcessExit 64` → `RBS 5` → POSIX `163`).
+The last log also showed an uninstall still in flight at launch; neither observation proves
+its cause. The runner now avoids unconditional uninstall/reinstall, links the test-only XML/DER
+entitlements into the test Mach-O like Xcode, signs without an entitlement blob, and widens
+launch diagnostics; the proposed signing layout has **not** run on the user's Mac yet. The iOS
+device archive, frameworks and app remain unverified;
 this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -118,7 +120,8 @@ from the reported Android build. Substitute it only if your checkout moved. Buil
 and device archives BEFORE Gradle or Xcode tries to link `Shared`. The script uses the Apple SDK
 and deployment target without overriding cc's target flags: vendored OpenSSL already selects
 `iossimulator-arm64-xcrun` and rejects a second `-target` in CFLAGS. A failed archive build must
-be retried before running any dependent Gradle link task.
+be retried before running any dependent Gradle link task. Stop at the first failure; run the
+`all` signed test command only after `smoke` reports three passing native tests.
 
 ```sh
 cd /Users/bordo/AndroidStudioProjects/MetoChat
@@ -156,14 +159,21 @@ smoke cases. `run-ios-mls-signed-tests.sh` packages the *same* linked test execu
 separately installed iOS simulator app, runs the three smoke cases first and optionally the
 whole suite, and fails if they are not all observed to pass. The first Mac run confirmed that
 this app launches, but ad-hoc signing **without entitlements** failed at the initial `hasAny`
-with `-34018` (missing entitlement). The script now signs the disposable app with its own
-`application-identifier` and `keychain-access-groups`; it requests no production ID, App Group,
-APNs or privileged capability. With those entitlements, the next Mac run installed the app but
-SpringBoard denied its launch, so it did not reach the tests. The runner now uninstalls/reinstalls
-**only its disposable test app**, saving the embedded signing metadata and recent simulator launch
-records as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log`. If launch
-is denied again, share those diagnostic logs before changing entitlements or production Keychain
-behavior. There is no accepted iOS smoke result yet.
+with `-34018` (missing entitlement). The test executable now links a **test-only**
+`application-identifier` and `keychain-access-groups` as `__TEXT,__entitlements` (XML) and
+`__TEXT,__ents_der` (DER), following
+Xcode's simulator layout (see [xtool simulator fix](https://github.com/xtool-org/xtool/pull/309));
+the script verifies both Mach-O sections before ad-hoc signing the disposable app **without**
+entitlements in its code signature. It requests no production ID, App Group or APNs capability.
+Signing those same Keychain entitlements into the ad-hoc signature on the user's Mac installed
+but SpringBoard refused to start it; the last trace reported `FBProcessExit 64 / RBS 5 / POSIX 163`
+and ongoing uninstall events, not a proven root cause. The runner now skips an unchanged install
+and never uninstalls every run. On a launch denial it saves verified section/signature details
+and a short `amfid`/`launchd_sim`/`runningboardd`/SpringBoard window as `smoke-signature.log`
+and `smoke-launch-diagnostics.log` beside `smoke.log` under `core/data/build/ios-mls-signed-tests`.
+**Review diagnostics before sharing**: system logs can mention other simulator apps. If signing,
+linking or launch fails, stop and share the first error and relevant logs; do not change product
+Keychain behavior. The new layout is not Mac-tested and there is no accepted iOS smoke result yet.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)

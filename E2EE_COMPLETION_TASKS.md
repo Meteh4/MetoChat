@@ -322,14 +322,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       first error. Test cleanup now preserves the primary failure and reports Keychain operation
       names. The first app-hosted simulator rerun successfully booted, installed, launched and
       ran the three native smoke tests, but all failed at `hasAny` with `-34018` (the ad-hoc app
-      signature lacked an application identifier/Keychain entitlement). The runner now signs only
-      the disposable test app with its own `application-identifier` and `keychain-access-groups`,
-      not the production app's ID, App Group, or APNs. A second Mac run installed this signed app,
-      but `simctl launch` was denied by SpringBoard before any tests began (underlying reason
-      unknown). The runner now reinstalls only that test app and records embedded signing data
-      plus filtered simulator logs on launch failure. The device Rust archive, device/simulator
-      `Shared` framework, Xcode app, passing isolated iOS smoke, real server and cross-platform
-      proof remain open.
+      signature lacked an application identifier/Keychain entitlement). Subsequent runs with
+      those **test-only** entitlements in the ad-hoc signature installed but SpringBoard denied
+      launch before any tests (`FBProcessExit 64 / RBS 5 / POSIX 163`); the most recent trace also
+      showed unfinished uninstall events, not a proven cause. The runner now links the XML/DER
+      test entitlements into ONLY the simulator debug test Mach-O and ad-hoc signs **without** a
+      code-signature entitlement blob, verifies those sections, avoids unconditional uninstall/
+      reinstall, and captures a broader launch window. This Xcode-like layout and the adapter
+      fix still await a real Mac rerun; `-34018` is not known to be fixed and no iOS test passes
+      are claimed. The device Rust archive, device/simulator `Shared` framework, Xcode app,
+      passing isolated iOS smoke, real server and cross-platform proof remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no

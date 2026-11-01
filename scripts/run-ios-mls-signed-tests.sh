@@ -77,33 +77,33 @@ cat > "$app/Info.plist" <<EOF
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 </dict></plist>
 EOF
-# A code signature without an application identifier/keychain group still returns -34018
-# (errSecMissingEntitlement) on modern iOS simulators. Grant ONLY this disposable test app
-# its own Keychain group; never reuse the production app ID or request App Groups/APNs.
-entitlements="$work/MetoChatMlsTests.entitlements"
-cat > "$entitlements" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>application-identifier</key><string>$bundle_id</string>
-<key>keychain-access-groups</key><array><string>$bundle_id</string></array>
-</dict></plist>
-EOF
-codesign --force --sign - --timestamp=none --identifier "$bundle_id" \
-    --entitlements "$entitlements" "$app"
+# Xcode's simulator layout links restricted entitlements into the test executable's
+# __TEXT sections (XML + DER) and ad-hoc signs WITHOUT an entitlement in the signature.
+# Signing keychain-access-groups into the ad-hoc signature instead installed but SpringBoard
+# refused to start it. Fail closed if the linked binary is stale or lacks those sections.
+entitlements="$ROOT/scripts/ios-mls-signed-tests.entitlements"
+der="$log_dir/MetoChatMlsTests.entitlements.der"
+encoder="$ROOT/scripts/ios_mls_simulator_entitlements.py"
+signature="$log_dir/$mode-signature.log"
+python3 "$encoder" verify "$app/MetoChatMlsTests" "$entitlements" "$der" > "$signature"
+codesign --force --sign - --timestamp=none --identifier "$bundle_id" "$app"
 codesign --verify --strict "$app"
-# Record the ACTUAL embedded signing metadata before the temporary bundle is removed. A
-# successful codesign command by itself does not prove that SpringBoard accepts the entitlement.
 {
+    python3 "$encoder" verify "$app/MetoChatMlsTests" "$entitlements" "$der"
     codesign --display --verbose=2 "$app"
-    codesign --display --entitlements :- "$app"
-} > "$log_dir/$mode-signature.log" 2>&1 || true
-# Switching an already-installed disposable app from no entitlements to an entitled signature
-# can leave stale LaunchServices state. Uninstall ONLY this test bundle, never the product app.
-if xcrun simctl get_app_container "$device" "$bundle_id" app >/dev/null 2>&1; then
-    xcrun simctl uninstall "$device" "$bundle_id"
+    # The code signature should have no entitlement blob; the verified sections carry it.
+    codesign --display --entitlements :- "$app" || true
+} >> "$signature" 2>&1
+# Installing an unchanged app again is unnecessary and can overlap SpringBoard registration.
+# Never uninstall every run: an earlier Mac log showed uninstall still in flight at launch.
+installed="$(xcrun simctl get_app_container "$device" "$bundle_id" app 2>/dev/null || true)"
+if [[ -n "$installed" && -f "$installed/MetoChatMlsTests" ]] \
+    && cmp -s "$app/MetoChatMlsTests" "$installed/MetoChatMlsTests" \
+    && cmp -s "$app/Info.plist" "$installed/Info.plist"; then
+    echo "Unchanged disposable test app already installed; skipping reinstall."
+else
+    xcrun simctl install "$device" "$app"
 fi
-xcrun simctl install "$device" "$app"
 log="$log_dir/$mode.log"
 echo "Running $mode tests in signed app $bundle_id on $device; log: $log"
 # simctl launch attaches to this app's console. Unlike Gradle's bare simctl spawn, launch
@@ -113,14 +113,15 @@ if [[ "$mode" == smoke ]]; then
     launch+=('--ktest_filter=*IosMlsNativeSmokeTest*')
 fi
 if ! xcrun simctl launch "${launch[@]}" 2>&1 | tee "$log"; then
-    # A generic SBMainWorkspace denial hides its real Security/NotFound/Launch error. Capture
-    # only recent, test-bundle-related simulator records; never infer a security cause from it.
+    # The important amfid/launchd_sim/runningboardd record may omit the bundle ID. Capture a
+    # short launch window for these processes too, not just messages naming the test app.
+    # This diagnostic can contain unrelated simulator app metadata: review before sharing.
     diagnostic="$log_dir/$mode-launch-diagnostics.log"
-    xcrun simctl spawn "$device" log show --last 4m --info --style compact \
-        --predicate '(eventMessage CONTAINS[c] "com.metoly.metochat.mls.signedtests" OR eventMessage CONTAINS[c] "MetoChatMlsTests")' \
+    xcrun simctl spawn "$device" log show --last 45s --info --debug --style compact \
+        --predicate '(process == "SpringBoard" OR process == "runningboardd" OR process == "launchd_sim" OR process == "amfid" OR process == "CoreSimulatorBridge" OR process == "installd" OR process == "lsd" OR process == "securityd" OR process == "kernel" OR eventMessage CONTAINS[c] "com.metoly.metochat.mls.signedtests" OR eventMessage CONTAINS[c] "MetoChatMlsTests")' \
         > "$diagnostic" 2>&1 || true
-    echo "Simulator rejected the test app. Signature: $log_dir/$mode-signature.log"
-    echo "Simulator launch diagnostics: $diagnostic"
+    echo "Simulator rejected the test app. Signature/sections: $signature"
+    echo "Simulator launch diagnostics (review before sharing): $diagnostic"
     tail -n 45 "$diagnostic" || true
     exit 1
 fi
