@@ -43,7 +43,9 @@ class MlsMediaContentTest {
             sizeBytes = 12, mimeType = "audio/mpeg"))))
         assertTrue(valid(MessageContent.Document(DocumentAttachment(remote("0.pdf", 12), "private note.pdf",
             sizeBytes = 12, mimeType = "application/pdf"))))
-        assertTrue(valid(MessageContent.Sticker(StickerArt.Uploaded(photo))))
+        assertTrue(valid(MessageContent.Sticker(StickerArt.Uploaded(
+            ImageAttachment(remote("0.webp", 4), sizeBytes = 4, mimeType = "image/webp"),
+        ))))
     }
 
     @Test
@@ -54,6 +56,12 @@ class MlsMediaContentTest {
         assertFalse(valid(image(source.copy(key = null))))
         assertFalse(valid(image(source.copy(fileExtension = null))))
         assertFalse(valid(image(source.copy(fileExtension = "../jpg"))))
+        assertFalse(valid(image(source.copy(fileExtension = "svg"))))
+        assertFalse(valid(image(source.copy(fileExtension = "webp")))) // A mismatched safe suffix is still refused.
+        assertFalse(valid(MessageContent.Image(ImageAttachment(source, sizeBytes = 4,
+            mimeType = "image/svg+xml"))))
+        assertFalse(valid(MessageContent.Sticker(StickerArt.Uploaded(ImageAttachment(source,
+            sizeBytes = 4, mimeType = "image/jpeg")))))
         assertFalse(valid(image(source.copy(path = source.path.replace(".bin", ".jpg")))))
         assertFalse(valid(image(source.copy(sizeBytes = 5))))
         assertFalse(valid(image(source.copy(path = source.path.replace(sender, conversation)))))
@@ -61,6 +69,8 @@ class MlsMediaContentTest {
         assertFalse(valid(image(source.copy(key = source.key?.copy(chunkSizeBytes = Int.MAX_VALUE)))))
         assertFalse(valid(MessageContent.Video(VideoAttachment(remote("0.mp4", 12), remote("1.jpg", 2),
             sizeBytes = 12, mimeType = "video/mp4")))) // Poster requires its own authenticated size.
+        assertFalse(valid(MessageContent.Video(VideoAttachment(remote("0.mp4", 12),
+            sizeBytes = 12, mimeType = "video/mp4", thumbnailSizeBytes = 2))))
         assertFalse(valid(MessageContent.MultiImage(listOf(
             ImageAttachment(source, sizeBytes = 4, mimeType = "image/jpeg"),
             ImageAttachment(source, sizeBytes = 4, mimeType = "image/jpeg"),

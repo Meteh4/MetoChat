@@ -309,7 +309,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       authenticates key/length/path in the MLS application wire and rechecks trust and epoch before
       commit. Receive/download refuses missing key or length and verifies all chunks/total length.
       Storage object names are generated indices with an invariant `.bin` suffix; the playback
-      extension is sealed inside MLS and only reconstructed in local cache. Immutable ciphertext
+      extension is sealed inside MLS and only reconstructed in local cache. Photo/sticker auto-
+      rendering accepts known raster MIME/extension pairs, not executable SVG/HTML claims. Immutable ciphertext
       scratch is reused on retry to prevent AES-GCM nonce reuse. PGlite RLS
       tests exercise member, pending, removed, malformed-path and legacy-bucket denial.
     - **Still open:** no cross-installation/device media acceptance or release review; unconfirmed

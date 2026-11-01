@@ -14,9 +14,11 @@ choice. These **repository license identifiers** were rechecked with the GitHub 
 `signalapp/libsignal` = AGPL-3.0. This does not audit transitive crate/native licenses, the
 vendored OpenSSL configuration, binary notices, patents, maintenance, or the app's use of the
 library. T01 needs documented candidate versions and an independent **design** review of the
-first-contact and license assumptions. `core/mls-native` now contains SQLCipher-only signer/KeyPackage, transactional epoch-1 Welcome,
-application outbox/receive/history/draft code and a versioned C session ABI. None of this is an
-app-connected or compiled/verified product engine yet.
+first-contact and license assumptions. `core/mls-native` now contains a SQLCipher-only signer/KeyPackage store, transactional epoch-1
+Welcome, application outbox/receive/history/draft code and a versioned C session ABI. Android,
+iOS and Desktop product bridges are registered in source; isolated native smoke tests ran on
+Android and macOS, and a signed iOS simulator suite passed. Cross-installation product flows,
+release artifacts, ordered Commits and independent identity verification are still unaccepted.
 T03 must pin its resolved dependencies in `Cargo.lock` and inventory transitive/native licenses;
 T20 requires a separate review of the actual implementation. Neither review blocks writing code, but both block
 release. Do not ship a plaintext SQLite feature even in debug builds that can touch real account
@@ -29,8 +31,9 @@ data.
 `rusqlite/bundled-sqlcipher-vendored-openssl` only in an optional experimental feature;
 that unsafe default must not carry into the production crate. `core/mls-native/Cargo.toml`
 requires this SQLCipher feature unconditionally and pins those five direct versions plus base64
-0.22.1 (MIT OR Apache-2.0, subject to transitive audit), but the production dependency graph is
-NOT locked or compiled yet. The test code uses MLS 1.0 and
+0.22.1 (MIT OR Apache-2.0, subject to transitive audit). Native Android, iOS simulator and
+macOS Desktop artifacts built in manual smoke runs, but the production dependency graph is
+NOT locked, audited or release-approved yet. The test code uses MLS 1.0 and
 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, with the ratchet-tree extension. Review the
 suite, credential encoding, wire format and native build dependencies before fixing a shipping
 profile. There is no committed native `Cargo.lock` or resolved SQLCipher/OpenSSL version yet.

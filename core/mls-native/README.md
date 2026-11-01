@@ -54,8 +54,8 @@ this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
 tested. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
 Desktop product execution, complete offline/reconnect lifecycle and membership Commits,
-independent identity verification, full-database rollback detection and encrypted media remain
-open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
+independent identity verification, full-database rollback detection and cross-installation
+validation of the newly written MLS ciphertext-media app path remain open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
 probe (which also supports plaintext storage). `verify_before_send` stays in force and product
 adapters reject every unverified send; the isolated smoke tests use synthetic accounts and never
 contact Supabase.

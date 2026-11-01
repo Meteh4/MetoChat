@@ -240,7 +240,9 @@ internal class MessagePreparer(
         val contentType = MimeTypes.of(file.mimeType, file.name)
             ?.takeIf { it in STICKER_TYPES }
             ?: throw MessagePreparationException(MessageError.UnsupportedFile)
-        val extension = MimeTypes.safeExtension(file.name, fallback = contentType.substringAfter('/'))
+        // The extension must describe the media type we put in the protected message, not an
+        // arbitrary picked filename (an SVG/HTML suffix could trigger an unsafe decoder).
+        val extension = requireNotNull(StickerFormats.extensionFor(contentType))
         val name = "0.$extension"
         val localPath = files.write(workDirectory, name, bytes)
         val size = ImageDimensions.read(bytes)

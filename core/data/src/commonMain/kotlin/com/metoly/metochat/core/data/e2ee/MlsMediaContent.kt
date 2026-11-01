@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.sticker.StickerFormats
 
 /**
  * Both the native send boundary and the authenticated receive boundary validate MLS media. No
@@ -29,9 +30,19 @@ internal object MlsMediaContent {
             val chunks = (size + key.chunkSizeBytes - 1) / key.chunkSizeBytes
             return size + chunks * 16 <= MessageLimits.MAX_SEALED_FILE_BYTES
         }
-        fun image(image: ImageAttachment): Boolean = source(image.source, image.sizeBytes) &&
-            (image.width == null || image.width > 0) && (image.height == null || image.height > 0) &&
-            image.mimeType?.let { it.length <= MAX_MIME_LENGTH && it.startsWith("image/") } == true
+        fun image(image: ImageAttachment): Boolean {
+            if (!source(image.source, image.sizeBytes) ||
+                (image.width != null && image.width <= 0) || (image.height != null && image.height <= 0)
+            ) return false
+            val extension = (image.source as MediaSource.Remote).fileExtension
+            return when (image.mimeType) {
+                "image/jpeg" -> extension == "jpg" || extension == "jpeg"
+                "image/png" -> extension == "png"
+                "image/gif" -> extension == "gif"
+                "image/webp" -> extension == "webp"
+                else -> false // SVG and executable/mismatched formats are never auto-rendered.
+            }
+        }
         fun caption(value: String?): Boolean = value == null || value.length <= MessageLimits.MAX_CAPTION_LENGTH
         fun name(value: String): Boolean = value.isNotBlank() && value.length <= MAX_NAME_LENGTH &&
             value.none { it.code < 32 || it.code == 127 || it == '/' || it == '\\' }
@@ -45,10 +56,12 @@ internal object MlsMediaContent {
             is MessageContent.Video -> caption(content.caption) &&
                 source(content.video.source, content.video.sizeBytes) &&
                 mime(content.video.mimeType, "video/") &&
+                ((content.video.thumbnail == null) == (content.video.thumbnailSizeBytes == null)) &&
                 (content.video.thumbnail == null || source(content.video.thumbnail, content.video.thumbnailSizeBytes)) &&
                 (content.video.thumbnail == null ||
-                    (content.video.thumbnail as? MediaSource.Remote)?.path !=
-                        (content.video.source as? MediaSource.Remote)?.path)
+                    (content.video.thumbnail as MediaSource.Remote).fileExtension in POSTER_EXTENSIONS &&
+                    (content.video.thumbnail as MediaSource.Remote).path !=
+                        (content.video.source as MediaSource.Remote).path)
             is MessageContent.Audio -> source(content.audio.source, content.audio.sizeBytes) &&
                 mime(content.audio.mimeType, "audio/") && content.audio.durationMillis > 0 &&
                 content.audio.waveform.size <= MessageLimits.WAVEFORM_BARS &&
@@ -58,11 +71,17 @@ internal object MlsMediaContent {
             is MessageContent.Document -> caption(content.caption) && name(content.document.fileName) &&
                 source(content.document.source, content.document.sizeBytes) &&
                 content.document.mimeType?.let { it.length <= MAX_MIME_LENGTH } == true
-            is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.image?.let(::image) == true
+            is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.image?.let { sticker ->
+                sticker.mimeType in StickerFormats.MIME_TYPES && image(sticker) &&
+                    sticker.sizeBytes != null && sticker.sizeBytes <= StickerFormats.MAX_BYTES
+            } == true
             else -> false
         }
     }
 
+    // Only images the built-in raster decoders can safely display may enter a photo or sticker.
+    // A crafted SVG/HTML attachment must never be auto-rendered as a chat image.
+    private val POSTER_EXTENSIONS = setOf("jpg", "jpeg")
     private val EXTENSION = Regex("[a-z0-9]{1,8}")
     private val KEY = Regex("[A-Za-z0-9_-]{43}") // 32 random bytes, unpadded Base64url
     private val NONCE = Regex("[A-Za-z0-9_-]{11}") // 8 random bytes, unpadded Base64url
