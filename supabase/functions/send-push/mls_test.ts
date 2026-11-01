@@ -135,6 +135,7 @@ Deno.test("MLS push provider never receives the wire, roster or guessed plaintex
   equal(notification.data.conversation_kind, "group");
   equal(notification.data.conversation_id, message.conversation_id);
   equal(notification.data.message_id, message.id);
+  equal(notification.data.delivery_order, `${message.delivery_order}`);
   equal(notification.data.type, "message");
   equal(notification.data.preview, "New encrypted message");
   equal(notification.collapseKey, `conversation:${message.conversation_id}`);
@@ -146,6 +147,7 @@ Deno.test("MLS push provider never receives the wire, roster or guessed plaintex
       "protocol",
       "conversation_id",
       "message_id",
+      "delivery_order",
       "deep_link",
       "conversation_kind",
       "message_kind",

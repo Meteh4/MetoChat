@@ -34,6 +34,8 @@ import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -71,6 +73,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
+    private val messageRepository: MessageRepository,
     private val e2ee: E2eeKeyManager,
     private val sealedPreviews: SealedPreviewOpener,
     private val groupRemote: GroupRemoteDataSource,
@@ -340,14 +343,39 @@ internal class OfflineFirstConversationRepository(
     }
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
-        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        // SQL accepts an MLS message ID as a read boundary. It cannot tell whether THIS device
+        // opened the wire, so only a native-authenticated local message may clear a badge or queue
+        // that ID. An unavailable route/vault is not a legacy read receipt.
+        val boundaryId = when (suspendRunCatching { messageRepository.isNativeMlsConversation(conversationId) }.getOrNull()) {
+            true -> when (val checked = suspendRunCatching {
+                messageRepository.mlsReadBoundary(conversationId, lastMessageId)
+            }.getOrNull()) {
+                is MlsReadBoundary.Ready -> checked.messageId
+                else -> return AppResult.Failure(ConversationError.EncryptionUnavailable)
+            }
+            false -> {
+                // If the server temporarily claims a protected chat is legacy and this device
+                // lost its native group, an MLS ID must not become an unverified legacy receipt.
+                val legacy = suspendRunCatching { messages.get(lastMessageId.value) }.getOrNull()
+                if (legacy?.conversationId != conversationId.value) {
+                    return AppResult.Failure(ConversationError.EncryptionUnavailable)
+                }
+                lastMessageId
+            }
+            null -> return AppResult.Failure(ConversationError.EncryptionUnavailable)
+        }
         return suspendRunCatching {
             transactions.write {
+                if (owner.userId.value != userId) return@write false
                 conversations.clearUnread(conversationId.value)
-                pendingReads.upsert(PendingReadEntity(conversationId.value, lastMessageId.value))
+                pendingReads.upsert(PendingReadEntity(conversationId.value, boundaryId.value))
+                true
             }
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
+            onSuccess = { written ->
+                if (written) AppResult.Success(Unit) else AppResult.Failure(ConversationError.SessionExpired)
+            },
             onFailure = { error ->
                 log.w(error) { "Storing a read receipt failed" }
                 AppResult.Failure(ConversationError.Unknown)
@@ -472,9 +500,41 @@ internal class OfflineFirstConversationRepository(
             .collectLatest { (online, reads) ->
                 val read = reads.firstOrNull()
                 if (!online || read == null) return@collectLatest
+                val userId = owner.userId.value ?: return@collectLatest
+                val conversationId = ConversationId(read.conversationId)
+                val messageId = MessageId(read.lastMessageId)
                 var attempt = 0
                 while (true) {
-                    val error = suspendRunCatching { remote.markAsRead(read.conversationId, read.lastMessageId) }.exceptionOrNull()
+                    // A Room receipt survives a process restart, but its native window does not.
+                    // Recheck the protected owner-bound history before every RPC, including on a
+                    // retry after a vault lock or routing outage. Never send an unauthenticated MLS
+                    // boundary just because an ID was queued while the chat was open.
+                    val mode = suspendRunCatching { messageRepository.isNativeMlsConversation(conversationId) }.getOrNull()
+                    val boundary = if (mode == true) suspendRunCatching {
+                        messageRepository.mlsReadBoundary(conversationId, messageId)
+                    }.getOrNull() else null
+                    val legacy = if (mode == false) suspendRunCatching { messages.get(read.lastMessageId) } else null
+                    when {
+                        mode == false && legacy?.isFailure == true -> {
+                            delay(retryDelay(attempt++))
+                            continue
+                        }
+                        mode == false && legacy?.getOrNull()?.conversationId != read.conversationId -> {
+                            pendingReads.delete(read.conversationId, read.lastMessageId)
+                            return@collectLatest
+                        }
+                        mode == true && boundary == MlsReadBoundary.Invalid -> {
+                            pendingReads.delete(read.conversationId, read.lastMessageId)
+                            return@collectLatest
+                        }
+                        mode == null || mode == true && boundary !is MlsReadBoundary.Ready -> {
+                            delay(retryDelay(attempt++))
+                            continue
+                        }
+                    }
+                    if (owner.userId.value != userId) return@collectLatest
+                    val serverBoundary = (boundary as? MlsReadBoundary.Ready)?.messageId?.value ?: read.lastMessageId
+                    val error = suspendRunCatching { remote.markAsRead(read.conversationId, serverBoundary) }.exceptionOrNull()
                     when (error?.toConversationError()) {
                         ConversationError.Network -> {
                             log.w(error) { "Sending a read receipt failed; retrying" }

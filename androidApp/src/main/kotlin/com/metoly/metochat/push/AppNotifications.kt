@@ -38,8 +38,8 @@ internal object AppNotifications {
         }
     }
 
-    /** The account read [conversationId] somewhere: its thread leaves this panel too. */
-    fun conversationRead(context: Context, conversationId: String) {
-        ConversationNotifications(context).dismissIfUnanswered(conversationId)
+    /** A remote read/clear dismisses only a thread of the same protocol at or before its cursor. */
+    fun conversationRead(context: Context, conversationId: String, isMls: Boolean, readOrder: Long?) {
+        ConversationNotifications(context).dismissIfUnanswered(conversationId, isMls, readOrder)
     }
 }

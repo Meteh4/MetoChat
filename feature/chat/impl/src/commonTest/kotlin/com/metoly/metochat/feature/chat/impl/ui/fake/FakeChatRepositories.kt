@@ -58,6 +58,7 @@ class FakeConversationRepository : ConversationRepository {
     )
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
     val markedAsRead = mutableListOf<MessageId>()
+    var markReadResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override fun observeConversations(
         list: ConversationList,
@@ -99,7 +100,7 @@ class FakeConversationRepository : ConversationRepository {
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
         markedAsRead += lastMessageId
-        return AppResult.Success(Unit)
+        return markReadResult
     }
 
     val pinned = mutableListOf<Pair<ConversationId, Boolean>>()

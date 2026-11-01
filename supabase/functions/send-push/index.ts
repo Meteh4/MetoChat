@@ -9,7 +9,8 @@
 //     (an opaque, verified-on-device MLS wire: no content is forwarded to a push provider)
 //   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
 //   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
-//   { "type": "conversation_read",  "conversation_id": …, "user_id": … }
+//   { "type": "conversation_read",  "conversation_id": …, "user_id": …,
+//     "protocol": "mls", "read_delivery_order": … } (MLS only; legacy omits both)
 //
 // Everything else — participants, mutes, preferences, devices, wording, badge, provider payload —
 // is resolved here with the service role. Delivery is best effort: one failing device never stops
@@ -30,6 +31,7 @@ import {
 } from "../_shared/content.ts";
 import { sendToInstallation } from "../_shared/fcm.ts";
 import { sendToDevice } from "../_shared/apns.ts";
+import { conversationReadData } from "./read.ts";
 import type { PushNotification, PushResult } from "../_shared/push.ts";
 import {
   eligibleMlsRecipients,
@@ -369,6 +371,8 @@ async function handleConversationRead(
   const conversationId = asText(event.conversation_id);
   const userId = asText(event.user_id);
   if (!conversationId || !userId) return { ignored: "missing_ids" };
+  const data = conversationReadData(conversationId, event);
+  if (!data) return { ignored: "invalid_read_boundary" };
 
   const devices = await loadDevices(rest, [userId]);
   if (devices.length === 0) return { delivered: 0, reason: "no_devices" };
@@ -376,7 +380,7 @@ async function handleConversationRead(
   const delivered = await deliver(config, rest, userId, devices, {
     title: "",
     body: "",
-    data: { type: "conversation_read", conversation_id: conversationId },
+    data,
     collapseKey: `read:${conversationId}`,
     silent: true,
   });

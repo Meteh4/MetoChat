@@ -45,6 +45,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -697,6 +698,9 @@ internal class OfflineFirstMessageRepository(
             MlsRoutingMode.Legacy -> false
             MlsRoutingMode.Unavailable -> null
         }
+
+    override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
+        mlsMessages?.readBoundary(conversationId.value, messageId.value) ?: MlsReadBoundary.Unavailable
 
     override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
         groupSession != null && mlsMode(conversationId.value) == MlsRoutingMode.Legacy &&

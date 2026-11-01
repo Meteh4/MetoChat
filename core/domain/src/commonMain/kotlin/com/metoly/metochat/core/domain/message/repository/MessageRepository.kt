@@ -134,6 +134,14 @@ public interface MessageRepository {
     public suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = null
 
     /**
+     * Authenticate the UI-requested MLS read ID against native history, then return the latest
+     * contiguous native receive cursor for the server's delivery-order read boundary. Neither an
+     * untrusted server ID nor a legacy Room row may advance an MLS read cursor.
+     */
+    public suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
+        MlsReadBoundary.Unavailable
+
+    /**
      * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
      * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming
      * messages are already protected. Direct-chat key state is exposed by E2eeDeviceKeys.

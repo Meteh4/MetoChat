@@ -1,0 +1,35 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.domain.notification
+
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class NotificationReadOrderTest {
+    @Test
+    fun staleOrUnknownMlsReadCannotDismissNewerOrUnnumberedAlerts() {
+        assertFalse(NotificationReadOrder.mayDismiss("mls", 12, "mls", 11))
+        assertFalse(NotificationReadOrder.mayDismiss("mls", 12, "mls", null))
+        assertFalse(NotificationReadOrder.mayDismiss("mls", null, "mls", 12))
+        assertFalse(NotificationReadOrder.mayDismiss("mls", 12, null, null))
+        assertFalse(NotificationReadOrder.mayDismiss(null, null, "mls", 12))
+        assertTrue(NotificationReadOrder.mayDismiss("mls", 12, "mls", 12))
+        assertTrue(NotificationReadOrder.mayDismiss("mls", 12, "mls", 13))
+    }
+
+    @Test
+    fun legacyReadsKeepTheirOwnThreadButCannotCrossTheProtocolBoundary() {
+        assertTrue(NotificationReadOrder.mayDismiss(null, null, null, null))
+        assertFalse(NotificationReadOrder.mayDismiss("mls", 4, null, null))
+        assertFalse(NotificationReadOrder.mayDismiss(null, null, "unknown", 7))
+    }
+
+    @Test
+    fun outOfOrderMlsAlertsCannotOverwriteAKnownNewerDelivery() {
+        assertFalse(NotificationReadOrder.mayReplaceMls(10, 9))
+        assertFalse(NotificationReadOrder.mayReplaceMls(10, null))
+        assertTrue(NotificationReadOrder.mayReplaceMls(10, 10))
+        assertTrue(NotificationReadOrder.mayReplaceMls(null, 10))
+    }
+}

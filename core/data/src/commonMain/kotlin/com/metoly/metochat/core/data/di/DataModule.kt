@@ -319,6 +319,7 @@ public val dataModule: Module = module {
     single<ConversationRepository>(createdAtStart = true) {
         OfflineFirstConversationRepository(
             remote = get(),
+            messageRepository = get<MessageRepository>(),
             e2ee = get(),
             sealedPreviews = get(),
             groupRemote = get(),

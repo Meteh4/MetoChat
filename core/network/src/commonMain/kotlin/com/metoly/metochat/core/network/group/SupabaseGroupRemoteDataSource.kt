@@ -4,6 +4,7 @@ package com.metoly.metochat.core.network.group
 
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import com.metoly.metochat.core.network.conversation.MlsUnreadCounts
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.JsonArray
@@ -16,8 +17,9 @@ import kotlinx.serialization.json.put
 internal class SupabaseGroupRemoteDataSource(
     private val supabase: SupabaseClient,
 ) : GroupRemoteDataSource {
+    private val mlsUnread = MlsUnreadCounts(supabase)
 
-    override suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+    override suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> = mlsUnread.enrich(
         supabase.postgrest
             .rpc(
                 "get_my_group_conversations",
@@ -28,9 +30,10 @@ internal class SupabaseGroupRemoteDataSource(
                     put("p_limit", limit)
                 },
             )
-            .decodeList<ConversationPreviewDto>()
+            .decodeList<ConversationPreviewDto>(),
+    )
 
-    override suspend fun searchMyGroups(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+    override suspend fun searchMyGroups(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> = mlsUnread.enrich(
         supabase.postgrest.rpc(
             "search_my_group_conversations",
             buildJsonObject {
@@ -39,7 +42,8 @@ internal class SupabaseGroupRemoteDataSource(
                 put("p_before_id", before?.id)
                 put("p_limit", limit)
             },
-        ).decodeList<ConversationPreviewDto>()
+        ).decodeList<ConversationPreviewDto>(),
+    )
 
     override suspend fun fetchGroup(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
@@ -54,6 +58,7 @@ internal class SupabaseGroupRemoteDataSource(
             )
             .decodeList<ConversationPreviewDto>()
             .firstOrNull()
+            ?.let { mlsUnread.enrich(listOf(it)).single() }
 
     override suspend fun createGroup(title: String, memberIds: List<String>): String =
         supabase.postgrest

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.FileKey
@@ -109,6 +110,34 @@ internal class MlsApplicationMessagesTest {
         owner.userId.value = alice
         runCurrent()
         assertNull(service.loadedMessage(messageId), "An erased window must be explicitly opened again")
+    }
+
+    @Test
+    fun readBoundaryMustBeNativeAuthenticatedAndSurvivesAServiceRestart() = runTest {
+        val first = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(first.sendText(conversation, client, "read only after open"))
+        val id = remote.rows.single().id
+        assertEquals(true, first.hasAuthenticatedMessage(conversation, id))
+        assertEquals(MlsReadBoundary.Unavailable, first.readBoundary(conversation, id),
+            "An acknowledged send is not yet a completed receive cursor")
+        watch(first)
+        assertEquals(MlsReadBoundary.Ready(MessageId(id)), first.readBoundary(conversation, id))
+        // No in-memory window in the new service: the receipt must be checked against SQLCipher
+        // history before a queued read is delivered after an app restart.
+        val restarted = service()
+        assertNull(restarted.loadedMessage(id))
+        assertEquals(true, restarted.hasAuthenticatedMessage(conversation, id))
+        assertEquals(MlsReadBoundary.Ready(MessageId(id)), restarted.readBoundary(conversation, id))
+        assertEquals(MlsReadBoundary.Invalid, restarted.readBoundary(conversation, "not-a-native-message"))
+        assertEquals(MlsReadBoundary.Invalid, restarted.readBoundary("a-different-chat", id))
+
+        native.localGroupError = true
+        assertNull(restarted.hasAuthenticatedMessage(conversation, id), "A locked vault is not a negative answer")
+        assertEquals(MlsReadBoundary.Unavailable, restarted.readBoundary(conversation, id))
+        native.localGroupError = false
+        owner.userId.value = bob
+        assertNull(restarted.hasAuthenticatedMessage(conversation, id), "Another owner cannot mark this history read")
+        assertEquals(MlsReadBoundary.Invalid, restarted.readBoundary(conversation, id))
     }
 
     @Test
@@ -328,6 +357,11 @@ internal class MlsApplicationMessagesTest {
         assertEquals(101, expanded.messages.size)
         assertEquals("private 100", (expanded.messages.first().content as MessageContent.Text).body)
         assertFalse(expanded.hasOlderMessages)
+        val restarted = service()
+        assertNull(restarted.loadedMessage(ids.first()))
+        assertEquals(MlsReadBoundary.Ready(MessageId(ids.last())),
+            restarted.readBoundary(conversation, ids.first()),
+            "An offline receipt can authenticate an older page after restart without a UI window")
     }
 
     @Test
@@ -340,9 +374,13 @@ internal class MlsApplicationMessagesTest {
         remote.rows += listOf(first, second)
         native.incomingContent[first.id] = text(client, "first committed")
         native.incomingContent[second.id] = text(secondClient, "second committed")
-        watch(service())
+        val service = service()
+        val timeline = watch(service).filterIsInstance<AppResult.Success<MessageTimeline>>().last().data
+        assertEquals(first.id, timeline.messages.first().id.value, "Visible timestamps need not follow delivery order")
         assertEquals(listOf(first.id, second.id), native.completed)
         assertEquals(2L, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(MlsReadBoundary.Ready(MessageId(second.id)), service.readBoundary(conversation, first.id),
+            "The SQL read cursor must use the last authenticated delivery, not the newest timestamp")
     }
 
     @Test

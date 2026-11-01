@@ -81,10 +81,30 @@ assert.deepEqual(events, [{ event: {
 } }]);
 assert.equal((await send(firstId, 9)).rows[0].id, first.id);
 assert.equal((await db.query("select count(*)::int as count from push_events")).rows[0].count, 1);
+await db.query("insert into device_tokens(user_id,platform) values($1,'android')", [bob]);
+const readEvents = async () => (await db.query(
+  "select event from push_events where event->>'type'='conversation_read' order by (event->>'read_delivery_order')::bigint",
+)).rows.map((row) => row.event);
+const signalCount = async () => (await db.query("select count(*)::int as n from read_signals")).rows[0].n;
+const beforeReadSignal = await signalCount();
+const listCounts = async (ids) => (await db.query(
+  "select conversation_id,unread_count from get_my_mls_unread_counts($1::uuid[]) order by conversation_id",
+  [ids],
+)).rows;
 
 await as(bob, bobSession);
+assert.deepEqual(await listCounts([group, legacy]), [
+  { conversation_id: group, unread_count: 1 },
+  { conversation_id: legacy, unread_count: 0 },
+]);
 await read(group, first.id);
 assert.equal(await badge(bob), 0);
+assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
+assert.equal(await signalCount(), beforeReadSignal + 1);
+assert.deepEqual(await readEvents(), [{
+  type: "conversation_read", protocol: "mls", conversation_id: group, user_id: bob,
+  read_delivery_order: first.delivery_order,
+}]);
 assert.equal((await db.query("select mls_read_delivery_order, last_read_at from conversation_participants where conversation_id=$1 and user_id=$2",
   [group, bob])).rows[0].mls_read_delivery_order, first.delivery_order);
 await fails(db.query("update conversation_participants set mls_read_delivery_order=0 where conversation_id=$1 and user_id=$2",
@@ -107,18 +127,36 @@ const afterClear = (await db.query("select mls_clear_delivery_order, mls_read_de
   [group, bob])).rows[0];
 assert.equal(afterClear.mls_clear_delivery_order, first.delivery_order);
 assert.equal(afterClear.mls_read_delivery_order, first.delivery_order);
+assert.equal(await signalCount(), beforeReadSignal + 1, "Clearing is not a read receipt to peers");
+assert.equal((await readEvents()).length, 2, "Clearing dismisses notifications on the user's other devices");
 await fails(db.query("update conversation_participants set mls_clear_delivery_order=0 where conversation_id=$1 and user_id=$2",
   [group, bob]), "ML029");
 
 await as(alice, aliceSession);
 const second = (await send(secondId, 10)).rows[0];
 assert.equal(second.delivery_order > first.delivery_order, true);
+// Model overlapping writer transactions: the later delivery can have an older transaction-start
+// timestamp. Read/clear and the push badge must be based on delivery_order, not created_at.
+await db.query("update mls_application_messages set created_at=$1 where id=$2",
+  ["2030-01-01T00:00:00Z", first.id]);
+assert.equal(Date.parse((await db.query("select created_at from mls_application_messages where id=$1",
+  [first.id])).rows[0].created_at) > Date.parse(second.created_at), true);
 assert.equal(await badge(bob), 1);
 await as(bob, bobSession);
-await read(group, first.id); // Old read and clear cursors cannot retreat.
+assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 1 }]);
+const beforeSecondReadSignal = await signalCount();
+await read(group, first.id); // A newer timestamp is still an OLDER delivery, so it cannot catch up.
 assert.equal(await badge(bob), 1);
+assert.equal((await readEvents()).length, 2, "An old read must not dismiss the new alert");
+assert.equal(await signalCount(), beforeSecondReadSignal);
 await read(group, second.id);
 assert.equal(await badge(bob), 0);
+assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
+assert.equal(await signalCount(), beforeSecondReadSignal + 1);
+assert.deepEqual((await readEvents()).at(-1), {
+  type: "conversation_read", protocol: "mls", conversation_id: group, user_id: bob,
+  read_delivery_order: second.delivery_order,
+});
 
 // A late webhook or read ID from before Charlie's join cannot give him the old wire or a badge.
 await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, charlie]);
@@ -128,11 +166,16 @@ await read(group, second.id);
 assert.equal((await db.query("select mls_join_delivery_order, mls_read_delivery_order from conversation_participants where conversation_id=$1 and user_id=$2",
   [group, charlie])).rows[0].mls_read_delivery_order, 0);
 await db.exec("set role authenticated");
+assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
+assert.deepEqual(await listCounts([legacy]), [], "A non-member cannot query another chat's MLS counts");
+await fails(db.query("select * from get_my_mls_unread_counts(array_fill($1::uuid, array[101]))",
+  [group]), "22023");
 await fails(db.query("select get_unread_message_count($1)", [charlie]), "42501");
 await fails(db.query("select * from mls_application_messages"), "42501");
 await db.exec("reset role");
 await db.query("delete from auth.sessions where id=$1", [charlieSession]);
 await fails(read(group, second.id), "MC028");
+await fails(listCounts([group]), "MC028");
 
 // The old group-invite trigger still runs for legacy groups, but never leaks an MLS group's
 // membership (nor sends a premature invite before its first Welcome).

@@ -152,6 +152,7 @@ internal class FakeConversationRemote(
     val archiveCalls = mutableListOf<Pair<String, Boolean>>()
     val pinCalls = mutableListOf<Pair<String, Boolean>>()
     val deleteCalls = mutableListOf<String>()
+    val readCalls = mutableListOf<Pair<String, String>>()
     var failArchiveWith: Exception? = null
 
     override suspend fun fetchMyConversations(
@@ -187,7 +188,9 @@ internal class FakeConversationRemote(
         deleteCalls += conversationId
     }
 
-    override suspend fun markAsRead(conversationId: String, lastMessageId: String) = error("Not used")
+    override suspend fun markAsRead(conversationId: String, lastMessageId: String) {
+        readCalls += conversationId to lastMessageId
+    }
 
     override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {
         pinCalls += conversationId to pinned

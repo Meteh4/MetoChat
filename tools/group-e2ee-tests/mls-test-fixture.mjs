@@ -62,6 +62,8 @@ create table public.messages(
 );
 create table public.message_hidden(user_id uuid not null, message_id uuid not null references public.messages(id));
 create table public.push_events(event jsonb not null);
+create table public.device_tokens(user_id uuid not null, platform text not null);
+create table public.read_signals(conversation_id uuid not null);
 create function public.dispatch_notification_push(jsonb) returns void language sql as $$
     insert into public.push_events(event) values ($1);
 $$;
@@ -91,7 +93,9 @@ begin
 end;
 $$;
 create function public.broadcast_signal(text, text, jsonb) returns void language plpgsql as $$ begin end; $$;
-create function public.signal_conversation_participants(uuid) returns void language plpgsql as $$ begin end; $$;
+create function public.signal_conversation_participants(uuid) returns void language sql as $$
+    insert into public.read_signals(conversation_id) values ($1);
+$$;
   `);
   if (withNotifications) {
     // The live schema already has the legacy group invite trigger. Its old version would

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.MessageSearchText
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -355,6 +356,69 @@ internal class MlsApplicationMessages(
             .filter { it.id.value == messageId }
             .take(2).toList()
         return matches.singleOrNull()?.takeIf { owner.userId.value == userId }
+    }
+
+    /** A read receipt may reference only this owner's opened MLS history, not a server ID or a
+     * stale Room row. Scan protected history when resuming a receipt after a process restart: the
+     * in-memory window need not have been opened yet. Null means the native vault is unavailable. */
+    suspend fun hasAuthenticatedMessage(conversationId: String, messageId: String): Boolean? {
+        val userId = owner.userId.value ?: return null
+        if (conversationId.isBlank() || messageId.isBlank()) return false
+        return try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock null
+                if (!native.hasLocalGroup(userId, conversationId)) return@withLock false
+                loadedMessage(messageId, userId)?.let { return@withLock it.conversationId.value == conversationId }
+                var before: MlsHistoryCursor? = null
+                while (owner.userId.value == userId) {
+                    val batch = native.history(userId, conversationId, before, PAGE_SIZE)
+                    if (batch.size > PAGE_SIZE) throw MlsContentRejected()
+                    val matched = batch.singleOrNull { it.messageId == messageId }
+                    if (matched != null) {
+                        matched.toMessage(conversationId)
+                        return@withLock if (owner.userId.value == userId) true else null
+                    }
+                    if (batch.size < PAGE_SIZE) return@withLock if (owner.userId.value == userId) false else null
+                    val oldest = batch.last()
+                    if (before != null && (oldest.createdAt > before.createdAt ||
+                        oldest.createdAt == before.createdAt && oldest.messageId >= before.messageId)
+                    ) throw MlsContentRejected()
+                    before = MlsHistoryCursor(oldest.createdAt, oldest.messageId)
+                    yield()
+                }
+                null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** A read boundary is the last contiguous native receive, not the newest timestamp in the
+     * visible timeline. Transaction-start timestamps and delivery order can disagree. The UI ID
+     * and the cursor ID must BOTH exist in authenticated protected history for this owner/chat. */
+    suspend fun readBoundary(conversationId: String, requestedMessageId: String): MlsReadBoundary {
+        val userId = owner.userId.value ?: return MlsReadBoundary.Unavailable
+        when (hasAuthenticatedMessage(conversationId, requestedMessageId)) {
+            false -> return MlsReadBoundary.Invalid
+            null -> return MlsReadBoundary.Unavailable
+            true -> Unit
+        }
+        val cursor = try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) return@withLock null
+                native.receiveCursor(userId, conversationId)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return MlsReadBoundary.Unavailable
+        if (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank() ||
+            hasAuthenticatedMessage(conversationId, cursor.messageId) != true || owner.userId.value != userId
+        ) return MlsReadBoundary.Unavailable
+        return MlsReadBoundary.Ready(MessageId(cursor.messageId))
     }
 
     suspend fun loadOlder(conversationId: String): AppResult<Unit, MessageError> {

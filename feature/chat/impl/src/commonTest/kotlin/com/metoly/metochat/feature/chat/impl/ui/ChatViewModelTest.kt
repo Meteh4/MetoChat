@@ -898,6 +898,59 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun unavailableMlsReadRetriesTheSameVisibleMessageAfterTheVaultRecovers() = runTest(dispatcher) {
+        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
+        messages.timeline.emit(timeline(message(2), message(1)))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceTimeBy(1.seconds)
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
+
+        conversations.markReadResult = AppResult.Success(Unit)
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(listOf(MessageId("id-2"), MessageId("id-2")), conversations.markedAsRead)
+    }
+
+    @Test
+    fun hidingTheChatCancelsFailedMlsReadRetries() = runTest(dispatcher) {
+        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
+        messages.timeline.emit(timeline(message(2)))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceTimeBy(1.seconds)
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        advanceTimeBy(8.seconds)
+        runCurrent()
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead,
+            "An invisible chat cannot retry or advance a read cursor")
+    }
+
+    @Test
+    fun aReadResolvedOnAnotherDeviceCancelsVisibleRetry() = runTest(dispatcher) {
+        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
+        messages.timeline.emit(timeline(message(2)))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceTimeBy(1.seconds)
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
+
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 0))
+        advanceTimeBy(8.seconds)
+        runCurrent()
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead,
+            "The read cursor already caught up, so no retry should run")
+    }
+
+    @Test
     fun failedLoadOfOlderMessagesIsReported() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         messages.olderResult = AppResult.Failure(MessageError.Network)

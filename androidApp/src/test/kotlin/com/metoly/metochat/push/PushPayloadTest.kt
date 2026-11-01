@@ -24,7 +24,8 @@ class PushPayloadTest {
             "sender_avatar_url" to "https://example.com/avatar", "conversation_photo_path" to "raw-photo",
             "attachment_path" to "raw-attachment", "sticker_id" to "heart",
             "deep_link" to "https://example.com/open?secret=private", "badge" to "10001",
-            "sent_at" to "1712345678000",
+            "sent_at" to "1712345678000", "delivery_order" to "42",
+            "read_delivery_order" to "9999999999999999999999",
         ))
         val safe = original.genericMls("MetoChat", "New encrypted message")
 
@@ -37,6 +38,8 @@ class PushPayloadTest {
         assertEquals("New encrypted message", safe.preview)
         assertEquals(conversation, safe.conversationId)
         assertEquals(message, safe.messageId)
+        assertEquals(42L, safe.deliveryOrder)
+        assertNull(safe.readDeliveryOrder)
         assertTrue(safe.isGroup)
         assertEquals("metochat://chat/$conversation", safe.deepLink)
         assertEquals(1712345678000L, safe.sentAtMillis)
@@ -49,6 +52,18 @@ class PushPayloadTest {
         assertNull(safe.stickerId)
         assertNull(safe.friendshipId)
         assertNull(safe.messageKind)
+    }
+
+    @Test
+    fun remoteReadAndMlsAlertOrdersMustBePositiveAndFitALong() {
+        val read = PushPayload(mapOf("type" to "conversation_read", "protocol" to "mls",
+            "conversation_id" to conversation, "read_delivery_order" to "8"))
+        assertTrue(read.isMls)
+        assertEquals(8L, read.readDeliveryOrder)
+        assertNull(PushPayload(mapOf("read_delivery_order" to "0")).readDeliveryOrder)
+        assertNull(PushPayload(mapOf("read_delivery_order" to "-2")).readDeliveryOrder)
+        assertNull(PushPayload(mapOf("delivery_order" to "1e100")).deliveryOrder)
+        assertNull(PushPayload(mapOf("delivery_order" to "18446744073709551616")).deliveryOrder)
     }
 
     @Test

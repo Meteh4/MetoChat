@@ -74,6 +74,8 @@ export function mlsNotification(
       protocol: "mls",
       conversation_id: message.conversation_id,
       message_id: message.id,
+      // A delayed read/clear push may dismiss only messages at or below its committed cursor.
+      delivery_order: `${message.delivery_order}`,
       deep_link: `metochat://chat/${message.conversation_id}`,
       conversation_kind: isGroup ? "group" : "direct",
       message_kind: "encrypted",

@@ -18,6 +18,7 @@ import androidx.core.graphics.drawable.IconCompat
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
+import com.metoly.metochat.core.domain.notification.NotificationReadOrder
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -101,11 +102,18 @@ internal class ConversationNotifications(private val context: Context) {
     }
 
     /**
-     * The account read [conversationId] on some device. The thread goes — unless its last line is
-     * the user's own reply from this panel: that read was theirs, and the reply stays visible.
+     * A delayed silent read/clear is scoped to its protocol AND ordered boundary. An older read
+     * must not remove a newer MLS alert; a legacy timestamp read cannot dismiss an MLS thread.
+     * The user's own inline reply remains visible until they open the chat themselves.
      */
-    fun dismissIfUnanswered(conversationId: String) = synchronized(threadLock) {
+    fun dismissIfUnanswered(conversationId: String, isMlsRead: Boolean, readOrder: Long?) = synchronized(threadLock) {
         val posted = active(conversationId) ?: return@synchronized
+        val thread = ConversationThread.from(posted.notification) ?: return@synchronized
+        if (!NotificationReadOrder.mayDismiss(
+                if (thread.isMls) "mls" else null, thread.deliveryOrder,
+                if (isMlsRead) "mls" else null, readOrder,
+            )
+        ) return@synchronized
         val last = MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.lastOrNull()
         if (last?.person?.key == KEY_ME) return@synchronized
         dismiss(conversationId)
@@ -120,6 +128,12 @@ internal class ConversationNotifications(private val context: Context) {
 
     private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean) = synchronized(threadLock) {
         val existing = active(thread.conversationId)?.notification
+        val previous = existing?.let(ConversationThread::from)
+        // FCM may deliver alerts out of order. Once a known MLS delivery is posted, an older or
+        // unnumbered MLS push cannot replace the thread (timestamps are not commit order).
+        if (alert && thread.isMls && previous?.isMls == true &&
+            !NotificationReadOrder.mayReplaceMls(previous.deliveryOrder, thread.deliveryOrder)
+        ) return@synchronized
         // A read, sign-out or newer message may have removed/replaced the quick post while the
         // avatar was loading. Never resurrect a dismissed thread with a late silent re-post.
         if (!alert && !mayRepostRich(existing, thread, payload)) return@synchronized

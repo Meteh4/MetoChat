@@ -54,8 +54,12 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
         if (type == PushPayload.TYPE_CONVERSATION_READ) {
-            payload.conversationId?.let { AppNotifications.conversationRead(this, it) }
-            log.i { "A chat was read on another device; its notification was dropped." }
+            if (payload.protocol == null || payload.isMls) {
+                payload.conversationId?.let {
+                    AppNotifications.conversationRead(this, it, payload.isMls, payload.readDeliveryOrder)
+                }
+                log.i { "A chat read/clear event was handled using its delivery boundary." }
+            }
             return
         }
         // The banner of the running app has already shown it (and the message is in the chat list).

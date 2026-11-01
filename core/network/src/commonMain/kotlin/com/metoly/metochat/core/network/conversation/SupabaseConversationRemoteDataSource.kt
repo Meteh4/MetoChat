@@ -19,12 +19,13 @@ internal class SupabaseConversationRemoteDataSource(
     private val supabase: SupabaseClient,
     private val channels: SharedRealtimeChannels,
 ) : ConversationRemoteDataSource {
+    private val mlsUnread = MlsUnreadCounts(supabase)
 
     override suspend fun fetchMyConversations(
         before: ConversationCursorDto?,
         limit: Int,
         archived: Boolean,
-    ): List<ConversationPreviewDto> =
+    ): List<ConversationPreviewDto> = mlsUnread.enrich(
         supabase.postgrest
             .rpc(
                 "get_my_conversations",
@@ -36,14 +37,15 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_limit", limit)
                 },
             )
-            .decodeList<ConversationPreviewDto>()
+            .decodeList<ConversationPreviewDto>(),
+    )
 
     override suspend fun searchMyConversations(
         query: String,
         before: ConversationCursorDto?,
         limit: Int,
         archived: Boolean,
-    ): List<ConversationPreviewDto> =
+    ): List<ConversationPreviewDto> = mlsUnread.enrich(
         supabase.postgrest
             .rpc(
                 "search_my_conversations",
@@ -56,13 +58,15 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_limit", limit)
                 },
             )
-            .decodeList<ConversationPreviewDto>()
+            .decodeList<ConversationPreviewDto>(),
+    )
 
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
             .rpc("get_my_conversations", buildJsonObject { put("p_conversation_id", conversationId) })
             .decodeList<ConversationPreviewDto>()
             .firstOrNull()
+            ?.let { mlsUnread.enrich(listOf(it)).single() }
 
     override suspend fun createDirectConversation(friendId: String): String =
         supabase.postgrest

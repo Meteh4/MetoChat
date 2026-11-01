@@ -5,6 +5,7 @@ package com.metoly.metochat.push
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.notification.NotificationReadOrder
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.model.auth.AuthState
 import kotlinx.coroutines.CoroutineScope
@@ -52,14 +53,30 @@ internal object IosNotificationPanel {
         }
     }
 
-    /** Removes the delivered notifications of [conversationId]. */
-    fun conversationRead(conversationId: String) {
+    /**
+     * Opening the chat locally removes all its alerts. A remote MLS read/clear, however, may be
+     * delayed past a newer delivery: dismiss only MLS alerts whose stored delivery order is at or
+     * below that cursor. Legacy timestamp reads must not remove a newer MLS thread either.
+     */
+    fun conversationRead(conversationId: String, remoteReadOrder: Long? = null, remoteLegacy: Boolean = false) {
         val key = "conversation:$conversationId"
         val center = UNUserNotificationCenter.currentNotificationCenter()
         center.getDeliveredNotificationsWithCompletionHandler { delivered ->
             val identifiers = delivered.orEmpty()
                 .filterIsInstance<UNNotification>()
-                .filter { it.request.identifier == key || it.request.content.threadIdentifier == key }
+                .filter { notification ->
+                    if (notification.request.identifier != key && notification.request.content.threadIdentifier != key) {
+                        return@filter false
+                    }
+                    if (remoteReadOrder == null && !remoteLegacy) return@filter true
+                    val data = notification.request.content.userInfo
+                    NotificationReadOrder.mayDismiss(
+                        postedProtocol = data["protocol"] as? String,
+                        postedOrder = (data["delivery_order"] as? String)?.toLongOrNull(),
+                        readProtocol = if (remoteLegacy) null else "mls",
+                        readOrder = remoteReadOrder,
+                    )
+                }
                 .map { it.request.identifier }
             if (identifiers.isEmpty()) return@getDeliveredNotificationsWithCompletionHandler
             center.removeDeliveredNotificationsWithIdentifiers(identifiers)
@@ -73,8 +90,15 @@ internal object IosNotificationPanel {
  * (`PushBridge.didReceiveRemoteNotification`) with the payload's `type` and `conversation_id`.
  * Only `conversation_read` means anything to this version; `true` when it was handled.
  */
-fun handleSilentPush(type: String?, conversationId: String?): Boolean {
+fun handleOrderedSilentPush(type: String?, conversationId: String?, messageProtocol: String?, readDeliveryOrder: String?): Boolean {
     if (type != "conversation_read" || conversationId.isNullOrBlank()) return false
-    IosNotificationPanel.conversationRead(conversationId)
+    when (messageProtocol) {
+        "mls" -> {
+            val order = readDeliveryOrder?.toLongOrNull()?.takeIf { it > 0 } ?: return false
+            IosNotificationPanel.conversationRead(conversationId, remoteReadOrder = order)
+        }
+        null -> IosNotificationPanel.conversationRead(conversationId, remoteLegacy = true)
+        else -> return false
+    }
     return true
 }

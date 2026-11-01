@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.TrustDecision
@@ -88,7 +87,6 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -97,9 +95,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -112,10 +110,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -246,7 +241,7 @@ internal data class MessagesState(
  * stored message; the server checks them again, and a refusal is shown as an error. Replying and
  * editing are composer modes ([ChatUiState.composerMode]): the next send quotes, or saves the edit.
  */
-@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class ChatViewModel(
     private val conversationId: ConversationId,
     private val useCases: ChatUseCases,
@@ -2337,33 +2332,35 @@ internal class ChatViewModel(
     }
 
     /**
-     * While the screen is visible and the conversation has unread messages, moves the read cursor
-     * to the newest stored message. Debounced, so a burst of messages costs one request.
+     * While visible, mark the newest opened message read after a short quiet period. A locked
+     * native vault or unknown MLS route must not clear unread, but can become available without
+     * another message arriving: retry with bounded backoff until the chat is hidden, the unread
+     * count clears, or a newer message replaces this one. No read attempt outlives visibility.
      */
     private fun markAsReadWhileVisible() {
         viewModelScope.launch {
-            isVisible
-                .flatMapLatest { visible ->
-                    if (!visible) {
-                        emptyFlow()
-                    } else {
-                        combine(
-                            conversation.map { (it as? ConversationState.Loaded)?.preview?.unreadCount ?: 0 },
-                            timeline.map { it.messages.firstOrNull()?.id },
-                        ) { unread, newestId -> newestId?.takeIf { unread > 0 } }
+            combine(
+                isVisible,
+                conversation.map { (it as? ConversationState.Loaded)?.preview?.unreadCount ?: 0 },
+                timeline.map { it.messages.firstOrNull()?.id },
+            ) { visible, unread, newestId -> newestId?.takeIf { visible && unread > 0 } }
+                .distinctUntilChanged()
+                .collectLatest { newestId ->
+                    if (newestId == null) return@collectLatest
+                    delay(MARK_READ_DEBOUNCE_MILLIS)
+                    var attempt = 0
+                    while (true) {
+                        when (val result = useCases.markConversationRead(conversationId, newestId)) {
+                            is AppResult.Success -> return@collectLatest
+                            is AppResult.Failure -> {
+                                if (attempt == 0) log.w { "Marking the conversation as read failed: ${result.error}" }
+                                if (result.error == ConversationError.SessionExpired) return@collectLatest
+                                delay((MARK_READ_FIRST_RETRY_MILLIS shl attempt).coerceAtMost(MARK_READ_MAX_RETRY_MILLIS))
+                                attempt = (attempt + 1).coerceAtMost(4)
+                            }
+                        }
                     }
                 }
-                .filterNotNull()
-                .distinctUntilChanged()
-                .debounce(MARK_READ_DEBOUNCE_MILLIS.milliseconds)
-                .collect { newestId -> markAsRead(newestId) }
-        }
-    }
-
-    private suspend fun markAsRead(messageId: MessageId) {
-        // Not shown to the user: the next visible change retries.
-        useCases.markConversationRead(conversationId, messageId).onFailure { error ->
-            log.w { "Marking the conversation as read failed: $error" }
         }
     }
 
@@ -2380,6 +2377,8 @@ internal class ChatViewModel(
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
+        private const val MARK_READ_FIRST_RETRY_MILLIS = 2_000L
+        private const val MARK_READ_MAX_RETRY_MILLIS = 30_000L
 
         /** How long the user must stop typing before the draft of this chat is written (ADR 0034). */
         private const val DRAFT_DEBOUNCE_MILLIS = 400L

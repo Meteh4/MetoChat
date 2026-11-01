@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.fake.FakeMessageRepository
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
@@ -19,8 +20,13 @@ import com.metoly.metochat.core.data.fake.FakePendingReadDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.fake.NoGroupRemote
 import com.metoly.metochat.core.database.entity.ComposerDraftEntity
+import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.PendingReadEntity
+import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -46,11 +54,32 @@ import kotlinx.coroutines.test.runTest
 class OfflineFirstConversationRepositoryTest {
 
     private val conversations = FakeConversationDao()
+    private val messages = FakeMessageDao()
     private val drafts = FakeComposerDraftDao()
     private val remote = FakeConversationRemote(rows = { conversations.rows.value.values.toList() })
     private val isOnline = FakeNetworkMonitor(isOnline = true)
     private val pendingReads = FakePendingReadDao()
     private val metadata = FakeMetadataDao()
+    private val owner = FakeLocalDataOwner(USER_ID)
+    private val readAuth = ReadAuthorization()
+
+    private class ReadAuthorization : MessageRepository by FakeMessageRepository() {
+        var mlsMode: Boolean? = false
+        var authenticated: Boolean? = true
+        var receiveHead: String? = null
+        val checked = mutableListOf<Pair<ConversationId, MessageId>>()
+
+        override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = mlsMode
+
+        override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary {
+            checked += conversationId to messageId
+            return when (authenticated) {
+                true -> MlsReadBoundary.Ready(MessageId(receiveHead ?: messageId.value))
+                false -> MlsReadBoundary.Invalid
+                null -> MlsReadBoundary.Unavailable
+            }
+        }
+    }
 
     private fun e2eeManager() = E2eeKeyManager(
         crypto = CryptoPlatform(),
@@ -69,6 +98,7 @@ class OfflineFirstConversationRepositoryTest {
 
     private fun TestScope.repository(e2ee: E2eeKeyManager = e2eeManager()): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
+        messageRepository = readAuth,
         e2ee = e2ee,
         sealedPreviews = SealedPreviewOpener(
             crypto = CryptoPlatform(),
@@ -77,13 +107,13 @@ class OfflineFirstConversationRepositoryTest {
         ),
         groupRemote = NoGroupRemote(),
         conversations = conversations,
-        messages = FakeMessageDao(),
+        messages = messages,
         outbox = FakeOutboxDao(),
         drafts = drafts,
         pendingReads = pendingReads,
         pagingStates = FakePagingStateDao(),
         transactions = ImmediateTransactions,
-        owner = FakeLocalDataOwner(USER_ID),
+        owner = owner,
         network = isOnline,
         clock = clock,
         // The repository's own background loops live as long as the app, not as long as a test.
@@ -208,6 +238,152 @@ class OfflineFirstConversationRepositoryTest {
         assertNull(conversations.archivedAt(CHAT))
         assertEquals(listOf(CHAT), conversations.observeFirstPinned(KIND, LIMIT).first().map { it.id })
         assertEquals(emptyList(), conversations.observeFirstArchived(KIND, LIMIT).first())
+    }
+
+    private suspend fun legacyMessage(id: String = "legacy-message", chat: String = CHAT) {
+        messages.upsert(listOf(MessageEntity(
+            id = id, conversationId = chat, senderId = PEER, clientId = "legacy-client",
+            sentAtMicros = 1_000, contentJson = "{}",
+        )))
+    }
+
+    @Test
+    fun legacyReadsRequireARoomMessageInThatConversationEvenWhenRoutingSaysLegacy() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 2)
+        val repository = repository()
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable),
+            repository.markAsRead(ConversationId(CHAT), MessageId("unopened-mls-id")))
+        legacyMessage(id = "foreign-chat-id", chat = ARCHIVED)
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable),
+            repository.markAsRead(ConversationId(CHAT), MessageId("foreign-chat-id")))
+        assertEquals(2, conversations.get(CHAT)?.unreadCount)
+        assertTrue(remote.readCalls.isEmpty())
+
+        legacyMessage()
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("legacy-message")))
+        runCurrent()
+        assertEquals(listOf(CHAT to "legacy-message"), remote.readCalls)
+        assertTrue(pendingReads.rows.value.isEmpty())
+    }
+
+    @Test
+    fun queuedMlsReadCannotBeSentAsLegacyAfterALostNativeGroupAndRouteDowngrade() = runTest {
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = true
+        val repository = repository()
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("native-only-id")))
+        readAuth.mlsMode = false
+        isOnline.isOnline.value = true
+        runCurrent()
+        assertTrue(remote.readCalls.isEmpty())
+        assertTrue(pendingReads.rows.value.isEmpty(), "Without a legacy row, the queued MLS ID is unsafe")
+    }
+
+    @Test
+    fun mlsReadRequiresAnOpenedNativeMessageBeforeClearingUnreadOrQueueingAnId() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 3)
+        readAuth.mlsMode = true
+        readAuth.authenticated = false
+        val repository = repository()
+
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable),
+            repository.markAsRead(ConversationId(CHAT), MessageId("unopened-wire")))
+        assertEquals(3, conversations.get(CHAT)?.unreadCount)
+        assertTrue(pendingReads.rows.value.isEmpty())
+        assertTrue(remote.readCalls.isEmpty())
+        assertEquals(listOf(ConversationId(CHAT) to MessageId("unopened-wire")), readAuth.checked)
+    }
+
+    @Test
+    fun unknownMlsRouteOrLockedVaultCannotClearUnreadOrSendAnOldReadRpc() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 4)
+        val repository = repository()
+        readAuth.mlsMode = null
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable),
+            repository.markAsRead(ConversationId(CHAT), MessageId("unverified")))
+        readAuth.mlsMode = true
+        readAuth.authenticated = null
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable),
+            repository.markAsRead(ConversationId(CHAT), MessageId("locked")))
+        assertEquals(4, conversations.get(CHAT)?.unreadCount)
+        assertTrue(pendingReads.rows.value.isEmpty())
+        assertTrue(remote.readCalls.isEmpty())
+    }
+
+    @Test
+    fun authenticatedMlsReadQueuesOfflineAndIsRecheckedBeforeItsServerReceipt() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 5)
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = true
+        readAuth.authenticated = true
+        val repository = repository()
+
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("opened-wire")))
+        assertEquals(0, conversations.get(CHAT)?.unreadCount)
+        assertEquals(PendingReadEntity(CHAT, "opened-wire"), pendingReads.rows.value[CHAT])
+        assertTrue(remote.readCalls.isEmpty())
+        isOnline.isOnline.value = true
+        runCurrent()
+
+        assertEquals(listOf(CHAT to "opened-wire"), remote.readCalls)
+        assertTrue(pendingReads.rows.value.isEmpty())
+        assertEquals(2, readAuth.checked.size, "The replayed receipt must recheck native history")
+    }
+
+    @Test
+    fun mlsReadUsesTheAuthenticatedDeliveryHeadNotTheNewestTimestamp() = runTest {
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = true
+        readAuth.receiveHead = "latest-delivery"
+        val repository = repository()
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("latest-timestamp")))
+        assertEquals(PendingReadEntity(CHAT, "latest-delivery"), pendingReads.rows.value[CHAT])
+        isOnline.isOnline.value = true
+        runCurrent()
+        assertEquals(listOf(CHAT to "latest-delivery"), remote.readCalls)
+        assertEquals(listOf(ConversationId(CHAT) to MessageId("latest-timestamp"),
+            ConversationId(CHAT) to MessageId("latest-delivery")), readAuth.checked)
+    }
+
+    @Test
+    fun anOfflineMlsReadCanAdvanceToANewerAuthenticatedCursorBeforeRetry() = runTest {
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = true
+        readAuth.receiveHead = "first-delivery"
+        val repository = repository()
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("visible-message")))
+        readAuth.receiveHead = "newer-delivery"
+        isOnline.isOnline.value = true
+        runCurrent()
+        assertEquals(listOf(CHAT to "newer-delivery"), remote.readCalls)
+        assertTrue(pendingReads.rows.value.isEmpty())
+    }
+
+    @Test
+    fun staleOrLockedNativeHistoryCannotBeReplayedAfterRestart() = runTest {
+        readAuth.mlsMode = true
+        readAuth.authenticated = false
+        pendingReads.upsert(PendingReadEntity(CHAT, "stale-wire"))
+        repository()
+        runCurrent()
+        assertTrue(remote.readCalls.isEmpty())
+        assertTrue(pendingReads.rows.value.isEmpty(), "A missing authenticated row is not a read boundary")
+    }
+
+    @Test
+    fun temporarilyUnavailableNativeHistoryKeepsTheReceiptUntilItCanBeVerified() = runTest {
+        readAuth.mlsMode = true
+        readAuth.authenticated = null
+        pendingReads.upsert(PendingReadEntity(CHAT, "opened-wire"))
+        repository()
+        runCurrent()
+        assertTrue(remote.readCalls.isEmpty())
+        assertEquals(PendingReadEntity(CHAT, "opened-wire"), pendingReads.rows.value[CHAT])
+        readAuth.authenticated = true
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(listOf(CHAT to "opened-wire"), remote.readCalls)
+        assertTrue(pendingReads.rows.value.isEmpty())
     }
 
     private companion object {

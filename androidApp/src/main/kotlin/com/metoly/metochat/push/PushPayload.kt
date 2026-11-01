@@ -17,6 +17,8 @@ internal class PushPayload(private val data: Map<String, String>) {
     val body: String get() = text(KEY_BODY).orEmpty()
     val conversationId: String? get() = text(KEY_CONVERSATION_ID)
     val messageId: String? get() = text("message_id")
+    val deliveryOrder: Long? get() = positiveOrder("delivery_order")
+    val readDeliveryOrder: Long? get() = positiveOrder("read_delivery_order")
     val senderId: String? get() = text("sender_id")
     val deepLink: String? get() = text("deep_link")
     val friendshipId: String? get() = text("friendship_id")
@@ -27,7 +29,8 @@ internal class PushPayload(private val data: Map<String, String>) {
     val isGroup: Boolean get() = text("conversation_kind") == "group"
 
     /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
-    val isMls: Boolean get() = text("protocol") == "mls"
+    val protocol: String? get() = text("protocol")
+    val isMls: Boolean get() = protocol == "mls"
 
     /**
      * Never render a server-provided MLS title, body, preview, sender, attachment or avatar. A
@@ -50,6 +53,7 @@ internal class PushPayload(private val data: Map<String, String>) {
             safe["deep_link"] = "metochat://chat/$id"
         }
         messageId?.takeIf(MLS_UUID::matches)?.let { safe["message_id"] = it }
+        deliveryOrder?.let { safe["delivery_order"] = it.toString() }
         badge?.takeIf { it in 0..MAX_BADGE }?.let { safe["badge"] = it.toString() }
         text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }?.let { safe["sent_at"] = it.toString() }
         return PushPayload(safe)
@@ -99,6 +103,8 @@ internal class PushPayload(private val data: Map<String, String>) {
     val stickerId: String? get() = text("sticker_id")
 
     private fun text(key: String): String? = data[key]?.takeIf { it.isNotBlank() }
+
+    private fun positiveOrder(key: String): Long? = text(key)?.toLongOrNull()?.takeIf { it > 0 }
 
     companion object {
         const val TYPE_MESSAGE: String = "message"

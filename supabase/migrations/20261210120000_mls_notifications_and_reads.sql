@@ -71,6 +71,38 @@ $$;
 revoke execute on function public.mark_conversation_read(uuid, uuid) from public, anon;
 grant execute on function public.mark_conversation_read(uuid, uuid) to authenticated;
 
+-- The legacy last_read_at triggers do not run for an MLS cursor. Notify the reader's other
+-- devices to dismiss only up to the committed delivery order, and refresh every participant's
+-- read/unread view when the READ cursor advances. Clearing a chat must dismiss its alerts on the
+-- reader's own devices too, but must not announce a read receipt to its peers.
+create function public.handle_mls_read_or_clear()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+    if new.mls_read_delivery_order > old.mls_read_delivery_order then
+        perform public.signal_conversation_participants(new.conversation_id);
+    end if;
+    if exists (
+        select 1 from public.device_tokens d where d.user_id = new.user_id
+          and d.platform in ('android', 'ios')
+    ) then
+        perform public.dispatch_notification_push(jsonb_build_object(
+            'type', 'conversation_read', 'protocol', 'mls',
+            'conversation_id', new.conversation_id, 'user_id', new.user_id,
+            'read_delivery_order', greatest(new.mls_read_delivery_order, new.mls_clear_delivery_order)
+        ));
+    end if;
+    return null;
+end;
+$$;
+create trigger conversation_participants_after_mls_read_or_clear
+    after update of mls_read_delivery_order, mls_clear_delivery_order
+    on public.conversation_participants
+    for each row
+    when (new.mls_read_delivery_order > old.mls_read_delivery_order or
+          new.mls_clear_delivery_order > old.mls_clear_delivery_order)
+    execute function public.handle_mls_read_or_clear();
+revoke execute on function public.handle_mls_read_or_clear() from public, anon, authenticated;
+
 -- Deleting a chat is not a read receipt. Bound its hidden history by the LAST COMMITTED MLS
 -- order under the conversation lock, without hiding a later wire whose created_at is earlier
 -- due to an older transaction's now(). Preserve the legacy deletion and broadcast behavior.
@@ -104,6 +136,38 @@ end;
 $$;
 revoke execute on function public.delete_conversation(uuid) from public, anon;
 grant execute on function public.delete_conversation(uuid) to authenticated;
+
+-- The legacy direct/group list RPCs count only public.messages. Return the *additional* MLS
+-- unread count in one bounded batch for either list, search or detail. They run as SECURITY
+-- INVOKER and cannot SELECT protected MLS wires; this definer checks the current session and
+-- membership instead, and returns only counts, never a wire/roster/sender. The client adds these
+-- counts to the legacy preview so an open MLS chat actually sees unread > 0 and queues a read.
+create function public.get_my_mls_unread_counts(p_conversation_ids uuid[])
+returns table (conversation_id uuid, unread_count integer)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+    perform public.require_auth_session();
+    if coalesce(array_length(p_conversation_ids, 1), 0) > 100 then
+        raise exception 'too_many_conversations' using errcode = '22023';
+    end if;
+    return query
+    select cp.conversation_id, unread.total
+    from public.conversation_participants cp
+    cross join lateral (
+        select count(*)::integer as total from (
+            select 1 from public.mls_application_messages m
+            where m.conversation_id = cp.conversation_id and m.sender_id <> cp.user_id
+              and m.delivery_order > greatest(cp.mls_join_delivery_order,
+                  cp.mls_clear_delivery_order, cp.mls_read_delivery_order)
+            limit 100
+        ) recent_wires
+    ) unread
+    where cp.user_id = auth.uid() and cp.conversation_id = any(p_conversation_ids)
+    order by cp.conversation_id;
+end;
+$$;
+revoke execute on function public.get_my_mls_unread_counts(uuid[]) from public, anon;
+grant execute on function public.get_my_mls_unread_counts(uuid[]) to authenticated;
 
 -- The service role's push badge covers both protocols, but does not read MLS wire bytes. A
 -- joined/cleared/read boundary is expressed in commit order; a recipient's own sends do not
