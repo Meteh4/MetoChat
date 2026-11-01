@@ -25,8 +25,10 @@ no-backup SQLCipher file with an Android Keystore AES-GCM key, use the same seri
 copy/release ABI buffers correctly, and keep reads strictly open-only. A common KMP
 `NativeMlsSessionAdapter` maps the ABI to the data layer and always refuses to mark a first-
 observed directory independently verified. Isolated device instrumentation is present; the JNI C
-shim passes a host-header syntax check. **Neither Rust nor Kotlin nor Android device tests have run
-here.** Syntax checks are not native execution or cryptographic validation.
+shim passes a host-header syntax check. On 2026-11-01 a user reported a successful Android
+arm64-v8a Rust release cross-build and `:core:data:connectedAndroidDeviceTest` on an SM-S911B;
+this task exercises six synthetic test cases, not a live account or cross-platform chat. Rust
+host unit tests, independent security validation and release artifact auditing remain open.
 
 Android now registers this same owner-bound host in its data-layer DI and attempts one-time
 provisioning/KeyPackage publication **only after** its authenticated device-session registration

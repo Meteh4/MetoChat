@@ -27,8 +27,9 @@ plaintext fallback.
   creation and never falls back to legacy messaging. Even with a group, Android's independent
   `verify_before_send` check remains false, so product sends are disabled. Named MLS groups are
   not usable yet.
-- `supabase/MLS_TRANSPORT.md` marks the MLS migrations as not deployed. Tests with fixture wire
-  bytes are **not** cryptographic interoperability or real-device tests. `verify_before_send`
+- `supabase/MLS_TRANSPORT.md` marks the MLS migrations as not deployed. SQL fixture wire tests
+  are **not** cryptographic interoperability. The isolated Android device smoke below is a real
+  device run with synthetic identities, not a live chat or cross-platform test. `verify_before_send`
   remains in force.
 - Room schema export (F05) and real-device APNs delivery (F01) remain open. Do not add CI/CD
   workflows; build/test logs can be collected manually on equipped machines.
@@ -80,8 +81,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** `core/mls-native` adds a SQLCipher-only owner/installation-bound
       OpenMLS signer and transactional KeyPackage/outbox store with restart, wrong-key/owner,
       plaintext-file and unknown-format fail-closed tests. Epoch-1 group/application ratchets now
-      share that store. It is not yet compiled on a Rust host; real schema migration, full-file
-      rollback detection, production lockfile/license audit and platform linkage remain open.
+      share that store. An Android arm64-v8a release cross-build completed on a user machine;
+      Rust host unit tests, real schema migration, full-file rollback detection, production
+      lockfile/license audit and other platform linkage remain open.
 - [ ] **T04 — Protect and lifecycle-manage native keys on each OS.** Android Keystore, iOS Keychain,
       and an appropriate protected credential store for every supported Desktop OS must protect the
       database/cache keys independently of the database. Define lock/unlock, backup/restore, sign-out,
@@ -93,9 +95,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       explicit one-time provisioning, and production sign-out/account-switch native erasure and
       durable Android installation-ID rotation before `LocalDataOwner` publishes another owner.
       The ID moves out of backed-up general settings to `noBackupFilesDir` to avoid a cloned device
-      ID with a new signer. Isolated device tests exercise key loss,
-      partial provisioning, changed installation, multi-owner erase and restart; not run on a
-      device. iOS/Desktop protected vaults, full backup/restore and OS-key revocation review remain open.
+      ID with a new signer. Isolated device tests exercise key loss, partial provisioning, changed
+      installation, multi-owner erase and restart; the Android device-test task passed on an
+      SM-S911B per the 2026-11-01 user log. iOS/Desktop protected vaults, full backup/restore
+      and OS-key revocation review remain open.
 - [ ] **T05 — Implement independent per-installation enrollment.** Generate and persist the native
       signing identity and one-time KeyPackages; bind the enrolled device to the current
       authenticated installation, register/publish via the existing MLS RPCs, replenish consumed
@@ -110,14 +113,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** authenticated per-installation availability and exact-publication
       confirmation RPCs, KMP registration/replenishment coordinator and lost-reply/owner-switch
       tests. Confirmation handles a package claimed after its publish reply was lost. SQL tests
-      pass; KMP tests/native ABI have not been compiled or linked on the target platforms.
+      pass; Android arm64 native/JNI and device-test compilation/link passed, but KMP host unit
+      tests, live registration and other target platforms remain unverified.
     - [x] **Code written (Android):** actual platform DI registers one native session host and
       performs one-time Keystore/DB provisioning and exact-package MLS registration only after
       the authenticated device-session RPC and refresh succeed. Sign-out rotates the durable,
       non-backed-up installation ID before invalidating vault keys, so the new signer cannot reuse
       the server's old device ID. Missing native libs/key or remote failure stays unavailable.
-      Reconnect retry,
-      revoked-device races, actual server migrations and device runs remain open.
+      Live registration/reconnect retry, revoked-device races and server migrations remain open;
+      the isolated Android device test did not exercise the authenticated server path.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
       locally; detect changed keys, device-set changes, stale directory revisions, and
       split/rollback observations. Specify how routine first contact can proceed without mandatory
@@ -182,16 +186,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Welcome and epoch-1 application session calls on that same handle; native ABI test cases
       are written and C11 header syntax checks pass. `NativeMlsSessionAdapter.kt` maps those
       operations into KMP's real session interfaces via a serialized host-bridge contract, with
-      fake-bridge owner/pin/row/draft tests. Native/Kotlin compilation, audited Android/JNI,
-      iOS/Swift and Desktop host implementations, MLS Commits, real-device tests and linking remain open.
+      fake-bridge owner/pin/row/draft tests. The isolated Android arm64 native/JNI/device-test
+      build passed; audited artifacts, host unit tests, iOS/Swift and Desktop providers, MLS
+      Commits and cross-platform app interoperability remain open.
     - [x] **Code written (Android):** a JNI v1/v2 transport that copies and frees Rust-owned
       buffers, checks ABI version/status, a Keystore-bound serialized `AndroidMlsSessionBridge`,
       manual arm64-v8a/x86_64 NDK packaging (with other ABIs selectable), and isolated
       `androidDeviceTest` coverage, including three synthetic, isolated native stores joining an
       epoch-1 group and opening an application wire (direct ABI only, not a product send permit).
-      The JNI C shim passed C11 syntax checks with JNI headers; Rust/Gradle compilation, device
-      execution, native artifact/signature review, iOS/Desktop and actual cross-platform wire
-      interoperability are still unverified/open.
+      A user-reported arm64-v8a Rust release build packaged both `.so` files, and
+      `:core:data:connectedAndroidDeviceTest` finished BUILD SUCCESSFUL on an SM-S911B on
+      2026-11-01 (six synthetic cases discovered in the previous run). Native artifact/signature
+      review, Rust host unit tests, iOS/Desktop and real cross-platform wire interoperability
+      remain open.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -204,9 +211,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** `NativeMlsSessionAdapter` maps v1/v2 native enrollment, first-observed
       directory, Welcome, application send/receive/history, pending and drafts into KMP contracts.
       It deliberately returns false for `isVerifiedForSend`; the Android Keystore/JNI host is now
-      app-registered with post-device-session onboarding and owner-switch erasure, but the required
-      native artifacts/server migrations and iOS/Desktop hosts are not in place. This does not
-      enable an independently unverified message send on any platform.
+      app-registered with post-device-session onboarding and owner-switch erasure. Android arm64
+      artifacts were locally built for a synthetic device test, but reviewed/reproducible release
+      artifacts, server migrations and iOS/Desktop hosts are not in place. This does not enable an
+      independently unverified message send on any platform.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read
@@ -268,9 +276,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       enrolled installations* on Android, iOS, and Desktop; offline/restart, KeyPackage depletion,
       add/remove, revocation, corruption, and malicious wire cases pass.
     - [x] **Code written:** Nine isolated PGlite test groups pass locally; this is not native, PostgreSQL-concurrency, or device validation.
-    - [x] **Device test authored, not run:** offline synthetic Android Keystore/JNI/SQLCipher smoke
-      cases and manual packaging instructions in `core/mls-native/README.md`. No device, Rust,
-      Gradle, cross-platform or production PostgreSQL acceptance evidence exists yet.
+    - [x] **Android device smoke passed (user log, 2026-11-01):** the arm64-v8a Rust release
+      cross-build packaged the native/JNI libraries and
+      `./gradlew :core:data:connectedAndroidDeviceTest --stacktrace` finished BUILD SUCCESSFUL on
+      an SM-S911B (six synthetic cases discovered in the previous run). This proves only the
+      isolated Keystore/JNI/SQLCipher/epoch-1 smoke path; Rust host tests, cross-platform/live
+      server acceptance, native artifact audit and production PostgreSQL validation remain open.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the
