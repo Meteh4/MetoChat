@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 
 // Isolated PostgreSQL engine, with only the existing chat/session tables used by the real
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
-export async function createMlsDb({ withWelcomes = false, withActivation = false } = {}) {
+export async function createMlsDb({ withWelcomes = false, withActivation = false, withNotifications = false } = {}) {
   const db = new PGlite();
+  const includeActivation = withActivation || withNotifications;
   await db.exec(`
 create role anon;
 create role authenticated;
@@ -43,15 +44,23 @@ create table public.conversation_participants(
     conversation_id uuid not null references public.conversations(id) on delete cascade,
     user_id uuid not null references public.profiles(id) on delete cascade,
     joined_at timestamptz not null default now(), role text not null default 'member',
+    last_read_at timestamptz, cleared_at timestamptz, hidden_at timestamptz,
+    archived_at timestamptz, muted_until timestamptz,
     primary key(conversation_id,user_id)
 );
 create table public.messages(
     id uuid primary key, conversation_id uuid not null references public.conversations(id),
+    sender_id uuid, created_at timestamptz not null default now(),
     kind text not null, body text, ciphertext text, nonce text, sender_key_id text,
     signature text, group_epoch integer, is_encrypted boolean not null default false,
     reply_to_id uuid, deleted_at timestamptz, latitude double precision, longitude double precision,
     location_label text, link_preview jsonb
 );
+create table public.message_hidden(user_id uuid not null, message_id uuid not null references public.messages(id));
+create table public.push_events(event jsonb not null);
+create function public.dispatch_notification_push(jsonb) returns void language sql as $$
+    insert into public.push_events(event) values ($1);
+$$;
 create table public.message_attachments(
     message_id uuid not null references public.messages(id), storage_path text not null
 );
@@ -80,18 +89,41 @@ $$;
 create function public.broadcast_signal(text, text, jsonb) returns void language plpgsql as $$ begin end; $$;
 create function public.signal_conversation_participants(uuid) returns void language plpgsql as $$ begin end; $$;
   `);
+  if (withNotifications) {
+    // The live schema already has the legacy group invite trigger. Its old version would
+    // dispatch a plaintext invitation during MLS group creation; the new migration replaces it.
+    await db.exec(`
+create function public.handle_group_membership_notification()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+    if exists (select 1 from public.conversations c
+               where c.id = new.conversation_id and c.kind = 'group') then
+        perform public.dispatch_notification_push(jsonb_build_object(
+            'type', 'group_member_added', 'conversation_id', new.conversation_id,
+            'member_id', new.user_id, 'actor_id', auth.uid()
+        ));
+    end if;
+    return null;
+end;
+$$;
+create trigger conversation_participants_after_insert_notify
+    after insert on public.conversation_participants
+    for each row execute function public.handle_group_membership_notification();
+    `);
+  }
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
     "20261203120000_mls_application_transport.sql",
-    ...(withWelcomes || withActivation ? [
+    ...(withWelcomes || includeActivation ? [
       "20261204120000_mls_initial_welcomes.sql",
       "20261205120000_mls_pending_legacy_guards.sql",
       "20261206120000_mls_client_routing_requirement.sql",
     ] : []),
-    ...(withActivation ? [
+    ...(includeActivation ? [
       "20261207120000_mls_initial_activation.sql",
       "20261208120000_mls_forward_inbox.sql",
     ] : []),
+    ...(withNotifications ? ["20261210120000_mls_notifications_and_reads.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

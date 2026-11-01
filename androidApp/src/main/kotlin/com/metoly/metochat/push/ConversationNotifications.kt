@@ -135,8 +135,10 @@ internal class ConversationNotifications(private val context: Context) {
             parts.picture?.let { setData(PICTURE_MIME_TYPE, it) }
             payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
         }
-        val history = active(thread.conversationId)
-            ?.let { MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        val existing = active(thread.conversationId)?.notification
+        val history = existing
+            ?.takeIf { ConversationThread.from(it)?.isMls == thread.isMls }
+            ?.let { MessagingStyle.extractMessagingStyleFromNotification(it) }
             ?.messages
             .orEmpty()
         val style = styleOf(thread, me(), history, message)
@@ -197,8 +199,14 @@ internal class ConversationNotifications(private val context: Context) {
             .setWhen(style.messages.lastOrNull()?.timestamp ?: System.currentTimeMillis())
             .setShowWhen(true)
             .setContentIntent(NotificationIntents.open(context, thread.deepLink, thread.conversationId))
-            .addAction(NotificationIntents.replyAction(context, thread.conversationId))
-            .addAction(NotificationIntents.markReadAction(context, thread.conversationId))
+            .apply {
+                // Inline reply uses the old composer and cannot assert native device trust;
+                // Mark as read must likewise follow an authenticated MLS open in the app.
+                if (!thread.isMls) {
+                    addAction(NotificationIntents.replyAction(context, thread.conversationId))
+                    addAction(NotificationIntents.markReadAction(context, thread.conversationId))
+                }
+            }
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

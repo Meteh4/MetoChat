@@ -10,8 +10,8 @@ end-to-end tests exist. In particular, a database cannot prove an opaque MLS Wel
   key registration and single-use KeyPackage publication/claim. An unregistered or new session
   blocks bootstrap rather than disappearing from the roster.
 - `20261203120000_mls_application_transport.sql`: disabled-by-default MLS session state, an
-  isolated opaque application-message relay and legacy downgrade guards. No app calls this as a
-  working send path.
+  isolated opaque application-message relay and legacy downgrade guards. The app has a guarded
+  route, but it is unavailable without a native session provider.
 - `20261204120000_mls_initial_welcomes.sql`: conversation-, bootstrap- and sender-device-bound
   claims (exact lost-response retries return the same KeyPackage), a single immutable ciphertext
   Welcome addressed to **every other enrolled installation**, a
@@ -37,6 +37,14 @@ end-to-end tests exist. In particular, a database cannot prove an opaque MLS Wel
   plaintext-capable direct/group creation and old group title/photo/membership RPCs. These
   permissions must not be deployed alone as a purported working E2EE release. The protected
   creation RPCs remain available but cannot encrypt a group title or run without a native store.
+- `20261210120000_mls_notifications_and_reads.sql`: MLS read/clear cursors in committed delivery
+  order, an account badge that includes unread MLS wires, and an identifier-only `mls_message`
+  push event. The Edge Function rechecks current membership, join/read/clear order, mute and
+  preference switches before sending an intentionally generic alert. The old plaintext group
+  invitation trigger is suppressed for MLS-from-birth/protected groups. Android recognizes the
+  MLS protocol marker and omits legacy inline reply and unauthenticated mark-read actions;
+  iOS receives the generic APNs alert. This does **not** make the opaque server wire decryptable or prove APNs
+  device delivery. MLS read receipts in the current chat UI still need native-tested treatment.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -73,6 +81,10 @@ legacy chat and authenticated clients' loss of legacy creation/group-management 
 privileges. These use placeholder ciphertext, not cryptographically valid OpenMLS messages.
 The older application-transport-only suite loads migrations only through 20261203 and tests its
 isolated transport rules; it does **not** represent authorization to enable a complete MLS group.
+`mls-notifications-and-reads.test.mjs` covers the exact SQL event, active/legacy read cursors,
+post-join and clear boundaries, badge counts, and revoked-session failures with opaque fixture
+wires. The Edge Function's pure recipient/payload tests run via
+`deno test supabase/functions/send-push/mls_test.ts`. They do not call real FCM/APNs.
 A separate native test must authenticate the actual MLS wire before any ack. KMP coordinator and
 repository tests have been added but could not be compiled in this sandbox (no JDK/Gradle).
 

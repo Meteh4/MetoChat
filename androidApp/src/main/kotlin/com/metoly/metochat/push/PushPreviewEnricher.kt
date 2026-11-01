@@ -43,12 +43,10 @@ internal object PushPreviewEnricher {
     }
 
     private suspend fun enrichOrKeep(payload: PushPayload): PushPayload {
-        // Mentions are group pushes; groups are still plaintext (ADR 0048 §4), and their wording has
-        // a "mentioned you" prefix the server owns. Only an ordinary direct-chat message is opened.
-        if (payload.type != PushPayload.TYPE_MESSAGE || payload.isMention) return payload
-        // Groups are still plaintext (ADR 0048 §4), so their push already carries the real text.
-        // Revisit this when group E2EE lands; its sender keys are a separate, inert schema today.
-        if (payload.isGroup) return payload
+        // Legacy mentions use the server's wording. The old sealed preview resolver uses a
+        // different protocol and its Room cache; MLS must never enter it. Only a legacy direct
+        // E2EE chat's already verified content is opened here.
+        if (payload.type != PushPayload.TYPE_MESSAGE || payload.isMention || payload.isMls || payload.isGroup) return payload
         val conversationId = payload.conversationId ?: return payload
         val messageId = payload.messageId ?: return payload
 

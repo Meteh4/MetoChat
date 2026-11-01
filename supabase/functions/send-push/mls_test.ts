@@ -1,0 +1,158 @@
+// Copyright MetoChat contributors.
+import { deepEqual, equal } from "node:assert/strict";
+import {
+  eligibleMlsRecipients,
+  mlsNotification,
+  type MlsParticipantRow,
+  type MlsPushRow,
+} from "./mls.ts";
+
+const message: MlsPushRow = {
+  id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  conversation_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+  sender_id: "alice",
+  created_at: "2026-11-01T12:00:00Z",
+  delivery_order: 17,
+};
+const participants: MlsParticipantRow[] = [
+  { user_id: "alice", muted_until: null, mls_join_delivery_order: 0 },
+  { user_id: "bob", muted_until: null, mls_join_delivery_order: 0 },
+  {
+    user_id: "joined-after-send",
+    muted_until: null,
+    mls_join_delivery_order: 17,
+  },
+  {
+    user_id: "muted",
+    muted_until: "2026-11-02T00:00:00Z",
+    mls_join_delivery_order: 0,
+  },
+  {
+    user_id: "unmuted",
+    muted_until: "2026-10-31T00:00:00Z",
+    mls_join_delivery_order: 0,
+  },
+].map((participant) => ({
+  ...participant,
+  mls_read_delivery_order: 0,
+  mls_clear_delivery_order: 0,
+}));
+const now = Date.parse("2026-11-01T12:01:00Z");
+
+Deno.test("MLS push uses only delivery order and current recipient preferences", () => {
+  deepEqual(eligibleMlsRecipients(message, participants, [], true, now), [
+    "bob",
+    "unmuted",
+  ]);
+  deepEqual(
+    eligibleMlsRecipients(
+      message,
+      participants,
+      [
+        { user_id: "bob", groups_enabled: false, messages_enabled: true },
+      ],
+      true,
+      now,
+    ),
+    ["unmuted"],
+  );
+  deepEqual(
+    eligibleMlsRecipients(
+      message,
+      participants,
+      [
+        { user_id: "bob", groups_enabled: false, messages_enabled: true },
+      ],
+      false,
+      now,
+    ),
+    ["bob", "unmuted"],
+  );
+  deepEqual(
+    eligibleMlsRecipients(
+      message,
+      participants.map((row) =>
+        row.user_id === "bob" ? { ...row, mls_read_delivery_order: 17 } : row
+      ),
+      [],
+      true,
+      now,
+    ),
+    ["unmuted"],
+  );
+  deepEqual(
+    eligibleMlsRecipients(
+      message,
+      participants.map((row) =>
+        row.user_id === "bob" ? { ...row, mls_clear_delivery_order: 17 } : row
+      ),
+      [],
+      true,
+      now,
+    ),
+    ["unmuted"],
+  );
+  deepEqual(
+    eligibleMlsRecipients(
+      { ...message, delivery_order: Number.MAX_SAFE_INTEGER + 1 },
+      participants,
+      [],
+      true,
+      now,
+    ),
+    [],
+  );
+  deepEqual(
+    eligibleMlsRecipients(
+      message,
+      [
+        {
+          user_id: "broken",
+          muted_until: null,
+          mls_join_delivery_order: Number.NaN,
+          mls_read_delivery_order: 0,
+          mls_clear_delivery_order: 0,
+        },
+      ],
+      [],
+      true,
+      now,
+    ),
+    [],
+  );
+});
+
+Deno.test("MLS push provider never receives the wire, roster or guessed plaintext metadata", () => {
+  const input = {
+    ...message,
+    wire: "must-not-leak",
+    group_title: "must-not-leak",
+  };
+  const notification = mlsNotification(input, true);
+  equal(notification.title, "MetoChat");
+  equal(notification.body, "New encrypted message");
+  equal(notification.data.protocol, "mls");
+  equal(notification.data.conversation_kind, "group");
+  equal(notification.data.conversation_id, message.conversation_id);
+  equal(notification.data.message_id, message.id);
+  equal(notification.data.type, "message");
+  equal(notification.data.preview, "New encrypted message");
+  equal(notification.collapseKey, `conversation:${message.conversation_id}`);
+  equal(JSON.stringify(notification).includes("must-not-leak"), false);
+  deepEqual(
+    Object.keys(notification.data).sort(),
+    [
+      "type",
+      "protocol",
+      "conversation_id",
+      "message_id",
+      "deep_link",
+      "conversation_kind",
+      "message_kind",
+      "sender_name",
+      "preview",
+      "sent_at",
+    ].sort(),
+  );
+  equal(mlsNotification(message, false).data.conversation_kind, "direct");
+});

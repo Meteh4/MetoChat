@@ -74,6 +74,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
     private suspend fun reply(context: Context, intent: Intent) {
         val conversationId = intent.getStringExtra(NotificationIntents.EXTRA_CONVERSATION_ID) ?: return
         val notifications = ConversationNotifications(context)
+        // A stale PendingIntent can outlive the notification that created it. Never feed an MLS
+        // message to the legacy reply path, even if an older build left a Reply action in the panel.
+        if (notifications.thread(conversationId)?.isMls == true) return
         val text = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(NotificationIntents.KEY_REPLY_TEXT)
             ?.toString()
@@ -110,7 +113,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
     private suspend fun markRead(context: Context, intent: Intent) {
         val conversationId = intent.getStringExtra(NotificationIntents.EXTRA_CONVERSATION_ID) ?: return
         val notifications = ConversationNotifications(context)
-        val lastMessageId = notifications.thread(conversationId)?.lastMessageId
+        val thread = notifications.thread(conversationId)
+        // An MLS wire ID is not proof that this device authenticated or opened that message.
+        if (thread?.isMls == true) return
+        val lastMessageId = thread?.lastMessageId
         notifications.dismiss(conversationId)
         if (lastMessageId == null) return
         if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) {
