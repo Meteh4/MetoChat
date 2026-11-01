@@ -415,7 +415,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** encrypted direct/group messages and media work across *three independently
       enrolled installations* on Android, iOS, and Desktop; offline/restart, KeyPackage depletion,
       add/remove, revocation, corruption, and malicious wire cases pass.
-    - [x] **Code written:** Ten isolated PGlite test groups pass locally (including MLS media RLS); this is not native, PostgreSQL-concurrency, or device validation.
+    - [x] **Code written:** Eleven isolated PGlite test groups pass locally (including MLS media RLS and membership-scoped opaque export); this is not native, PostgreSQL-concurrency, or device validation.
     - [x] **Android device smoke passed (user log, 2026-11-01):** the arm64-v8a Rust release
       cross-build packaged the native/JNI libraries and
       `./gradlew :core:data:connectedAndroidDeviceTest --stacktrace` finished BUILD SUCCESSFUL on
