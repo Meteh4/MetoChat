@@ -153,6 +153,11 @@ internal class FakeConversationRemote(
     val pinCalls = mutableListOf<Pair<String, Boolean>>()
     val deleteCalls = mutableListOf<String>()
     val readCalls = mutableListOf<Pair<String, String>>()
+    val legacyReadCalls = mutableListOf<Pair<String, String>>()
+    val mlsReadCalls = mutableListOf<Pair<String, String>>()
+    var confirmedReadOrder: Long = 1
+    var failReadWith: Exception? = null
+    var afterRead: (() -> Unit)? = null
     var failArchiveWith: Exception? = null
 
     override suspend fun fetchMyConversations(
@@ -189,7 +194,20 @@ internal class FakeConversationRemote(
     }
 
     override suspend fun markAsRead(conversationId: String, lastMessageId: String) {
+        legacyReadCalls += conversationId to lastMessageId
+        recordRead(conversationId, lastMessageId)
+    }
+
+    override suspend fun markMlsAsRead(conversationId: String, lastMessageId: String): Long {
+        mlsReadCalls += conversationId to lastMessageId
+        recordRead(conversationId, lastMessageId)
+        return confirmedReadOrder
+    }
+
+    private fun recordRead(conversationId: String, lastMessageId: String) {
         readCalls += conversationId to lastMessageId
+        failReadWith?.let { throw it }
+        afterRead?.invoke()
     }
 
     override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {

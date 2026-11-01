@@ -28,6 +28,7 @@ import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
+import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationList
@@ -76,6 +77,7 @@ class OfflineFirstConversationRepositoryTest {
         var mlsMode: Boolean? = false
         var authenticated: Boolean? = true
         var receiveHead: String? = null
+        var deliveryOrder = 1L
         val checked = mutableListOf<Pair<ConversationId, MessageId>>()
 
         override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = mlsMode
@@ -83,7 +85,7 @@ class OfflineFirstConversationRepositoryTest {
         override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary {
             checked += conversationId to messageId
             return when (authenticated) {
-                true -> MlsReadBoundary.Ready(MessageId(receiveHead ?: messageId.value))
+                true -> MlsReadBoundary.Ready(MessageId(receiveHead ?: messageId.value), deliveryOrder)
                 false -> MlsReadBoundary.Invalid
                 null -> MlsReadBoundary.Unavailable
             }
@@ -108,6 +110,7 @@ class OfflineFirstConversationRepositoryTest {
     private fun TestScope.repository(
         e2ee: E2eeKeyManager = e2eeManager(),
         nativePreviews: MlsNativePreviewOpener? = null,
+        readCommits: MlsReadCommitListener? = null,
     ): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
         messageRepository = readAuth,
@@ -131,6 +134,7 @@ class OfflineFirstConversationRepositoryTest {
         // The repository's own background loops live as long as the app, not as long as a test.
         applicationScope = backgroundScope,
         nativePreviews = nativePreviews,
+        mlsReadCommitListener = readCommits,
     )
 
     @Test
@@ -373,6 +377,86 @@ class OfflineFirstConversationRepositoryTest {
         assertEquals(listOf(CHAT to "opened-wire"), remote.readCalls)
         assertTrue(pendingReads.rows.value.isEmpty())
         assertEquals(2, readAuth.checked.size, "The replayed receipt must recheck native history")
+    }
+
+    @Test
+    fun onlyAnAcceptedMlsReceiptPublishesItsAuthenticatedOrderToTheOs() = runTest {
+        val commits = mutableListOf<Triple<String, String, Long>>()
+        val listener = MlsReadCommitListener { user, chat, order -> commits += Triple(user, chat, order) }
+        readAuth.mlsMode = true
+        readAuth.receiveHead = "contiguous-mls-head"
+        readAuth.deliveryOrder = 42L
+        remote.confirmedReadOrder = 42L
+        isOnline.isOnline.value = false
+        val repository = repository(readCommits = listener)
+
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("opened-message")))
+        runCurrent()
+        assertTrue(commits.isEmpty(), "A queued read alone cannot suppress a delayed OS alert")
+        isOnline.isOnline.value = true
+        runCurrent()
+        assertEquals(listOf(CHAT to "contiguous-mls-head"), remote.mlsReadCalls)
+        assertTrue(remote.legacyReadCalls.isEmpty(), "No MLS read may reach the legacy void RPC")
+        assertEquals(listOf(Triple(USER_ID, CHAT, 42L)), commits)
+
+        remote.failReadWith = IllegalStateException("The read was rejected")
+        readAuth.deliveryOrder = 43L
+        readAuth.receiveHead = "next-mls-head"
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("next-opened")))
+        runCurrent()
+        assertEquals(listOf(Triple(USER_ID, CHAT, 42L)), commits,
+            "A server refusal must never advance the local notification tombstone")
+        assertEquals(PendingReadEntity(CHAT, "next-mls-head"), pendingReads.rows.value[CHAT],
+            "A missing confirmation RPC should retain the native receipt for later retry")
+
+        remote.failReadWith = null
+        remote.confirmedReadOrder = 0L // The void RPC would have returned success for this no-op.
+        readAuth.deliveryOrder = 44L
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("prejoin-wire")))
+        runCurrent()
+        assertEquals(listOf(Triple(USER_ID, CHAT, 42L)), commits,
+            "A pre-join or revoked zero confirmation must not suppress an alert")
+        remote.confirmedReadOrder = 99L
+        readAuth.deliveryOrder = 45L
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("mismatched-order")))
+        runCurrent()
+        assertEquals(listOf(Triple(USER_ID, CHAT, 42L)), commits,
+            "The server's order must match the native-authenticated ID before OS dismissal")
+
+        readAuth.mlsMode = false
+        legacyMessage(id = "old-chat-row")
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("old-chat-row")))
+        runCurrent()
+        assertEquals(listOf(Triple(USER_ID, CHAT, 42L)), commits,
+            "A legacy read must not pretend to be an MLS delivery boundary")
+    }
+
+    @Test
+    fun notificationHookFailureCannotResendAnAlreadyAcceptedRead() = runTest {
+        readAuth.mlsMode = true
+        val repository = repository(readCommits = MlsReadCommitListener { _, _, _ ->
+            error("notification centre unavailable")
+        })
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("native-head")))
+        runCurrent()
+        assertEquals(listOf(CHAT to "native-head"), remote.readCalls)
+        assertTrue(pendingReads.rows.value.isEmpty(), "The server-accepted read is not a notification retry")
+    }
+
+    @Test
+    fun aReadAcceptedWhileTheAccountChangesCannotDismissTheNewOwnersAlert() = runTest {
+        val commits = mutableListOf<Triple<String, String, Long>>()
+        readAuth.mlsMode = true
+        readAuth.deliveryOrder = 9L
+        remote.confirmedReadOrder = 9L
+        remote.afterRead = { owner.userId.value = "another-owner" }
+        val repository = repository(readCommits = MlsReadCommitListener { user, chat, order ->
+            commits += Triple(user, chat, order)
+        })
+        assertEquals(AppResult.Success(Unit), repository.markAsRead(ConversationId(CHAT), MessageId("authenticated")))
+        runCurrent()
+        assertEquals(listOf(CHAT to "authenticated"), remote.readCalls)
+        assertTrue(commits.isEmpty(), "The old owner's in-flight RPC must not update the new owner's OS alerts")
     }
 
     @Test

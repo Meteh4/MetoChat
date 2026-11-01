@@ -62,6 +62,14 @@ internal object IosNotificationPanel {
         val key = "conversation:$conversationId"
         val center = UNUserNotificationCenter.currentNotificationCenter()
         center.getDeliveredNotificationsWithCompletionHandler { delivered ->
+            // The notification-centre query is asynchronous. A sign-out/account switch while it
+            // ran must not apply the previous owner's remote or local MLS read to this session.
+            val currentId = runCatching {
+                (KoinPlatform.getKoinOrNull()?.get<SessionRepository>()?.authState?.value as? AuthState.SignedIn)?.user?.id
+            }.getOrNull()
+            if (remoteRecipientId != null && currentId != remoteRecipientId) {
+                return@getDeliveredNotificationsWithCompletionHandler
+            }
             val identifiers = delivered.orEmpty()
                 .filterIsInstance<UNNotification>()
                 .filter { notification ->
@@ -90,7 +98,7 @@ internal object IosNotificationPanel {
     }
 }
 
-private val MLS_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+internal val MLS_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /**
  * Entry point for a silent push (`content-available`), called by Swift

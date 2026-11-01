@@ -532,7 +532,7 @@ internal class MlsApplicationMessages(
         if (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank() ||
             hasAuthenticatedMessage(conversationId, cursor.messageId) != true || owner.userId.value != userId
         ) return MlsReadBoundary.Unavailable
-        return MlsReadBoundary.Ready(MessageId(cursor.messageId))
+        return MlsReadBoundary.Ready(MessageId(cursor.messageId), cursor.deliveryOrder)
     }
 
     suspend fun loadOlder(conversationId: String): AppResult<Unit, MessageError> {

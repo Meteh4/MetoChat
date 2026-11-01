@@ -87,6 +87,15 @@ internal class SupabaseConversationRemoteDataSource(
         )
     }
 
+    override suspend fun markMlsAsRead(conversationId: String, lastMessageId: String): Long =
+        supabase.postgrest.rpc(
+            "mark_mls_conversation_read_confirmed",
+            buildJsonObject {
+                put("p_conversation_id", conversationId)
+                put("p_last_message_id", lastMessageId)
+            },
+        ).decodeAs<Long>()
+
     override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {
         supabase.postgrest.rpc(
             "set_conversation_pinned",

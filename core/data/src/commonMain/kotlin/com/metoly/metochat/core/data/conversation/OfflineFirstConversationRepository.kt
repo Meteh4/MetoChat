@@ -36,6 +36,7 @@ import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
+import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -90,6 +91,7 @@ internal class OfflineFirstConversationRepository(
     private val applicationScope: CoroutineScope,
     private val mlsProvisioner: MlsConversationProvisioner? = null,
     private val nativePreviews: MlsNativePreviewOpener? = null,
+    private val mlsReadCommitListener: MlsReadCommitListener? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -538,16 +540,46 @@ internal class OfflineFirstConversationRepository(
                     }
                     if (owner.userId.value != userId) return@collectLatest
                     val serverBoundary = (boundary as? MlsReadBoundary.Ready)?.messageId?.value ?: read.lastMessageId
-                    val error = suspendRunCatching { remote.markAsRead(read.conversationId, serverBoundary) }.exceptionOrNull()
+                    val attempted = suspendRunCatching {
+                        if (mode == true) remote.markMlsAsRead(read.conversationId, serverBoundary)
+                        else {
+                            remote.markAsRead(read.conversationId, serverBoundary)
+                            0L
+                        }
+                    }
+                    val error = attempted.exceptionOrNull()
                     when (error?.toConversationError()) {
                         ConversationError.Network -> {
                             log.w(error) { "Sending a read receipt failed; retrying" }
                             delay(retryDelay(attempt++))
                         }
+                        ConversationError.Unknown -> if (mode == true) {
+                            // A not-yet-deployed MLS confirmation RPC must not make an offline
+                            // native read disappear or fall back to the old void legacy RPC.
+                            log.w(error) { "MLS read confirmation unavailable; retrying" }
+                            delay(retryDelay(attempt++))
+                        } else {
+                            pendingReads.delete(read.conversationId, read.lastMessageId)
+                            return@collectLatest
+                        }
                         // Retried when the session changes.
                         ConversationError.SessionExpired -> return@collectLatest
                         else -> {
-                            if (error != null) log.w(error) { "A read receipt was rejected" }
+                            if (error != null) {
+                                log.w(error) { "A read receipt was rejected" }
+                            } else if (mode == true && boundary is MlsReadBoundary.Ready) {
+                                // The old void RPC can succeed without moving a revoked/pre-join
+                                // participant's read cursor. Only this exact native position,
+                                // confirmed by the new MLS RPC, may suppress an OS alert.
+                                if (attempted.getOrNull() == boundary.deliveryOrder &&
+                                    owner.userId.value == userId
+                                ) {
+                                    runCatching {
+                                        mlsReadCommitListener?.onReadCommitted(
+                                            userId, read.conversationId, boundary.deliveryOrder)
+                                    }.onFailure { log.w(it) { "Could not update MLS notification read state" } }
+                                }
+                            }
                             pendingReads.delete(read.conversationId, read.lastMessageId)
                             return@collectLatest
                         }

@@ -2,11 +2,21 @@
 
 package com.metoly.metochat.core.domain.notification
 
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
+import com.metoly.metochat.core.model.message.MessageId
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NotificationReadOrderTest {
+    @Test
+    fun anAuthenticatedReadBoundaryMustHaveAPositiveDeliveryOrder() {
+        assertFailsWith<IllegalArgumentException> { MlsReadBoundary.Ready(MessageId("message"), 0) }
+        assertFailsWith<IllegalArgumentException> { MlsReadBoundary.Ready(MessageId("message"), -1) }
+        MlsReadBoundary.Ready(MessageId("message"), 1)
+    }
+
     @Test
     fun staleOrUnknownMlsReadCannotDismissNewerOrUnnumberedAlerts() {
         assertFalse(NotificationReadOrder.mayDismiss("mls", 12, "mls", 11))

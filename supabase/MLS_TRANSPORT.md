@@ -48,7 +48,7 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
   plaintext group invitation trigger is suppressed for MLS-from-birth/protected groups. Android recognizes the
   MLS protocol marker and omits legacy inline reply and unauthenticated mark-read actions;
   iOS receives the generic APNs alert. This does **not** make the opaque server wire decryptable or prove APNs
-  device delivery. MLS read receipts in the current chat UI still need native-tested treatment.
+  device delivery.
 - `20261211120000_mls_key_package_availability.sql`: an authenticated installation can count
   its unclaimed, unexpired KeyPackages and confirm the exact public ref/wire/expiry after a lost
   publish response, even if one was subsequently claimed. No other installation can inspect
@@ -69,6 +69,14 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
   archive, not the native vault or private MLS keys. It does not generate MLS attachment URLs:
   their keys and references live inside native-authenticated payloads, not readable server rows.
   This cannot restore the owner's MLS timeline on another installation and is not a backup.
+- `20261215120000_mls_confirmed_read.sql`: an authenticated MLS read RPC returns the exact
+  committed delivery order or zero for a no-op; the older void `mark_conversation_read` RPC
+  remains intact. The client compares the returned order with its native authenticated receive
+  cursor before updating Android's owner-scoped no-backup alert boundary or iOS's delivered-alert
+  cleanup, without waiting for its own silent push. Offline, zero-order, mismatched or refused
+  receipts do not update the OS. The isolated PGlite read suite passed, but the migration was not
+  deployed and Kotlin/platform wiring has not been compiled or device-accepted here; iOS may
+  still show a delayed APNs alert while suspended.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table

@@ -47,8 +47,13 @@ public interface ConversationRemoteDataSource {
      */
     public suspend fun deleteConversation(conversationId: String)
 
-    /** Moves the user's read cursor forward to [lastMessageId]. */
+    /** Moves the user's legacy read cursor forward to [lastMessageId]; preserved for old clients. */
     public suspend fun markAsRead(conversationId: String, lastMessageId: String)
+
+    /** MLS-only read: returns the server-confirmed delivery order of this exact wire. Zero means
+     * no active/current-participant read was committed (e.g. revoked or before latest join).
+     * Never treat the older void [markAsRead] RPC's HTTP success as a confirmation for OS alerts. */
+    public suspend fun markMlsAsRead(conversationId: String, lastMessageId: String): Long
 
     /**
      * Pins the conversation for the signed-in user, or unpins it with `false` (ADR 0032). A pin is

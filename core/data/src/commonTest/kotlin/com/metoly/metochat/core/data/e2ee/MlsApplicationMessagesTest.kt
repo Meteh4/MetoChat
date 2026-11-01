@@ -177,7 +177,7 @@ internal class MlsApplicationMessagesTest {
         assertTrue(native.authenticatedRecord(alice, conversation, hidden.id)?.isHidden == true)
         val restarted = service()
         assertTrue(restarted.hasAuthenticatedMessage(conversation, hidden.id) == true)
-        assertEquals(MlsReadBoundary.Ready(MessageId(visible.id)),
+        assertEquals(MlsReadBoundary.Ready(MessageId(visible.id), 2L),
             restarted.readBoundary(conversation, hidden.id),
             "Deleting for me cannot invalidate an already queued native read boundary")
         val widget = NativeMlsWidgetMetadataSource(native, owner).recent(alice, listOf(conversation), 2)
@@ -245,13 +245,13 @@ internal class MlsApplicationMessagesTest {
         assertEquals(MlsReadBoundary.Unavailable, first.readBoundary(conversation, id),
             "An acknowledged send is not yet a completed receive cursor")
         watch(first)
-        assertEquals(MlsReadBoundary.Ready(MessageId(id)), first.readBoundary(conversation, id))
+        assertEquals(MlsReadBoundary.Ready(MessageId(id), 1L), first.readBoundary(conversation, id))
         // No in-memory window in the new service: the receipt must be checked against SQLCipher
         // history before a queued read is delivered after an app restart.
         val restarted = service()
         assertNull(restarted.loadedMessage(id))
         assertEquals(true, restarted.hasAuthenticatedMessage(conversation, id))
-        assertEquals(MlsReadBoundary.Ready(MessageId(id)), restarted.readBoundary(conversation, id))
+        assertEquals(MlsReadBoundary.Ready(MessageId(id), 1L), restarted.readBoundary(conversation, id))
         assertEquals(MlsReadBoundary.Invalid, restarted.readBoundary(conversation, "not-a-native-message"))
         assertEquals(MlsReadBoundary.Invalid, restarted.readBoundary("a-different-chat", id))
 
@@ -483,7 +483,7 @@ internal class MlsApplicationMessagesTest {
         assertFalse(expanded.hasOlderMessages)
         val restarted = service()
         assertNull(restarted.loadedMessage(ids.first()))
-        assertEquals(MlsReadBoundary.Ready(MessageId(ids.last())),
+        assertEquals(MlsReadBoundary.Ready(MessageId(ids.last()), 101L),
             restarted.readBoundary(conversation, ids.first()),
             "An offline receipt can authenticate an older page after restart without a UI window")
     }
@@ -503,7 +503,7 @@ internal class MlsApplicationMessagesTest {
         assertEquals(first.id, timeline.messages.first().id.value, "Visible timestamps need not follow delivery order")
         assertEquals(listOf(first.id, second.id), native.completed)
         assertEquals(2L, native.receiveCursor(alice, conversation)?.deliveryOrder)
-        assertEquals(MlsReadBoundary.Ready(MessageId(second.id)), service.readBoundary(conversation, first.id),
+        assertEquals(MlsReadBoundary.Ready(MessageId(second.id), 2L), service.readBoundary(conversation, first.id),
             "The SQL read cursor must use the last authenticated delivery, not the newest timestamp")
     }
 

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createMlsDb } from "./mls-test-fixture.mjs";
 
 // Real migration functions/triggers inside PostgreSQL; the wires are intentionally opaque test
 // bytes, not a claim that a native MLS sender exists or that an APNs device received a push.
 const db = await createMlsDb({ withNotifications: true });
+const confirmedReadMigration = new URL("../../supabase/migrations/20261215120000_mls_confirmed_read.sql", import.meta.url);
+await db.exec(await readFile(confirmedReadMigration, "utf8"));
 const alice = "11111111-1111-1111-1111-111111111111";
 const bob = "22222222-2222-2222-2222-222222222222";
 const charlie = "33333333-3333-3333-3333-333333333333";
@@ -28,6 +31,9 @@ const badge = async (user) =>
   (await db.query("select get_unread_message_count($1) as n", [user])).rows[0].n;
 const read = async (conversation, id) =>
   db.query("select mark_conversation_read($1,$2)", [conversation, id]);
+const confirmedRead = async (conversation, id) =>
+  (await db.query("select mark_mls_conversation_read_confirmed($1,$2) as position", [conversation, id]))
+    .rows[0].position;
 const send = async (clientId, value) => db.query(
   "select * from send_mls_application_message($1,$2,$3,$4,1,1,$5::jsonb,$6,1::smallint)",
   ["alice-phone-01", group, clientId, base64(4), JSON.stringify(roster), base64(value, 64)],
@@ -97,7 +103,9 @@ assert.deepEqual(await listCounts([group, legacy]), [
   { conversation_id: group, unread_count: 1 },
   { conversation_id: legacy, unread_count: 0 },
 ]);
-await read(group, first.id);
+assert.equal(await confirmedRead(group, first.id), first.delivery_order);
+assert.equal(await confirmedRead(group, first.id), first.delivery_order,
+  "An exact retry confirms an already committed read without emitting another push");
 assert.equal(await badge(bob), 0);
 assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
 assert.equal(await signalCount(), beforeReadSignal + 1);
@@ -110,6 +118,7 @@ assert.equal((await db.query("select mls_read_delivery_order, last_read_at from 
 await fails(db.query("update conversation_participants set mls_read_delivery_order=0 where conversation_id=$1 and user_id=$2",
   [group, bob]), "ML029");
 await read(legacy, first.id); // A different conversation cannot use the MLS wire to mark legacy reads.
+assert.equal(await confirmedRead(legacy, first.id), 0, "Unrelated chat cannot confirm an MLS read");
 assert.equal((await db.query("select last_read_at from conversation_participants where conversation_id=$1 and user_id=$2",
   [legacy, bob])).rows[0].last_read_at, null);
 
@@ -146,10 +155,12 @@ await as(bob, bobSession);
 assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 1 }]);
 const beforeSecondReadSignal = await signalCount();
 await read(group, first.id); // A newer timestamp is still an OLDER delivery, so it cannot catch up.
+assert.equal(await confirmedRead(group, first.id), first.delivery_order,
+  "The confirm RPC may return an older already-committed position, never the newer wire");
 assert.equal(await badge(bob), 1);
 assert.equal((await readEvents()).length, 2, "An old read must not dismiss the new alert");
 assert.equal(await signalCount(), beforeSecondReadSignal);
-await read(group, second.id);
+assert.equal(await confirmedRead(group, second.id), second.delivery_order);
 assert.equal(await badge(bob), 0);
 assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
 assert.equal(await signalCount(), beforeSecondReadSignal + 1);
@@ -163,6 +174,8 @@ await db.query("insert into conversation_participants(conversation_id,user_id) v
 await as(charlie, charlieSession);
 assert.equal(await badge(charlie), 0);
 await read(group, second.id);
+assert.equal(await confirmedRead(group, second.id), 0,
+  "A newly joined participant cannot confirm a pre-join read");
 assert.equal((await db.query("select mls_join_delivery_order, mls_read_delivery_order from conversation_participants where conversation_id=$1 and user_id=$2",
   [group, charlie])).rows[0].mls_read_delivery_order, 0);
 await db.exec("set role authenticated");
@@ -175,6 +188,7 @@ await fails(db.query("select * from mls_application_messages"), "42501");
 await db.exec("reset role");
 await db.query("delete from auth.sessions where id=$1", [charlieSession]);
 await fails(read(group, second.id), "MC028");
+await fails(confirmedRead(group, second.id), "MC028");
 await fails(listCounts([group]), "MC028");
 
 // The old group-invite trigger still runs for legacy groups, but never leaks an MLS group's
@@ -191,5 +205,14 @@ assert.deepEqual((await db.query("select event from push_events order by (event-
 assert.equal((await db.query("select count(*)::int as n from push_events where event->>'type'='mls_message'"))
   .rows[0].n, 2);
 
+await db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, bob]);
+await as(bob, bobSession);
+await db.exec("set role authenticated");
+assert.equal(await confirmedRead(group, second.id), 0,
+  "A removed participant's void legacy read might succeed, but it cannot confirm a current read");
+await db.exec("reset role");
+await db.exec("set role anon");
+await fails(confirmedRead(group, second.id), "42501");
+await db.exec("reset role");
 await db.close();
-console.log("MLS push event, ordered read/clear, legacy receipt and badge tests passed");
+console.log("MLS push event, confirmed/ordered read, clear, legacy receipt and badge tests passed");

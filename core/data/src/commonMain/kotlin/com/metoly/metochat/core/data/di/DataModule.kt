@@ -113,6 +113,7 @@ import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
@@ -348,6 +349,7 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             mlsProvisioner = get(),
             nativePreviews = get(),
+            mlsReadCommitListener = getOrNull<MlsReadCommitListener>(),
         )
     }
     single<GroupRepository> {
