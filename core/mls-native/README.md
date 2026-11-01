@@ -106,7 +106,10 @@ user's MLS database to make a failed open pass. The local test namespace is sepa
 Use Xcode with iOS 18.2+ SDK, JDK, Gradle and the active rustup Rust 1.91+ toolchain. Run the
 following commands **one at a time in the same terminal**; the `cd` below is the checkout path
 from the reported Android build. Substitute it only if your checkout moved. Build the simulator
-and device archives BEFORE Gradle or Xcode tries to link `Shared`.
+and device archives BEFORE Gradle or Xcode tries to link `Shared`. The script uses the Apple SDK
+and deployment target without overriding cc's target flags: vendored OpenSSL already selects
+`iossimulator-arm64-xcrun` and rejects a second `-target` in CFLAGS. A failed archive build must
+be retried before running any dependent Gradle link task.
 
 ```sh
 cd /Users/bordo/AndroidStudioProjects/MetoChat
