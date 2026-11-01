@@ -1,4 +1,5 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.UnsafeNumber::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.UnsafeNumber::class,
+    kotlinx.cinterop.BetaInteropApi::class)
 
 package com.metoly.metochat.core.data.e2ee
 
@@ -18,9 +19,8 @@ import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreFoundation.kCFBooleanTrue
-import platform.Foundation.CFBridgingRelease
-import platform.Foundation.CFBridgingRetain
-import platform.Foundation.NSData
+// Objective-C NSData constructors are Kotlin/Native extensions in Foundation.
+import platform.Foundation.*
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
@@ -72,8 +72,7 @@ internal class IosMlsKeychain(
     fun add(account: String, key: ByteArray) {
         require(key.size == 32) { "Invalid MLS database key" }
         key.usePinned { pinned ->
-            val data = NSData.dataWithBytes(pinned.addressOf(0), key.size.convert())
-                ?: error("iOS Keychain input unavailable")
+            val data = NSData.create(bytes = pinned.addressOf(0), length = key.size.toULong())
             val retained = CFBridgingRetain(data)
             try {
                 val status = query(account,

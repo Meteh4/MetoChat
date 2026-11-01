@@ -304,8 +304,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       server acceptance, native artifact audit and production PostgreSQL validation remain open.
     - [ ] **iOS manual proof still needed:** build both Apple Rust static archives, run
       `:core:data:iosSimulatorArm64Test`, link device/simulator `Shared`, and build the Xcode app
-      using the individual commands in `core/mls-native/README.md`. The isolated iOS tests are
-      written but have NOT been compiled or run here; real server/cross-platform proof remains open.
+      using the individual commands in `core/mls-native/README.md`. A user-reported Xcode Debug
+      simulator build reached `:core:data:compileKotlinIosSimulatorArm64` but failed on six
+      Kotlin/Native Foundation factory/import and `synchronized` errors; the source was corrected
+      afterward, and a rerun is pending. Isolated iOS tests have NOT passed; real server and
+      cross-platform proof remain open.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the

@@ -9,12 +9,8 @@ import kotlin.uuid.Uuid
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import platform.Foundation.NSBundle
-import platform.Foundation.NSData
-import platform.Foundation.NSFileProtectionCompleteUntilFirstUserAuthentication
-import platform.Foundation.NSFileProtectionKey
-import platform.Foundation.NSString
-import platform.Foundation.NSUTF8StringEncoding
+// NSString.writeToFile is an Objective-C extension provided by Foundation's Kotlin/Native interop.
+import platform.Foundation.*
 import platform.UIKit.UIDevice
 import platform.posix.memcpy
 
@@ -29,8 +25,13 @@ internal class IosDeviceIdentity(
     private val preferences: DevicePreferencesDataSource,
     private val base: String = IosProtectedLocalStorage.base,
 ) : DeviceIdentity {
-    private val lock = Any()
+    private val lock = NSLock()
     private val file: String get() = "$base/metochat-installation-id"
+
+    private inline fun <T> locked(block: () -> T): T {
+        lock.lock()
+        return try { block() } finally { lock.unlock() }
+    }
 
     override fun deviceInfo(): LocalDeviceInfo {
         val device = UIDevice.currentDevice
@@ -46,24 +47,24 @@ internal class IosDeviceIdentity(
     }
 
     /** After invalidating the Room owner marker; before any native vault deletion. */
-    fun rotateInstallationId(): String = synchronized(lock) {
+    fun rotateInstallationId(): String = locked {
         val old = readExisting()
         storeNewId().also { check(it != old) { "iOS installation rotation failed" } }
     }
 
-    private fun installationId(): String = synchronized(lock) {
-        readExisting()?.also {
+    private fun installationId(): String = locked {
+        readExisting()?.let { id ->
             // An upgrade intentionally does not migrate the former backed-up device identity.
             preferences.putString(DEVICE_ID_PREFERENCE_KEY, null)
-            return@synchronized it
-        }
-        storeNewId()
+            id
+        } ?: storeNewId()
     }
 
     private fun readExisting(): String? {
         if (!IosProtectedLocalStorage.manager.fileExistsAtPath(file)) return null
         check(IosProtectedLocalStorage.isRegularFile(file)) { "iOS installation identity unavailable" }
-        val data = NSData.dataWithContentsOfFile(file) ?: error("iOS installation identity unreadable")
+        val data = IosProtectedLocalStorage.manager.contentsAtPath(file)
+            ?: error("iOS installation identity unreadable")
         check(data.length.toInt() == 36) { "iOS installation identity is invalid" }
         val bytes = ByteArray(36)
         bytes.usePinned { memcpy(it.addressOf(0), data.bytes, data.length) }

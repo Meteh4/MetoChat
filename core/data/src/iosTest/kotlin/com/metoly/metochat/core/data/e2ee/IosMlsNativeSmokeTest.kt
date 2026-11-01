@@ -37,7 +37,7 @@ internal class IosMlsNativeSmokeTest {
             assertEquals(32, signer.size)
             val database = "$root/$owner/$device.db"
             assertTrue(IosProtectedLocalStorage.isRegularFile(database))
-            val raw = assertNotNull(NSData.dataWithContentsOfFile(database))
+            val raw = assertNotNull(IosProtectedLocalStorage.manager.contentsAtPath(database))
             val prefix = ByteArray(16)
             prefix.usePinned { memcpy(it.addressOf(0), raw.bytes, 16uL) }
             assertFalse(prefix.decodeToString().startsWith("SQLite format 3"))
