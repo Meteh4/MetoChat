@@ -12,6 +12,10 @@
 // sticker packs, and 24-hour signed media URLs), packages them into a `.zip` archive in the private
 // `dsar-exports` Storage bucket, transitions `public.dsar_export_jobs` to `ready` (emitting
 // `data_export_changed` on `inbox:<user_id>`), and optionally sends an email download link.
+// MLS content is exported ONLY as post-join/clear opaque wire, never decrypted server-side.
+
+import { mlsExportBoundary, validateMlsExportPage } from "./mls-export.ts";
+import type { MlsExportParticipation, MlsExportWire } from "./mls-export.ts";
 
 const EXPORT_TTL_SECONDS = 24 * 60 * 60;
 const PAGE_SIZE = 200;
@@ -40,6 +44,17 @@ interface ExportJobRow {
   completed_at: string | null;
   expires_at: string | null;
   email_sent_at: string | null;
+}
+
+interface ExportParticipationRow extends MlsExportParticipation {
+  role: string;
+  joined_at: string;
+  last_read_at: string | null;
+  cleared_at: string | null;
+  hidden_at: string | null;
+  muted_until: string | null;
+  pinned_at: string | null;
+  archived_at: string | null;
 }
 
 interface ZipEntryInput {
@@ -90,13 +105,14 @@ Deno.serve(async (request: Request): Promise<Response> => {
   }
 
   const requestedJobId = asNonEmptyString(body.job_id);
-  let targetJobId: string | null = requestedJobId;
+  // A caller-supplied job_id must NEVER be used for a service-role failure update. Only the
+  // authenticated owner's successfully claimed job may be marked failed by this worker.
+  let claimedJobId: string | null = null;
   try {
     const job = await findTargetJob(config, requestedJobId, authenticatedUserId);
     if (!job) {
       return json({ ignored: "job_not_found" }, 200);
     }
-    targetJobId = job.id;
     if (authenticatedUserId && job.user_id !== authenticatedUserId) {
       return json({ error: "Forbidden" }, 403);
     }
@@ -111,17 +127,22 @@ Deno.serve(async (request: Request): Promise<Response> => {
     if (!claimed) {
       return json({ status: "already_claimed", job_id: job.id }, 200);
     }
+    if (claimed.id !== job.id || claimed.user_id !== job.user_id) {
+      throw new Error("DSAR claim owner or job changed");
+    }
+    claimedJobId = claimed.id;
 
     const completed = await executeExportJob(config, claimed);
     return json({ status: completed.status, job_id: completed.id, size_bytes: completed.size_bytes }, 200);
   } catch (error) {
     console.error(`Processing DSAR export job failed: ${error}`);
-    if (targetJobId) {
-      await markJobFailed(config, targetJobId, "export_generation_failed").catch((err) =>
-        console.error(`Marking job ${targetJobId} as failed also failed: ${err}`)
+    if (claimedJobId) {
+      await markJobFailed(config, claimedJobId, "export_generation_failed").catch((err) =>
+        console.error(`Marking job ${claimedJobId} as failed also failed: ${err}`)
       );
     }
-    return json({ failed: `${error}` }, 200);
+    // Never reflect a service-role SQL/Storage error (or an opaque wire) to the caller.
+    return json({ failed: "export_generation_failed" }, 200);
   }
 });
 
@@ -328,24 +349,15 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       "created_at",
       "blocked_id",
     ),
-    restSelect<{
-      conversation_id: string;
-      role: string;
-      joined_at: string;
-      last_read_at: string | null;
-      cleared_at: string | null;
-      hidden_at: string | null;
-      muted_until: string | null;
-      pinned_at: string | null;
-      archived_at: string | null;
-    }>(
+    fetchAllKeyset<ExportParticipationRow>(
       config,
       "conversation_participants",
-      new URLSearchParams({
+      {
         user_id: `eq.${userId}`,
-        select: "conversation_id,role,joined_at,last_read_at,cleared_at,hidden_at,muted_until,pinned_at,archived_at",
-        order: "joined_at.asc,conversation_id.asc",
-      }),
+        select: "conversation_id,role,joined_at,last_read_at,cleared_at,hidden_at,muted_until,pinned_at,archived_at,mls_join_delivery_order,mls_clear_delivery_order",
+      },
+      "joined_at",
+      "conversation_id",
     ),
     fetchAllKeyset(
       config,
@@ -485,6 +497,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
   }));
 
   const exportedMessages: Record<string, unknown>[] = [];
+  const exportedMlsMessages: MlsExportWire[] = [];
   const exportedAttachments: {
     message_id: string;
     conversation_id: string;
@@ -507,6 +520,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
   }[] = [];
 
   for (const participation of participations) {
+    exportedMlsMessages.push(...await fetchMlsExportMessages(config, userId, participation));
     const rawMessages = await fetchConversationMessagesKeyset(
       config,
       participation.conversation_id,
@@ -678,7 +692,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
   }
 
   const manifest = {
-    schema_version: 1,
+    schema_version: 2,
     application: "MetoChat",
     job_id: job.id,
     user_id: userId,
@@ -689,6 +703,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     counts: {
       conversations: exportedConversations.length,
       messages: exportedMessages.length,
+      mls_wires: exportedMlsMessages.length,
       attachments: exportedAttachments.length,
       polls: exportedPolls.length,
       friendships: friendships.length,
@@ -709,7 +724,9 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       "social_graph.json",
       "conversations.json",
       "messages.json",
+      "mls_messages.json",
       "stickers.json",
+      "e2ee.json",
       "media_urls.json",
       "README.txt",
     ],
@@ -728,9 +745,14 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       "privacy settings, registered devices, and signed-in devices.",
     "- social_graph.json: Your friend connections, requests, and accounts you have blocked.",
     "- conversations.json: Direct and group conversations you participate in and your per-chat settings.",
-    "- messages.json: Visible messages in your conversations, attachments, polls, reactions, stars, and poll votes.",
+    "- messages.json: Legacy visible message rows, attachments, polls, reactions, stars, and poll votes.",
+    "- mls_messages.json: Post-join/clear MLS transport wires and public routing metadata only.",
+    "  MLS ciphertext cannot be decrypted by this server or restored from this ZIP alone.",
+    "- e2ee.json: Published legacy public keys and legacy password-sealed backups, NOT MLS keys.",
     "- stickers.json: Your custom sticker packs and sticker metadata.",
-    "- media_urls.json: Time-limited (24-hour) signed download URLs for your avatar, stickers, and chat media.",
+    "- media_urls.json: Time-limited (24-hour) signed URLs for avatar, stickers, and legacy chat media.",
+    "  MLS attachment references and object keys are inside native-authenticated messages on your device;",
+    "  this server archive cannot identify or decrypt them, so it provides no MLS media links.",
     "",
     "For your security, this archive and its signed media links expire 24 hours after generation.",
   ].join("\n");
@@ -777,6 +799,16 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       modifiedAt: now,
     },
     {
+      name: "mls_messages.json",
+      content: prettyJson({
+        note: "Opaque MLS wires in committed delivery order. Sender, roster and routing fields " +
+          "are server claims, not a native-authenticated identity. The owner's native MLS vault " +
+          "and OS keys are not exported or recoverable from this archive.",
+        messages: exportedMlsMessages,
+      }),
+      modifiedAt: now,
+    },
+    {
       name: "stickers.json",
       content: prettyJson({
         packs: stickerPacks,
@@ -788,12 +820,11 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       name: "e2ee.json",
       content: prettyJson({
         note:
-          "Message content in this archive is ciphertext: it is sealed with a key that exists only " +
-          "on the devices of the people in the conversation, so MetoChat cannot read it and cannot " +
-          "export it as text. device_keys are the public halves that were published — the matching " +
-          "private keys never left the devices. key_backups is your own key bundle, sealed on the " +
-          "device with your backup password: nobody but you can open it, and without that password " +
-          "it cannot be opened at all.",
+          "Legacy sealed messages in messages.json can be opened only with their device keys. " +
+          "device_keys contains published public halves, and key_backups contains an optional " +
+          "legacy password-sealed key bundle. Neither includes an MLS private key, SQLCipher " +
+          "vault, native group state or recovery secret. MLS wires in mls_messages.json are " +
+          "opaque; this server cannot decrypt them or restore native history from this ZIP alone.",
         device_keys: e2eeDeviceKeys,
         key_backups: e2eeKeyBackups,
       }),
@@ -888,14 +919,14 @@ async function fetchAuthUserSummary(
   };
 }
 
-async function fetchAllKeyset(
+async function fetchAllKeyset<T = Record<string, unknown>>(
   config: WorkerConfig,
   table: string,
   baseFilters: Record<string, string>,
   timestampColumn = "created_at",
   tieBreakerColumn = "id",
-): Promise<Record<string, unknown>[]> {
-  const results: Record<string, unknown>[] = [];
+): Promise<T[]> {
+  const results: T[] = [];
   let cursorTimestamp: string | null = null;
   let cursorTieBreaker: string | null = null;
 
@@ -910,14 +941,14 @@ async function fetchAllKeyset(
     params.set("order", `${timestampColumn}.asc,${tieBreakerColumn}.asc`);
     params.set("limit", `${PAGE_SIZE}`);
 
-    const page = await restSelect<Record<string, unknown>>(config, table, params);
+    const page = await restSelect<T>(config, table, params);
     results.push(...page);
     if (page.length < PAGE_SIZE) break;
 
-    const last = page[page.length - 1];
+    const last = page[page.length - 1] as Record<string, unknown>;
     cursorTimestamp = asNonEmptyString(last[timestampColumn]);
     cursorTieBreaker = asNonEmptyString(last[tieBreakerColumn]);
-    if (!cursorTimestamp || !cursorTieBreaker) break;
+    if (!cursorTimestamp || !cursorTieBreaker) throw new Error(`Incomplete ${table} export cursor`);
   }
   return results;
 }
@@ -963,6 +994,45 @@ async function fetchConversationMessagesKeyset(
     if (!cursorCreatedAt || !cursorId) break;
   }
   return results;
+}
+
+async function fetchMlsExportMessages(
+  config: WorkerConfig,
+  userId: string,
+  participation: ExportParticipationRow,
+): Promise<MlsExportWire[]> {
+  const floor = mlsExportBoundary(participation);
+  const results: MlsExportWire[] = [];
+  let after: number | null = null;
+  while (true) {
+    // This is a service-role-only SQL RPC, NOT a raw service-role SELECT. Each page rechecks
+    // CURRENT membership, the post-join/clear boundary and committed wire order in PostgreSQL.
+    const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/export_mls_application_messages`, {
+      method: "POST",
+      headers: {
+        apikey: config.serviceRoleKey,
+        Authorization: `Bearer ${config.serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_user_id: userId,
+        p_conversation_id: participation.conversation_id,
+        p_after_delivery_order: after,
+        p_limit: PAGE_SIZE,
+      }),
+    });
+    if (!response.ok) {
+      // A revoked membership must fail the job, not silently export an unscoped raw feed.
+      // Do not log response bodies here: a server error can echo a request or opaque wire.
+      throw new Error(`MLS export RPC failed with ${response.status}`);
+    }
+    const page = validateMlsExportPage(
+      await response.json(), participation.conversation_id, floor, after, PAGE_SIZE,
+    );
+    results.push(...page);
+    if (page.length < PAGE_SIZE) return results;
+    after = page[page.length - 1].delivery_order;
+  }
 }
 
 async function restSelect<T>(

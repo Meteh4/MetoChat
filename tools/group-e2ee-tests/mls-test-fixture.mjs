@@ -3,9 +3,12 @@ import { readFile } from "node:fs/promises";
 
 // Isolated PostgreSQL engine, with only the existing chat/session tables used by the real
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
-export async function createMlsDb({ withWelcomes = false, withActivation = false, withNotifications = false } = {}) {
+export async function createMlsDb({
+  withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
+} = {}) {
   const db = new PGlite();
-  const includeActivation = withActivation || withNotifications;
+  const includeNotifications = withNotifications || withExport;
+  const includeActivation = withActivation || includeNotifications;
   await db.exec(`
 create role anon;
 create role authenticated;
@@ -97,7 +100,7 @@ create function public.signal_conversation_participants(uuid) returns void langu
     insert into public.read_signals(conversation_id) values ($1);
 $$;
   `);
-  if (withNotifications) {
+  if (includeNotifications) {
     // The live schema already has the legacy group invite trigger. Its old version would
     // dispatch a plaintext invitation during MLS group creation; the new migration replaces it.
     await db.exec(`
@@ -131,8 +134,9 @@ create trigger conversation_participants_after_insert_notify
       "20261207120000_mls_initial_activation.sql",
       "20261208120000_mls_forward_inbox.sql",
     ] : []),
-    ...(withNotifications ? ["20261210120000_mls_notifications_and_reads.sql"] : []),
+    ...(includeNotifications ? ["20261210120000_mls_notifications_and_reads.sql"] : []),
     "20261211120000_mls_key_package_availability.sql",
+    ...(withExport ? ["20261213120000_mls_opaque_export.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

@@ -58,6 +58,13 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
   objects cannot be updated or deleted by a client: a native outbox attempt may publish later.
   Unreferenced encrypted-upload retention needs a reviewed lifecycle policy; no existing Storage
   data is deleted by this migration.
+- `20261213120000_mls_opaque_export.sql`: service-role-only, current-participant MLS wire
+  export RPC. Every page enforces the account's committed delivery-order join and clear bounds;
+  leaving removes access, and rejoining cannot recover earlier wires. The DSAR Edge worker
+  publishes `mls_messages.json` with opaque wires and public routing metadata in its 24-hour
+  archive, not the native vault or private MLS keys. It does not generate MLS attachment URLs:
+  their keys and references live inside native-authenticated payloads, not readable server rows.
+  This cannot restore the owner's MLS timeline on another installation and is not a backup.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -115,7 +122,11 @@ isolated transport rules; it does **not** represent authorization to enable a co
 post-join and clear boundaries, badge counts, and revoked-session failures with opaque fixture
 wires. `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
 active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
-It cannot prove the uploaded bytes really are ciphertext. The Edge Function's pure
+It cannot prove the uploaded bytes really are ciphertext. `mls-opaque-export.test.mjs`
+checks the service-role-only RPC, current membership, join/clear/rejoin order and pagination;
+`export-user-data/mls-export.test.mjs` and `export-worker.test.mjs` check the archive allowlist,
+owner authorization, actual ZIP content and failure-before-upload in an isolated Node Edge shim.
+Neither is a live DSAR or native recovery test. The Edge Function's pure
 recipient/payload tests run via
 `deno test supabase/functions/send-push/mls_test.ts`. They do not call real FCM/APNs.
 A separate native test must authenticate the actual MLS wire before any ack. KMP coordinator and

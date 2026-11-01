@@ -15,6 +15,12 @@ full schema or RPC suite. These tests are
 not a substitute for Supabase integration, RLS, concurrent-writer tests, load tests or a security
 review. The migration is not a complete or enabled group-encryption implementation.
 
+`mls-opaque-export.test.mjs` runs the service-role-only DSAR wire RPC in isolated PostgreSQL:
+revoked membership, join/clear/rejoin order, wrong conversation, pagination and role denial.
+The Edge worker's separate `supabase/functions/export-user-data/{mls-export,export-worker}.test.mjs`
+fixtures exercise page validation and the real ZIP generator with fake network/Storage responses;
+no native keys or live user data are involved.
+
 `mls-encrypted-media.test.mjs` loads the ciphertext-only bucket migration into isolated
 PostgreSQL and checks authenticated Storage RLS for pending/active/legacy chats, sender-folder
 spoofing, extra/traversal paths, non-opaque extensions, removal, and the old `chat-media`

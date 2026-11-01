@@ -365,6 +365,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       download refuses to publish after owner change. Cache-only manual downloads can be evicted
       and lack a protected native index; offline indicators after restart, backup and Desktop cache
       inspection remain open.
+    - [x] **Code written (isolated SQL/Edge tests passed):** DSAR export now includes paginated
+      opaque MLS application wires in `mls_messages.json`, never server-decrypted content.
+      A service-role-only SQL RPC rechecks CURRENT participation and post-join/clear delivery
+      order for every page; removal or rejoin cannot export later/prior wires on a stale worker
+      snapshot. The worker uses the authenticated job owner, validates ordered page bounds and
+      allowlists fields before ZIP creation, and fails before upload on revocation or malformed
+      wire pages. Legacy key backups are explicitly not described as MLS recovery; MLS media
+      links/private keys are not included. Isolated PGlite and mocked Edge ZIP tests pass, not
+      live service/native backup or device acceptance.
 ## 4. Enforce the protocol at the server boundary — blocking
 
 - [ ] **T15 — Complete transport for Commit epochs and device lifecycle.** Add forward-only SQL/RPC
