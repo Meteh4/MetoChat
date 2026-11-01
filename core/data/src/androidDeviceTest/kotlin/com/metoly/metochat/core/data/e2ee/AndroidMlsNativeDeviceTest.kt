@@ -42,8 +42,9 @@ internal class AndroidMlsNativeDeviceTest {
         return TestInstallation(owner, device, vault, AndroidMlsSessionBridge(context, { device }, vault))
     }
 
+    // JUnit 4 requires void test methods; runBlocking must not infer a return value from the last expression.
     @Test
-    fun keystoreSqlcipherIdentityPackagesAndDraftSurviveRestart() = runBlocking {
+    fun keystoreSqlcipherIdentityPackagesAndDraftSurviveRestart(): Unit = runBlocking {
         val test = fixture()
         with(test) {
             try {
@@ -99,7 +100,7 @@ internal class AndroidMlsNativeDeviceTest {
     }
 
     @Test
-    fun missingKeystoreKeyAndPartialIdentityNeverRegenerate() = runBlocking {
+    fun missingKeystoreKeyAndPartialIdentityNeverRegenerate(): Unit = runBlocking {
         val test = fixture()
         with(test) {
             try {
@@ -139,7 +140,7 @@ internal class AndroidMlsNativeDeviceTest {
     }
 
     @Test
-    fun wrongInstallationAndOwnerCannotOpenExistingStore() = runBlocking {
+    fun wrongInstallationAndOwnerCannotOpenExistingStore(): Unit = runBlocking {
         val test = fixture()
         with(test) {
             try {
@@ -164,7 +165,7 @@ internal class AndroidMlsNativeDeviceTest {
     }
 
     @Test
-    fun nativeOwnerWipeErasesAllAccountsBeforeAnAccountSwitch() = runBlocking {
+    fun nativeOwnerWipeErasesAllAccountsBeforeAnAccountSwitch(): Unit = runBlocking {
         val isolated = File(root, "signout-${UUID.randomUUID()}")
         val first = fixture(directory = isolated)
         val second = fixture(directory = isolated)
@@ -186,7 +187,7 @@ internal class AndroidMlsNativeDeviceTest {
     }
 
     @Test
-    fun signOutRotatesInstallationBeforeCreatingANewSigner() = runBlocking {
+    fun signOutRotatesInstallationBeforeCreatingANewSigner(): Unit = runBlocking {
         val isolated = File(root, "rotate-${UUID.randomUUID()}")
         val original = fixture(directory = isolated)
         val replacementId = UUID.randomUUID().toString()
@@ -212,7 +213,7 @@ internal class AndroidMlsNativeDeviceTest {
     }
 
     @Test
-    fun threeIsolatedInstallationsJoinAndOpenTheSameEpochOneWire() = runBlocking {
+    fun threeIsolatedInstallationsJoinAndOpenTheSameEpochOneWire(): Unit = runBlocking {
         // Three *local test stores* emulate independent installations. The production adapter
         // still refuses sends until independently verified; this test directly exercises the
         // isolated ABI and makes no claim about a real server or a default send policy.
