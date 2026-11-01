@@ -40,6 +40,11 @@ if [[ ! -x "$COMPILER" ]]; then
     echo "Android API 24 NDK compiler not found: $COMPILER" >&2
     exit 1
 fi
+ARCHIVER="$BIN/llvm-ar"
+RANLIB_BIN="$BIN/llvm-ranlib"
+for tool in "$ARCHIVER" "$RANLIB_BIN"; do
+    [[ -x "$tool" ]] || { echo "Android NDK tool not found: $tool" >&2; exit 1; }
+done
 if ! rustup target list --installed | grep -qx "$TARGET"; then
     echo "Install the Rust target first: rustup target add $TARGET" >&2
     exit 1
@@ -50,17 +55,22 @@ if ! compgen -G "$TARGET_LIBDIR/libcore-*.rlib" >/dev/null; then
     echo "With enough free disk space, reinstall it: rustup target remove $TARGET && rustup target add $TARGET" >&2
     exit 1
 fi
+# SQLCipher's vendored OpenSSL/C code must use the NDK LLVM tools, not the removed
+# <target>-ranlib name that cc/openssl-src otherwise chooses for cross compilation.
+ENV_TARGET="$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')"
+CC_ENV_TARGET="$(echo "$TARGET" | tr '-' '_')"
+export "CARGO_TARGET_${ENV_TARGET}_LINKER=$COMPILER"
+export "CC_${CC_ENV_TARGET}=$COMPILER"
+export "AR_${CC_ENV_TARGET}=$ARCHIVER"
+export "RANLIB_${CC_ENV_TARGET}=$RANLIB_BIN"
+export AR="$ARCHIVER"
+export RANLIB="$RANLIB_BIN"
+export ANDROID_NDK_HOME="$NDK"
 MANIFEST="$ROOT/core/mls-native/Cargo.toml"
 if [[ ! -f "$ROOT/core/mls-native/Cargo.lock" ]]; then
     echo "Creating a lockfile; review the resolved dependency and license inventory before release."
     "$CARGO_BIN" generate-lockfile --manifest-path "$MANIFEST"
 fi
-# SQLCipher's vendored OpenSSL/C code must use the same NDK clang as the Rust linker.
-ENV_TARGET="$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')"
-export "CARGO_TARGET_${ENV_TARGET}_LINKER=$COMPILER"
-export "CC_$(echo "$TARGET" | tr '-' '_')=$COMPILER"
-export AR="$BIN/llvm-ar"
-export ANDROID_NDK_HOME="$NDK"
 "$CARGO_BIN" build --manifest-path "$MANIFEST" --release --locked --target "$TARGET"
 
 LIB="$ROOT/core/mls-native/target/$TARGET/release/libmetochat_mls_native.so"
