@@ -691,6 +691,13 @@ internal class OfflineFirstMessageRepository(
     override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean =
         mlsMessages != null && mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly
 
+    override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
+        when (mlsMode(conversationId.value)) {
+            MlsRoutingMode.MlsOnly -> true
+            MlsRoutingMode.Legacy -> false
+            MlsRoutingMode.Unavailable -> null
+        }
+
     override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
         groupSession != null && mlsMode(conversationId.value) == MlsRoutingMode.Legacy &&
             groupGate?.sendMode(conversationId.value) == GroupSendMode.SealedGroup
@@ -1102,17 +1109,43 @@ internal class OfflineFirstMessageRepository(
         transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
     }
 
-    override suspend fun storedMessage(messageId: MessageId): Message? = messages.get(messageId.value)?.toDomain()
+    override suspend fun storedMessage(messageId: MessageId): Message? {
+        val userId = owner.userId.value ?: return null
+        val found = mlsMessages?.loadedMessage(messageId.value) ?: messages.get(messageId.value)?.toDomain()
+        return found?.takeIf { owner.userId.value == userId }
+    }
 
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
         runAction("Forwarding a message") {
-            // The server-side forward copies content. It can never generate a device MLS wire or
-            // re-seal content for a pinned direct/group chat. No plaintext fallback on unknown mode.
+            // A relay-side forward would copy the old message, not create a native MLS wire.
+            // Re-encrypt ONLY file-free content already authenticated in this owner's native
+            // history. Reusing a media key/path across conversations would be a cross-chat leak.
+            when (mlsMode(targetConversationId.value)) {
+                MlsRoutingMode.MlsOnly -> {
+                    val native = mlsMessages ?: throw MessagePreparationException(MessageError.ActionNotAllowed)
+                    val attempt = clientIdForForward(sourceMessageId, targetConversationId)
+                    when (val outcome = native.forwardInline(
+                        sourceMessageId.value, targetConversationId.value, attempt.clientId, attempt.ownerId,
+                    )) {
+                        is MlsTextSendOutcome.Confirmed -> pendingForward.value = null
+                        is MlsTextSendOutcome.Failed -> throw MessagePreparationException(outcome.reason)
+                    }
+                    return@runAction
+                }
+                MlsRoutingMode.Unavailable -> throw MessagePreparationException(MessageError.ActionNotAllowed)
+                MlsRoutingMode.Legacy -> Unit
+            }
+            // A protected source is not a legacy message even when the destination is legacy.
+            // Never ask the relay to copy a native message (or guess at its plaintext).
+            if (mlsMessages?.loadedMessage(sourceMessageId.value) != null) {
+                throw MessagePreparationException(MessageError.ActionNotAllowed)
+            }
             if (requiresSealedSend(targetConversationId)) {
                 throw MessagePreparationException(MessageError.ActionNotAllowed)
             }
-            val clientId = clientIdForForward(sourceMessageId, targetConversationId)
-            val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, clientId).toDomain()
+            val attempt = clientIdForForward(sourceMessageId, targetConversationId)
+            if (owner.userId.value != attempt.ownerId) throw MessagePreparationException(MessageError.SessionExpired)
+            val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, attempt.clientId).toDomain()
             pendingForward.value = null
             // The copy belongs to the target conversation: it is written when this device watches
             // that conversation, and otherwise arrives with the page that opens it. Storing a lone
@@ -1122,16 +1155,17 @@ internal class OfflineFirstMessageRepository(
         }
 
     /**
-     * The client id of this forward. A retry of the forward that failed last reuses its id, so the
-     * server answers with the message the first attempt stored instead of storing a second copy;
+     * Owner-bound attempt for this forward. A retry of the forward that failed last reuses its id,
+     * so the server answers with the message the first attempt stored instead of storing a second copy;
      * any other forward — another message, another target, or one after a success — gets a new id.
      */
-    private fun clientIdForForward(sourceMessageId: MessageId, targetConversationId: ConversationId): String {
+    private fun clientIdForForward(sourceMessageId: MessageId, targetConversationId: ConversationId): PendingForward {
+        val userId = owner.userId.value ?: throw MessagePreparationException(MessageError.SessionExpired)
         val pending = pendingForward.value
-        if (pending != null && pending.matches(sourceMessageId, targetConversationId)) return pending.clientId
-        val attempt = PendingForward(sourceMessageId.value, targetConversationId.value, newClientId())
+        if (pending != null && pending.matches(userId, sourceMessageId, targetConversationId)) return pending
+        val attempt = PendingForward(userId, sourceMessageId.value, targetConversationId.value, newClientId())
         pendingForward.value = attempt
-        return attempt.clientId
+        return attempt
     }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
@@ -2242,9 +2276,9 @@ internal class OfflineFirstMessageRepository(
     }
 
     /** One forward the user asked for: what it copies, where to, and the id it is stored under. */
-    private class PendingForward(val sourceId: String, val targetId: String, val clientId: String) {
-        fun matches(sourceMessageId: MessageId, targetConversationId: ConversationId): Boolean =
-            sourceId == sourceMessageId.value && targetId == targetConversationId.value
+    private class PendingForward(val ownerId: String, val sourceId: String, val targetId: String, val clientId: String) {
+        fun matches(userId: String, sourceMessageId: MessageId, targetConversationId: ConversationId): Boolean =
+            ownerId == userId && sourceId == sourceMessageId.value && targetId == targetConversationId.value
     }
 
     internal companion object {

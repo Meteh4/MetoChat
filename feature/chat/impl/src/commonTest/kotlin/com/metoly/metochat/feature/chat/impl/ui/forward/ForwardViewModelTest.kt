@@ -196,6 +196,70 @@ class ForwardViewModelTest {
     }
 
     @Test
+    fun nativeMlsForwardUsesTheRepositoryNotAPlaintextResendDraft() = runTest(dispatcher) {
+        messages.mlsConversations += setOf(FixturesSourceConversation, "g1")
+        messages.requiresSealedSend = true
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(source.id to ConversationId("g1")), messages.forwarded)
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(mediaFiles.downloads.isEmpty())
+        assertEquals(listOf(ForwardEffect.Forwarded("g1", "Team")), effects)
+    }
+
+    @Test
+    fun nativeMlsMediaNeverDownloadsOrResendsThroughTheLegacyDraftPath() = runTest(dispatcher) {
+        messages.mlsConversations += setOf(FixturesSourceConversation, "g1")
+        messages.actionResult = AppResult.Failure(MessageError.ActionNotAllowed)
+        val photo = storedPhotoMessage()
+        val (viewModel, effects) = createViewModel(source = photo)
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(photo.id to ConversationId("g1")), messages.forwarded)
+        assertTrue(mediaFiles.downloads.isEmpty())
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed)), effects)
+    }
+
+    @Test
+    fun mixedAndUnavailableMlsRoutesRefuseBeforeDownloadingOrResending() = runTest(dispatcher) {
+        messages.mlsConversations += FixturesSourceConversation
+        val photo = storedPhotoMessage()
+        val (viewModel, effects) = createViewModel(source = photo)
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed)), effects)
+        assertTrue(mediaFiles.downloads.isEmpty())
+        assertTrue(messages.forwarded.isEmpty())
+        assertTrue(messages.sent.isEmpty())
+
+        messages.mlsConversations.clear()
+        messages.mlsConversations += "g1"
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+        assertEquals(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed), effects.last())
+        assertTrue(messages.sent.isEmpty())
+
+        messages.mlsConversations.clear()
+        messages.unavailableMlsConversations += "g1"
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+        assertEquals(ForwardEffect.ShowMessageError(MessageError.EncryptionFailed), effects.last())
+        assertTrue(mediaFiles.downloads.isEmpty())
+        assertTrue(messages.forwarded.isEmpty())
+        assertTrue(messages.sent.isEmpty())
+    }
+
+    @Test
     fun aMessageWithAFileIsForwardedAsACopyOfItsOwn() = runTest(dispatcher) {
         val photo = storedPhotoMessage(caption = "Look")
         val (viewModel, effects) = createViewModel(source = photo)

@@ -25,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -86,6 +87,28 @@ internal class MlsApplicationMessagesTest {
             .last().data.messages.map { (it.content as MessageContent.Text).body })
         assertEquals(1, native.completed.size, "Own wire is opened in receive order after the ack")
         assertEquals(remote.rows.single().id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun forwardSourceIsAvailableOnlyWhenOpenedInTheCurrentOwnersNativeWindow() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "local only"))
+        val messageId = remote.rows.single().id
+        assertNull(service.loadedMessage("not-an-opened-native-message"))
+
+        val opened = watch(service).filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single()
+        assertEquals(opened, service.loadedMessage(messageId))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.SessionExpired), service.forwardInline(
+            messageId, conversation, "55555555-5555-5555-5555-555555555555", expectedOwnerId = bob,
+        ))
+        assertEquals(1, native.prepareCalls)
+        owner.userId.value = bob
+        assertNull(service.loadedMessage(messageId), "An account switch cannot forward another owner's message")
+        runCurrent()
+        owner.userId.value = alice
+        runCurrent()
+        assertNull(service.loadedMessage(messageId), "An erased window must be explicitly opened again")
     }
 
     @Test

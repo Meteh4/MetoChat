@@ -289,7 +289,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       not the server RPC or only the visible timeline. Local groups veto false legacy routing for
       sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
       authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. Edits, reactions,
-      forwards, polls, encrypted group metadata and Commit events are NOT implemented over MLS.
+      polls, encrypted group metadata and Commit events are NOT implemented over MLS.
+    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,
+      location or bundled sticker to another MLS chat generates a fresh conversation-bound MLS
+      ciphertext and drops the source quote/mentions. Legacy sources cannot be laundered into MLS,
+      nor can an MLS source be copied by the legacy forward RPC. The target's verification policy
+      still gates the send. Media forwards remain blocked until fresh target-bound object keys and
+      paths can be created without exposing the original chat's attachments.
     - [x] **Code written (not device-accepted):** photos/albums, video/poster, audio/voice,
       documents and uploaded stickers now enter a separate MLS ciphertext bucket through the
       native protected message outbox. Plaintext captions, original filenames and per-file keys

@@ -133,6 +133,11 @@ class FakeMessageRepository : MessageRepository {
     var requiresSealedSend: Boolean = false
     var fullLocalSearch: Boolean = false
     var activeGroupEncryption: Boolean = false
+    val mlsConversations = mutableSetOf<String>()
+    val unavailableMlsConversations = mutableSetOf<String>()
+
+    override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
+        if (conversationId.value in unavailableMlsConversations) null else conversationId.value in mlsConversations
 
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend
     override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = fullLocalSearch

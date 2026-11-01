@@ -134,6 +134,22 @@ internal class MlsApplicationMessages(
         replyTo: ReplyPreview? = null, mentions: List<UserId> = emptyList(),
     ): MlsTextSendOutcome = sendContent(conversationId, clientId, plaintext, replyTo, mentions, media = false)
 
+    /** Forward an opened native message as a new ciphertext, without its original quote or
+     * mentions. The source and target send must stay bound to the same account even if sign-out
+     * happens while the action is suspended. Media needs fresh keys and paths and is not copied. */
+    suspend fun forwardInline(
+        sourceMessageId: String, conversationId: String, clientId: String, expectedOwnerId: String,
+    ): MlsTextSendOutcome {
+        val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        val content = when (val value = loadedMessage(sourceMessageId, userId)?.content) {
+            is MessageContent.Text, is MessageContent.Location -> value
+            is MessageContent.Sticker -> value.takeIf { it.art is StickerArt.Bundled }
+            else -> null
+        } ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        return sendContent(conversationId, clientId, content, null, emptyList(), media = false, expectedOwnerId = userId)
+    }
+
     /** A fully sealed MLS media plan. Raw local files, missing per-object keys or a legacy bucket
      * path cannot cross this boundary, even when a caller bypasses the composer. */
     suspend fun sendMedia(
@@ -144,8 +160,12 @@ internal class MlsApplicationMessages(
     private suspend fun sendContent(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
+        expectedOwnerId: String? = null,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (expectedOwnerId != null && userId != expectedOwnerId) {
+            return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        }
         if (conversationId.isBlank() || clientId.isBlank() ||
             media && !MlsMediaContent.valid(plaintext, conversationId, userId, clientId)
         ) return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
@@ -318,6 +338,23 @@ internal class MlsApplicationMessages(
                 send(AppResult.Failure(MessageError.Network))
             }
         }
+    }
+
+    /**
+     * Content already opened from authenticated native history, scoped to the current owner.
+     * Forwarding may re-encrypt these file-free bytes for another MLS group; never look up the
+     * server's legacy message table or accept a merely optimistic/local uncommitted draft.
+     */
+    fun loadedMessage(messageId: String): Message? = owner.userId.value?.let { loadedMessage(messageId, it) }
+
+    private fun loadedMessage(messageId: String, userId: String): Message? {
+        if (owner.userId.value != userId) return null
+        val matches = windows.value.asSequence()
+            .filter { (windowKey, _) -> windowKey.startsWith("$userId/") }
+            .flatMap { (_, window) -> window.items.asSequence() }
+            .filter { it.id.value == messageId }
+            .take(2).toList()
+        return matches.singleOrNull()?.takeIf { owner.userId.value == userId }
     }
 
     suspend fun loadOlder(conversationId: String): AppResult<Unit, MessageError> {

@@ -127,6 +127,13 @@ public interface MessageRepository {
     public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = false
 
     /**
+     * Forwarding must distinguish the native MLS transport from older sealed/legacy chats before
+     * it downloads a file or constructs a resend draft. `null` means the route cannot be trusted:
+     * never guess a legacy path. The native sender still verifies its local group and trust policy.
+     */
+    public suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = null
+
+    /**
      * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
      * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming
      * messages are already protected. Direct-chat key state is exposed by E2eeDeviceKeys.
@@ -136,10 +143,11 @@ public interface MessageRepository {
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**
-     * Copies a message that carries **no file** into another conversation of the signed-in user
-     * (ADR 0005 §8): text, a location, a poll (without its votes) and a bundled sticker. The server
-     * writes the copy with a `client_id` of its own choosing, which makes a retried forward answer
-     * with the message the first attempt stored instead of storing a second one.
+     * Copies file-free content into another conversation of the signed-in user (ADR 0005 §8).
+     * In a legacy chat, the server copies text, locations, polls (without votes) and bundled
+     * stickers; a retry uses the same client ID. For MLS→MLS, only content opened in this owner's
+     * native history is re-encrypted as a fresh target-bound wire. Media forwards are blocked
+     * until they can re-key and re-upload safely; cross-transport native copies are refused.
      *
      * Like every action on a stored message this needs the server's answer, so it is online-only
      * (R-OFF-10) and fails with [MessageError.Network] offline. The server refuses a target the
@@ -147,11 +155,11 @@ public interface MessageRepository {
      * everyone or a membership event ([MessageError.MessageNotFound],
      * [MessageError.ActionNotAllowed]), a direct chat where either side has blocked the other
      * ([MessageError.Blocked], shown to the sender as a generic failure — ADR 0029 §3) and a
-     * message whose files it does not copy
-     * ([MessageError.ActionNotAllowed]) — that one is forwarded through [sendMessage] instead.
+     * message whose files it does not copy ([MessageError.ActionNotAllowed]) — a known legacy
+     * file is forwarded through [sendMessage] instead.
      *
-     * On success the server's answer is written to the target conversation's stored timeline when
-     * this device is watching it, so the copy appears without waiting for the next refresh.
+     * A legacy success enters the target's stored timeline when watched; an MLS success refreshes
+     * the authenticated native history. Neither path writes MLS plaintext into Room.
      */
     public suspend fun forwardMessage(
         sourceMessageId: MessageId,

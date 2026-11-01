@@ -585,6 +585,199 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `MLS text forward reencrypts an authenticated native message for the target chat`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "44444444-4444-4444-4444-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Original quote"))
+        runCurrent()
+        val quote = latest.messages.single().toReplyPreview()
+        repository.sendMessage(conversationId, MessageDraft.Text(
+            "Forward me privately", mentions = listOf(UserId(PEER)),
+        ), quote)
+        runCurrent()
+        val original = latest.messages.single { it.content == MessageContent.Text("Forward me privately") }
+        assertEquals(quote, original.replyTo)
+        assertEquals(listOf(UserId(PEER)), original.mentions)
+        assertEquals(original, repository.storedMessage(original.id))
+
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(original.id, targetId))
+        runCurrent()
+        repository.sendMessage(conversationId, MessageDraft.Location(GeoPoint(41.2867, 36.33), "Samsun"))
+        runCurrent()
+        val location = latest.messages.single { it.content is MessageContent.Location }
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(location.id, targetId))
+        repository.sendMessage(conversationId, MessageDraft.BundledSticker("wave"))
+        runCurrent()
+        val sticker = latest.messages.single { it.content is MessageContent.Sticker }
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(sticker.id, targetId))
+        runCurrent()
+
+        assertEquals(listOf(CONVERSATION, CONVERSATION, TARGET, CONVERSATION, TARGET, CONVERSATION, TARGET),
+            relay.sent.map { it.conversationId })
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch {
+            repository.observeMessages(targetId).collect { targetResults += it }
+        }
+        runCurrent()
+        val forwarded = targetResults.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages
+        assertEquals(setOf(
+            MessageContent.Text("Forward me privately"),
+            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"),
+            MessageContent.Sticker(com.metoly.metochat.core.model.message.StickerArt.Bundled("wave")),
+        ), forwarded.map { it.content }.toSet())
+        assertTrue(forwarded.all { it.conversationId == targetId && it.replyTo == null && it.mentions.isEmpty() })
+        val found = assertIs<AppResult.Success<com.metoly.metochat.core.model.paging.SearchPage<Message, MessageCursor>>>(
+            repository.searchMessages(targetId, "Forward me", null),
+        ).data.items.single()
+        assertEquals(MessageContent.Text("Forward me privately"), found.content)
+        assertEquals(TARGET, found.conversationId.value)
+        assertTrue(remote.forwarded.isEmpty(), "The legacy relay never copies MLS content")
+        assertTrue(outboxDao.rows.value.isEmpty(), "MLS forwards never enter the Room JSON outbox")
+        assertTrue(messageDao.sortKeys(TARGET).isEmpty(), "The recipient group uses native history")
+    }
+
+    @Test
+    fun `a retried MLS forward sends the exact same protected wire and client id`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "aaaaaaaa-aaaa-aaaa-aaaa-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Retry my forward"))
+        runCurrent()
+        val source = latest.messages.single()
+        relay.onSend = { error("connection lost before reply") }
+
+        assertEquals(AppResult.Failure(MessageError.Network), repository.forwardMessage(source.id, targetId))
+        val firstAttempt = relay.sent.last()
+        relay.onSend = {}
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(source.id, targetId))
+
+        assertEquals(firstAttempt, relay.sent.last(), "The pending native wire must be sent verbatim")
+        assertEquals(2, native.prepareCalls, "Retry must not advance the MLS ratchet a second time")
+        assertEquals(1, relay.rows.count { it.conversationId == TARGET })
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `a legacy message cannot be laundered into an MLS native forward`() = runTest {
+        remote.storeFromPeer("legacy source")
+        mlsRemote.protectedConversations += TARGET
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertTrue(relay.sent.isEmpty())
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `a native MLS source never reaches the legacy forward RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Do not downgrade"))
+        runCurrent()
+        val source = latest.messages.single()
+        // The native fixture reports no local group for the legacy destination; the source
+        // remains in the owner's authenticated, already-opened native window.
+        native.localGroup = false
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertEquals(1, relay.sent.size)
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `MLS forward keeps the target send verification gate`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val allowed: suspend (String, String) -> Boolean = { _, chat -> chat == CONVERSATION }
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner, allowed),
+            owner, backgroundScope, verifiedForSend = allowed,
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Do not bypass verification"))
+        runCurrent()
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired), repository.forwardMessage(source.id, targetId))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, relay.sent.size)
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `MLS media cannot forward its source chat object key or path to another chat`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "55555555-5555-5555-5555-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/photo.jpg"] = photo
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+        assertIs<MessageContent.Image>(source.content)
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertEquals(1, relay.sent.size, "Only the original MLS wire should leave the device")
+        assertEquals(1, media.uploadedPaths.size, "Forward must not copy or expose the original media key")
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
     fun `MLS search query is never sent to the legacy server search`() = runTest {
         val repository = repository()
         assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "public term", after = null))

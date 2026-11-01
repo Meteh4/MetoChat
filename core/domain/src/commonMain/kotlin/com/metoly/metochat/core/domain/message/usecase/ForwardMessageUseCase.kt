@@ -17,13 +17,15 @@ import com.metoly.metochat.core.model.message.MessageId
 /**
  * Forwards a stored message into another conversation (ADR 0005 §8).
  *
- * The message is read from the device database, so the policy is checked against what the user
+ * The message is read from the device's history, so the policy is checked against what the user
  * actually sees: a tombstone, a membership event and a kind this app version cannot render are
  * refused here ([MessageError.ActionNotAllowed]) and never reach the server.
  *
- * Which of the two transports runs is the content's decision, not the caller's: a message with no
- * file is copied by the server in one round trip, and a message with one is downloaded and sent
- * again as a draft, so the target conversation gets its own copy (see [forwardDraftOf]).
+ * Native MLS forwards use the repository's authenticated source window and re-encrypt an inline
+ * copy for the target. They cannot pass through a resend draft or the legacy server copy, and MLS
+ * media forwards are refused until a new target-bound media key/path can be created. For a known
+ * legacy conversation, a file-free message is copied by the server in one round trip; a file is
+ * downloaded and sent again as a draft (see [forwardDraftOf]).
  *
  * A message of an *encrypted* conversation has no transport to choose: its row is ciphertext, which
  * the server cannot copy and nobody else could open. It is read here, and the copy goes out through
@@ -48,6 +50,15 @@ public class ForwardMessageUseCase(
     ): EmptyResult<MessageError> {
         val source = repository.storedMessage(sourceId) ?: return AppResult.Failure(MessageError.MessageNotFound)
         if (!MessageActionPolicy.canForward(source)) return AppResult.Failure(MessageError.ActionNotAllowed)
+        val sourceMls = repository.isNativeMlsConversation(source.conversationId)
+        val targetMls = repository.isNativeMlsConversation(targetConversationId)
+        if (sourceMls == null || targetMls == null) return AppResult.Failure(MessageError.EncryptionFailed)
+        if (sourceMls || targetMls) {
+            // This is not a legacy decrypt-and-resend: the repository requires the original to
+            // have been opened in this owner's native window and uses a fresh target MLS wire.
+            return if (sourceMls && targetMls) repository.forwardMessage(source.id, targetConversationId)
+            else AppResult.Failure(MessageError.ActionNotAllowed)
+        }
         if (source.content is MessageContent.Encrypted) {
             val opened = when (val decrypted = decryptMessage(source.id)) {
                 is AppResult.Failure -> return AppResult.Failure(decrypted.error)
