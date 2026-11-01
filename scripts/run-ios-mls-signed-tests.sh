@@ -92,16 +92,37 @@ EOF
 codesign --force --sign - --timestamp=none --identifier "$bundle_id" \
     --entitlements "$entitlements" "$app"
 codesign --verify --strict "$app"
+# Record the ACTUAL embedded signing metadata before the temporary bundle is removed. A
+# successful codesign command by itself does not prove that SpringBoard accepts the entitlement.
+{
+    codesign --display --verbose=2 "$app"
+    codesign --display --entitlements :- "$app"
+} > "$log_dir/$mode-signature.log" 2>&1 || true
+# Switching an already-installed disposable app from no entitlements to an entitled signature
+# can leave stale LaunchServices state. Uninstall ONLY this test bundle, never the product app.
+if xcrun simctl get_app_container "$device" "$bundle_id" app >/dev/null 2>&1; then
+    xcrun simctl uninstall "$device" "$bundle_id"
+fi
 xcrun simctl install "$device" "$app"
 log="$log_dir/$mode.log"
 echo "Running $mode tests in signed app $bundle_id on $device; log: $log"
 # simctl launch attaches to this app's console. Unlike Gradle's bare simctl spawn, launch
 # supplies an installed app identity and Keychain context. Do not suppress test exit codes.
+launch=(--terminate-running-process --console "$device" "$bundle_id")
 if [[ "$mode" == smoke ]]; then
-    xcrun simctl launch --terminate-running-process --console "$device" "$bundle_id" \
-        '--ktest_filter=*IosMlsNativeSmokeTest*' 2>&1 | tee "$log"
-else
-    xcrun simctl launch --terminate-running-process --console "$device" "$bundle_id" 2>&1 | tee "$log"
+    launch+=('--ktest_filter=*IosMlsNativeSmokeTest*')
+fi
+if ! xcrun simctl launch "${launch[@]}" 2>&1 | tee "$log"; then
+    # A generic SBMainWorkspace denial hides its real Security/NotFound/Launch error. Capture
+    # only recent, test-bundle-related simulator records; never infer a security cause from it.
+    diagnostic="$log_dir/$mode-launch-diagnostics.log"
+    xcrun simctl spawn "$device" log show --last 4m --info --style compact \
+        --predicate '(eventMessage CONTAINS[c] "com.metoly.metochat.mls.signedtests" OR eventMessage CONTAINS[c] "MetoChatMlsTests")' \
+        > "$diagnostic" 2>&1 || true
+    echo "Simulator rejected the test app. Signature: $log_dir/$mode-signature.log"
+    echo "Simulator launch diagnostics: $diagnostic"
+    tail -n 45 "$diagnostic" || true
+    exit 1
 fi
 
 # simctl may exit 0 even when the app crashes or exits before it prints a result. Fail closed

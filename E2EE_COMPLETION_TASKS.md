@@ -224,9 +224,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       built the simulator archive and linked/ran 501 tests (four failed); the standalone test
       runner reported Keychain unavailable (`-25291`). The first signed app-hosted run executed
       three tests but its ad-hoc signature lacked Keychain entitlement (`-34018` at `hasAny`).
-      The test runner now signs with an isolated test-only app identifier/Keychain group; that
-      revision is unverified on Mac. This is not a passing iOS smoke test, device/framework build,
-      or cross-platform product test.
+      The next attempt signed with an isolated test-only app identifier/Keychain group and
+      installed, but SpringBoard denied its launch before the tests; its reason is not yet known.
+      The runner now reinstalls only the disposable app and captures signed metadata and launch
+      diagnostics for the next Mac attempt. This is not a passing iOS smoke test, device/framework
+      build, or cross-platform product test.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -322,9 +324,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       ran the three native smoke tests, but all failed at `hasAny` with `-34018` (the ad-hoc app
       signature lacked an application identifier/Keychain entitlement). The runner now signs only
       the disposable test app with its own `application-identifier` and `keychain-access-groups`,
-      not the production app's ID, App Group, or APNs; this change awaits a Mac rerun.
-      The device Rust archive, device/simulator `Shared` framework, Xcode app, passing isolated
-      iOS smoke, real server and cross-platform proof remain open.
+      not the production app's ID, App Group, or APNs. A second Mac run installed this signed app,
+      but `simctl launch` was denied by SpringBoard before any tests began (underlying reason
+      unknown). The runner now reinstalls only that test app and records embedded signing data
+      plus filtered simulator logs on launch failure. The device Rust archive, device/simulator
+      `Shared` framework, Xcode app, passing isolated iOS smoke, real server and cross-platform
+      proof remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no

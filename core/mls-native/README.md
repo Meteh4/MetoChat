@@ -43,9 +43,11 @@ linked simulator test binary executing 501 tests (497 passed, four failed). The 
 failure has a source fix awaiting rerun; the other three failures exposed `-25291` (Keychain
 unavailable) during cleanup in the standalone simulator runner. The first app-hosted rerun
 launched the three tests but returned `-34018` (missing Keychain entitlement) at `hasAny`;
-its ad-hoc signature did not contain an app identity/group. The test runner now signs with a
-**test-only** application identifier and Keychain group; that revision awaits a Mac rerun. The
-iOS device archive, frameworks and app remain unverified;
+its ad-hoc signature did not contain an app identity/group. A second Mac run with a **test-only**
+application identifier and Keychain group installed the app, but SpringBoard denied the launch
+before any tests ran; the underlying reason is not yet known. The runner now reinstalls only its
+disposable test app and records its embedded signing data and simulator launch diagnostics for
+the next Mac run. The iOS device archive, frameworks and app remain unverified;
 this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -156,9 +158,12 @@ whole suite, and fails if they are not all observed to pass. The first Mac run c
 this app launches, but ad-hoc signing **without entitlements** failed at the initial `hasAny`
 with `-34018` (missing entitlement). The script now signs the disposable app with its own
 `application-identifier` and `keychain-access-groups`; it requests no production ID, App Group,
-APNs or privileged capability. This revision still needs a Mac rerun. If Keychain or any test still fails, send the script
-output and saved log from `core/data/build/ios-mls-signed-tests/`; there is no accepted iOS smoke
-result yet.
+APNs or privileged capability. With those entitlements, the next Mac run installed the app but
+SpringBoard denied its launch, so it did not reach the tests. The runner now uninstalls/reinstalls
+**only its disposable test app**, saving the embedded signing metadata and recent simulator launch
+records as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log`. If launch
+is denied again, share those diagnostic logs before changing entitlements or production Keychain
+behavior. There is no accepted iOS smoke result yet.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)
