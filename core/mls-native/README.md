@@ -113,7 +113,7 @@ For an emulator, install the x86_64 Rust target and rerun the script with `x86_6
 Report the first Rust/NDK/Gradle/test failure with the entire stacktrace; do not erase a real
 user's MLS database to make a failed open pass. The local test namespace is separate.
 
-## Desktop product host (code written; native build and runtime not verified)
+## Desktop product host (macOS native pair built; runtime not verified)
 
 `core:data` now registers one Desktop `NativeMlsSessionAdapter` and a post-authenticated-device
 onboarding hook in the actual JVM application Koin graph. The same v1/v2 Rust SQLCipher handle
@@ -135,9 +135,10 @@ appropriate. Linux also requires a running Secret Service and the OS-provided `s
 runtime. The scripts put an ignored Rust cdylib, JNI shim and SHA-256 manifest in
 `core/data/src/jvmMain/resources/metochat/mls-native/<host>`; Desktop packaging refuses a
 missing native pair. The JVM checks both hashes and ABI version before use. No native binaries,
-keys, credentials or generated data are committed to Git. **Desktop native builds, OS vaults,
-installation packages and live-server flows are not yet verified.** A release still needs code
-signing, transitive license/artifact audit, OS storage review and real cross-platform tests.
+keys, credentials or generated data are committed to Git. The macOS arm64 Rust/JNI native pair
+and manifest **built on the user's Mac**, but its JVM smoke has not passed; Windows/Linux builds,
+OS-vault behavior, installation packages and live-server flows are not verified. A release still
+needs code signing, transitive license/artifact audit, OS storage review and cross-platform tests.
 `verify_before_send=false` remains in force: wiring a native provider is not permission to send
 to an independently unverified device or fall back to plaintext.
 
@@ -170,11 +171,14 @@ for only those random services and temporary files, including on failure; report
 This is **not** an app login, a Desktop package/run, a server migration, or proof of cross-platform
 interoperability.
 The native Rust lockfile may be generated locally; do not commit generated artifacts without
-review. The first Mac run finished Cargo's release Rust build, but JNI clang stopped because
-`jni.h` could not find `stdio.h`; the explicit macOS SDK selection above has not yet been rerun.
-Cargo also warned that rustup's `rust-objcopy` could not load `libLLVM.dylib` while stripping
-symbols: this did **not** fail the Rust build, but its toolchain/artifact implications still need
-review before release. The JVM smoke has **not yet run on macOS**.
+review. After explicit SDK selection, a reported Mac run built and packaged the Rust engine,
+JNI shim and manifest. Cargo warned that rustup's `rust-objcopy` could not load `libLLVM.dylib`
+while stripping symbols: this did **not** fail the Rust build, but its toolchain/artifact
+implications still need review before release. The first JVM smoke run compiled, then all three
+cases failed **before calling JNI**: the isolated fixture looked up the product FileKit directory,
+which is uninitialized in tests. The fixture now avoids FileKit for test-only service roots; its
+rerun and runtime Keychain/SQLCipher behavior are still pending. An already built native pair
+does not need rebuilding for this Kotlin-only fixture change.
 
 ## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
 

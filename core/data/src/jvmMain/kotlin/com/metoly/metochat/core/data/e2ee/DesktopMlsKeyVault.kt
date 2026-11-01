@@ -41,16 +41,18 @@ internal class DesktopMlsKeyVault(
         check(platform.startsWith("mac") || platform.startsWith("linux") || windows) {
             "Unsupported MLS desktop credential store"
         }
-        // A synthetic test must never point at the product root/service (nor vice versa).
-        val productRoot = Path.of(FileKit.filesDir.path).resolve("mls-native").toAbsolutePath().normalize()
+        // Product credentials require FileKit's actual app directory. An isolated fixture has
+        // an explicit temporary root and MUST NOT initialize or inspect the product FileKit.
         val path = root.toAbsolutePath().normalize()
-        val testId = serviceName.removePrefix(DESKTOP_MLS_TEST_SERVICE_PREFIX)
         if (serviceName == DESKTOP_MLS_PRODUCTION_SERVICE) {
+            val productRoot = Path.of(FileKit.filesDir.path).resolve("mls-native")
+                .toAbsolutePath().normalize()
             check(path == productRoot) { "Production MLS credential requires the product vault" }
         } else {
+            val testId = serviceName.removePrefix(DESKTOP_MLS_TEST_SERVICE_PREFIX)
             check(serviceName.startsWith(DESKTOP_MLS_TEST_SERVICE_PREFIX) &&
                 runCatching { Uuid.parse(testId).toString() == testId }.getOrDefault(false) &&
-                path != productRoot && path.fileName.toString() == "mls-native" &&
+                path.fileName.toString() == "mls-native" &&
                 path.parent.fileName.toString().startsWith("metochat-mls-native-test-") &&
                 path.startsWith(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize())) {
                 "Invalid isolated MLS test service or vault"

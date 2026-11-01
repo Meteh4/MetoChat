@@ -129,7 +129,8 @@ internal class DesktopMlsNativeSmokeTest {
         var bridge: DesktopMlsSessionBridge? = null
         var failure: Throwable? = null
         fun remember(error: Throwable) {
-            if (failure == null) failure = error else failure!!.addSuppressed(error)
+            val previous = failure
+            if (previous == null) failure = error else previous.addSuppressed(error)
         }
         try {
             val created = DesktopMlsKeyVault(root, serviceName = service)
