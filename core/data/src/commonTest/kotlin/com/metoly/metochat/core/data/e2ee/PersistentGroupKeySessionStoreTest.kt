@@ -53,10 +53,10 @@ class PersistentGroupKeySessionStoreTest {
         (1L..20L).forEach { store.write("group", it, "alice", "identity-a", material(it.toByte())) }
         assertNull(store.read("group", 1, "alice", "identity-a"))
         assertNull(store.read("group", 4, "alice", "identity-a"))
-        (5L..20L).forEach {
+        (5L..20L).forEach { epoch ->
             assertContentEquals(
-                ByteArray(32) { it.toByte() },
-                assertNotNull(store.read("group", it, "alice", "identity-a")).encryptionKey,
+                ByteArray(32) { epoch.toByte() },
+                assertNotNull(store.read("group", epoch, "alice", "identity-a")).encryptionKey,
             )
         }
     }
@@ -73,7 +73,8 @@ class PersistentGroupKeySessionStoreTest {
         assertNull(store.read("group/../../etc", 1, "alice", "identity-a"))
         assertNull(store.read("group", 0, "alice", "identity-a"))
         assertNull(store.read("group", 1, "", "identity-a"))
-        assertNull(store.read("group", 1, "alice", "identity-a"))
+        // Invalid writes are ignored, not allowed to erase a previously authenticated key.
+        assertEquals(signing.privateKey, assertNotNull(store.read("group", 1, "alice", "identity-a")).signingPrivateKey)
     }
 
     @Test

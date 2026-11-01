@@ -6,6 +6,9 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
@@ -17,12 +20,18 @@ import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +40,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -54,6 +64,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
+    private val mlsRemote = FakeMlsRoutingRemoteDataSource()
     private val timelines = mutableListOf<MessageTimeline>()
 
     private fun e2eeManager(scope: CoroutineScope) = E2eeKeyManager(
@@ -65,12 +76,12 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         applicationScope = scope,
     )
 
-    private fun TestScope.createRepository(): OfflineFirstMessageRepository =
+    private fun TestScope.createRepository(groupGate: GroupEncryptionGate? = null): OfflineFirstMessageRepository =
         OfflineFirstMessageRepository(
             remote = remote,
             media = media,
             crypto = cryptoPlatform,
-            e2ee = e2eeManager(scope),
+            e2ee = e2eeManager(backgroundScope),
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = PassThroughImageCompressor,
@@ -91,6 +102,8 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             clock = object : Clock {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
+            groupGate = groupGate,
+            mlsRouting = MlsRoutingGate(mlsRemote, owner),
             newClientId = { "client-link-1" },
         )
 
@@ -114,6 +127,61 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         runCurrent()
         repository.unfurlLink("https://kotlinlang.org", conversationId)
         assertEquals(2, remote.unfurledUrls.size)
+    }
+
+    @Test
+    fun `repository never sends an encrypted chat URL to the preview server even after a cache hit`() = runTest {
+        val repository = createRepository()
+        val url = "https://kotlinlang.org/private"
+        remote.unfurlResponses[url] = LinkPreviewDto(url = url, domain = "kotlinlang.org", title = "Public card")
+        assertEquals("Public card", (repository.unfurlLink(url, conversationId) as AppResult.Success).data?.title)
+        assertEquals(listOf(url), remote.unfurledUrls)
+
+        metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value, "peer"))
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        metadata.delete(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value)
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, "pinned-public-key"))
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        assertEquals(listOf(url), remote.unfurledUrls)
+    }
+
+    @Test
+    fun `MLS-from-birth URL never reaches the server even after a legacy preview cache hit`() = runTest {
+        val repository = createRepository()
+        val url = "https://kotlinlang.org/private"
+        remote.unfurlResponses[url] = LinkPreviewDto(url = url, domain = "kotlinlang.org", title = "Public card")
+        assertEquals("Public card", (repository.unfurlLink(url, conversationId) as AppResult.Success).data?.title)
+        mlsRemote.protectedConversations += CONVERSATION
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        assertEquals(listOf(url), remote.unfurledUrls)
+        assertTrue(mlsRemote.checked.size >= 2)
+    }
+
+    @Test
+    fun `group preview never sends a URL even during legacy-to-encrypted rollout`() = runTest {
+        var state: GroupEncryptionStateDto? = null
+        val remoteGroup = object : GroupKeyRemoteDataSource {
+            override suspend fun fetchState(groupId: String): GroupEncryptionStateDto? = state
+            override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = emptyList()
+            override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
+            override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
+        }
+        val repository = createRepository(GroupEncryptionGate(remoteGroup, conversationKind = { "group" }))
+        val url = "https://kotlinlang.org/private"
+        remote.unfurlResponses[url] = LinkPreviewDto(url = url, domain = "kotlinlang.org", title = "Public card")
+
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        state = GroupEncryptionStateDto(enabled = false, epoch = 1)
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        state = GroupEncryptionStateDto(enabled = true, epoch = 2)
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, conversationId))
+        assertTrue(remote.unfurledUrls.isEmpty())
+        assertEquals(AppResult.Success(null), repository.unfurlLink(url, null))
+
+        // A known plaintext direct chat still gets a preview; it needs no group-state RPC.
+        val direct = createRepository(GroupEncryptionGate(remoteGroup, conversationKind = { "direct" }))
+        assertEquals("Public card", (direct.unfurlLink(url, conversationId) as AppResult.Success).data?.title)
+        assertEquals(listOf(url), remote.unfurledUrls)
     }
 
     @Test

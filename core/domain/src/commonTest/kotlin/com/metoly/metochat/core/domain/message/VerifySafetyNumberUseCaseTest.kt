@@ -34,6 +34,7 @@ public class VerifySafetyNumberUseCaseTest {
         // Read out loud it comes with spaces, in lower case, in groups.
         val asReadAloud = number.chunked(4).joinToString(" ").lowercase()
         assertEquals(TrustDecision.Trusted, useCase.verify(fingerprintOf(number), asReadAloud))
+        assertEquals(TrustDecision.Trusted, useCase.verify(fingerprintOf(number), number.chunked(4).joinToString("-")))
     }
 
     /**
@@ -48,6 +49,44 @@ public class VerifySafetyNumberUseCaseTest {
 
         assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number), number.take(16)))
         assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number), ""))
+    }
+
+    @Test
+    public fun aScannedCodeMustBeACompleteSafetyNumberNotAUrlOrArbitraryText() = runTest {
+        val alice = device()
+        val bob = device()
+        val number = alice.safetyNumberOf(bob.identityOrNull()!!.publicKey)!!
+
+        assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number), "https://example.invalid/$number"))
+        assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number), "/$number"))
+        assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number), number + "G"))
+        assertEquals(TrustDecision.Untrusted, useCase.verify(fingerprintOf(number.take(16)), number.take(16)))
+    }
+
+    @Test
+    public fun persistingTrustAlsoRequiresACompleteMatchingNumber() = runTest {
+        val mine = device()
+        val peer = device()
+        val number = mine.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!
+        val fingerprint = fingerprintOf(number)
+        val verification = VerifySafetyNumberUseCase(mine)
+
+        assertEquals(TrustDecision.Untrusted, verification.trustDevice(fingerprint, number.take(16)))
+        assertEquals(TrustDecision.Unknown, mine.trustDevice(fingerprint))
+        assertEquals(TrustDecision.Trusted, verification.trustDevice(fingerprint, number))
+        assertEquals(TrustDecision.Trusted, mine.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun anUnidentifiedPeerCannotBeMarkedVerifiedByMatchingAVisibleNumber() = runTest {
+        val alice = device()
+        val bob = device()
+        val number = alice.safetyNumberOf(bob.identityOrNull()!!.publicKey)!!
+
+        assertEquals(
+            TrustDecision.Untrusted,
+            useCase.verify(fingerprintOf(number).copy(userId = UserId("")), number),
+        )
     }
 
     @Test

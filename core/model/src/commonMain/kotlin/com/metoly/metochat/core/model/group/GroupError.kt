@@ -42,6 +42,10 @@ public sealed interface GroupError {
     @Serializable
     public data object Network : GroupError
 
+    /** No encrypted group-title, membership and native MLS lifecycle can be committed yet. */
+    @Serializable
+    public data object EncryptionUnavailable : GroupError
+
     @Serializable
     public data object Unknown : GroupError
 }

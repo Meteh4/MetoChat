@@ -7,6 +7,7 @@ import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
+import kotlinx.serialization.Serializable
 
 /**
  * What a chat shows about its encryption (ADR 0048 §2.2): the safety number of the two devices that
@@ -34,10 +35,11 @@ public class ConversationSecurityUseCase(
      * @property safetyNumber the safety number of the pinned key, the one both screens show now.
      * @property isVerified the user compared [safetyNumber] out of band.
      * @property changedSafetyNumber the safety number of the key the directory now publishes for
-     *   the peer, `null` while the pin is current. Non-null means the peer reinstalled (or restored
-     *   another key): messages sealed after that cannot be opened, and sending still targets the
-     *   retired key — so the chat shows the choice and pins nothing until the user accepts.
+     *   the peer, `null` while the pin is current. Non-null may mean a reinstall, a restore or a
+     *   server substitution; the client cannot tell which. It keeps using the old pin until the
+     *   user independently compares the new number.
      */
+    @Serializable
     public data class ConversationSecurity(
         val safetyNumber: String,
         val isVerified: Boolean,
@@ -48,20 +50,22 @@ public class ConversationSecurityUseCase(
      * The safety number of [conversationId], or `null` when the chat is not encrypted (nothing
      * pinned) or this device has no identity yet.
      *
-     * [peerId] is only carried along because the trust store records who the number belongs to.
+     * [peerId] is required: verification without an identified peer account is meaningless.
      */
     public suspend fun fingerprintOf(
         conversationId: ConversationId,
         peerId: UserId?,
     ): DeviceFingerprint? {
-        val peerKey = keys.pinnedPeerKey(conversationId) ?: return null
+        val user = peerId ?: return null
+        val peerKey = keys.peerKeyForVerification(conversationId) ?: return null
+        if (keys.peerAccountOf(conversationId) != user) return null
         val safetyNumber = deviceTrust.safetyNumberOf(peerKey) ?: return null
-        return fingerprintOf(peerId, safetyNumber)
+        return fingerprintOf(user, safetyNumber)
     }
 
     /** [safetyNumber] as the trust store keys it, under [peerId]. */
-    private fun fingerprintOf(peerId: UserId?, safetyNumber: String): DeviceFingerprint =
-        DeviceFingerprint(userId = peerId ?: UserId(""), deviceId = "", fingerprint = safetyNumber)
+    private fun fingerprintOf(peerId: UserId, safetyNumber: String): DeviceFingerprint =
+        DeviceFingerprint(userId = peerId, deviceId = "", fingerprint = safetyNumber)
 
     /**
      * Whether [conversationId] is end-to-end encrypted — including a new chat whose peer key is
@@ -82,7 +86,7 @@ public class ConversationSecurityUseCase(
         conversationId: ConversationId,
         peerId: UserId?,
     ): ConversationSecurity? {
-        val peerKey = keys.pinnedPeerKey(conversationId) ?: return null
+        val peerKey = keys.peerKeyForVerification(conversationId) ?: return null
         val safetyNumber = deviceTrust.safetyNumberOf(peerKey) ?: return null
         keys.refreshPeerKey(conversationId)
         val changed = keys.pendingPeerKey(conversationId)
@@ -90,28 +94,70 @@ public class ConversationSecurityUseCase(
             ?.takeIf { pending -> pending != safetyNumber }
         return ConversationSecurity(
             safetyNumber = safetyNumber,
-            isVerified = isVerified(fingerprintOf(peerId, safetyNumber)),
+            isVerified = changed == null && peerId != null &&
+                keys.peerAccountOf(conversationId) == peerId && isVerified(fingerprintOf(peerId, safetyNumber)),
             changedSafetyNumber = changed,
         )
     }
 
     /**
-     * Pins the peer key the directory holds — the user read the new safety number off the peer's
-     * screen and accepted it. Returns `true` when the key in use changed, which is what the chat
-     * needs to know to open its sealed rows again.
+     * Pins the *same* pending key whose [shownSafetyNumber] was displayed, only after the user
+     * supplied [enteredSafetyNumber] from the peer on an independent channel. A changed candidate,
+     * mismatch or unknown peer leaves the old pin in place. A successful comparison verifies this
+     * peer's new key as well; clicking a confirmation button alone is not proof of identity.
      */
-    public suspend fun acceptKeyChange(conversationId: ConversationId): Boolean =
-        keys.acceptPeerKeyChange(conversationId) != null
+    public suspend fun acceptKeyChange(
+        conversationId: ConversationId,
+        peerId: UserId?,
+        shownSafetyNumber: String,
+        enteredSafetyNumber: String,
+    ): Boolean {
+        val user = peerId ?: return false
+        if (keys.peerAccountOf(conversationId) != user) return false
+        val oldKey = keys.pinnedPeerKey(conversationId) ?: return false
+        val candidate = keys.pendingPeerKey(conversationId) ?: return false
+        val number = deviceTrust.safetyNumberOf(candidate) ?: return false
+        if (oldKey == candidate || number != shownSafetyNumber) return false
+        if (!SafetyNumberComparison.matches(number, enteredSafetyNumber)) {
+            reportMismatch(conversationId, user)
+            return false
+        }
+        // Persist the verification before changing the pin. A storage failure must not leave a
+        // re-pinned conversation with a stale badge; losing the old badge on a racing candidate is
+        // conservative and the user can compare the original number again.
+        deviceTrust.safetyNumberOf(oldKey)?.let { oldNumber ->
+            deviceTrust.setTrusted(fingerprintOf(user, oldNumber), trusted = false)
+        }
+        deviceTrust.setTrusted(fingerprintOf(user, number), trusted = true)
+        return keys.acceptPeerKeyChange(conversationId, expectedPeerKey = candidate) == candidate
+    }
+
+    /**
+     * A reported mismatch invalidates an earlier verification of this account/key pair as well.
+     * Otherwise a mistyped re-check could leave the chat authorised to send despite a warning.
+     * The refusal persists across restarts until the person verifies again independently.
+     */
+    public suspend fun reportMismatch(conversationId: ConversationId, peerId: UserId?): Boolean {
+        val fingerprint = fingerprintOf(conversationId, peerId) ?: return false
+        deviceTrust.setTrusted(fingerprint, trusted = false)
+        return true
+    }
 
     /** Whether the user compared [fingerprint] out of band (trust on first use, upgraded). */
     public fun isVerified(fingerprint: DeviceFingerprint): Boolean =
         deviceTrust.trust(fingerprint) == TrustDecision.Trusted
 
     /**
-     * Records that the user read [fingerprint] off the peer's screen and it matched: the peer's
-     * device stops being merely trusted on first use and becomes a device they checked.
+     * Persists a peer-scoped comparison. The UI must obtain [enteredSafetyNumber] from the other
+     * person on an independent channel; an in-app equality check alone cannot prove its source.
      */
-    public suspend fun verify(fingerprint: DeviceFingerprint): TrustDecision {
+    public suspend fun verify(
+        fingerprint: DeviceFingerprint,
+        enteredSafetyNumber: String,
+    ): TrustDecision {
+        if (fingerprint.userId.value.isBlank() ||
+            !SafetyNumberComparison.matches(fingerprint.fingerprint, enteredSafetyNumber)
+        ) return TrustDecision.Untrusted
         deviceTrust.setTrusted(fingerprint, trusted = true)
         return deviceTrust.trust(fingerprint)
     }

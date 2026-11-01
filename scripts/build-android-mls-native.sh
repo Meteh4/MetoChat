@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Manual (no CI) Android packaging of the product SQLCipher-only MLS engine and its JNI shim.
+# Usage: ANDROID_NDK_HOME=/path/to/ndk ./scripts/build-android-mls-native.sh arm64-v8a
+#        ./scripts/build-android-mls-native.sh x86_64  (emulator)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [[ -z "$NDK" || ! -d "$NDK/toolchains/llvm/prebuilt" ]]; then
+    echo "Set ANDROID_NDK_HOME to an installed Android NDK directory." >&2
+    exit 1
+fi
+command -v cargo >/dev/null || { echo "Rust 1.91+ Cargo is required." >&2; exit 1; }
+command -v rustup >/dev/null || { echo "rustup and an installed Android Rust target are required." >&2; exit 1; }
+
+ABI="${1:-arm64-v8a}"
+case "$ABI" in
+    arm64-v8a)  TARGET="aarch64-linux-android";     CLANG_TARGET="aarch64-linux-android" ;;
+    armeabi-v7a) TARGET="armv7-linux-androideabi";  CLANG_TARGET="armv7a-linux-androideabi" ;;
+    x86_64)      TARGET="x86_64-linux-android";      CLANG_TARGET="x86_64-linux-android" ;;
+    x86)         TARGET="i686-linux-android";        CLANG_TARGET="i686-linux-android" ;;
+    *) echo "Unsupported ABI: $ABI" >&2; exit 1 ;;
+esac
+HOST_OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$(uname -m)" in
+    x86_64) HOST_ARCH=x86_64 ;;
+    aarch64|arm64) HOST_ARCH=aarch64 ;;
+    *) echo "Unsupported build host architecture." >&2; exit 1 ;;
+esac
+# NDK prebuilt on macOS is named darwin-x86_64 even on Apple Silicon.
+if [[ "$HOST_OS" == darwin ]]; then HOST_ARCH=x86_64; fi
+BIN="$NDK/toolchains/llvm/prebuilt/$HOST_OS-$HOST_ARCH/bin"
+COMPILER="$BIN/${CLANG_TARGET}24-clang"
+if [[ ! -x "$COMPILER" ]]; then
+    echo "Android API 24 NDK compiler not found: $COMPILER" >&2
+    exit 1
+fi
+if ! rustup target list --installed | grep -qx "$TARGET"; then
+    echo "Install the Rust target first: rustup target add $TARGET" >&2
+    exit 1
+fi
+MANIFEST="$ROOT/core/mls-native/Cargo.toml"
+if [[ ! -f "$ROOT/core/mls-native/Cargo.lock" ]]; then
+    echo "Creating a lockfile; review the resolved dependency and license inventory before release."
+    cargo generate-lockfile --manifest-path "$MANIFEST"
+fi
+# SQLCipher's vendored OpenSSL/C code must use the same NDK clang as the Rust linker.
+ENV_TARGET="$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')"
+export "CARGO_TARGET_${ENV_TARGET}_LINKER=$COMPILER"
+export "CC_$(echo "$TARGET" | tr '-' '_')=$COMPILER"
+export AR="$BIN/llvm-ar"
+export ANDROID_NDK_HOME="$NDK"
+cargo build --manifest-path "$MANIFEST" --release --locked --target "$TARGET"
+
+LIB="$ROOT/core/mls-native/target/$TARGET/release/libmetochat_mls_native.so"
+[[ -s "$LIB" ]] || { echo "Missing native SQLCipher library: $LIB" >&2; exit 1; }
+# AGP's KMP Android library target includes androidMain/jniLibs in the AAR; both the
+# library's device test APK and its androidApp consumer then get the exact same native pair.
+OUTPUT="$ROOT/core/data/src/androidMain/jniLibs/$ABI"
+mkdir -p "$OUTPUT"
+"$COMPILER" -std=c11 -O2 -fPIC -Wall -Wextra -Werror \
+    -I"$NDK/toolchains/llvm/prebuilt/$HOST_OS-$HOST_ARCH/sysroot/usr/include" \
+    -I"$ROOT/core/mls-native/include" \
+    -shared -Wl,--no-undefined -Wl,-z,relro,-z,now \
+    -Wl,-soname,libmetochat_mls_jni.so \
+    "$ROOT/core/mls-native/jni/metochat_mls_jni.c" \
+    -L"$(dirname "$LIB")" -lmetochat_mls_native \
+    -o "$OUTPUT/libmetochat_mls_jni.so"
+cp "$LIB" "$OUTPUT/libmetochat_mls_native.so"
+echo "Packaged MLS engine and JNI shim for $ABI in $OUTPUT (generated .so files are gitignored)."
+echo "Inspect native dependencies, run cargo tests, then run the Android device smoke test."

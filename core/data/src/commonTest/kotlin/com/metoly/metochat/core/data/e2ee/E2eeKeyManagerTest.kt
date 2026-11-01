@@ -3,15 +3,20 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.DeviceFingerprint
+import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +64,27 @@ class E2eeKeyManagerTest {
         assertEquals(PEER_KEY, state.peerKey)
         // The designation has done its job: the pin is what carries the chat from here.
         assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + CHAT])
+    }
+
+    @Test
+    fun aSubstitutedFirstDirectoryKeyIsPinnedButItsSafetyNumberDoesNotMatchThePeer() = runTest {
+        val manager = manager()
+        val realPeer = CryptoPlatform().also { it.ensureIdentity() }
+        val impostor = CryptoPlatform().also { it.ensureIdentity() }
+        val maliciousKey = impostor.identityOrNull()!!.publicKey
+        val realKey = realPeer.identityOrNull()!!.publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to maliciousKey)
+        manager.designate(ConversationId(CHAT), peerId = PEER)
+
+        assertEquals(maliciousKey, manager.stateFor(ConversationId(CHAT)).peerKey)
+        val myKey = crypto.identityOrNull()!!.publicKey
+        assertNotEquals(crypto.safetyNumberOf(maliciousKey), realPeer.safetyNumberOf(myKey))
+
+        // The pin does not retrospectively prove that the first directory answer was authentic.
+        deviceKeys.peerKeys.value = mapOf(PEER to realKey)
+        assertEquals(maliciousKey, manager.stateFor(ConversationId(CHAT)).peerKey)
+        assertEquals(realKey, manager.refreshPeerKey(ConversationId(CHAT)))
+        assertEquals(maliciousKey, manager.pinnedPeerKey(ConversationId(CHAT)))
     }
 
     @Test
@@ -142,13 +168,31 @@ class E2eeKeyManagerTest {
         deviceKeys.peerKeys.value = mapOf(PEER to NEW_PEER_KEY)
         assertEquals(NEW_PEER_KEY, manager.refreshPeerKey(ConversationId(CHAT)))
 
-        // A key the server hands over is a candidate, never a pin.
+        // Once a pin exists, a changed server key stays a candidate until verification.
         assertEquals(NEW_PEER_KEY, manager.pendingPeerKey(ConversationId(CHAT)))
         assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
 
-        assertEquals(NEW_PEER_KEY, manager.acceptPeerKeyChange(ConversationId(CHAT)))
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = PEER_KEY))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertEquals(NEW_PEER_KEY, manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
         assertEquals(NEW_PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
         assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun replacingTheDirectoryCandidateWhileTheDialogIsOpenCannotChangeThePin() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        deviceKeys.peerKeys.value = mapOf(PEER to NEW_PEER_KEY)
+        assertEquals(NEW_PEER_KEY, manager.refreshPeerKey(ConversationId(CHAT)))
+
+        // A second directory answer races the UI while the user compares the first candidate.
+        metadata.put(MetadataEntity(E2eeKeyManager.CHANGED_PREFIX + CHAT, ANOTHER_PEER_KEY))
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertEquals(ANOTHER_PEER_KEY, manager.pendingPeerKey(ConversationId(CHAT)))
     }
 
     @Test
@@ -160,7 +204,7 @@ class E2eeKeyManagerTest {
 
         assertNull(manager.refreshPeerKey(ConversationId(CHAT)))
         assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
-        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT)))
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
         assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
     }
 
@@ -178,6 +222,72 @@ class E2eeKeyManagerTest {
         assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
     }
 
+    @Test
+    fun sendingRequiresAnAccountBoundComparisonAndSurvivesRestart() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val firstCrypto = CryptoPlatform(store)
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        val peerKey = peer.identityOrNull()!!.publicKey
+        val first = E2eeKeyManager(firstCrypto, deviceKeys, conversations::get, metadata,
+            FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
+        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
+        first.designate(ConversationId(CHAT), PEER)
+        assertEquals(peerKey, first.peerKeyForVerification(ConversationId(CHAT)))
+        assertEquals(PEER, metadata.get(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CHAT))
+        assertFalse(first.isVerifiedForSend(ConversationId(CHAT), peerKey))
+
+        val number = firstCrypto.safetyNumberOf(peerKey)!!
+        firstCrypto.setDeviceTrusted(DeviceFingerprint(UserId(SOMEONE_ELSE), "", number), trusted = true)
+        assertFalse(first.isVerifiedForSend(ConversationId(CHAT), peerKey), "a different account is not the peer")
+        firstCrypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = true)
+        assertTrue(first.isVerifiedForSend(ConversationId(CHAT), peerKey))
+
+        val restartedCrypto = CryptoPlatform(store).also { it.ensureIdentity() }
+        val restarted = E2eeKeyManager(restartedCrypto, deviceKeys, conversations::get, metadata,
+            FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
+        assertTrue(restarted.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), "another key"))
+
+        val replacement = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to replacement)
+        assertEquals(replacement, restarted.refreshPeerKey(ConversationId(CHAT)))
+        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), replacement))
+    }
+
+    @Test
+    fun aDifferentServerPeerCannotReplaceTheSelectedPeerBeforeFirstPin() = runTest {
+        val manager = manager()
+        manager.designate(ConversationId(CHAT), PEER)
+        conversations.store(id = CHAT, activityMicros = 0)
+        conversations.rows.value = conversations.rows.value.mapValues { (_, row) -> row.copy(peerId = SOMEONE_ELSE) }
+        val otherKey = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(SOMEONE_ELSE to otherKey)
+        crypto.ensureIdentity()
+        crypto.setDeviceTrusted(DeviceFingerprint(UserId(SOMEONE_ELSE), "", crypto.safetyNumberOf(otherKey)!!), true)
+
+        assertNull(manager.peerIdOf(ConversationId(CHAT)))
+        assertFalse(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertTrue(manager.isEndToEnd(ConversationId(CHAT)), "a mismatched designation must not become plaintext")
+    }
+
+    @Test
+    fun conflictingConversationAccountDoesNotInheritThePinsVerification() = runTest {
+        val manager = manager()
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
+        manager.designate(ConversationId(CHAT), PEER)
+        assertEquals(peerKey, manager.peerKeyForVerification(ConversationId(CHAT)))
+        crypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", crypto.safetyNumberOf(peerKey)!!), true)
+        assertTrue(manager.isVerifiedForSend(ConversationId(CHAT), peerKey))
+
+        conversations.store(id = CHAT, activityMicros = 0)
+        conversations.rows.value = conversations.rows.value.mapValues { (_, row) -> row.copy(peerId = SOMEONE_ELSE) }
+        assertNull(manager.peerIdOf(ConversationId(CHAT)))
+        assertFalse(manager.isVerifiedForSend(ConversationId(CHAT), peerKey))
+    }
+
     private companion object {
         const val ME = "me"
         const val SOMEONE_ELSE = "someone-else"
@@ -186,5 +296,6 @@ class E2eeKeyManagerTest {
         const val PEER = "peer-chat"
         const val PEER_KEY = "a peer key"
         const val NEW_PEER_KEY = "the key of the reinstalled peer"
+        const val ANOTHER_PEER_KEY = "a different directory candidate"
     }
 }

@@ -12,6 +12,8 @@ import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -78,6 +80,7 @@ internal class OfflineFirstGroupRepository(
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
+    private val mlsRouting: MlsRoutingGate,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -168,18 +171,12 @@ internal class OfflineFirstGroupRepository(
     override suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError> {
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        return suspendRunCatching {
-            remote.createGroup(title.trim(), memberIds.distinct().map(UserId::value))
-        }.fold(
-            onSuccess = { id ->
-                refreshCachedGroup(id)
-                AppResult.Success(ConversationId(id))
-            },
-            onFailure = { error ->
-                log.w(error) { "Creating a group failed" }
-                AppResult.Failure(error.toGroupError())
-            },
-        )
+        if (title.isBlank()) return AppResult.Failure(GroupError.InvalidTitle)
+        // The old RPC stores the chosen title and member-added events in plaintext. The MLS
+        // birth-mode RPC accepts no title, and there is no authenticated encrypted group-title
+        // event yet. Refuse creation rather than silently discard the user's title or create a
+        // legacy group that the first public release cannot securely migrate.
+        return AppResult.Failure(GroupError.EncryptionUnavailable)
     }
 
     override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> =
@@ -200,6 +197,12 @@ internal class OfflineFirstGroupRepository(
     private suspend fun uploadGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        // An MLS group's photo must be sealed and referenced through an authenticated MLS
+        // message. The legacy Storage bucket accepts raw JPEG bytes; guard BEFORE reading any
+        // picked file, compressing, or uploading even if the server rejects the path later.
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
 
         val error = suspendRunCatching {
             val current = remote.fetchGroup(conversationId.value)
@@ -340,6 +343,12 @@ internal class OfflineFirstGroupRepository(
     ): EmptyResult<GroupError> {
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        // Old metadata/member RPCs write plaintext or change the roster without an MLS Commit.
+        // Unknown routing is not permission to invoke them. A future native membership coordinator
+        // must publish an authenticated Commit before offering these actions in MLS chats.
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
         val error = suspendRunCatching { operation() }.exceptionOrNull()
         if (error != null) {
             log.w(error) { "A group change failed" }

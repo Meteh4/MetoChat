@@ -68,7 +68,7 @@ class VideoSendNoticeTest {
 
         assertEquals(VideoSendState.TooLarge, notice?.state)
         assertTrue(notice?.isWarning == true)
-        assertTrue((notice?.sizeBytes ?: 0L) > MessageLimits.MAX_FILE_BYTES)
+        assertTrue(notice.sizeBytes > MessageLimits.MAX_FILE_BYTES)
     }
 
     @Test

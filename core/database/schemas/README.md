@@ -1,50 +1,50 @@
 # Exported Room schemas
 
-Room's processor writes one JSON file per schema version here, into
-`com.metoly.metochat.core.database.MetoDatabase/<version>.json`. The directory is configured in
-`core/database/build.gradle.kts` (`room3 { schemaDirectory("$projectDir/schemas") }`) and
-`MetoDatabase` has `exportSchema = true`, so a build produces them.
+Room 3 writes a compiler-produced JSON file for each schema version at
+`com.metoly.metochat.core.database.MetoDatabase/<version>.json`. The plugin's
+`schemaDirectory("$projectDir/schemas")` and `MetoDatabase(exportSchema = true)` are already
+configured. `MetoDatabase.VERSION` is currently **21**.
 
-**They are not committed yet.** No build has run on a machine with a Gradle + Maven repository cache
-since the database reached version 18 (`MIGRATION_17_18`, server-side link previews — ADR 0045), so
-`18.json` (and every earlier version) is missing. Reviews
-`docs/reviews/2026-10-22-sticker-backup-sync-analysis.md` (B-4) and
-`docs/reviews/2026-10-23-link-previews-analysis.md` (§5) record this one-command export step.
+**Status: no schema JSON is committed.** This README is not a schema export. Do not create JSON
+or identity hashes by hand: Room uses the generated schema to validate database upgrades.
 
-## What to do on the first machine with a JDK
+## Export the current version
+
+On a machine with a working JDK, Gradle dependency repositories and the project's Android SDK
+configuration, run from the repository root:
 
 ```bash
-./gradlew :core:database:assemble          # or :core:database:kspKotlinJvm
+./gradlew :core:database:kspKotlinJvm
+# The Room processor should now have written
+# core/database/schemas/com.metoly.metochat.core.database.MetoDatabase/21.json
 git add core/database/schemas
+python3 tools/verify-room-schemas.py --current-only
 ```
 
-Commit every generated file exactly as produced — they are the reference Room validates migrations
-against, and rewriting one by hand invalidates it. Do not add `*` excludes that keep them out of Git:
-`PROJECT_RULES.md` §8.8 and the module's KDoc both say the schemas are part of the repository.
+Inspect the generated JSON in review. A current-source build exports **21.json only**; it does
+**not** recreate versions 1–20. `python3 tools/verify-room-schemas.py` (without the flag) requires
+the entire tracked 1–21 history and must remain a release gate until it passes.
+
+## Restore historical versions
+
+Recover each prior version's original, compiler-generated JSON from a trusted build/artifact or
+build the source at the exact commit where that database version was current. Preserve those
+exports unchanged; running today's version-21 entities under an older version number or editing
+`database.version`/`identityHash` would produce invalid migration references. Do not claim a
+version's migration was validated if its original schema cannot be recovered.
+
+If the product explicitly decides that no older local database must be supported because no
+build was ever distributed, record that release decision and choose a clean-start baseline in a
+separate review. Do **not** silently delete migrations or the outbox: offline messages, stickers,
+and drafts may exist on development devices even without a public release.
 
 ## What the JSON unlocks
 
-A `MigrationTestHelper` test that opens version 16, inserts a pack and a sticker, runs
-`MIGRATION_16_17`, and lets Room validate the result against `17.json`. The skeleton (room3's
-`room3-testing` artifact, a file-backed `BundledSQLiteDriver`, and the schema path pointing here):
-
-```kotlin
-val helper = MigrationTestHelper(
-    schemaDirectoryPath = "core/database/schemas",
-    driver = BundledSQLiteDriver(),
-    databaseClass = MetoDatabase::class,
-    databaseFactory = { error("not used by runMigrationsAndValidate") },
-)
-val connection = helper.createDatabase(MetoDatabase.FILE_NAME, 16)
-connection.execSQL("INSERT INTO `sticker_packs` (`id`, `name`, ...) VALUES (...)")
-connection.close()
-val migrated = helper.runMigrationsAndValidate(
-    name = MetoDatabase.FILE_NAME,
-    version = 17,
-    migrations = arrayOf(MetoDatabaseMigrations.MIGRATION_16_17),
-)
-```
-
-Until then, `core/database/src/commonTest/.../MetoDatabaseMigrationTest.kt` keeps the two failures
-that do not need a schema from slipping through: a version bump with no migration, and a migration
-whose SQL does not preserve the rows it promises to keep.
+After real historical schemas are committed, add a Room `MigrationTestHelper` test using the
+`room3-testing` artifact and a file-backed bundled SQLite driver. Open a version-16 database,
+insert an outbox row and sticker pack, migrate to 21, and let Room validate the full resulting
+schema and identity hash against the generated exports. The existing
+`core/database/src/commonTest/.../MetoDatabaseMigrationTest.kt` only exercises a subset of
+migration SQL and checks that the migration chain has no gaps; it does **not** validate complete
+Room schemas. Gate future version bumps on exporting and reviewing a new JSON plus running the
+schema/migration tests.

@@ -1,0 +1,178 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.model.message.ComposerDraft
+import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.io.encoding.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+internal class NativeMlsSessionAdapterTest {
+    private val alice = "33333333-3333-3333-3333-333333333333"
+    private val bob = "44444444-4444-4444-4444-444444444444"
+    private val conversation = "11111111-1111-1111-1111-111111111111"
+    private val client = "22222222-2222-2222-2222-222222222222"
+    private val message = "55555555-5555-5555-5555-555555555555"
+    private val groupId = Base64.Default.encode(ByteArray(32) { 7 })
+    private val roster = listOf(
+        recipient(alice, "alice-phone-01", 3, 1),
+        recipient(bob, "bob-phone-01", 4, 2),
+        recipient(bob, "bob-tablet-02", 4, 3),
+    )
+    private val owner = object : LocalDataOwner {
+        override val userId = MutableStateFlow<String?>(alice)
+    }
+
+    private fun recipient(userId: String, deviceId: String, revision: Long, key: Byte): MlsWireRecipientDto =
+        MlsWireRecipientDto(userId, revision, deviceId,
+            Base64.Default.encode(ByteArray(32) { key }), "metochat:mls:v1:$userId:$deviceId")
+
+    private class Bridge : NativeMlsSessionBridge {
+        val observations = mutableListOf<Pair<String, List<MlsPinnedDevice>>>()
+        val requests = mutableListOf<JsonElement>()
+        var nextObservation = MlsDirectoryObservation.FirstObservedUnverified
+        var stagedSender: String? = null
+        var draft: String? = null
+        var prepared: JsonElement = JsonNull
+        override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray = ByteArray(32) { 1 }
+        override suspend fun observeDirectory(
+            ownerId: String, userId: String, revision: Long, devices: List<MlsPinnedDevice>,
+        ): MlsDirectoryObservation {
+            observations += userId to devices
+            return nextObservation
+        }
+        override suspend fun unpublishedPackages(
+            ownerId: String, deviceId: String, now: Instant,
+        ): List<MlsLocallyPreparedPackage> = emptyList()
+        override suspend fun generatePackages(
+            ownerId: String, deviceId: String, count: Int, now: Instant, expiresAt: Instant,
+        ) = Unit
+        override suspend fun markPublished(
+            ownerId: String, deviceId: String, references: List<ByteArray>,
+        ): Boolean = true
+        override suspend fun execute(ownerId: String, request: ByteArray): ByteArray {
+            val command = Json.parseToJsonElement(request.decodeToString()).jsonObject
+            requests += command
+            val result = when (command["operation"]?.jsonPrimitive?.content) {
+                "verify_directory" -> buildJsonObject {
+                    put("matches_first_observed", true)
+                    put("independently_verified", false)
+                }
+                "has_group" -> JsonPrimitive(true)
+                "read_draft" -> draft?.let(::JsonPrimitive) ?: JsonNull
+                "save_draft" -> JsonPrimitive(true).also { draft = command["content"]?.jsonPrimitive?.content }
+                "clear_draft" -> JsonPrimitive(true).also { draft = null }
+                "prepared_for_content", "load_content" -> prepared
+                "stage", "complete" -> {
+                    val row = command.getValue("row").jsonObject
+                    buildJsonObject {
+                        put("message_id", row.getValue("id"))
+                        put("conversation_id", row.getValue("conversation_id"))
+                        put("client_id", row.getValue("client_id"))
+                        put("sender_id", stagedSender?.let(::JsonPrimitive) ?: row.getValue("sender_id"))
+                        put("sender_device_id", row.getValue("sender_device_id"))
+                        put("group_id", row.getValue("group_id"))
+                        put("epoch", row.getValue("epoch"))
+                        put("created_at_us", row.getValue("created_at_us"))
+                        put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
+                    }
+                }
+                else -> error("Unexpected fake operation")
+            }
+            return result.toString().encodeToByteArray()
+        }
+    }
+
+    @Test
+    fun directoryPinsAllInstallationsButCannotAssertIndependentVerification() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        assertTrue(adapter.verifyDirectory(alice, conversation, "alice-phone-01", roster))
+        assertEquals(listOf(alice, bob), bridge.observations.map { it.first })
+        assertEquals(2, bridge.observations.single { it.first == bob }.second.size)
+        assertFalse(adapter.isVerifiedForSend(alice, conversation))
+        assertEquals("verify_directory", bridge.requests.single().jsonObject["operation"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun missingOrChangedDevicePinStopsBeforeNativePreparation() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        assertFalse(adapter.verifyDirectory(alice, conversation, "alice-phone-01",
+            roster.map { if (it.userId == bob) it.copy(signatureKey = null) else it }))
+        assertTrue(bridge.requests.isEmpty())
+        assertTrue(bridge.observations.isEmpty())
+        bridge.nextObservation = MlsDirectoryObservation.Changed
+        assertFalse(adapter.verifyDirectory(alice, conversation, "alice-phone-01", roster))
+        assertTrue(bridge.requests.isEmpty())
+    }
+
+    @Test
+    fun mismatchedNativeSenderOrOwnerNeverDisplaysOpenedContent() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val row = MlsApplicationMessageDto(
+            id = message, conversationId = conversation, senderId = alice,
+            senderDeviceId = "alice-phone-01", clientId = client, groupId = groupId,
+            epoch = 1, membershipRevision = 5, wireVersion = 1,
+            wire = Base64.Default.encode(ByteArray(80) { 5 }), roster = roster,
+            createdAt = Instant.fromEpochSeconds(1_700_000_000L, 123_456_000),
+            deliveryOrder = 19,
+        )
+        bridge.stagedSender = bob
+        assertFailsWith<IllegalArgumentException> { adapter.stage(alice, row) }
+        assertEquals("1700000000123456", bridge.requests.last().jsonObject.getValue("row")
+            .jsonObject.getValue("created_at_us").jsonPrimitive.content)
+        assertFalse(bridge.requests.last().jsonObject.getValue("row").jsonObject.containsKey("created_at"))
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> { adapter.stage(alice, row) }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun protectedDraftIsPassedOnlyToTheBoundNativeHandle() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val draft = ComposerDraft("only in encrypted native storage")
+        adapter.saveDraft(alice, conversation, draft)
+        assertEquals(draft, adapter.readDraft(alice, conversation))
+        adapter.clearDraft(alice, conversation)
+        assertEquals(null, adapter.readDraft(alice, conversation))
+        owner.userId.value = bob
+        assertFailsWith<IllegalStateException> { adapter.saveDraft(alice, conversation, draft) }
+    }
+
+    @Test
+    fun disabledStateCannotProduceASecondCiphertext() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        assertFailsWith<IllegalArgumentException> {
+            adapter.prepareContent(alice, conversation, client, byteArrayOf(2, 123, 125),
+                MlsConversationStateDto(false, groupId, 1, 5))
+        }
+        assertFailsWith<IllegalStateException> {
+            adapter.prepareContent(alice, conversation, client, byteArrayOf(2, 123, 125),
+                MlsConversationStateDto(true, groupId, 1, 5))
+        }
+        assertTrue(bridge.requests.isEmpty())
+    }
+}

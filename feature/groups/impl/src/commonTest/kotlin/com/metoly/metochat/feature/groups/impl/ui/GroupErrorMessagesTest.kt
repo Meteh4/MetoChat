@@ -4,9 +4,11 @@ package com.metoly.metochat.feature.groups.impl.ui
 
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_unknown
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_encryption_unavailable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -20,6 +22,12 @@ class GroupErrorMessagesTest {
     fun `a block while managing friends reads like an unknown failure`() {
         assertEquals(Res.string.groups_error_friends, FriendError.Blocked.groupsMessage())
         assertEquals(FriendError.Unknown.groupsMessage(), FriendError.Blocked.groupsMessage())
+    }
+
+    @Test
+    fun `a group metadata refusal explains encrypted creation is not ready`() {
+        assertEquals(Res.string.groups_error_encryption_unavailable,
+            GroupError.EncryptionUnavailable.message())
     }
 
     @Test

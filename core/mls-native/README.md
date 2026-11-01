@@ -1,0 +1,102 @@
+# MLS native store (in progress)
+
+This **pre-release, Android-hosted** Rust library starts the SQLCipher-only product engine. It generates an
+Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed SQLite connection.
+The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
+signer, database owner, installation ID and pre-release schema format 2 are checked on restart.
+An older/unknown native file fails closed rather than being silently migrated or replaced; a
+reviewed forward migration is required before carrying real users across an engine update. No
+plaintext-database feature or unkeyed open/create API is provided.
+
+It records complete first-observed device rosters as **unverified**, rejecting changed keys,
+devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted
+immutable Welcome and reopens/validates the group on recipient join before any ACK. The
+`application.rs` slice also persists an epoch-1 send ratchet, exact ciphertext outbox and sender
+history in one SQLCipher transaction. It authenticates the receiving member and inner envelope,
+stages the receive ratchet/history before exposing content, completes a strictly increasing (not
+numerically consecutive) server cursor, handles exact own-device echoes and maintains protected
+local drafts. Confirmed sends appear in protected history before the own echo arrives. A pending
+send blocks a *new* sender generation for that group. Unsupported epoch/Commit/version stops.
+
+The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the
+**same** owner-bound handle as v1 enrollment (see the header for its exact wire/ownership contract).
+`AndroidMlsKeyVault`, `AndroidMlsSessionBridge`, and `jni/metochat_mls_jni.c` now wrap a
+no-backup SQLCipher file with an Android Keystore AES-GCM key, use the same serialized handle,
+copy/release ABI buffers correctly, and keep reads strictly open-only. A common KMP
+`NativeMlsSessionAdapter` maps the ABI to the data layer and always refuses to mark a first-
+observed directory independently verified. Isolated device instrumentation is present; the JNI C
+shim passes a host-header syntax check. **Neither Rust nor Kotlin nor Android device tests have run
+here.** Syntax checks are not native execution or cryptographic validation.
+
+Android now registers this same owner-bound host in its data-layer DI and attempts one-time
+provisioning/KeyPackage publication **only after** its authenticated device-session registration
+and refresh succeed. The app's sign-out/account-switch eraser closes the handle, rotates the
+no-backup device ID (avoiding server-pinned key replacement) and invalidates all production MLS
+vault aliases/files before publishing a different owner. The manual JNI `.so`
+files must be packaged before the app can actually use this host; missing libraries stop before
+creating an identity. Server migrations have **not** been deployed, so live onboarding/chat has
+not worked or been tested. iOS/Desktop hosts, complete offline/reconnect enrollment and membership
+Commits, independent identity verification, full-database rollback detection and encrypted media
+remain open. Never ship the incomplete engine or substitute the disposable
+`tools/openmls-feasibility` probe (which also supports plaintext storage). `verify_before_send`
+stays in force and the Android product adapter rejects every unverified send; the isolated smoke
+test uses synthetic accounts and never contacts Supabase.
+
+## Manual verification on a Rust-equipped machine
+
+1. Run `cargo generate-lockfile --manifest-path core/mls-native/Cargo.toml` and review/commit the
+   resolved production `Cargo.lock` and full transitive/native license inventory (T03).
+2. Run `cargo test --locked --manifest-path core/mls-native/Cargo.toml` on each supported host;
+   native tests cover the three-device initial Welcome, recipient re-open, signed package/ref
+   checks, stale pins, exact retries, transactional rollback, application sender/receiver/own
+   echo/history/drafts, and the v2 ABI. They have not run here.
+3. Run `./gradlew :core:data:jvmTest` for the common adapter/coordinator tests on a JDK/Gradle
+   machine and `npm test --prefix tools/group-e2ee-tests` for the isolated SQL/RPC suites.
+4. Run the separate Android device smoke test below. It covers the native file/Keystore/JNI
+   boundary, not a logged-in user's actual chat or cross-platform interoperability.
+
+## Manual Android phone smoke test (no app account or Supabase changes)
+
+Prerequisites: JDK/Android SDK+NDK, Rust **1.91+** with `cargo` and `rustup`, a connected
+**arm64-v8a** phone with USB debugging, and a working Gradle environment. Use the project's
+minSdk 24; the script cross-compiles both libraries with the NDK API-24 clang wrapper.
+
+```sh
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<installed-version>"
+rustup target add aarch64-linux-android
+./scripts/build-android-mls-native.sh arm64-v8a
+adb devices
+./gradlew :core:data:connectedAndroidDeviceTest --stacktrace
+# Optional: install the actual app with the packaged native host (MLS server migrations are
+# not deployed; this cannot currently send a production chat).
+./gradlew :androidApp:assembleDebug --stacktrace
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+If AGP's device-test task or class-filter property differs locally, list the actual tasks with
+`./gradlew :core:data:tasks --all | grep -i deviceTest` and run its connected device-test task.
+The test creates **only** random synthetic owners and an isolated
+`noBackupFilesDir/mls-native-device-tests` vault namespace, and erases its own aliases/files.
+It checks SQLCipher's non-plaintext header, a stable signer and exact KeyPackage retry across
+close/reopen, first-observed pins, a removed Keystore key, a partial provisioning marker and a
+wrong installation/owner. A separate three-store test creates and joins an epoch-1 Welcome,
+rejects a tampered Welcome/application wire, stages/completes authenticated application content,
+checks exact retry/cursors/history and reopens an encrypted draft. That test calls the native ABI
+**directly** with synthetic accounts to exercise crypto; the production KMP adapter STILL blocks
+send without independent verification. No package is published and no real chat/server is used.
+The generated `.so` files under `core/data/src/androidMain/jniLibs/<abi>` are gitignored;
+review signatures/ABI/license inventory and package **all** supported ABIs before a release.
+For an emulator, install the x86_64 Rust target and rerun the script with `x86_64`.
+Report the first Rust/NDK/Gradle/test failure with the entire stacktrace; do not erase a real
+user's MLS database to make a failed open pass. The local test namespace is separate.
+
+The host MUST generate a different high-entropy 32-byte key and installation ID for each
+installation, keep the key in an OS credential vault (never the DB/backup), use an app-private
+parent directory, serialize access to the store, and never replace a missing key or incomplete
+store with a fresh identity for an existing installation. `generate_packages` must return only
+committed public packages; `unpublished_packages` retries their *exact* bytes, and
+`mark_published_batch` is called only after the corresponding RPC succeeds or the authenticated
+exact-wire confirmation RPC matches every acknowledged reference. The server may have consumed
+packages after a lost reply; `confirm_mls_key_package_publications` can still confirm them.
+A mismatch must stop instead of regenerating the identity. A server directory alone does not
+authenticate a recipient's public key.

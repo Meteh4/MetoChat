@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.fake
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
@@ -36,6 +37,25 @@ internal class FakeMessageDao : MessageDao {
             .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
             .take(limit)
     }
+
+    /** Mirrors the widget query: omit own and sealed rows, rank within each chat, then cap globally. */
+    override fun observeRecentIncomingBalanced(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
+        rows.map { all ->
+            val seenPerChat = mutableMapOf<String, Int>()
+            all.values
+                .filter { it.senderId != viewerId && !it.isEncrypted }
+                .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+                .filter { row ->
+                    val seen = seenPerChat[row.conversationId] ?: 0
+                    if (seen >= perChat) {
+                        false
+                    } else {
+                        seenPerChat[row.conversationId] = seen + 1
+                        true
+                    }
+                }
+                .take(if (limit < 0) Int.MAX_VALUE else limit)
+        }
 
     override suspend fun sortKeys(conversationId: String): List<TimeKeyRow> =
         rows.value.values.filter { it.conversationId == conversationId }.map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
@@ -121,10 +141,19 @@ internal class FakeMediaFileDao : MediaFileDao {
 internal class FakeMetadataDao : MetadataDao {
 
     val rows = MutableStateFlow<Map<String, String>>(emptyMap())
+    var failDesignations: Boolean = false
 
     override suspend fun get(name: String): String? = rows.value[name]
 
+    override suspend fun listByPrefix(prefix: String): List<MetadataEntity> = rows.value
+        .filterKeys { it.startsWith(prefix) }
+        .toList().sortedBy { it.first }
+        .map { (name, value) -> MetadataEntity(name, value) }
+
     override suspend fun put(entry: MetadataEntity) {
+        if (failDesignations && entry.name.startsWith(E2eeKeyManager.DESIGNATED_PREFIX)) {
+            throw IllegalStateException("Designation storage unavailable")
+        }
         rows.update { it + (entry.name to entry.value) }
     }
 
@@ -137,6 +166,7 @@ internal class FakeMetadataDao : MetadataDao {
 internal class FakeOutboxDao : OutboxDao {
 
     val rows = MutableStateFlow<Map<String, OutboxEntity>>(emptyMap())
+    var failWrites: Boolean = false
 
     private val oldestFirst = compareBy<OutboxEntity> { it.createdAtMicros }.thenBy { it.clientId }
 
@@ -149,6 +179,7 @@ internal class FakeOutboxDao : OutboxDao {
     override suspend fun get(clientId: String): OutboxEntity? = rows.value[clientId]
 
     override suspend fun upsert(message: OutboxEntity) {
+        if (failWrites) throw IllegalStateException("Outbox storage unavailable")
         rows.update { current -> current + (message.clientId to message) }
     }
 

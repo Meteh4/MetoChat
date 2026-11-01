@@ -20,7 +20,7 @@ class ChatEncryptionUiTest(unittest.TestCase):
         # The composer sits directly in the normal-chat branch, for encrypted and legacy chats.
         self.assertRegex(
             screen,
-            r"else if \(!state\.isUnavailable && !state\.search\.isActive\) \{\s*ChatComposer\(",
+            r"else if \(!state\.isUnavailable\) \{\s*ChatComposer\(",
         )
         for source in ui.rglob("*.kt"):
             with self.subTest(source=source):

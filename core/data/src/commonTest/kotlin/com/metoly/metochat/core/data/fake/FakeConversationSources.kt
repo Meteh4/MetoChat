@@ -65,12 +65,16 @@ internal class FakeConversationDao : ConversationDao {
         }
     }
 
-    private fun List<ConversationEntity>.ordered(limit: Int): List<ConversationEntity> =
+    private fun Collection<ConversationEntity>.ordered(limit: Int): List<ConversationEntity> =
         sortedWith(
             compareByDescending<ConversationEntity> { it.pinnedAtMicros != null }
                 .thenByDescending { it.lastActivityMicros }
                 .thenByDescending { it.id },
         ).take(limit)
+
+    override fun observeWidgetConversations(): Flow<List<ConversationEntity>> = rows.map { all ->
+        all.values.ordered(Int.MAX_VALUE)
+    }
 
     override fun observeFirst(kind: String, limit: Int): Flow<List<ConversationEntity>> = rows.map { all ->
         all.values.filter { it.kind == kind }.ordered(limit)

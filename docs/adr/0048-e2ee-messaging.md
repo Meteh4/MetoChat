@@ -1,9 +1,10 @@
 # ADR 0048: End-to-End Encrypted Messaging
 
-- **Status:** Accepted (implementation complete; security sign-off pending)
-- **Date:** 2026-10-25, revised 2026-10-26
+- **Status:** Accepted (first-contact hardening pending build/test validation; security sign-off pending)
+- **Date:** 2026-10-25, revised 2026-10-31 (first-contact trust boundary)
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
+- **Pre-release only:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes a clean pre-release replacement after an interoperable reviewed protocol passes its gates. `verify_before_send` and the dual-path implementation below describe current development behavior, **not** a requirement to preserve plaintext conversations at first public release. All user-generated chat content must be E2EE at launch; no production legacy groups are assumed. Development-data cleanup requires separate authorization.
 
 ---
 
@@ -11,9 +12,15 @@
 
 MetoChat protects **message access** via RLS (conversation participants only) but not **message content**: Supabase, database backups, Storage objects and Edge Functions can all read a plaintext `body`. RLS is an access control, not content confidentiality.
 
-E2EE adds content confidentiality so that *content* is decryptable only by the endpoints. Metadata (who talked to whom, when, membership, unread counts, push triggers) remains server-visible by design.
+E2EE seals content for the device keys the clients accepted. With authentic peer keys, only the
+endpoints can decrypt it; at an unverified first contact the directory could substitute a key and
+read content sealed for that key. Metadata (who talked to whom, when, membership, unread counts,
+push triggers) remains server-visible by design.
 
-Chosen shape: **separate architecture** (task statement), changing **Storage + RPC schema**, with a **dual-write migration** — new direct conversations are E2EE-only, existing plaintext conversations keep working unchanged.
+Initial pre-release implementation shape: **separate architecture** (task statement), changing
+**Storage + RPC schema** with a dual-path development transition — new direct conversations are
+E2EE-only, while existing plaintext test conversations can still work today. ADR 0058 supersedes
+that retention policy for the **first public release**: no plaintext user chat is permitted then.
 
 ---
 
@@ -59,20 +66,22 @@ Why not a chain ratchet:
   identity key alone, so nothing has to be replayed in the order it was sent.
 
 **What this construction does and does not give.** The honest one-line statement of the protocol:
-*content is confidential to the two devices and authenticated; the identity key is the master
-secret for that side's whole history — whoever holds it can read everything that side ever sent or
-received, in every conversation.*
+*content is confidential to the keys the clients accepted, and ciphertext is authenticated to
+its header key, not to the server's sender-id column. Identifying the actual peer requires
+independent key verification and care when attributing a row to that peer. The identity key is the
+master secret for that side's whole history — whoever holds it can read everything that side ever
+sent or received, in every conversation.*
 
 | Property | Delivered? | Why |
 |---|---|---|
-| Nobody but the endpoints can read the content | **Yes** | AES-256-GCM under `HKDF(ss₁ ‖ ss₂)`; file keys never leave the sealed envelope. |
-| A server cannot substitute a key and have it accepted | **Yes** | TOFU pin per conversation + `KeyUntrusted`; the header is the AEAD's associated data (§2.2). |
-| A row's claimed sender cannot be forged | **Yes** | The sender key is inside the authenticated header and `sender_key_id` is cross-checked against it. |
+| Only the intended endpoints can read the content | **Conditional** | AES-256-GCM seals for the accepted keys, but a substituted *first* key lets its holder decrypt. Verify the safety number independently before relying on peer identity (§2.2). |
+| A server cannot substitute a key and have it accepted | **Not at first contact** | The first directory response is TOFU; subsequent changes are held as candidates and refused until the new number is compared. A missing pin also fails closed for incoming peer messages (§2.2). |
+| The ciphertext header's sender key is authenticated | **Yes, to the key** | The sender key is in the authenticated header and `sender_key_id` is cross-checked. The row's `sender_id` remains server metadata, not an authenticated part of this header; do not equate it with a verified account/person (§2.2). |
 | Tampering with a file, or reordering/duplicating its chunks, is detected | **Yes** | The chunk index is in the nonce *and* the AAD; a truncated tail is caught by the declared size (§2.6). |
-| A message already sealed cannot be read by someone who later steals the **sender's** key | **Yes** | `ss₂` is computed from an ephemeral private half that is destroyed after one message. |
+| A complete stored message remains private after later theft of the **sender's** key | **No** | The recipient payload's `ss₂` uses a destroyed ephemeral private half, but the stored self-copy is readable with that stolen sender key. Do not call this whole-message forward secrecy. |
 | A message already **received** cannot be read by someone who later steals **my** key | **No** | Both DH terms are recomputable from my static private key and the public keys in the header. |
 | A message I already **sent** cannot be read by someone who later steals my key | **No** | The self-copy is `HKDF(ECDH(my private, my public))` — derivable from the identity key. |
-| The identity private key never leaves the device | **Yes, since this ADR's F-1 work** | It lives in the device-local `metadata` table, excluded from Android cloud backup/device transfer and from iOS app-data backup (§2.5). |
+| The identity private key never leaves the device **in plaintext** | **Yes, by design** | It lives in device-local `metadata`, excluded from platform backups; an explicitly requested key backup exports a password-sealed copy (§2.5, §2.8). |
 | Post-compromise healing (a later message stays secret after a compromise) | **No** | That is what a ratchet would add, and it is the price of replayable history. |
 
 **This is a deliberate, recorded trade-off, not an oversight.** The alternative — a real double
@@ -85,9 +94,12 @@ on future work:
    it is only ever exported inside the password-sealed backup (§2.8), and it is erased when another
    account signs in on the same device. A restore of a different key rotates the published key and
    forces a new safety-number comparison (§2.2).
-2. **No document, comment or piece of UI may claim forward secrecy for the conversation as a
-   whole.** The lock means *the server cannot read this* — nothing more. Anything stronger than
-   that is only true at the message level, against the sender's key, and the wording says so.
+2. **No document, comment or piece of UI may claim forward secrecy or unconditional server-proof
+   identity from the lock.** It means the content is sealed to the locally pinned key, not that
+   the first directory key was authentic. The verified state means the user compared the number
+   with the peer outside this chat (§2.2). The recipient payload uses a per-message ephemeral
+   term, but the stored self-copy makes the **whole message** readable after sender-key theft;
+   neither the message nor the conversation should be called forward secret.
 
 A device compromise is therefore a **full-history compromise of that side** until the identity is
 replaced: the response to it is to forget the identity, publish a new key (which the peer sees as a
@@ -100,26 +112,42 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   so signing out, or another account signing in, erases it with the rest of the database.
 - The **public** half is published to `device_keys`; the private half never leaves the device
   except inside the password-sealed `key_backups` row.
-- Trust: **TOFU plus pinning**. The first peer key a conversation is activated with is pinned in
-  that conversation's metadata; `decryptSession` refuses a message whose sender key is not the
-  pinned one (`KeyUntrusted`), so a server cannot substitute a key of its own.
+- Trust: **TOFU plus pinning, not authenticated first contact**. `E2eeKeyManager.activate` fetches
+  the first peer public key from the server directory and pins it in conversation metadata without
+  an independent identity proof. A malicious or compromised directory can return its own key
+  *before* that pin exists; pinning alone cannot retroactively validate it. **Product policy is
+  verify before send:** the first directory key is fetched for display, but no direct E2EE text,
+  poll/ballot, edit, voice note, file upload or outbox retry is sent until the user compares its
+  complete safety number independently and stores trust for this account/key pair. A detected
+  rotation, an explicit mismatch or a missing directory answer blocks subsequent sends again.
+  Incoming **peer** ciphertext requires a pin and a locally resolved peer account; a self-copy
+  requires this device's authenticated sender key. AEAD authenticates a message *to its header
+  key*, not the human/account behind a directory response. The user must compare with the actual
+  peer over an independent channel: clicking through or entering a number copied from this chat
+  does not prove their identity.
 - **Safety number**: `SHA-256(len‖mine ‖ len‖theirs)` over the raw public keys, with the two keys
   sorted by their bytes so both devices hash the same pair in the same order, shown as 32 hex
   characters in groups of four. Both keys are in the digest on purpose: a number that described
   only the peer key would be *different on the two screens*, so reading it out loud would prove
   nothing, while a key substituted in the middle makes the two screens disagree. The chat shows the
-  number behind the lock in the top bar (menu → *Safety number*); a match is recorded in the trust
-  store and the lock turns accent-coloured, a mismatch leaves the dialog open saying so. Compared
-  whole — a prefix is not the number. The comparison itself is the app's dialog (`MetoAlertDialog`,
-  R-COMP-52): the subject's lit disc, the number in one grouped block on a raised surface, the
+  number behind the lock in the top bar (menu → *Safety number*); a match entered/scanned from the
+  **peer's own screen over an independently trusted channel** (in person or a separately trusted
+  call, not a screenshot/code in this chat) is recorded for that peer account and pair of keys. The
+  lock turns accent-coloured; a mismatch leaves the dialog open. Compare the whole number — a
+  prefix is not the number. Merely copying the number from one's *own* screen proves nothing.
+  The comparison itself is the app's dialog (`MetoAlertDialog`, R-COMP-52): the subject's lit disc, the number in one grouped block on a raised surface, the
   app's own field under it with the mismatch in its error text, and the stack of app buttons —
   never Material's `AlertDialog` with a `TextField`, which is what shipped first and is exactly the
   kind of local re-invention R-COMP-55 now forbids.
 - **Chat encryption indicator:** the top bar shows a lock when the chat is end-to-end encrypted;
-  its colour distinguishes verified from unverified keys. There is no persistent plaintext notice
-  above the composer, so it does not cover messages. This is a presentation decision, not a change
-  to encryption: legacy direct chats and groups can still be read by the server, and the absence of
-  a lock is not an explicit warning about that risk.
+  a visible *Unverified* label and the lock's colour distinguish a server-supplied first key from a
+  compared one. The Send action opens the safety-number dialog instead of clearing the composer or
+  uploading media while verification is missing; a separate send is required after verification.
+  The verification dialog explains the first-contact limit. There is no persistent plaintext
+  notice above the composer, so it does not cover messages. This is a presentation
+  decision, not a change to encryption: legacy direct chats and groups without an enabled
+  encrypted epoch can still be read by the server, and the absence of a lock is not an explicit
+  warning about that risk.
 - **The number is also a code, and can be scanned.** Thirty-two characters typed by hand are the
   very transcription the number exists to make unnecessary (2026-10-26 review, F-19), so the dialog
   draws the number as a QR code (`MetoQrCode`, shared with the invite screen) for the other phone
@@ -129,50 +157,78 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   a mismatch. The number block carries a grouped `contentDescription`, so a screen reader reads it
   in fours rather than spelling a 32-character token. A verification belongs to *that pair of keys*: when either
   device gets a new identity (a reinstall, a restore from a different backup), the number changes
-  and the chat reads unverified again, which is exactly the moment to compare it again.
-- **A pin can go stale, and that is a first-class flow.** A reinstall, a restore from a different
-  backup or an account switch on the peer's side publishes a *new* key while this chat still pins
-  the old one — which used to leave the conversation dead in both directions (their messages come
-  back `KeyUntrusted`, ours are sealed for a key nobody holds) with nothing on screen to explain
-  it. `E2eeKeyManager.refreshPeerKey` asks the directory whether the pin is still current (when the
-  chat opens, and after a message is refused as untrusted; throttled per conversation), and keeps a
-  different key aside as `e2ee_peer_key_changed:<conversationId>`. **Nothing uses it** until the
-  user reads the new safety number off the peer's screen and accepts it: accepting re-pins, drops
-  the opened-message cache and re-renders the timeline. A key the server hands over is never
-  trusted on its own — that is exactly what the pin is for.
+  and the chat reads unverified again, which is exactly the moment to compare it again. An older
+  trust-store format recorded only the number without the peer account; those records cannot prove
+  which person was verified, so they are ignored and the user must compare again after upgrading.
+- **A pin can go stale, and that is a first-class flow.** A reinstall, restore or account switch
+  can publish a new key; **so can a compromised directory**. The app cannot tell these apart.
+  `E2eeKeyManager.refreshPeerKey` keeps a different key as a candidate in
+  `e2ee_peer_key_changed:<conversationId>` and leaves the current pin in place. The dialog asks for
+  the *new* full number typed/scanned from the peer's screen on an independent channel; a click
+  alone cannot accept a server-provided candidate. A mismatch leaves the old pin intact; accepting
+  requires the candidate still match the key shown when the comparison began (including a race
+  with another directory response). On success it re-pins, revokes the previous verification,
+  records the new pair as verified for this peer, drops the opened-message cache and re-renders the
+  timeline. A changed key is never trusted on the server's word alone; the *first* pin remains TOFU.
 - One device per user is assumed: a message sealed for a peer's newest device key is not readable
   on that user's other devices. Multi-device fan-out is a follow-up (§4).
+
+**Residual first-contact risk and release boundary.** The selected direct-chat policy is
+**verify before send**, including the first encrypted message and every detected key rotation.
+An unverified first directory answer may still be malicious: its number differs from the genuine
+peer's screen, so only a genuine independent comparison can rule it out. Users could be deceived
+into comparing against a code controlled by the attacker, or a directory may deny access to a key;
+this is not a server-independent key-transparency protocol. Receiving unverified ciphertext is
+possible but never authorises a reply. A reported mismatch removes previous trust for a resolved
+peer/key pair when persistent storage succeeds; a failed write or conflicting account has only
+current-process UI protection and is an explicit release risk (§4). Group E2EE has a separate
+first-contact limit (ADR 0057) and is not fixed by the direct-chat gate.
+AppSec and an independent cryptography reviewer must approve the threat model, implementation and
+real-device behavior before any claim of external security sign-off. This work has not had that
+review, and JVM/device tests remain to be executed on an equipped machine (§4.1).
 
 ### 2.3 Message flow (new E2EE conversations)
 
 1. On sign-in, `E2eeKeyManager` creates/loads the identity and publishes its public key
    (`publish_device_key`).
 2. **New direct chat** (`createDirectConversation`): the chat is *designated* E2EE, then the peer's
-   key is fetched (`get_peer_device_key`, limited to conversation participants) and pinned as
-   `e2ee_peer_key:<conversationId>`. A failed fetch leaves `e2ee_pending:<conversationId>` behind;
-   the next send retries inside its network-retry loop.
-3. **Send**: `stateFor(conversation)` says whether the conversation is E2EE. If it is, the whole
+   key is fetched for the verification screen (`get_peer_device_key`, limited to participants) and
+   pinned as `e2ee_peer_key:<conversationId>`, together with its account id. A failed fetch leaves
+   `e2ee_pending:<conversationId>` behind; a send fails visibly rather than waiting to send when
+   a directory answer eventually appears. The user must open the safety number, compare it on a
+   separate channel and explicitly send again after successful verification.
+3. **Send**: a direct E2EE send first checks account-bound verification locally *before* preparing
+   or uploading media. Immediately before any upload and each encrypted RPC/retry it checks the
+   current directory answer against the verified pin; a changed or unavailable key blocks the send
+   and keeps a new candidate separate. A failed draft requires an explicit retry after comparison.
+   `stateFor(conversation)` then determines the sealing path. If E2EE, the whole
    content — text, caption, location, sticker, and the files' keys — is sealed into one envelope
-   (`SealedContent`, `encryptSession`) and stored with `send_encrypted_message`; a sealed copy is
-   cached per client id so a retry re-sends the same ciphertext. Files are sealed before they are
-   uploaded (§2.6). If the conversation is not E2EE, the legacy `send_message` path runs unchanged.
+   (`SealedContent`, `encryptSession`) and stored with `send_encrypted_message`; an in-memory sealed
+   copy is reused only under the same peer and sender identity. Before the first RPC, the outbox
+   durably binds that client id to both keys. A retry after key rotation or identity replacement
+   fails (`KeyChangedDuringSend`) rather than silently re-encrypting under an id whose old row the
+   server might already have stored. Files and their keys are persisted and sealed before any
+   upload (§2.6). If the conversation is not E2EE, the legacy `send_message` path runs unchanged.
    **An E2EE conversation never falls back to plaintext**: content that cannot be sealed (such as
    a file uploaded in the clear) fails visibly with `MessageError.EncryptionFailed`. Encrypted polls
    and ballots use the client-side tally described in ADR 0056.
-   The ciphertext also carries a copy sealed with a key derived from the sender's own key pair, so
-   the sender — and only the sender — can read the message back from the stored row, including
-   after restoring the identity on another installation; the conversation's peer pin does not
-   apply to one's own messages.
+   The ciphertext also carries a copy sealed to the sender's own identity key, so the sender can
+   read back what it sent, including after restoring that identity on another installation; the
+   conversation's peer pin does not apply to one's own copy. The recipient reads the other payload;
+   if its *first* directory key was substituted, the holder of that key can read it too (§2.2).
 4. **Receive**: `get_messages` returns the ciphertext columns; `DecryptMessageUseCase` decrypts off
-   the main thread, checking the sender key against the pinned peer key, and the result is cached
-   in memory by the ViewModel (never written back to Room as plaintext).
+   the main thread, resolving the direct participants from the locally owned account and pinned
+   conversation, then requiring the authenticated header key's self/peer role to match the row's
+   `sender_id`. Unknown or conflicting participants fail closed. The opened result is cached in
+   memory by the ViewModel (never written back to Room as plaintext).
 5. A conversation that was never designated is *not* converted, except when a ciphertext arrives in
    it — proof that the other side already treats it as E2EE.
 6. **Edit**: the row has no body the server could write into, so the edit is applied on the device —
    the message is opened, its text or caption replaced (`withEditedText`) and the whole content
    sealed again for the same peer key, which `edit_encrypted_message` stores in place of the old
    ciphertext. Same rules as a plaintext edit: own message, not deleted, fifteen-minute window.
-7. **Forward**: the server cannot copy a row it cannot read, so a message of an E2EE conversation is
+7. **Forward**: the server can copy ciphertext bytes but cannot open and re-seal them for the
+   destination's key and payload context. A message of an E2EE conversation is therefore
    forwarded by sending it again from this device ([resentDraftOf]) — the copy is sealed for the
    conversation it lands in, and it is refused for kinds that cannot be sent again (a poll, a
    tombstone).
@@ -195,7 +251,11 @@ Both are closed by binding the message into the authenticated plaintext: the env
 (`SealedContent`) carries the conversation id and the client id it was sealed for, and `open`
 refuses a payload that names a different one. The binding is *inside* the AEAD, so it cannot be
 edited without breaking the tag, and the wire format of the header does not change. The chat-list
-preview knows the conversation but no client id, so it checks the conversation only.
+preview knows the conversation but no client id, so it checks the conversation only. Separately,
+the direct reader validates the claimed row `sender_id` against locally resolved self/peer accounts
+and the header's authenticated key role. The server still controls row metadata; the check prevents
+relabelling an old self-copy as a peer message (and vice versa) but cannot certify a first directory
+key that the users never verified.
 
 Limits, recorded rather than implied:
 
@@ -244,9 +304,11 @@ storage object = AES-256-GCM(chunk₀) ‖ AES-256-GCM(chunk₁) ‖ …
 message payload = { …, "key": { key, noncePrefix, chunkSizeBytes } }   // inside the ciphertext
 ```
 
-The key travels **inside the sealed message**, never to Storage, so the object is uploaded with a
-neutral `application/octet-stream` type and Storage never learns what it holds. On the reading side
-the app downloads the ciphertext, opens it into the local copy (or the cache) and only ever keeps
+The key travels **inside the sealed message**, never directly to Storage, so the object is
+uploaded with a neutral `application/octet-stream` type and Storage holds ciphertext, not a
+plaintext file. If a user is tricked into *verifying* an attacker's substituted first key, that
+key's holder can also open the file key inside a subsequently sent message (§2.2). On the reading side the app downloads the ciphertext, opens it into the local copy (or
+cache) and only ever keeps
 the plaintext file. Consequences worth stating:
 
 - the sender's key is stored with the delivery *before* the first byte is uploaded, and is reused on
@@ -272,8 +334,9 @@ would have returned a row it could no longer open. `ciphertext`, `nonce`, `sende
 readable by the conversation's participants only, exactly like `get_encrypted_messages`.
 
 Push notifications stay generic: the notification text is built from the message row, which for a
-sealed message holds no readable content, and **no picture is attached to it** — the server never
-sees a poster or a photo it could show. That is enforced where the push is built, not merely where
+sealed message holds no plaintext content, and **no picture is attached to it** — the push worker
+is not given a plaintext poster or photo. This push behavior does not fix a substituted first key
+(§2.2). It is enforced where the push is built, not merely where
 it is drawn: `send-push` selects `is_encrypted` and both `loadFirstAttachment` (one query fewer) and
 `notificationAttachment` (`_shared/content.ts`) answer `null` for a sealed row, because the object
 behind `storage_path`/`thumbnail_path` is ciphertext — a panel would render garbage and the app
@@ -365,9 +428,10 @@ nobody can read it on the server:
 - the manifest counts them (`e2ee_device_keys`, `e2ee_key_backups`) so a consumer can tell an empty
   account from a failed section.
 
-What the export deliberately does not contain is a decrypted history: producing one would need the
-backup password, which the server never has, and would make the export a second, unguarded copy of
-everything the feature exists to protect.
+What the export deliberately does not contain is a decrypted history: a legitimate recovery needs
+the device identity key or the backup password (neither is included in the plaintext export), and
+adding a decrypted copy would leave it unguarded. This is not a guarantee against a directory
+attacker that substituted a first key and received content sealed for it (§2.2).
 
 ### 2.10 The chat list shows what a sealed message says
 
@@ -377,16 +441,20 @@ last line is not usable. The preview is therefore opened on the device:
 
 - the list RPC returns the newest message's `ciphertext`, `nonce` and `sender_key_id` next to the
   columns it already returned (they are `null` for a plaintext row). The RPC stays `security
-  invoker`, so `messages` RLS still decides who may read that ciphertext: the server hands the
-  addressee their own mail, and still cannot read a word of it;
-- `SealedPreviewOpener` opens it with the same `decryptSession` and the same peer key pin the
-  timeline uses. A message sealed by a key the conversation is not pinned to is *not* shown, and
-  neither is one whose peer key cannot be resolved yet (an own message still opens: its self copy
-  is sealed under a key only this device can derive);
+  invoker`, so `messages` RLS still decides who may read that ciphertext. The server hands the
+  addressee ciphertext; a server/directory adversary that substituted the first peer key may
+  also be able to decrypt it (§2.2);
+- `SealedPreviewOpener` opens it with the same `decryptSession` and peer key pin as the timeline.
+  The list's displayed peer account must also equal the locally pinned account. A ciphertext
+  sealed by a different key or attributed to the wrong sender/profile is *not* shown, nor is one
+  whose peer cannot be resolved (an authenticated own copy remains readable after the peer pin
+  is temporarily unavailable);
 - the opened content fills in the preview — text or caption, and for media the file name, the
   duration and the number of attachments, which the server does not have for a sealed message;
-- the opened preview never leaves memory: it lives in a bounded per-account cache keyed by
-  ciphertext (an edit produces new ciphertext, so a stale entry can never be shown). The cached
+- the opened direct preview never leaves memory: a bounded per-account cache includes conversation,
+  sender id and the **complete** ciphertext envelope (ciphertext, nonce, key id), and the current
+  peer pin/role is checked before every cache hit. A modified sender label or nonce cannot reuse
+  cached plaintext. Group previews re-verify their signature and epoch on every read. The cached
   conversation stores `last_message_ciphertext` / `_nonce` / `_sender_key_id` /
   `_is_encrypted` — never a plaintext preview, exactly like the sealed messages themselves
   (§2.7). A preview that cannot be opened (no identity yet, key still being fetched, a corrupt
@@ -432,23 +500,66 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
 - Push stays generic and the chat list names a sealed message instead of showing an empty line;
   link previews are switched off in an encrypted chat, and message search runs on the device
   rather than asking the server to match ciphertext (§2.6, ADR 0054).
-- Sending in an E2EE conversation can fail (`EncryptionFailed`) where plaintext sending would not
-  have: polls, and a peer that has not published a key yet.
+- Sending in a direct E2EE conversation can fail visibly (`VerificationRequired`,
+  `KeyChangedDuringSend` or `EncryptionFailed`) where plaintext sending would not: missing or
+  changed peer key, no independent safety-number comparison, or content that cannot be sealed.
 - Media in an E2EE conversation costs one download per file per device before it renders: the
   object cannot be streamed, and the plain copy is what the UI is handed.
 
 ## 4. Open items
 
+- **First-contact policy and independent review (F07):** Product chose *verify before send* for
+  direct chats. Local guards and negative/restart tests cover the first key, pending rotations,
+  outbox idempotency and direct-row attribution; this is **not** independent security sign-off.
+  Run the cross-platform suites and two-device tests (§4.1), review the UI/copy/accessibility and
+  obtain an external AppSec/cryptography assessment before stronger identity/confidentiality
+  claims. The server still provides the first key, and users must compare with the real peer, not
+  a code supplied by the server or through this chat.
+- **Failure to persist a new chat's E2EE designation:** creation now returns an error rather than
+  opening a plaintext composer; the current process also remembers the designation on write
+  failure. If the server created the row but local persistence failed, a later process can lose
+  that session-only marker and treat a subsequently listed chat as legacy plaintext. Before a
+  release claiming all new direct chats are verify-before-send, give the designation a durable
+  fail-closed source (or remove the legacy plaintext fallback), then test crash/restart and
+  recovery from local storage failures. No in-memory guard establishes a post-restart guarantee.
+- **Trust revocation edge cases:** if local key-store writes fail, the mismatch remains blocked
+  only for this process. If a server row conflicts with the locally pinned peer account,
+  `reportMismatch` cannot identify which account's record to revoke; the UI blocks the current
+  process, but an earlier record could be reused after a restart if the conflict disappears.
+  Durable fail-closed revocation for both cases is required before a strong cross-restart claim.
+- **Authenticated row attribution beyond direct chat:** direct E2EE checks the server row's claimed
+  `sender_id` against local participants and the cryptographic self/peer role. Older group flows
+  use their separate epoch signatures (ADR 0057). The server-authored metadata is not a proof of
+  real-world identity; the first-key comparison remains necessary.
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
 - **Multi-device E2EE**: the current accepted direction is ADR 0052 (explicit QR linking that transfers the shared account identity inside a ciphertext-only relay). Linked installations can decrypt the account's encrypted history; revoking a login session cannot erase an identity-key copy already transferred. The independent-key/fan-out proposal in ADR 0051 is superseded, and key-backup restore remains distinct from device linking.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
-- **Group chats**: sender keys for the group session, currently groups stay plaintext. The schema
-  sketched in `20261112120000_e2ee_group_sessions.sql` is applied and **inert** — no client code
-  writes to it, no grants beyond the RPCs — and the migration header says so. Either the feature
-  lands, or those tables are dropped in a migration of their own.
+- **Group chats**: group epoch keys/signatures use the separate design in ADR 0057. The direct-chat
+  *verify-before-send* gate in this ADR is not a claim that group membership or sender identity has
+  the same out-of-band verification policy; audit group downgrade and member verification on their
+  own terms.
 - **Full-history encrypted search**: the current device search covers the opened timeline only
   (ADR 0054). Searching older history without sending the query to the server would need a
   device-side ciphertext scan/index and a clear cost/coverage contract.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.
+
+### 4.1 F07 verification gate
+
+- Run `./gradlew :core:crypto:jvmTest :core:domain:jvmTest :core:data:jvmTest
+  :feature:chat:impl:jvmTest` and Android/iOS suites on equipped machines. These tests must cover
+  substituted/missing keys, full-number and QR mismatches, stale candidate rejection, trust across
+  restarts, role-relabelled rows, preview cache tampering, failed media preflight, fresh directory
+  rotation, failed designation writes/restarts, and an attempted outbox client id after process
+  death. This workspace lacks a JDK/Gradle toolchain; source inspection and XML/Python tests are
+  **not** Kotlin test execution.
+- On two real devices, compare the complete number in person or over an independently trusted
+  call. Confirm that an untouched first-contact chat says *Unverified*, matching numbers become
+  *Verified*, and a different/rotated key changes the badge and cannot be accepted by tapping
+  without a comparison. Repeat the mismatch and candidate-race cases with the scanner on both
+  mobile platforms; Desktop uses typed comparison.
+- Product selected verified-before-send; confirm on devices that first-message attempts preserve
+  drafts and upload nothing, and that reporting a mismatch/rotation blocks another send until the
+  *new* number is independently compared. Obtain independent AppSec and cryptography sign-off;
+  until then, only the conditional claims in §2.1–2.2 are permitted.

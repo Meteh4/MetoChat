@@ -11,6 +11,16 @@ import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.DeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsConversationCreationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsInitialWelcomeRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsRoutingRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsRoutingRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseGroupKeyRemoteDataSource
@@ -65,6 +75,13 @@ public val networkModule: Module = module {
     singleOf(::SupabaseGroupKeyRemoteDataSource) { bind<GroupKeyRemoteDataSource>() }
     singleOf(::SupabaseDeviceLinkRemoteDataSource) { bind<DeviceLinkRemoteDataSource>() }
     singleOf(::SupabaseKeyBackupRemoteDataSource) { bind<KeyBackupRemoteDataSource>() }
+    // MLS directory and opaque message relay are transport only. The shipping message repository
+    // must not consume them before native trust, transactional ratchet/outbox and receive exist.
+    singleOf(::SupabaseMlsKeyPackageRemoteDataSource) { bind<MlsKeyPackageRemoteDataSource>() }
+    singleOf(::SupabaseMlsConversationCreationRemoteDataSource) { bind<MlsConversationCreationRemoteDataSource>() }
+    singleOf(::SupabaseMlsInitialWelcomeRemoteDataSource) { bind<MlsInitialWelcomeRemoteDataSource>() }
+    singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
+    singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseDeviceSessionRemoteDataSource) { bind<DeviceSessionRemoteDataSource>() }

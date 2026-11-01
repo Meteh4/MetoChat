@@ -5,17 +5,32 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
+import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
@@ -49,7 +64,13 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
+import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
@@ -95,6 +116,7 @@ class OfflineFirstMessageRepositoryTest {
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
+    private val mlsRemote = FakeMlsRoutingRemoteDataSource()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
     private val timelines: List<MessageTimeline>
@@ -119,12 +141,42 @@ class OfflineFirstMessageRepositoryTest {
         applicationScope = scope,
     )
 
+    private fun groupSession(remote: StubGroupRemote) = GroupMessageCipherSession(
+        distributor = GroupSenderKeyDistributor(
+            crypto = cryptoPlatform,
+            remote = remote,
+            store = PersistentGroupKeySessionStore(InMemoryCryptoKeyStore()),
+            pins = PersistentGroupMemberKeyPins(InMemoryCryptoKeyStore()),
+            envelopes = GroupSenderKeyEnvelopeCodec(cryptoPlatform),
+            selfUserId = { ME },
+        ),
+        selfUserId = { ME },
+    )
+
+    private suspend fun pinPeer(publicKey: String, verified: Boolean = true) {
+        deviceKeys.peerKeys.value = deviceKeys.peerKeys.value + (PEER to publicKey)
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_ACCOUNT_PREFIX + conversationId.value, PEER))
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, publicKey))
+        // Sign-in assigns the identity to the local data owner before any safety-number check.
+        // Without this marker E2eeKeyManager.prepareIdentity() correctly treats the identity as
+        // belonging to an unknown account and replaces it, invalidating the fixture's verification.
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        if (verified) {
+            val number = requireNotNull(cryptoPlatform.safetyNumberOf(publicKey))
+            cryptoPlatform.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = true)
+        }
+    }
+
     /** [scope] is the "application": canceling it is like the app being killed. */
     private fun TestScope.repository(
         scope: CoroutineScope = backgroundScope,
         imageCompressor: ImageCompressor = PassThroughImageCompressor,
         videoTranscoder: VideoTranscoder = NoVideoTranscoder,
         videoInspector: VideoInspector = FakeVideoInspector(),
+        groupGate: GroupEncryptionGate? = null,
+        groupSession: GroupMessageCipherSession? = null,
+        mlsMessages: MlsApplicationMessages? = null,
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -152,6 +204,10 @@ class OfflineFirstMessageRepositoryTest {
             clock = object : Clock {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
+            groupGate = groupGate,
+            groupSession = groupSession,
+            mlsRouting = MlsRoutingGate(mlsRemote, owner),
+            mlsMessages = mlsMessages,
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
@@ -202,6 +258,159 @@ class OfflineFirstMessageRepositoryTest {
             val shownTwice = timeline.outgoing.map { it.clientId }.intersect(timeline.messages.map { it.clientId }.toSet())
             assertTrue(shownTwice.isEmpty(), "A message was shown twice: $shownTwice")
         }
+    }
+
+    @Test
+    fun `pending MLS chat never sends text through a legacy RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("private"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "An MLS draft cannot enter Room before routing")
+        assertTrue(repository.requiresSealedSend(conversationId))
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+    }
+
+    @Test
+    fun `MLS text uses the native history and never stores a plaintext Room message or draft`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("only MLS sees this"))
+        runCurrent()
+
+        assertEquals(listOf("only MLS sees this"), latest.texts())
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(1, relay.sent.size)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "The legacy Room outbox must remain empty")
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty(), "Only native protected history holds MLS content")
+    }
+
+    @Test
+    fun `MLS-from-birth group cannot be mistaken for the older sealed-group transport`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }))
+        observe(repository)
+
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        repository.sendMessage(conversationId, MessageDraft.Text("group secret"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(remote.sentRequests.isEmpty())
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun `unknown MLS routing fails before even a raw attachment upload`() = runTest {
+        mlsRemote.failure = IllegalStateException("MLS routing unavailable")
+        val repository = repository()
+        observe(repository)
+        files.files["picked/private.pdf"] = ByteArray(100)
+
+        repository.sendMessage(conversationId, MessageDraft.Document(
+            LocalFile("picked/private.pdf", "private.pdf", 100, "application/pdf"),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "An unknown route cannot persist a plaintext draft")
+    }
+
+    @Test
+    fun `an offline queued draft is stopped when the conversation requires MLS on reconnect`() = runTest {
+        network.isOnline.value = false
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("queued"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+
+        mlsRemote.protectedConversations += CONVERSATION
+        network.isOnline.value = true
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "The stale legacy draft must be purged on cutover")
+        repository.retryMessage(conversationId, latest.outgoing.single().clientId)
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(relay.sent.isEmpty(), "Retry may not retarget a legacy client ID as MLS")
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun `a protected forward is not copied by the server`() = runTest {
+        remote.storeFromPeer("Private source")
+        mlsRemote.protectedConversations += TARGET
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(remote.stored.none { it.conversationId == TARGET })
+    }
+
+    @Test
+    fun `MLS search query is never sent to the legacy server search`() = runTest {
+        val repository = repository()
+        assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "public term"))
+        assertEquals(listOf("public term"), remote.searchedQueries)
+
+        mlsRemote.protectedConversations += CONVERSATION
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            repository.searchMessages(conversationId, "private message text"))
+        assertEquals(listOf("public term"), remote.searchedQueries)
+    }
+
+    @Test
+    fun `unavailable MLS routing fails closed before server search`() = runTest {
+        mlsRemote.failure = IllegalStateException("No routing answer")
+        val repository = repository()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            repository.searchMessages(conversationId, "private term"))
+        assertTrue(remote.searchedQueries.isEmpty())
+    }
+
+    @Test
+    fun `designated direct E2EE search never exposes the query to the server`() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + CONVERSATION, PEER))
+        val repository = repository()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            repository.searchMessages(conversationId, "private term"))
+        assertTrue(remote.searchedQueries.isEmpty())
     }
 
     @Test
@@ -412,11 +621,13 @@ class OfflineFirstMessageRepositoryTest {
         var cachedMessage: Message? = null
         val firstOpen = backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
-                cachedMessage = result.getOrNull()?.messages?.single()
+                // The pager may emit an empty/offline snapshot before the remote page completes.
+                // Cache the *loaded* row, not an intermediate empty emission.
+                result.getOrNull()?.takeIf { it.isLoaded }?.messages?.singleOrNull()?.let { cachedMessage = it }
             }
         }
         runCurrent()
-        val expected = assertNotNull(cachedMessage)
+        val expected = assertNotNull(cachedMessage, "The first page was not cached before reopening")
         firstOpen.cancel()
         runCurrent()
 
@@ -514,6 +725,649 @@ class OfflineFirstMessageRepositoryTest {
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
     }
 
+    @Test
+    fun anUnverifiedFirstKeyCannotUploadMediaOrSendAndRequiresAUserRetry() = runTest {
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        val key = peer.identityOrNull()!!.publicKey
+        pinPeer(key, verified = false)
+        val repository = repository()
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/unverified.jpg"] = photo
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/unverified.jpg", "unverified.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.VerificationRequired), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.stored.isEmpty())
+
+        cryptoPlatform.setDeviceTrusted(
+            DeviceFingerprint(UserId(PEER), "", cryptoPlatform.safetyNumberOf(key)!!), trusted = true,
+        )
+        runCurrent()
+        assertTrue(remote.stored.isEmpty(), "verification never silently sends a queued draft")
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertTrue(remote.stored.single().isEncrypted)
+        assertEquals(1, media.uploadedPaths.size)
+    }
+
+    @Test
+    fun anUnavailableOutboxPreventsTheEncryptedRpc() = runTest {
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(key)
+        outboxDao.failWrites = true
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("never leave without a durable binding"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(remote.stored.isEmpty())
+    }
+
+    @Test
+    fun anUnavailableOutboxPreventsAnEncryptedMediaUpload() = runTest {
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(key)
+        outboxDao.failWrites = true
+        val repository = repository()
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/storage.jpg"] = photo
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/storage.jpg", "storage.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.stored.isEmpty())
+    }
+
+    @Test
+    fun rotationDuringPhotoPreparationPreventsAnyStorageUpload() = runTest {
+        val firstKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(firstKey)
+        val nextKey = CryptoPlatform().ensureIdentity().publicKey
+        val repository = repository(imageCompressor = { bytes, _, _, _ ->
+            deviceKeys.peerKeys.value = mapOf(PEER to nextKey)
+            bytes
+        })
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/rotated.jpg"] = photo
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/rotated.jpg", "rotated.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.VerificationRequired), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.stored.isEmpty())
+        assertEquals(nextKey, metadata.rows.value[E2eeKeyManager.CHANGED_PREFIX + conversationId.value])
+    }
+
+    @Test
+    fun aDirectoryRotationBetweenUiRefreshesCannotReceiveTheNextEncryptedSend() = runTest {
+        val firstKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(firstKey)
+        val nextKey = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to nextKey)
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("only after comparing again"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.VerificationRequired), latest.outgoing.single().status)
+        assertEquals(nextKey, metadata.rows.value[E2eeKeyManager.CHANGED_PREFIX + conversationId.value])
+        assertTrue(remote.stored.isEmpty())
+
+        pinPeer(nextKey) // Models the user's independent comparison and acceptance of the candidate.
+        metadata.delete(E2eeKeyManager.CHANGED_PREFIX + conversationId.value)
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertTrue(remote.stored.single().isEncrypted)
+    }
+
+    @Test
+    fun anEncryptedEditAndBallotAreBlockedUntilThePeerKeyIsVerifiedAgain() = runTest {
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        val key = peer.identityOrNull()!!.publicKey
+        pinPeer(key)
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Poll("Where?", listOf("Here", "There"), multiple = false))
+        runCurrent()
+        val poll = latest.messages.single()
+        val option = poll.pollOptions().first().id
+        assertTrue(remote.stored.single().isEncrypted)
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", cryptoPlatform.safetyNumberOf(key)!!), false)
+
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired),
+            repository.editMessage(poll.id, "changed"))
+        assertTrue(remote.editedCiphertexts.isEmpty())
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired),
+            repository.voteOnPoll(conversationId, poll.id, listOf(option)))
+        assertTrue(remote.encryptedBallots.isEmpty())
+    }
+
+    @Test
+    fun anEncryptedOutboxRetryAfterRestartUsesTheExactPersistedCiphertext() = runTest {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(peerKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("same ciphertext after restart"))
+        runCurrent()
+
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val sealed = assertNotNull(saved.sealedContent, "ciphertext must be durable before the RPC")
+        assertEquals(peerKey, saved.encryptedForPeerKey)
+        firstRun.cancel()
+        runCurrent()
+        remote.sendGate = null
+        gate.complete(Unit)
+
+        val second = repository()
+        observe(second)
+        assertEquals(1, remote.stored.size)
+        assertEquals(sealed.ciphertext, remote.stored.single().ciphertext)
+        assertEquals(sealed.nonce, remote.stored.single().nonce)
+        assertEquals(sealed.senderKeyId, remote.stored.single().senderKeyId)
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun aPlaintextDuplicateCannotConfirmAnEncryptedDirectSend() = runTest {
+        pinPeer(CryptoPlatform().ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        // Simulate a lost response to an earlier, pre-release plaintext attempt with this id.
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            body = "old plaintext",
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed attempt"))
+        runCurrent()
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertNotNull(saved.sealedContent)
+        assertEquals("old plaintext", remote.stored.single().body)
+
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertEquals(listOf("client-1"), remote.sentClientIds, "never retry an incompatible row under the same id")
+
+        // A subsequent page refresh must not hide the warning behind the older plaintext row.
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+
+        val restarted = repository()
+        observe(restarted)
+        assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertEquals(listOf("client-1"), remote.sentClientIds, "a failed attempt must not auto-retry after restart")
+    }
+
+    @Test
+    fun aDifferentEncryptedDuplicateCannotConfirmAnEncryptedDirectSend() = runTest {
+        pinPeer(CryptoPlatform().ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            ciphertext = "different ciphertext",
+            nonce = "different nonce",
+            senderKeyId = "different key",
+            isEncrypted = true,
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed attempt"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertNotNull(outboxDao.rows.value["client-1"])
+        assertEquals(1, remote.sentClientIds.size)
+    }
+
+    @Test
+    fun anUnknownGroupFlagNeverUploadsPlaintextMediaOrForwardsOnTheServer() = runTest {
+        val groupRemote = StubGroupRemote() // A failed RPC or missing group row gives no answer.
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/group.jpg"] = ByteArray(128) { it.toByte() }
+
+        assertTrue(repository.requiresSealedSend(conversationId))
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/group.jpg", "group.jpg", 128, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertTrue(groupRemote.calls >= 2)
+    }
+
+    @Test
+    fun anUnknownGroupFlagNeverWritesPlaintextText() = runTest {
+        val gate = GroupEncryptionGate(StubGroupRemote(), conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("keep this off the server"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun anUnknownLocalConversationKindCannotAuthorizeAPlaintextMediaUpload() = runTest {
+        val groupRemote = StubGroupRemote()
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { null })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/unknown.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/unknown.jpg", "unknown.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun aKnownDirectChatDoesNotNeedAGroupFlagToUseItsPreReleasePath() = runTest {
+        val groupRemote = StubGroupRemote()
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("direct chat"))
+        runCurrent()
+
+        assertEquals("direct chat", remote.sentRequests.single().body)
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun theExactSealedGroupResponseConfirmsAndRemovesTheOutbox() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("sealed group text"))
+        runCurrent()
+
+        assertTrue(repository.hasActiveGroupEncryption(conversationId))
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertTrue(remote.stored.single().isEncrypted)
+        assertNotNull(remote.stored.single().signature)
+        assertTrue(latest.outgoing.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun aSealedGroupLocationTransmitsOnlyCiphertextAndOpensOnTheDevice() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        val location = MessageContent.Location(GeoPoint(41.2867, 36.33), "Meeting place")
+
+        repository.sendMessage(conversationId, MessageDraft.Location(location.point, location.label))
+        runCurrent()
+
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertEquals(MessageKindDto.LOCATION, remote.sentGroupRequests.single().kind)
+        assertTrue(remote.sentRequests.isEmpty())
+        val stored = remote.stored.single()
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertNull(stored.latitude)
+        assertNull(stored.longitude)
+        assertNull(stored.locationLabel)
+        assertNotNull(stored.ciphertext)
+        assertEquals(location, repository.openGroupContent(stored.toDomain()))
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun aPlaintextDuplicateCannotConfirmASealedGroupSend() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        remote.stored += MessageDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            conversationId = CONVERSATION,
+            senderId = ME,
+            clientId = "client-1",
+            body = "legacy group text",
+            createdAt = Instant.fromEpochSeconds(1),
+        )
+
+        repository.sendMessage(conversationId, MessageDraft.Text("group ciphertext"))
+        runCurrent()
+
+        assertEquals(1, remote.sentGroupRequests.size)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertTrue(saved.sealedGroupIntent)
+        assertNotNull(saved.sealedContent)
+        assertEquals("legacy group text", remote.stored.single().body)
+    }
+
+    @Test
+    fun aDisabledGroupCannotUploadPlaintextMediaEvenBeforeItsFlagChanges() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/disabled.jpg"] = ByteArray(64)
+
+        assertFalse(repository.requiresSealedSend(conversationId)) // Legacy text is still pre-release behavior.
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/disabled.jpg", "disabled.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(media.objects.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertNotNull(outboxDao.rows.value["client-1"], "the failed draft remains available for a safe retry")
+
+        // Uploaded stickers use a different preparer branch but must obey the same Storage gate.
+        val stickerBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50)
+        files.files["picked/disabled.webp"] = stickerBytes
+        repository.sendMessage(conversationId, MessageDraft.UploadedSticker(
+            LocalFile("picked/disabled.webp", "disabled.webp", stickerBytes.size.toLong(), "image/webp"),
+        ))
+        runCurrent()
+
+        assertEquals(2, latest.outgoing.size)
+        assertTrue(latest.outgoing.all { it.status == OutgoingMessageStatus.Failed(MessageError.EncryptionFailed) })
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(media.objects.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun aDisabledGroupRetainsThePreReleaseTextPath() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }))
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("pre-release group text"))
+        runCurrent()
+
+        assertEquals("pre-release group text", remote.sentRequests.single().body)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun aDisabledGroupMediaRetryAfterRolloutAndRestartUploadsOnlyCiphertext() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(
+            scope = CoroutineScope(backgroundScope.coroutineContext + firstRun),
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+        )
+        observe(first)
+        files.files["picked/rollout.jpg"] = ByteArray(96)
+        first.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/rollout.jpg", "rollout.jpg", 96, "image/jpeg")),
+        ))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        firstRun.cancel()
+        runCurrent()
+
+        groupRemote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
+        val second = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote), // Empty membership snapshot refuses the final seal.
+        )
+        observe(second)
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertEquals(1, media.objects.size)
+        assertTrue(remote.sentClientIds.isEmpty())
+        val attempted = LocalJson.decodeFromString(
+            Delivery.serializer(), requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson,
+        )
+        assertTrue(attempted.sealedGroupIntent)
+        assertTrue(attempted.mediaKeys.isNotEmpty())
+    }
+
+    @Test
+    fun aKnownDirectChatCanStillUploadMediaWithTheGroupGatePresent() = runTest {
+        val groupRemote = StubGroupRemote()
+        val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" }))
+        observe(repository)
+        files.files["picked/direct.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/direct.jpg", "direct.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(listOf("image/jpeg"), media.uploadedTypes)
+        assertEquals(1, remote.sentRequests.single().attachments.size)
+        assertEquals(0, groupRemote.calls)
+    }
+
+    @Test
+    fun anEnabledGroupWithoutAGroupCipherNeverUploadsMedia() = runTest {
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val gate = GroupEncryptionGate(groupRemote, conversationKind = { "group" })
+        val repository = repository(groupGate = gate)
+        observe(repository)
+        files.files["picked/no-cipher.jpg"] = ByteArray(64)
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/no-cipher.jpg", "no-cipher.jpg", 64, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun aGroupAttemptKeepsItsSealedIntentAcrossRolloutRollbackAndRestart() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
+        val session = groupSession(groupRemote) // Empty membership snapshot refuses the final seal.
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(
+            scope = CoroutineScope(backgroundScope.coroutineContext + firstRun),
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = session,
+        )
+        observe(first)
+        files.files["picked/intent.jpg"] = ByteArray(96)
+        first.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/intent.jpg", "intent.jpg", 96, "image/jpeg")),
+        ))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        val stored = requireNotNull(outboxDao.rows.value["client-1"])
+        val attempted = LocalJson.decodeFromString(Delivery.serializer(), stored.deliveryJson)
+        assertTrue(attempted.sealedGroupIntent)
+        assertTrue(remote.sentClientIds.isEmpty())
+        firstRun.cancel()
+        runCurrent()
+
+        groupRemote.state = GroupEncryptionStateDto(enabled = false, epoch = 2)
+        val second = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = session,
+        )
+        observe(second)
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertTrue(remote.sentClientIds.isEmpty(), "a disabled server flag must not downgrade a persisted sealed attempt")
+        assertEquals(1, groupRemote.calls) // The retry needs its durable intent, not a new flag.
+    }
+
+    @Test
+    fun aPreUpgradeAttemptWithoutPersistedCiphertextCannotBeRetried() = runTest {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(peerKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("may already have reached the server"))
+        runCurrent()
+
+        val savedEntity = requireNotNull(outboxDao.rows.value["client-1"])
+        val attempted = LocalJson.decodeFromString(Delivery.serializer(), savedEntity.deliveryJson)
+        assertNotNull(attempted.sealedContent)
+        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(
+            deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
+        ))
+        firstRun.cancel()
+        runCurrent()
+        remote.sendGate = null
+        gate.complete(Unit)
+
+        val second = repository()
+        observe(second)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        val emissions = results.size
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertEquals(emissions, results.size) // Never show a misleading Sending transition.
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
+    fun aDurablyAttemptedClientIdCannotBeRetargetedToANewVerifiedPeerKeyAfterRestart() = runTest {
+        val firstKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(firstKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("not safe to retarget"))
+        runCurrent()
+        val attempted = assertNotNull(outboxDao.rows.value["client-1"])
+        assertTrue(attempted.deliveryJson.contains(firstKey), "recipient binding must be durable before the RPC")
+        firstRun.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        remote.sendGate = null
+
+        // The old RPC might have succeeded before the process died. Even with a *verified* new
+        // key, the same client id cannot be re-encrypted or sent to a different recipient.
+        val nextKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(nextKey)
+        val second = repository()
+        observe(second)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.KeyChangedDuringSend), latest.outgoing.single().status)
+        assertTrue(remote.stored.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(firstKey, LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson).encryptedForPeerKey)
+    }
+
+    @Test
+    fun aRestoredSenderIdentityCannotReuseAnAttemptedClientId() = runTest {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(peerKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("do not replay from another identity"))
+        runCurrent()
+        val originalSender = cryptoPlatform.identityOrNull()!!.keyId
+        val attempted = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertEquals(originalSender, attempted.encryptedSenderKeyId)
+        firstRun.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        remote.sendGate = null
+
+        val replacement = CryptoPlatform().also { it.ensureIdentity() }
+        cryptoPlatform.importKeyBundle(replacement.exportKeyBundle())
+        pinPeer(peerKey) // The new pair is separately verified, but this client id belongs to the old one.
+        val second = repository()
+        observe(second)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.KeyChangedDuringSend), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
     /**
      * The whole point of ADR 0048 §2.6: in an encrypted chat the photo does not go to Storage as a
      * photo. The object is ciphertext under a neutral type, and the only thing that can open it —
@@ -529,7 +1383,7 @@ class OfflineFirstMessageRepositoryTest {
                 """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
         )
         // A pinned peer key is what makes a conversation E2EE; no network is involved.
-        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+        pinPeer(peerKeyPair.publicKey)
 
         val repository = repository()
         observe(repository)
@@ -604,7 +1458,7 @@ class OfflineFirstMessageRepositoryTest {
             """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
                 """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
         )
-        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+        pinPeer(peerKeyPair.publicKey)
 
         val repository = repository()
         observe(repository)
@@ -717,6 +1571,40 @@ class OfflineFirstMessageRepositoryTest {
 
         assertTrue(media.uploadedPaths.isEmpty())
         assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().content)
+    }
+
+    @Test
+    fun aSealedDirectLocationKeepsCoordinatesOutOfTheRpc() = runTest {
+        val peer = CryptoPlatform()
+        pinPeer(peer.ensureIdentity().publicKey)
+        val repository = repository()
+        observe(repository)
+        val location = MessageContent.Location(GeoPoint(41.2867, 36.33), "Meeting place")
+
+        repository.sendMessage(conversationId, MessageDraft.Location(location.point, location.label))
+        runCurrent()
+
+        assertTrue(remote.sentRequests.isEmpty())
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.LOCATION, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertNull(stored.latitude)
+        assertNull(stored.longitude)
+        assertNull(stored.locationLabel)
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(
+                ciphertext = assertNotNull(stored.ciphertext),
+                nonce = assertNotNull(stored.nonce),
+                senderKeyId = assertNotNull(stored.senderKeyId),
+            ),
+            expectedSenderKeys = null,
+        )
+        val opened = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, stored.clientId)),
+        )
+        assertEquals(location, opened.content)
+        assertTrue(latest.outgoing.isEmpty())
     }
 
     @Test
@@ -849,6 +1737,51 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         assertEquals(emptyList(), latest.messages.single().reactions)
+    }
+
+    @Test
+    fun `edit without a classified local message never sends text to the old RPC`() = runTest {
+        val message = remote.storeFromPeer("Only on the server")
+        val repository = repository()
+
+        assertEquals(AppResult.Failure(MessageError.MessageNotFound),
+            repository.editMessage(MessageId(message.id), "private edit text"))
+        assertTrue(remote.editedBodies.isEmpty())
+    }
+
+    @Test
+    fun `MLS edit never uses the plaintext legacy edit RPC`() = runTest {
+        remote.storeFromPeer("A stale legacy row")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+        mlsRemote.protectedConversations += CONVERSATION
+
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed),
+            repository.editMessage(id, "private edit text"))
+        assertTrue(remote.editedBodies.isEmpty())
+    }
+
+    @Test
+    fun `reaction without a classified local message never sends an emoji to the old RPC`() = runTest {
+        val message = remote.storeFromPeer("Not in the device database yet")
+        val repository = repository()
+
+        assertEquals(AppResult.Failure(MessageError.MessageNotFound),
+            repository.setReaction(MessageId(message.id), "🔥"))
+        assertTrue(remote.reactionAttempts.isEmpty())
+    }
+
+    @Test
+    fun `MLS reaction never uses the plaintext legacy reaction RPC`() = runTest {
+        remote.storeFromPeer("A stale legacy row")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+        mlsRemote.protectedConversations += CONVERSATION
+
+        assertEquals(AppResult.Failure(MessageError.EncryptionFailed), repository.setReaction(id, "🔥"))
+        assertTrue(remote.reactionAttempts.isEmpty())
     }
 
     @Test
@@ -1004,7 +1937,7 @@ class OfflineFirstMessageRepositoryTest {
     fun encryptedPollIsSealedAndVotesAreAuthenticatedAndTalliedLocally() = runTest {
         val peer = CryptoPlatform().also { it.ensureIdentity() }
         cryptoPlatform.ensureIdentity()
-        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peer.identityOrNull()!!.publicKey))
+        pinPeer(peer.identityOrNull()!!.publicKey)
         metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value, PEER))
         val repository = repository()
         observe(repository)
@@ -1079,12 +2012,14 @@ class OfflineFirstMessageRepositoryTest {
     fun theChangeCursorStepsBackByTheOverlap() = runTest {
         val repository = repository()
         observe(repository)
-        val stored = metadata.rows.value.values.single()
+        val storedCursor = metadata.rows.value.entries.single {
+            it.key.startsWith(OfflineFirstMessageRepository.CHANGES_CURSOR_PREFIX)
+        }.value
 
         remote.changes.emit(Unit)
         runCurrent()
 
-        assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
+        assertEquals(Instant.parse(storedCursor) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }
 
     @Test
@@ -1149,6 +2084,21 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(AppResult.Failure(MessageError.Unknown), outcome)
         assertEquals(emptyList(), latest.messages.single().reactions)
+    }
+
+    private class StubGroupRemote : GroupKeyRemoteDataSource {
+        var state: GroupEncryptionStateDto? = null
+        var snapshot: List<GroupKeySnapshotMemberDto> = emptyList()
+        var calls = 0
+
+        override suspend fun fetchState(groupId: String): GroupEncryptionStateDto? {
+            calls++
+            return state
+        }
+
+        override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = snapshot
+        override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
+        override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
     }
 
     private companion object {

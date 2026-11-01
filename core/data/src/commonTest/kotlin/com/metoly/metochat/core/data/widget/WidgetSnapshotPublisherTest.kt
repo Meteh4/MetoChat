@@ -27,7 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -162,7 +163,13 @@ class WidgetSnapshotPublisherTest {
             clock = Clock.System,
             applicationScope = backgroundScope,
         )
-        advanceUntilIdle()
+        // backgroundScope work is intentionally skipped by advanceUntilIdle. Drive the publisher's
+        // debounce and the first retry explicitly so every assertion observes a completed write.
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
     }
 
     private object EmptyDataSources : WidgetDataSources {

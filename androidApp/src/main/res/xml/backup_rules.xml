@@ -9,9 +9,11 @@
     - `file` holds the decrypted copies of sealed media, the outbox and the sticker library;
     - `external` is not used at all.
 
-    Settings do follow the user, through the preferences below. History does not need a backup: it
-    comes back from the server as ciphertext, and the password-sealed key backup is the one path
-    that is allowed to restore readability — which is the promise the backup sheet makes.
+    Settings do follow the user, through the preferences below. The MLS installation ID now lives
+    only in noBackupFilesDir: copying an ID without its Android Keystore key could reuse a pinned
+    device ID with a different signing key. The SQLCipher DB and wrapped key live there too.
+    History does not need an Android backup: it comes back from the server as ciphertext, and the
+    password-sealed key backup is the only reviewed history recovery path.
 -->
 <full-backup-content>
     <exclude domain="database" path="." />

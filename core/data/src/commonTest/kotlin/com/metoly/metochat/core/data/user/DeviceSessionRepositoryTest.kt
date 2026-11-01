@@ -6,6 +6,8 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsEnrollmentOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -32,7 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -65,7 +66,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto, otherDto) }
         val repository = repository(remote = remote)
 
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(1, remote.registerCalls)
         assertEquals("current", repository.sessions.value?.first()?.id)
@@ -74,15 +75,45 @@ class DeviceSessionRepositoryTest {
     }
 
     @Test
+    fun `MLS onboarding starts only after authenticated registration and refresh`() = runTest {
+        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
+        val onboarding = FakeMlsOnboarding()
+        repository(remote = remote, mlsOnboarding = onboarding)
+        runCurrent()
+        assertEquals(listOf("user-1" to "installation-1"), onboarding.calls)
+
+        val noCurrent = FakeMlsOnboarding()
+        repository(remote = FakeDeviceSessionRemote().apply {
+            listResult = listOf(otherDto)
+        }, mlsOnboarding = noCurrent)
+        runCurrent()
+        assertTrue(noCurrent.calls.isEmpty())
+
+        val refreshFailed = FakeMlsOnboarding()
+        repository(remote = FakeDeviceSessionRemote().apply {
+            listFailure = IllegalStateException("offline")
+        }, mlsOnboarding = refreshFailed)
+        runCurrent()
+        assertTrue(refreshFailed.calls.isEmpty())
+
+        val registrationFailed = FakeMlsOnboarding()
+        repository(remote = FakeDeviceSessionRemote().apply {
+            registerFailure = IllegalStateException("offline")
+        }, mlsOnboarding = registrationFailed)
+        runCurrent()
+        assertTrue(registrationFailed.calls.isEmpty())
+    }
+
+    @Test
     fun `realtime signal refreshes the list`() = runTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, repository.sessions.value?.size)
 
         remote.listResult = listOf(currentDto, otherDto)
         remote.signals.emit(Unit)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(2, repository.sessions.value?.size)
     }
@@ -91,7 +122,7 @@ class DeviceSessionRepositoryTest {
     fun `revoking a device removes its row`() = runTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto, otherDto) }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
 
         val result = repository.revoke("other")
 
@@ -107,7 +138,7 @@ class DeviceSessionRepositoryTest {
             revokeOthersResult = 1
         }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
 
         val result = repository.revokeOthers()
 
@@ -121,11 +152,11 @@ class DeviceSessionRepositoryTest {
         val owner = FakeOwner("user-1")
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val repository = repository(remote = remote, owner = owner)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, repository.sessions.value?.size)
 
         owner.userId.value = null
-        advanceUntilIdle()
+        runCurrent()
 
         assertNull(repository.sessions.value)
     }
@@ -136,32 +167,33 @@ class DeviceSessionRepositoryTest {
         val clock = FakeClock(Instant.parse("2026-10-21T10:00:00Z"))
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, clock = clock, liveUpdates = liveUpdates)
-        advanceUntilIdle()
+        runCurrent()
 
         // Registration just reported in, so an immediate foreground entry stays quiet.
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, remote.touchCalls)
 
         clock.current += 6.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, remote.touchCalls)
 
         clock.current += 2.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, remote.touchCalls)
 
         clock.current += 10.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, remote.touchCalls)
     }
 
     /**
-     * The ticker is off unless a test asks for it: an endless `delay` chain would make
-     * `advanceUntilIdle` run for ever, which is exactly what most tests rely on not happening.
+     * The ticker is off unless a test asks for it. All repository jobs live in backgroundScope,
+     * which advanceUntilIdle deliberately skips; runCurrent drives their immediate work without
+     * accidentally advancing a periodic ticker.
      */
     @Test
     fun `a list that reports the session ended signs this device out`() = runTest {
@@ -172,7 +204,7 @@ class DeviceSessionRepositoryTest {
             sessionRepository = sessionRepository,
             mapError = { DeviceSessionError.SessionEnded },
         )
-        advanceUntilIdle()
+        runCurrent()
 
         // Registration and the launch-time refresh succeeded; the server now says the session died.
         remote.listFailure = IllegalStateException("MC028")
@@ -192,7 +224,7 @@ class DeviceSessionRepositoryTest {
             sessionRepository = sessionRepository,
             mapError = { DeviceSessionError.Network },
         )
-        advanceUntilIdle()
+        runCurrent()
 
         remote.listFailure = IllegalStateException("offline")
         repository.refresh()
@@ -205,7 +237,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, liveUpdates = liveUpdates, heartbeatInterval = 15.minutes)
-        advanceUntilIdle()
+        runCurrent()
 
         // No `advanceUntilIdle` past this point: the ticker is an endless delay chain.
         liveUpdates.enterForeground()
@@ -227,7 +259,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, liveUpdates = liveUpdates, heartbeatInterval = 15.minutes)
-        advanceUntilIdle()
+        runCurrent()
 
         liveUpdates.enterForeground()
         runCurrent()
@@ -252,6 +284,7 @@ class DeviceSessionRepositoryTest {
         sessionRepository: FakeSessionRepository = FakeSessionRepository(),
         mapError: (Throwable) -> DeviceSessionError = { it.toDeviceSessionError() },
         heartbeatInterval: Duration? = null,
+        mlsOnboarding: MlsDeviceOnboarding? = null,
     ): SupabaseDeviceSessionRepository = SupabaseDeviceSessionRepository(
         remote = remote,
         owner = owner,
@@ -263,8 +296,19 @@ class DeviceSessionRepositoryTest {
         ioDispatcher = UnconfinedTestDispatcher(testScheduler),
         touchInterval = 5.minutes,
         heartbeatInterval = heartbeatInterval,
+        mlsOnboarding = mlsOnboarding,
         mapError = mapError,
     )
+}
+
+private class FakeMlsOnboarding : MlsDeviceOnboarding {
+    val calls = mutableListOf<Pair<String, String>>()
+    override suspend fun afterRegisteredDeviceSession(
+        ownerId: String, deviceId: String, now: Instant,
+    ): MlsEnrollmentOutcome {
+        calls += ownerId to deviceId
+        return MlsEnrollmentOutcome.Available(1)
+    }
 }
 
 private class FakeOwner(initialUserId: String?) : LocalDataOwner {
@@ -323,6 +367,7 @@ private class FakeDeviceSessionRemote : DeviceSessionRemoteDataSource {
     var listResult: List<DeviceSessionDto> = emptyList()
     var listFailure: Throwable? = null
     var registerCalls: Int = 0
+    var registerFailure: Throwable? = null
     var touchCalls: Int = 0
     var revokeOthersCalls: Int = 0
     var revokeOthersResult: Int = 0
@@ -341,6 +386,7 @@ private class FakeDeviceSessionRemote : DeviceSessionRemoteDataSource {
         appVersion: String?,
     ) {
         registerCalls++
+        registerFailure?.let { throw it }
     }
 
     override suspend fun touchDeviceSession() {

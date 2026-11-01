@@ -562,9 +562,14 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
+    val needsPeerVerification = (state.isEncrypted || state.security != null) && state.peer?.isGroup != true &&
+        state.security?.isVerified != true
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, needsPeerVerification) {
         ComposerActions(
-            onSend = { text -> onAction(ChatAction.SendMessage(text)) },
+            onSend = { text ->
+                onAction(ChatAction.SendMessage(text))
+                !needsPeerVerification
+            },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
             onOpenAttachment = { key -> onAction(ChatAction.OpenMediaEditor(key)) },
@@ -760,9 +765,9 @@ internal fun ChatScreen(
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
                                 isVerified = state.security?.isVerified == true,
-                                onOpenSecurity = state.security?.let {
+                                onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
                                     { onAction(ChatAction.OpenSecurityDialog) }
-                                },
+                                } else null,
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -857,6 +862,7 @@ internal fun ChatScreen(
                 canEditVideos = state.canEditVideos,
                 canCompressVideos = state.canCompressVideos,
                 captionState = composerState,
+                requiresPeerVerification = needsPeerVerification,
                 toastState = mediaToastState,
                 onAction = onAction,
                 onAddMore = pickers.pickMedia,
@@ -889,7 +895,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                isPollSheetOpen = false
+                if (!needsPeerVerification) isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
@@ -952,46 +958,52 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
         )
     }
-    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
-        // The native camera sheet lives outside Compose: the theme and the copy cross into it.
-        val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
-        val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
-        val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
-        val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
-        val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
-            {
-                onAction(
-                    ChatAction.ScanSafetyNumber(
-                        accentArgb = accentArgb,
-                        title = scanTitle,
-                        subtitle = scanSubtitle,
-                        cancelLabel = scanCancel,
-                    ),
-                )
-            }
+    // The native camera sheet lives outside Compose: resolve its copy before opening either
+    // safety-number dialog, and carry the number shown when the scan started for key changes.
+    val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
+    val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
+    val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
+    val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+    val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
+        { changedKeyNumber: String? ->
+            onAction(
+                ChatAction.ScanSafetyNumber(
+                    accentArgb = accentArgb,
+                    title = scanTitle,
+                    subtitle = scanSubtitle,
+                    cancelLabel = scanCancel,
+                    changedKeyNumber = changedKeyNumber,
+                ),
+            )
         }
-        // The number and the comparison are the ViewModel's (ChatSecurityUi); verifying a wrong
-        // one keeps this open with the mismatch under the field.
+    }
+    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
+        // A first-use number is only marked verified after the other screen was compared.
         SafetyNumberVerificationDialog(
             safetyNumber = security.safetyNumber,
             isMismatch = security.isMismatch,
+            isVerified = security.isVerified,
             onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
             onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
+            onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
             canScan = security.canScanSafetyNumber,
-            onScan = onScanSafetyNumber,
+            onScan = { onScanSafetyNumber(null) },
         )
     }
-    // The peer reinstalled: the new number is shown, and nothing is pinned until the user says the
-    // two screens match (ADR 0048 §2.2).
-    val changedSafetyNumber = state.security
-        ?.takeIf { security -> security.isKeyChangeDialogVisible }
-        ?.changedSafetyNumber
-    if (changedSafetyNumber != null) {
-        PeerKeyChangedDialog(
-            newSafetyNumber = changedSafetyNumber,
-            onAccept = { onAction(ChatAction.AcceptPeerKeyChange) },
-            onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
-        )
+    // A reinstall, restore or directory substitution: a different key stays pending until the
+    // number on the peer's screen is entered/scanned, not merely accepted with a tap.
+    state.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
+        security.changedSafetyNumber?.let { changedSafetyNumber ->
+            PeerKeyChangedDialog(
+                newSafetyNumber = changedSafetyNumber,
+                isMismatch = security.isKeyChangeMismatch,
+                onAccept = { entered -> onAction(ChatAction.AcceptPeerKeyChange(entered, changedSafetyNumber)) },
+                onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
+                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
+                canScan = security.canScanSafetyNumber,
+                onScan = { onScanSafetyNumber(changedSafetyNumber) },
+            )
+        }
     }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(

@@ -1,0 +1,522 @@
+use super::*;
+use openmls::prelude::tls_codec::Deserialize as _;
+use rusqlite::params;
+use std::{path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+const ALICE: [u8; 16] = [0x33; 16];
+const BOB: [u8; 16] = [0x44; 16];
+const CONVERSATION: [u8; 16] = [0x11; 16];
+const BOOTSTRAP: [u8; 16] = [0x22; 16];
+const REVISION: u32 = 5;
+
+struct Device {
+    path: PathBuf,
+    key: [u8; 32],
+    store: MlsDeviceStore,
+    member: Member,
+}
+
+impl Device {
+    fn new(dir: &std::path::Path, label: &str, owner: [u8; 16], key_byte: u8, id: &str, revision: i64) -> Self {
+        let path = dir.join(format!("{label}.db"));
+        let key = [key_byte; 32]; // Disposable test fixtures; NEVER shipping vault keys.
+        let store = MlsDeviceStore::create(&path, owner, id, &key).unwrap();
+        let member = Member {
+            user_id: owner, device_id: id.to_owned(), signature_key: store.signature_key(),
+            directory_revision: revision,
+        };
+        Self { path, key, store, member }
+    }
+
+    fn reopen(&self) -> MlsDeviceStore {
+        MlsDeviceStore::open(&self.path, self.member.user_id, &self.member.device_id, &self.key).unwrap()
+    }
+}
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    alice: Device,
+    bob: Device,
+    tablet: Device,
+    bob_package: crate::PendingPackage,
+    tablet_package: crate::PendingPackage,
+    members: Vec<Member>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let alice = Device::new(directory.path(), "alice", ALICE, 0x91, "alice-phone-01", 4);
+        let bob = Device::new(directory.path(), "bob", BOB, 0x92, "bob-phone-01", 7);
+        let tablet = Device::new(directory.path(), "tablet", BOB, 0x93, "bob-tablet-02", 7);
+        let members = vec![alice.member.clone(), bob.member.clone(), tablet.member.clone()];
+        let own = [crate::ObservedDevice {
+            device_id: alice.member.device_id.clone(), signature_key: alice.member.signature_key,
+        }];
+        let peers = [bob.member.clone(), tablet.member.clone()].map(|member| crate::ObservedDevice {
+            device_id: member.device_id, signature_key: member.signature_key,
+        });
+        for device in [&alice, &bob, &tablet] {
+            assert_eq!(device.store.observe_directory(ALICE, 4, &own),
+                Ok(crate::DirectoryObservation::FirstObservedUnverified));
+            assert_eq!(device.store.observe_directory(BOB, 7, &peers),
+                Ok(crate::DirectoryObservation::FirstObservedUnverified));
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let bob_package = bob.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+        let tablet_package = tablet.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+        Self { _directory: directory, alice, bob, tablet, bob_package, tablet_package, members }
+    }
+
+    fn claimed(&self) -> Vec<ClaimedPackage> {
+        [(&self.bob, &self.bob_package), (&self.tablet, &self.tablet_package)]
+            .into_iter().map(|(device, package)| ClaimedPackage {
+                target: PackageTarget { member: device.member.clone(), package_ref: package.reference },
+                wire: package.wire.clone(),
+            }).collect()
+    }
+
+    fn prepare(&self) -> Result<PreparedWelcome, BootstrapError> {
+        self.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION, &self.members, &self.claimed())
+    }
+
+    fn accept(&self, device: &Device, prepared: &PreparedWelcome) -> Result<JoinOutcome, BootstrapError> {
+        let package = if device.member.device_id == self.bob.member.device_id {
+            &self.bob_package
+        } else { &self.tablet_package };
+        device.store.accept_initial(
+            CONVERSATION, BOOTSTRAP, prepared.group_id, REVISION, &self.alice.member,
+            &self.members, &prepared.recipients, package.reference, &prepared.wire,
+        )
+    }
+}
+
+#[test]
+fn three_independent_encrypted_stores_reopen_the_same_signed_epoch_one_group() {
+    let fixture = Fixture::new();
+    let prepared = fixture.prepare().unwrap();
+    assert_eq!(prepared.roster.len(), 3);
+    assert_eq!(prepared.recipients.len(), 2);
+    assert_ne!(prepared.group_id, [0; 32]);
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION).unwrap(), Some(prepared.clone()));
+    assert_eq!(fixture.prepare(), Err(BootstrapError::Conflict));
+    assert_eq!(fixture.accept(&fixture.bob, &prepared), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.accept(&fixture.tablet, &prepared), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.accept(&fixture.bob, &prepared), Ok(JoinOutcome::AlreadyStored));
+
+    let reopened_alice = fixture.alice.reopen();
+    let reopened_bob = fixture.bob.reopen();
+    let reopened_tablet = fixture.tablet.reopen();
+    assert_eq!(reopened_alice.load_prepared_initial(CONVERSATION).unwrap(), Some(prepared.clone()));
+    assert_eq!(reopened_bob.accept_initial(CONVERSATION, BOOTSTRAP, prepared.group_id,
+        REVISION, &fixture.alice.member, &fixture.members, &prepared.recipients,
+        fixture.bob_package.reference, &prepared.wire), Ok(JoinOutcome::AlreadyStored));
+
+    let group_id = GroupId::from_slice(&prepared.group_id);
+    let mut alice_group = MlsGroup::load(reopened_alice.storage(), &group_id).unwrap().unwrap();
+    let mut bob_group = MlsGroup::load(reopened_bob.storage(), &group_id).unwrap().unwrap();
+    let mut tablet_group = MlsGroup::load(reopened_tablet.storage(), &group_id).unwrap().unwrap();
+    for group in [&alice_group, &bob_group, &tablet_group] {
+        assert_eq!(group.epoch().as_u64(), 1);
+        assert_eq!(group.members().count(), 3);
+    }
+    // Cryptographic cross-device check. This is an isolated Rust test, NOT the product's
+    // authenticated app send/receive implementation or Android/iOS/Desktop interop evidence.
+    let signer = SignatureKeyPair::read(reopened_alice.storage(),
+        &fixture.alice.member.signature_key, SUITE.signature_algorithm()).unwrap();
+    let wire = alice_group.create_message(&reopened_alice, &signer, b"ciphertext from native group")
+        .unwrap().to_bytes().unwrap();
+    for (provider, group) in [(&reopened_bob, &mut bob_group), (&reopened_tablet, &mut tablet_group)] {
+        let input = MlsMessageIn::tls_deserialize_exact(&wire).unwrap()
+            .try_into_protocol_message().unwrap();
+        let message = group.process_message(provider, input).unwrap();
+        assert_eq!(message.credential().serialized_content(), fixture.alice.member.credential().as_slice());
+        match message.into_content() {
+            ProcessedMessageContent::ApplicationMessage(content) =>
+                assert_eq!(content.into_bytes(), b"ciphertext from native group"),
+            _ => panic!("expected an authenticated MLS application message"),
+        }
+    }
+}
+
+#[test]
+fn bad_signed_package_reference_or_incomplete_pin_set_never_leaks_welcome() {
+    let fixture = Fixture::new();
+    let mut claimed = fixture.claimed();
+    claimed[0].target.package_ref[0] ^= 1;
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &fixture.members, &claimed), Err(BootstrapError::PackageRefMismatch));
+    let mut claimed = fixture.claimed();
+    let last = claimed[0].wire.len() - 1;
+    claimed[0].wire[last] ^= 1;
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &fixture.members, &claimed), Err(BootstrapError::InvalidKeyPackage));
+    let missing_tablet = fixture.members[..2].to_vec();
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &missing_tablet, &fixture.claimed()), Err(BootstrapError::IncompleteRoster));
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION), Ok(None));
+    assert_eq!(fixture.prepare().unwrap().roster.len(), 3);
+}
+
+#[test]
+fn sender_or_group_substitution_rolls_back_private_package_consumption_before_ack() {
+    let fixture = Fixture::new();
+    let prepared = fixture.prepare().unwrap();
+    let mut wrong_wire = prepared.wire.clone();
+    let last = wrong_wire.len() - 1;
+    wrong_wire[last] ^= 1;
+    assert_eq!(fixture.bob.store.accept_initial(CONVERSATION, BOOTSTRAP,
+        prepared.group_id, REVISION, &fixture.alice.member, &fixture.members,
+        &prepared.recipients, fixture.bob_package.reference, &wrong_wire),
+        Err(BootstrapError::WrongWelcome));
+    let mut other_group = prepared.group_id;
+    other_group[0] ^= 1;
+    assert_eq!(fixture.bob.store.accept_initial(CONVERSATION, BOOTSTRAP,
+        other_group, REVISION, &fixture.alice.member, &fixture.members,
+        &prepared.recipients, fixture.bob_package.reference, &prepared.wire),
+        Err(BootstrapError::WrongWelcome));
+    let mut changed_sender = fixture.alice.member.clone();
+    changed_sender.signature_key = [0x99; 32];
+    assert_eq!(fixture.bob.store.accept_initial(CONVERSATION, BOOTSTRAP,
+        prepared.group_id, REVISION, &changed_sender, &fixture.members,
+        &prepared.recipients, fixture.bob_package.reference, &prepared.wire),
+        Err(BootstrapError::WrongSigner));
+    assert!(MlsGroup::load(fixture.bob.store.storage(),
+        &GroupId::from_slice(&prepared.group_id)).unwrap().is_none());
+    assert_eq!(fixture.accept(&fixture.bob, &prepared), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.bob.store.accept_initial(CONVERSATION, BOOTSTRAP,
+        prepared.group_id, REVISION, &fixture.alice.member, &fixture.members,
+        &prepared.recipients, fixture.bob_package.reference, &wrong_wire),
+        Err(BootstrapError::Conflict));
+    assert_eq!(fixture.accept(&fixture.bob, &prepared), Ok(JoinOutcome::AlreadyStored));
+}
+
+#[test]
+fn interrupted_welcome_outbox_write_rolls_back_mls_group_and_claimed_refs() {
+    let fixture = Fixture::new();
+    fixture.alice.store.connection().execute_batch(
+        "create trigger deny_welcome before insert on mls_initial_welcome_outbox \
+         begin select raise(abort, 'interrupted before Welcome commit'); end;",
+    ).unwrap();
+    assert_eq!(fixture.prepare(), Err(BootstrapError::Storage));
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION), Ok(None));
+    let refs: i64 = fixture.alice.store.connection().query_row(
+        "select count(*) from mls_claimed_refs", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(refs, 0);
+    let groups: i64 = fixture.alice.store.connection().query_row(
+        "select count(*) from mls_group_binding", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(groups, 0);
+    fixture.alice.store.connection().execute_batch("drop trigger deny_welcome").unwrap();
+    assert_eq!(fixture.prepare().unwrap().recipients.len(), 2);
+}
+
+#[test]
+fn stale_directory_revision_or_omitted_sibling_blocks_bootstrap() {
+    let fixture = Fixture::new();
+    let mut roster = fixture.members.clone();
+    roster[1].directory_revision = 8;
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &roster, &fixture.claimed()), Err(BootstrapError::MissingPin));
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &fixture.members[..2], &fixture.claimed()[..1]), Err(BootstrapError::IncompleteRoster));
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION), Ok(None));
+}
+
+#[test]
+fn changed_directory_revision_refuses_committed_welcome_retry_without_reencrypting() {
+    let fixture = Fixture::new();
+    let original = fixture.prepare().unwrap();
+    let peers = [&fixture.bob.member, &fixture.tablet.member].map(|member| crate::ObservedDevice {
+        device_id: member.device_id.clone(), signature_key: member.signature_key,
+    });
+    assert_eq!(fixture.alice.store.observe_directory(BOB, 8, &peers),
+        Ok(crate::DirectoryObservation::UnchangedUnverified));
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION),
+        Err(BootstrapError::MissingPin));
+    assert_eq!(fixture.alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &fixture.members, &fixture.claimed()), Err(BootstrapError::MissingPin));
+    let old_wire: Vec<u8> = fixture.alice.store.connection().query_row(
+        "select wire from mls_initial_welcome_outbox where conversation_id=?1",
+        params![CONVERSATION.as_slice()], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(old_wire, original.wire);
+}
+
+#[test]
+fn one_time_claimed_package_cannot_seed_a_second_conversation() {
+    let fixture = Fixture::new();
+    let prepared = fixture.prepare().unwrap();
+    let other_conversation = [0x71; 16];
+    assert_eq!(fixture.alice.store.prepare_initial(other_conversation, [0x72; 16], REVISION,
+        &fixture.members, &fixture.claimed()), Err(BootstrapError::Conflict));
+    assert_eq!(fixture.alice.store.load_prepared_initial(other_conversation), Ok(None));
+    assert_eq!(fixture.alice.store.load_prepared_initial(CONVERSATION).unwrap(), Some(prepared));
+}
+
+use crate::application::{ApplicationCursor, ApplicationDelivery, ApplicationError, PreparedApplication};
+
+fn bound_content(conversation: [u8; 16], client: [u8; 16], text: &str) -> Vec<u8> {
+    let mut content = vec![2u8];
+    content.extend_from_slice(serde_json::to_string(&serde_json::json!({
+        "conversationId": crate::format_uuid(conversation),
+        "clientId": crate::format_uuid(client),
+        "content": { "type": "text", "text": text },
+    })).unwrap().as_bytes());
+    content
+}
+
+fn delivery<'a>(prepared: &'a PreparedApplication, sender: &'a Member,
+    message: [u8; 16], order: i64) -> ApplicationDelivery<'a> {
+    ApplicationDelivery {
+        message_id: message, conversation_id: CONVERSATION, client_id: prepared.client_id,
+        group_id: prepared.group_id, epoch: prepared.epoch,
+        membership_revision: prepared.membership_revision, wire_version: prepared.wire_version,
+        sender_id: sender.user_id, sender_device_id: &sender.device_id,
+        roster: &prepared.roster, wire: &prepared.wire,
+        delivery_order: order, created_at_us: 1_700_000_000_000_000 + order,
+    }
+}
+
+#[test]
+fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    fixture.accept(&fixture.tablet, &welcome).unwrap();
+    let client = [0x42; 16];
+    let content = bound_content(CONVERSATION, client, "signed ciphertext");
+    assert!(fixture.alice.store.has_initial_group(CONVERSATION).unwrap());
+    let sent = fixture.alice.store.prepare_application(CONVERSATION, client, &content,
+        welcome.group_id, 1, REVISION).unwrap();
+    assert_eq!(fixture.alice.store.load_application(client).unwrap(), Some(sent.clone()));
+    assert_eq!(fixture.alice.reopen().prepared_for_content(CONVERSATION, client, &content).unwrap(),
+        Some(sent.clone()));
+    assert_eq!(fixture.alice.store.pending_applications().unwrap(), vec![sent.clone()]);
+    assert_eq!(fixture.alice.store.prepare_application(CONVERSATION, client, &content,
+        welcome.group_id, 1, REVISION), Err(ApplicationError::DuplicateClientId));
+    let next_id = [0x43; 16];
+    assert_eq!(fixture.alice.store.prepare_application(CONVERSATION, next_id,
+        &bound_content(CONVERSATION, next_id, "blocked"), welcome.group_id, 1, REVISION),
+        Err(ApplicationError::PendingAttempt));
+    assert_eq!(fixture.alice.store.prepared_for_content(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "other")), Err(ApplicationError::DuplicateClientId));
+
+    let row = delivery(&sent, &fixture.alice.member, [0x51; 16], 8);
+    let bob_opened = fixture.bob.store.stage_application(&row).unwrap();
+    assert_eq!(bob_opened.content, content);
+    assert_eq!(bob_opened.sender_device_id, fixture.alice.member.device_id);
+    assert_eq!(fixture.bob.reopen().stage_application(&row).unwrap(), bob_opened);
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(), None);
+    assert_eq!(fixture.bob.store.complete_application(&row).unwrap(), bob_opened);
+    assert_eq!(fixture.bob.reopen().complete_application(&row).unwrap(), bob_opened);
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(),
+        Some(ApplicationCursor { delivery_order: 8, message_id: row.message_id }));
+    assert_eq!(fixture.bob.store.application_history(CONVERSATION, None, 10).unwrap(), vec![bob_opened]);
+    assert_eq!(fixture.tablet.store.stage_application(&row).unwrap().content, content);
+    fixture.tablet.store.complete_application(&row).unwrap();
+
+    // The sender never tries to decrypt its own MLS ciphertext: exact SQLCipher sent history.
+    assert_eq!(fixture.alice.store.stage_application(&row).unwrap().content, content);
+    assert_eq!(fixture.alice.store.complete_application(&row).unwrap().content, content);
+    assert!(fixture.alice.store.pending_applications().unwrap().is_empty());
+    fixture.alice.store.acknowledge_application(client, row.message_id, row.created_at_us).unwrap();
+    assert_eq!(fixture.alice.store.application_history(CONVERSATION, None, 10).unwrap().len(), 1);
+    assert_eq!(fixture.alice.reopen().application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 8);
+    let newer = fixture.alice.store.prepare_application(CONVERSATION, next_id,
+        &bound_content(CONVERSATION, next_id, "later"), welcome.group_id, 1, REVISION).unwrap();
+    assert_ne!(newer.wire, sent.wire);
+    fixture.alice.store.acknowledge_application(next_id, [0x52; 16], 1_700_000_000_000_010).unwrap();
+    let later = delivery(&newer, &fixture.alice.member, [0x52; 16], 10);
+    fixture.bob.store.stage_application(&later).unwrap();
+    fixture.bob.store.complete_application(&later).unwrap();
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 10);
+    let recent = fixture.bob.store.application_history(CONVERSATION, None, 1).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].message_id, [0x52; 16]);
+    let older = fixture.bob.store.application_history(CONVERSATION,
+        Some((recent[0].created_at_us, recent[0].message_id)), 10).unwrap();
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0].message_id, [0x51; 16]);
+}
+
+#[test]
+fn tamper_replay_out_of_order_and_wrong_sender_roll_back_without_advancing_cursor() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let client = [0x61; 16];
+    let sent = fixture.alice.store.prepare_application(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "auth"), welcome.group_id, 1, REVISION).unwrap();
+    let row = delivery(&sent, &fixture.alice.member, [0x62; 16], 4);
+    let altered = {
+        let mut wire = sent.wire.clone();
+        *wire.last_mut().unwrap() ^= 1;
+        wire
+    };
+    assert!(matches!(fixture.bob.store.stage_application(&ApplicationDelivery {
+        wire: &altered, ..row
+    }), Err(ApplicationError::InvalidWire)));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(), None);
+    assert_eq!(fixture.bob.store.stage_application(&ApplicationDelivery {
+        sender_id: fixture.bob.member.user_id,
+        sender_device_id: &fixture.bob.member.device_id,
+        ..row
+    }), Err(ApplicationError::WrongSender));
+    let opened = fixture.bob.store.stage_application(&row).unwrap();
+    assert_eq!(fixture.bob.store.stage_application(&ApplicationDelivery {
+        delivery_order: 5, ..row
+    }), Err(ApplicationError::ReplayConflict));
+    assert_eq!(fixture.bob.store.complete_application(&ApplicationDelivery {
+        wire: &altered, ..row
+    }), Err(ApplicationError::ReplayConflict));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(), None);
+    assert_eq!(fixture.bob.store.complete_application(&row).unwrap(), opened);
+    assert_eq!(fixture.bob.store.stage_application(&ApplicationDelivery {
+        message_id: [0x63; 16], delivery_order: 3, ..row
+    }), Err(ApplicationError::OutOfOrder));
+}
+
+#[test]
+fn confirmed_sender_history_and_sqlcipher_draft_are_read_only_after_restart() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    let client = [0x81; 16];
+    let content = bound_content(CONVERSATION, client, "protected sender history");
+    let sent = fixture.alice.store.prepare_application(CONVERSATION, client, &content,
+        welcome.group_id, 1, REVISION).unwrap();
+    assert_eq!(fixture.alice.store.read_application_draft(CONVERSATION).unwrap(), None);
+    fixture.alice.store.save_application_draft(CONVERSATION, b"local unsent draft").unwrap();
+    assert_eq!(fixture.alice.reopen().read_application_draft(CONVERSATION).unwrap(),
+        Some(b"local unsent draft".to_vec()));
+    let message = [0x82; 16];
+    fixture.alice.store.acknowledge_application(client, message, 1_700_000_000_000_001).unwrap();
+    assert_eq!(fixture.alice.store.acknowledge_application(client, [0x83; 16],
+        1_700_000_000_000_001), Err(ApplicationError::ReplayConflict));
+    assert!(fixture.alice.store.pending_applications().unwrap().is_empty());
+    assert_eq!(fixture.alice.reopen().load_application(client).unwrap(), Some(sent));
+    let history = fixture.alice.store.application_history(CONVERSATION, None, 10).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].content, content);
+    assert_eq!(history[0].sender_id, ALICE);
+    assert_eq!(fixture.alice.store.application_cursor(CONVERSATION).unwrap(), None);
+    fixture.alice.store.clear_application_draft(CONVERSATION).unwrap();
+    assert_eq!(fixture.alice.reopen().read_application_draft(CONVERSATION).unwrap(), None);
+    assert_ne!(&std::fs::read(&fixture.alice.path).unwrap()[..16], b"SQLite format 3\0");
+}
+
+#[test]
+fn a_changed_directory_revision_blocks_new_application_wire_but_preserves_exact_attempt() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    let client = [0x91; 16];
+    let sent = fixture.alice.store.prepare_application(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "first"), welcome.group_id, 1, REVISION).unwrap();
+    let peers = [&fixture.bob.member, &fixture.tablet.member].map(|member| crate::ObservedDevice {
+        device_id: member.device_id.clone(), signature_key: member.signature_key,
+    });
+    fixture.alice.store.observe_directory(BOB, 8, &peers).unwrap();
+    assert_eq!(fixture.alice.store.load_application(client), Err(ApplicationError::UntrustedRoster));
+    let next = [0x92; 16];
+    assert_eq!(fixture.alice.store.prepare_application(CONVERSATION, next,
+        &bound_content(CONVERSATION, next, "next"), welcome.group_id, 1, REVISION),
+        Err(ApplicationError::PendingAttempt));
+    assert_eq!(fixture.alice.store.connection().query_row(
+        "select wire from mls_send_outbox where client_id=?1",
+        params![client.as_slice()], |row| row.get::<_, Vec<u8>>(0),
+    ).unwrap(), sent.wire);
+}
+
+#[test]
+fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_content() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use crate::{ffi::MlsPublicBuffer, session_ffi::{metochat_mls_v2_execute,
+        metochat_mls_v2_free_private_buffer, metochat_mls_v2_abi_version}};
+    use serde_json::{json, Value};
+    use std::ptr;
+
+    fn execute(store: &MlsDeviceStore, owner: [u8; 16], operation: Value) -> (i32, Value) {
+        let mut command = operation;
+        command.as_object_mut().unwrap().insert("owner_id".into(),
+            json!(crate::format_uuid(owner)));
+        let bytes = serde_json::to_vec(&command).unwrap();
+        let mut output = MlsPublicBuffer { data: ptr::null_mut(), length: 0 };
+        let status = unsafe { metochat_mls_v2_execute(store, bytes.as_ptr(), bytes.len(), &mut output) };
+        let result = if status == 0 {
+            let response = unsafe { std::slice::from_raw_parts(output.data, output.length) };
+            let value = serde_json::from_slice(response).unwrap();
+            assert_eq!(unsafe { metochat_mls_v2_free_private_buffer(output.data, output.length) }, 0);
+            value
+        } else {
+            assert!(output.data.is_null());
+            assert_eq!(output.length, 0);
+            Value::Null
+        };
+        (status, result)
+    }
+
+    assert_eq!(metochat_mls_v2_abi_version(), 2);
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let load = json!({"operation":"load_initial","conversation_id":crate::format_uuid(CONVERSATION)});
+    let (code, saved_welcome) = execute(&fixture.alice.store, ALICE, load.clone());
+    assert_eq!(code, 0);
+    assert_eq!(saved_welcome["prepared"]["welcome_wire"], STANDARD.encode(&welcome.wire));
+    assert_eq!(saved_welcome["prepared"]["group_id"], STANDARD.encode(welcome.group_id));
+    assert_eq!(saved_welcome["prepared"]["roster"].as_array().unwrap().len(), 3);
+    assert_eq!(execute(&fixture.alice.store, BOB, load).0, 4); // Wrong signed-in owner.
+
+    let client = [0xa1; 16];
+    let content = bound_content(CONVERSATION, client, "from v2 ABI");
+    let (code, prepared) = execute(&fixture.alice.store, ALICE, json!({
+        "operation":"prepare_content", "conversation_id":crate::format_uuid(CONVERSATION),
+        "client_id":crate::format_uuid(client), "content":STANDARD.encode(&content),
+        "enabled":true, "group_id":STANDARD.encode(welcome.group_id),
+        "epoch":1, "membership_revision":REVISION,
+    }));
+    assert_eq!(code, 0);
+    let wire = prepared["prepared"]["wire"].as_str().unwrap();
+    assert!(!wire.is_empty());
+    let (code, retry) = execute(&fixture.alice.reopen(), ALICE, json!({
+        "operation":"load_content", "client_id":crate::format_uuid(client),
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(retry, prepared);
+    let row = json!({
+        "id":crate::format_uuid([0xa2; 16]),
+        "conversation_id":crate::format_uuid(CONVERSATION),
+        "sender_id":crate::format_uuid(ALICE),
+        "sender_device_id":&fixture.alice.member.device_id,
+        "client_id":crate::format_uuid(client), "group_id":STANDARD.encode(welcome.group_id),
+        "epoch":1, "membership_revision":REVISION, "wire_version":1,
+        "wire":wire, "roster":prepared["prepared"]["roster"].clone(),
+        "created_at_us":1_700_000_000_000_005i64, "delivery_order":5,
+    });
+    let (code, staged) = execute(&fixture.bob.store, BOB, json!({"operation":"stage","row":row}));
+    assert_eq!(code, 0);
+    assert_eq!(staged["sender_id"], crate::format_uuid(ALICE));
+    assert_eq!(staged["content"], STANDARD.encode(&content));
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({"operation":"complete","row":row})),
+        (0, staged.clone()));
+    let (code, history) = execute(&fixture.bob.reopen(), BOB, json!({
+        "operation":"history", "conversation_id":crate::format_uuid(CONVERSATION),
+        "before_created_at_us":null, "before_message_id":null, "limit":100,
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    assert_eq!(history[0], staged);
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({
+        "operation":"stage", "row":{
+            "id":crate::format_uuid([0xa2; 16]),
+            "conversation_id":crate::format_uuid(CONVERSATION),
+            "sender_id":crate::format_uuid(ALICE),
+            "sender_device_id":&fixture.alice.member.device_id,
+            "client_id":crate::format_uuid(client), "group_id":STANDARD.encode(welcome.group_id),
+            "epoch":1, "membership_revision":REVISION, "wire_version":2,
+            "wire":wire, "roster":prepared["prepared"]["roster"].clone(),
+            "created_at_us":1_700_000_000_000_005i64, "delivery_order":5,
+        }
+    })).0, 1);
+}

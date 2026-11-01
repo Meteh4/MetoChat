@@ -3,7 +3,7 @@
 // DNS rebinding defense, redirect validation, byte-bounded HTML `<head>` streaming, bot-wall
 // filtering, raster dimension validation, curated oEmbed + rich X media, and atomic CAS persistence.
 
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import {
   buildCuratedOEmbedSpec,
   consumeUnfurlQuota,
@@ -15,6 +15,7 @@ import {
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
   isHostInAllowlist,
+  isMlsConversationProtected,
   parseAllowedHostPatterns,
   parseBlockedHostPatterns,
   parseIpv4,
@@ -56,6 +57,30 @@ function buildPngWithDimensions(width: number, height: number): Uint8Array<Array
   bytes[23] = height & 0xff;
   return bytes;
 }
+
+Deno.test("unfurling checks MLS-from-birth protection before sending any conversation URL to the preview worker", async () => {
+  const config = {
+    supabaseUrl: "https://project.supabase.co",
+    serviceRoleKey: "service-role-key",
+    anonKey: "anon-key",
+    webhookSecret: null,
+    allowedHostPatterns: ["*"],
+    selfHostname: "project.supabase.co",
+  };
+  const conversationId = "11111111-1111-1111-1111-111111111111";
+  const lookup = async (enabled: unknown, status = 200) =>
+    isMlsConversationProtected(config, conversationId, async (input, init) => {
+      equal(String(input), "https://project.supabase.co/rest/v1/rpc/is_mls_conversation_protected");
+      equal(init?.method, "POST");
+      equal((init?.headers as Record<string, string>)?.Authorization, "Bearer service-role-key");
+      deepEqual(JSON.parse(String(init?.body)), { p_conversation_id: conversationId });
+      return new Response(JSON.stringify(enabled), { status });
+    });
+  equal(await lookup(true), true);
+  equal(await lookup(false), false);
+  await rejects(() => lookup(false, 503), /MLS protection status unavailable/);
+  await rejects(() => lookup(null), /Invalid MLS protection status response/);
+});
 
 Deno.test("IPv4 global unicast allowlist blocks every private, loopback, CGNAT, IMDS, and reserved CIDR", () => {
   const blocked = [

@@ -67,9 +67,9 @@ class OfflineFirstConversationRepositoryTest {
         override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
     }
 
-    private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
+    private fun TestScope.repository(e2ee: E2eeKeyManager = e2eeManager()): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
-        e2ee = e2eeManager(),
+        e2ee = e2ee,
         sealedPreviews = SealedPreviewOpener(
             crypto = CryptoPlatform(),
             e2ee = e2eeManager(),
@@ -90,24 +90,23 @@ class OfflineFirstConversationRepositoryTest {
         applicationScope = backgroundScope,
     )
 
-    /**
-     * The migration rule of ADR 0048: a chat is E2EE from the moment it exists, so the very first
-     * message cannot go out in the clear. The designation is written before
-     * [OfflineFirstConversationRepository.createDirectConversation] returns — a send that starts
-     * right after the returned id exists already sees it.
-     */
+    /** No native MLS store may ever create a legacy direct chat, even as an intermediate ID. */
     @Test
-    fun aNewChatIsMarkedEndToEndEncryptedBeforeItCanBeUsed() = runTest {
-        val repository = repository()
+    fun noNativeStoreRefusesBeforeCreatingAnyConversationOrWritingDesignation() = runTest {
+        val result = repository().createDirectConversation(UserId(PEER))
 
-        val result = repository.createDirectConversation(UserId(PEER))
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable), result)
+        assertEquals(emptyList(), remote.createDirectCalls)
+        assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + remote.createdConversationId])
+    }
 
-        val created = assertIs<AppResult.Success<ConversationId>>(result).data
-        assertEquals(listOf(PEER), remote.createDirectCalls)
-        assertEquals(
-            PEER,
-            metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + created.value],
-        )
+    @Test
+    fun offlineNewChatCannotAccidentallyUseLegacyCreation() = runTest {
+        isOnline.isOnline.value = false
+        val result = repository().createDirectConversation(UserId(PEER))
+
+        assertEquals(AppResult.Failure(ConversationError.Network), result)
+        assertEquals(emptyList(), remote.createDirectCalls)
     }
 
     @Test

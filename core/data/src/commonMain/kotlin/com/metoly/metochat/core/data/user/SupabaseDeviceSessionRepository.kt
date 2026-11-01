@@ -7,6 +7,8 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
+import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsEnrollmentOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -61,6 +63,7 @@ internal class SupabaseDeviceSessionRepository(
      * ticker (tests, and any platform that would rather save the battery).
      */
     private val heartbeatInterval: Duration? = DEFAULT_HEARTBEAT_INTERVAL,
+    private val mlsOnboarding: MlsDeviceOnboarding? = null,
     /**
      * Classifies a failed call. A seam, not a design: Supabase's exceptions cannot be built
      * without an `HttpResponse`, so the only way to test "the server says this session ended"
@@ -169,7 +172,20 @@ internal class SupabaseDeviceSessionRepository(
         }.fold(
             onSuccess = {
                 lastTouchAt = clock.now()
-                refreshForOwner(userId, quiet = true)
+                val refreshed = refreshForOwner(userId, quiet = true)
+                // Never initialize the native identity before the *authenticated* installation
+                // registration and a successful current-session refresh. A missing/torn vault
+                // stays unavailable, not an invitation to recreate the signer or use legacy RPCs.
+                if (refreshed is AppResult.Success && owner.userId.value == userId &&
+                    _sessions.value?.any(DeviceSession::isCurrent) == true
+                ) {
+                    val outcome = suspendRunCatching {
+                        mlsOnboarding?.afterRegisteredDeviceSession(userId, info.deviceId, clock.now())
+                    }.onFailure { log.w { "MLS device onboarding failed closed" } }.getOrNull()
+                    if (mlsOnboarding != null && outcome !is MlsEnrollmentOutcome.Available &&
+                        owner.userId.value == userId
+                    ) log.w { "MLS device enrollment is not ready; encrypted send remains blocked" }
+                }
             },
             onFailure = { error ->
                 if (mapError(error) == DeviceSessionError.SessionEnded) {

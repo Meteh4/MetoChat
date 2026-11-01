@@ -1,0 +1,173 @@
+/* MetoChat native MLS ABI: v1 enrollment and v2 epoch-1 session operations.
+ * The Android Keystore/JNI host can be manually packaged and is registered for fail-closed
+ * app enrollment plus isolated device tests. iOS, Desktop and ordered membership Commits are
+ * NOT implemented. Never ship this incomplete engine. Every operation is single-threaded
+ * per handle; do not use an unguarded handle concurrently.
+ */
+#ifndef METOCHAT_MLS_NATIVE_H
+#define METOCHAT_MLS_NATIVE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct MetochatMlsHandle MetochatMlsHandle;
+
+typedef struct MetochatMlsBuffer {
+    uint8_t *data;
+    size_t length;
+} MetochatMlsBuffer;
+
+enum {
+    METOCHAT_MLS_OK = 0,
+    METOCHAT_MLS_INVALID_INPUT = 1,
+    METOCHAT_MLS_MISSING_OR_ALREADY_EXISTS = 2,
+    METOCHAT_MLS_LOCKED_OR_INCOMPLETE = 3,
+    METOCHAT_MLS_WRONG_OWNER_OR_INSTALLATION = 4,
+    METOCHAT_MLS_CIPHER_UNAVAILABLE = 5,
+    METOCHAT_MLS_INTERNAL_FAILURE = 6,
+    METOCHAT_MLS_UNTRUSTED_ROSTER = 7,
+    METOCHAT_MLS_CONFLICT = 8,
+    METOCHAT_MLS_STALE_EPOCH = 9,
+    METOCHAT_MLS_OUT_OF_ORDER = 10,
+    METOCHAT_MLS_REJECTED_WIRE = 11,
+    METOCHAT_MLS_NO_GROUP = 12
+};
+
+/* ABI version only: neither number indicates the MLS wire/key profile version. */
+uint32_t metochat_mls_v1_abi_version(void);
+uint32_t metochat_mls_v2_abi_version(void);
+
+/* `path` is a 1..4096-byte UTF-8 app-private file path, `owner` is the authenticated
+ * account's 16 raw UUID bytes, `device` is the current registered installation ID (8..128
+ * ASCII letters, digits, '_' or '-'), `key` is a 32-byte OS-vault-protected random DB key.
+ * Inputs must remain readable and `out` writable for the duration of the call. Neither the
+ * key nor any private KeyPackage material is returned. All other lengths are rejected.
+ * `create` only creates a missing file; `open` only opens an existing bound identity.
+ * NEVER use create as an automatic fallback after open fails. Only one serialized caller may
+ * use the returned handle, which must be closed exactly once. Do not pass invalid pointers.
+ */
+int32_t metochat_mls_v1_create(const uint8_t *path, size_t path_len,
+                               const uint8_t *owner, size_t owner_len,
+                               const uint8_t *device, size_t device_len,
+                               const uint8_t *key, size_t key_len,
+                               MetochatMlsHandle **out);
+int32_t metochat_mls_v1_open(const uint8_t *path, size_t path_len,
+                             const uint8_t *owner, size_t owner_len,
+                             const uint8_t *device, size_t device_len,
+                             const uint8_t *key, size_t key_len,
+                             MetochatMlsHandle **out);
+int32_t metochat_mls_v1_close(MetochatMlsHandle *handle);
+
+/* Ed25519 MLS signature PUBLIC key; caller owns the 32-byte output. */
+int32_t metochat_mls_v1_signature_key(const MetochatMlsHandle *handle,
+                                      uint8_t *out_key, size_t out_len);
+
+/* Observe an entire first-contact directory for ONE target user, but NEVER mark it verified.
+ * `user_id` is 16 raw UUID bytes; `revision` must be positive. `roster` contains a 2-byte
+ * BE device count (1..256) then, for every entry: 1-byte ASCII device ID length (8..128),
+ * device ID bytes, and 32 raw Ed25519 public-key bytes. No trailing bytes are allowed.
+ * On success `out_observation` is: 0 first observed UNVERIFIED; 1 unchanged UNVERIFIED;
+ * 2 changed key/device set; 3 revision rollback. Only the first two commit a revision.
+ * A changed/rollback result MUST stop MLS send/join; no status independently authenticates
+ * a first-contact server response. Never build the roster by dropping devices without keys.
+ */
+int32_t metochat_mls_v1_observe_directory(const MetochatMlsHandle *handle,
+                                           const uint8_t *user_id, size_t user_id_len,
+                                           int64_t revision, const uint8_t *roster,
+                                           size_t roster_len, uint32_t *out_observation);
+
+/* `expiry`/`now` are UTC Unix seconds, expiry must be 60 seconds..30 days ahead of now.
+ * Count must be 1..25. Signing, private KeyPackage material and the retry queue commit
+ * atomically before this returns. An unsuccessful call publishes nothing.
+ */
+int32_t metochat_mls_v1_generate_packages(const MetochatMlsHandle *handle,
+                                           size_t count, int64_t expiry, int64_t now);
+
+/* Unpublished, unexpired packages only, sorted by local insertion order (up to 100).
+ * On success, `out` contains a library-owned binary buffer:
+ *   4-byte big-endian count; then for each package:
+ *   32-byte reference, 8-byte big-endian signed expiry seconds, 4-byte big-endian wire
+ *   length, followed by exactly that many MLS KeyPackage wire bytes.
+ * For an empty queue `out` is {NULL,0}. Base64-encode the ref/wire for the existing RPC.
+ * Free every non-null result with `metochat_mls_v1_free_buffer(data,length)` exactly once,
+ * using the unmodified pair. Never free it using another runtime's allocator.
+ */
+int32_t metochat_mls_v1_unpublished_packages(const MetochatMlsHandle *handle,
+                                              int64_t now, MetochatMlsBuffer *out);
+
+/* Only acknowledge after the server confirms publication of this exact reference. A missing
+ * or previously acknowledged reference fails rather than hiding an unconfirmed package.
+ */
+int32_t metochat_mls_v1_mark_published(const MetochatMlsHandle *handle,
+                                       const uint8_t *reference, size_t reference_len);
+/* Atomically mark 1..25 references (32 bytes each) from one confirmed RPC batch. A bad
+ * reference rolls back the whole acknowledgement rather than hiding a retryable package.
+ */
+int32_t metochat_mls_v1_mark_published_batch(const MetochatMlsHandle *handle,
+                                             const uint8_t *references, size_t count);
+int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
+
+/* v2 session operations use the SAME live v1 owner/installation-bound handle and its mandatory
+ * SQLCipher/OpenMLS connection. The handle MUST NOT be shared concurrently. Every UTF-8 JSON
+ * request is an object with an EXACT lowercase hyphenated UUID `owner_id` equal to the handle's
+ * owner, `operation` (see below), and the operation's fields. Unknown fields are rejected.
+ * UUIDs are 36-byte lowercase strings, group/keypackage references and wires are canonical
+ * padded standard Base64, and `created_at_us` is a positive UTC Unix microsecond timestamp.
+ * A recipient roster entry is {"user_id":"uuid","revision":positive long,
+ * "device_id":"ASCII device ID","signature_key":"base64 32 bytes",
+ * "credential_identity":"metochat:mls:v1:uuid:device-id"}. A null/missing key is invalid,
+ * never omitted. Roster order matches the directory's stable (user,device) order.
+ *
+ * Commands (other fields named as in the KMP/Supabase DTO, snake_case):
+ *   verify_directory: roster.
+ *   prepare_initial: conversation_id, bootstrap_id, membership_revision, roster, claimed[].
+ *     claimed[] is in roster-without-own-device order; each element is
+ *     {package_ref,key_package,expires_at,signature_key,credential_identity,revision}.
+ *   load_initial: conversation_id. accept_initial: welcome, with all fields from the received
+ *     Welcome DTO (including recipient package_ref and timestamps).
+ *   has_group: conversation_id.
+ *   prepare_content: conversation_id,client_id,content (Base64 bound-v2 plaintext),
+ *     enabled,group_id,epoch,membership_revision. The host MUST independently check live
+ *     server state and verify-before-send; `enabled` is not cryptographic evidence.
+ *   prepared_for_content: conversation_id,client_id,content. load_content: client_id.
+ *   pending: no other fields. acknowledge: client_id,message_id,created_at_us.
+ *   cursor: conversation_id. stage / complete: row, with fields from the application DTO,
+ *     replacing created_at ISO text with created_at_us (and retaining delivery_order).
+ *     Host MUST validate staged bound-v2 content and row identity before complete.
+ *   history: conversation_id, before_created_at_us, before_message_id, limit (1..100);
+ *     both `before` fields must either be present or null. save_draft: conversation_id,
+ *     content (Base64). read_draft / clear_draft: conversation_id.
+ *
+ * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
+ * `prepare_initial` / `load_initial` yield {ownerId,prepared:MlsPreparedWelcomeDto} or null;
+ * `prepare_content` / `prepared_for_content` / `load_content` yield
+ * {ownerId,prepared:MlsPreparedWireDto} or null; `pending` yields an array of these.
+ * `stage`, `complete` and `history` yield object(s) with message_id, conversation_id,
+ * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us and Base64 content.
+ * `cursor` yields {delivery_order,message_id} or null. Draft read returns Base64 or null.
+ * `verify_directory` returns {matches_first_observed,independently_verified:false} and DOES
+ * NOT mean a human verified the identity. Group/roster/last server state are still checked.
+ * Errors leave `out` {NULL,0}. A failed/unknown prepare MUST load the exact committed attempt;
+ * NEVER re-encrypt with a new ID or silently fall back to plaintext. Cap: request <=2 MiB,
+ * response <=16 MiB. No OS key, private signing key or private KeyPackage exits this ABI.
+ *
+ * Inputs/outputs must be valid, non-overlapping memory for the duration of each call. Passing
+ * invalid pointers/handles, reusing a closed handle or freeing twice is undefined behavior.
+ * Every non-null v2 result MUST be released exactly once with v2_free_private_buffer, never
+ * v1_free_buffer. This clears returned bytes; it cannot promise to erase host copies or
+ * temporary JSON deserialization allocations. Do not log plaintext request/response bodies.
+ */
+int32_t metochat_mls_v2_execute(const MetochatMlsHandle *handle,
+                                const uint8_t *request, size_t request_len,
+                                MetochatMlsBuffer *out);
+int32_t metochat_mls_v2_free_private_buffer(uint8_t *data, size_t length);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* METOCHAT_MLS_NATIVE_H */

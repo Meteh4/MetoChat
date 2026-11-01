@@ -203,7 +203,10 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         )
     }
 
+    val editedBodies = mutableListOf<String?>()
+
     override suspend fun editMessage(messageId: String, body: String?): MessageDto {
+        editedBodies += body
         actionError?.let { throw it }
         return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
     }
@@ -311,12 +314,15 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
+    val searchedQueries = mutableListOf<String>()
+
     override suspend fun searchMessages(
         conversationId: String,
         query: String,
         before: MessageCursorDto?,
         limit: Int,
     ): List<MessageDto> {
+        searchedQueries += query
         actionError?.let { throw it }
         return stored
             .filter {
@@ -385,8 +391,10 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     }
 
     var reactionGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    val reactionAttempts = mutableListOf<Pair<String, String?>>()
 
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
+        reactionAttempts += messageId to emoji
         reactionGate?.await()
         actionError?.let { throw it }
         return update(messageId) { message ->

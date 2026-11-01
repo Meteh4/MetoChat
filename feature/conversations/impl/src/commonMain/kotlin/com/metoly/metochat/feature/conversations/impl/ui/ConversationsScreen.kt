@@ -508,19 +508,22 @@ private fun ConversationList(
 internal fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
+    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending -> Res.string.conversations_error_unknown
 }
 
 /** A pin that could not be stored is its own news, not a failed list load. */
 internal fun ConversationError.pinMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
+    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending ->
         Res.string.conversations_pin_failed
 }
 
 /** An archive that could not be stored is its own news too (ADR 0033). */
 internal fun ConversationError.archiveMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
+    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending ->
         Res.string.conversations_archive_failed
 }

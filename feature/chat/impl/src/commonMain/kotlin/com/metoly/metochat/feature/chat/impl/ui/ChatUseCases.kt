@@ -87,9 +87,8 @@ internal class ChatUseCases(
     /** Compares what the user typed with the safety number [security] shows. */
     val verifySafetyNumber: VerifySafetyNumberUseCase? = null,
     /**
-     * Whether this chat seals its messages (ADR 0048, ADR 0057) — a group the server switched on
-     * has no safety number and is still encrypted, so the screen asks this instead of inferring it
-     * from the key state.
+     * Fail-closed local-only policy for sends, search and link previews; its separate active-group
+     * answer is the only group result that may display an E2EE lock.
      */
     val sealed: IsSealedConversationUseCase? = null,
 )

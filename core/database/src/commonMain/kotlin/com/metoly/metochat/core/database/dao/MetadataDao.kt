@@ -13,6 +13,10 @@ public interface MetadataDao {
     @Query("SELECT value FROM metadata WHERE name = :name")
     public suspend fun get(name: String): String?
 
+    /** Bounded to the database owner's public MLS bootstrap retry IDs; never protocol secrets. */
+    @Query("SELECT name, value FROM metadata WHERE name LIKE :prefix || '%' ORDER BY name")
+    public suspend fun listByPrefix(prefix: String): List<MetadataEntity>
+
     @Upsert
     public suspend fun put(entry: MetadataEntity)
 

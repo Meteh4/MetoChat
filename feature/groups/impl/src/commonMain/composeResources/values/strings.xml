@@ -58,6 +58,7 @@
     <string name="groups_error_network">Connect to the internet to manage this group.</string>
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
+    <string name="groups_error_encryption_unavailable">Secure group setup isn't available yet. No unencrypted group was created or updated.</string>
     <string name="groups_settings_summary">%1$s · %2$s</string>
     <string name="groups_admin_count_one">1 administrator</string>
     <string name="groups_admin_count_many">%1$d administrators</string>

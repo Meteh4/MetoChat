@@ -1,5 +1,9 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import org.gradle.api.plugins.ExtensionAware
+import org.gradle.kotlin.dsl.configure
+
 plugins {
     alias(libs.plugins.metochat.kmp.library)
     alias(libs.plugins.kotlinSerialization)
@@ -7,6 +11,11 @@ plugins {
 
 kotlin {
     explicitApi()
+
+    // Only core:data runs the MLS Android Keystore + JNI smoke tests on a real device.
+    (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+        withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    }
 
     sourceSets {
         commonMain.dependencies {
@@ -29,6 +38,11 @@ kotlin {
             implementation(libs.imagekodec.core)
         }
         commonTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+        }
+        androidDeviceTest.dependencies {
+            implementation(libs.androidx.test.runner)
+            implementation(libs.androidx.test.ext.junit)
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {

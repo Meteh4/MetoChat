@@ -52,6 +52,31 @@ class SealedContentTest {
     }
 
     @Test
+    fun mlsAcceptsOnlyTheExactConversationAndClientBoundEnvelope() {
+        val content = MessageContent.Text("encrypted on this installation")
+        val encoded = SealedContent.encode(content, CONTEXT)
+        assertEquals(content, assertIs<SealedContent.Opened.Content>(
+            SealedContent.openMls(encoded, CONTEXT),
+        ).content)
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            encoded, SealedContent.Context(CHAT, "other-client"),
+        ))
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            encoded, SealedContent.Context("other-chat", CLIENT),
+        ))
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            encoded, SealedContent.Context(CHAT),
+        ))
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            "legacy raw text".encodeToByteArray(), CONTEXT,
+        ))
+        val legacy = byteArrayOf(1) + Json.encodeToString(MessageContent.serializer(), content).encodeToByteArray()
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(legacy, CONTEXT))
+        val missingId = SealedContent.encode(content, SealedContent.Context(CHAT))
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(missingId, CONTEXT))
+    }
+
+    @Test
     fun aPayloadWithoutTheVersionByteIsRawTextOfAnEarlierBuild() {
         // Not an envelope: the caller reads these bytes as the message body, which is what a build
         // that sealed the text alone produced.

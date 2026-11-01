@@ -1,0 +1,761 @@
+//! Epoch-1 application ratchets, immutable outbox, ordered receipt and protected local history.
+//!
+//! Uses the *same* owner/installation-bound SQLCipher connection, OpenMLS provider and signer as
+//! `initial`. No plaintext SQLite fallback, no trust inferred from the relay, and no automatic
+//! transition to legacy messages. Membership Commits and verified first contact are NOT provided.
+//! The caller must recheck the live relay state and the independent verify-before-send policy.
+
+use openmls::prelude::{tls_codec::Deserialize as _, *};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+
+use crate::{format_uuid, initial::{BootstrapError, Member}, MlsDeviceStore, Transaction};
+
+const MAX_CONTENT: usize = 65_536;
+const MAX_WIRE: usize = 262_144;
+const MAGIC: &[u8; 4] = b"MCML";
+const VERSION: u8 = 1;
+const HEADER: usize = 4 + 1 + 32 + 16 + 16 + 8 + 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplicationError {
+    InvalidInput,
+    MissingGroup,
+    InactiveGroup,
+    StaleEpoch,
+    UntrustedRoster,
+    WrongSigner,
+    PendingAttempt,
+    DuplicateClientId,
+    MissingOutbox,
+    CorruptState,
+    ReplayConflict,
+    OutOfOrder,
+    InvalidWire,
+    WrongSender,
+    EnvelopeMismatch,
+    UnsupportedMessage,
+    Storage,
+    Protocol,
+}
+
+impl From<rusqlite::Error> for ApplicationError {
+    fn from(_: rusqlite::Error) -> Self { Self::Storage }
+}
+
+impl From<BootstrapError> for ApplicationError {
+    fn from(value: BootstrapError) -> Self {
+        match value {
+            BootstrapError::MissingPin | BootstrapError::IncompleteRoster => Self::UntrustedRoster,
+            BootstrapError::WrongSigner => Self::WrongSigner,
+            BootstrapError::Conflict => Self::MissingGroup,
+            BootstrapError::Storage => Self::Storage,
+            BootstrapError::Protocol => Self::Protocol,
+            _ => Self::InvalidInput,
+        }
+    }
+}
+
+/// Exact committed wire: its client ID must never be encrypted a second time. The saved roster
+/// contains *first-observed*, NOT independently verified, identities. Never display it as trusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedApplication {
+    pub conversation_id: [u8; 16],
+    pub client_id: [u8; 16],
+    pub group_id: [u8; 32],
+    pub epoch: u64,
+    pub membership_revision: u32,
+    pub wire_version: u32,
+    pub sender_device_id: String,
+    pub roster: Vec<Member>,
+    pub wire: Vec<u8>,
+}
+
+/// Claimed server metadata. The authenticated sender and inner context come *only* from MLS or
+/// from a byte-for-byte match to this installation's durable sender outbox (own-device echo).
+pub struct ApplicationDelivery<'a> {
+    pub message_id: [u8; 16],
+    pub conversation_id: [u8; 16],
+    pub client_id: [u8; 16],
+    pub group_id: [u8; 32],
+    pub epoch: u64,
+    pub membership_revision: u32,
+    pub wire_version: u32,
+    pub sender_id: [u8; 16],
+    pub sender_device_id: &'a str,
+    pub roster: &'a [Member],
+    pub wire: &'a [u8],
+    pub delivery_order: i64,
+    pub created_at_us: i64,
+}
+
+/// Only content from an authenticated MLS sender or the exact locally committed sender outbox.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OpenedApplication {
+    pub message_id: [u8; 16],
+    pub conversation_id: [u8; 16],
+    pub client_id: [u8; 16],
+    pub group_id: [u8; 32],
+    pub epoch: u64,
+    pub created_at_us: i64,
+    pub sender_id: [u8; 16],
+    pub sender_device_id: String,
+    pub content: Vec<u8>,
+}
+
+// A failing assertion or log must never accidentally print decrypted message content.
+impl std::fmt::Debug for OpenedApplication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedApplication")
+            .field("message_id", &self.message_id)
+            .field("content_length", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApplicationCursor {
+    pub delivery_order: i64,
+    pub message_id: [u8; 16],
+}
+
+struct Snapshot {
+    members: Vec<Member>,
+    encoded: Vec<u8>,
+    revision: u32,
+}
+
+struct OutboxRow {
+    conversation: Vec<u8>, group: Vec<u8>, epoch: i64, revision: i64,
+    roster: Vec<u8>, credential: Vec<u8>, key: Vec<u8>,
+    content: Vec<u8>, wire: Vec<u8>, message_id: Option<Vec<u8>>, time: Option<i64>,
+}
+
+impl MlsDeviceStore {
+    /// A native group alone is not evidence of server activation or independent verification.
+    pub fn has_initial_group(&self, conversation: [u8; 16]) -> Result<bool, ApplicationError> {
+        if conversation == [0; 16] { return Err(ApplicationError::InvalidInput); }
+        let group: Option<Vec<u8>> = self.connection().query_row(
+            "select group_id from mls_group_binding where conversation_id=?1",
+            params![conversation.as_slice()], |row| row.get(0),
+        ).optional()?;
+        let Some(group) = group else { return Ok(false); };
+        let id: [u8; 32] = group.try_into().map_err(|_| ApplicationError::CorruptState)?;
+        let snapshot = self.initial_snapshot(conversation, id)?;
+        self.open_initial_group(id, &snapshot)?;
+        Ok(true)
+    }
+
+    /// The caller must first check the independently verified roster and live relay state. Even
+    /// if it forgets the Kotlin pending precheck, a second sender generation is refused here.
+    /// No ciphertext escapes until the ratchet, wire and local history have all committed.
+    pub fn prepare_application(
+        &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],
+        group_id: [u8; 32], epoch: u64, revision: u32,
+    ) -> Result<PreparedApplication, ApplicationError> {
+        validate_context(conversation, client)?;
+        validate_content(content, conversation, client)?;
+        if group_id == [0; 32] || epoch != 1 || revision == 0 {
+            return Err(ApplicationError::StaleEpoch);
+        }
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        if self.outbox_row(client)?.is_some() { return Err(ApplicationError::DuplicateClientId); }
+        let pending: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_send_outbox where group_id=?1 and message_id is null)",
+            params![group_id.as_slice()], |row| row.get(0),
+        )?;
+        if pending != 0 { return Err(ApplicationError::PendingAttempt); }
+        let snapshot = self.initial_snapshot(conversation, group_id)?;
+        if snapshot.revision != revision { return Err(ApplicationError::StaleEpoch); }
+        let mut group = self.open_initial_group(group_id, &snapshot)?;
+        if group.epoch().as_u64() != epoch { return Err(ApplicationError::StaleEpoch); }
+        let own = self.own_member(&snapshot.members)?;
+        let signer = self.signer()?;
+        let payload = encode_payload(group_id, conversation, client, epoch, content);
+        let wire = group.create_message(self, &signer, &payload)
+            .map_err(|_| ApplicationError::Protocol)?.to_bytes()
+            .map_err(|_| ApplicationError::Protocol)?;
+        if wire.len() < 32 || wire.len() > MAX_WIRE { return Err(ApplicationError::InvalidWire); }
+        self.connection().execute(
+            "insert into mls_send_outbox(client_id,conversation_id,group_id,epoch,
+                membership_revision,roster,sender_credential,sender_key,content,wire)
+             values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![client.as_slice(), conversation.as_slice(), group_id.as_slice(),
+                epoch as i64, i64::from(revision), snapshot.encoded, own.credential(),
+                own.signature_key.as_slice(), content, &wire],
+        )?;
+        tx.commit().map_err(|_| ApplicationError::Storage)?;
+        // If the post-commit load fails, an uncertain result is retried with the *same* client ID.
+        self.prepared_for_content(conversation, client, content)?
+            .ok_or(ApplicationError::CorruptState)
+    }
+
+    /// None only if the client ID was never committed. A different plaintext/context for a
+    /// committed ID is a hard conflict even after a lost native result or relay response.
+    pub fn prepared_for_content(
+        &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],
+    ) -> Result<Option<PreparedApplication>, ApplicationError> {
+        validate_context(conversation, client)?;
+        validate_content(content, conversation, client)?;
+        let Some(row) = self.outbox_row(client)? else { return Ok(None); };
+        if row.conversation.as_slice() != conversation.as_slice() || row.content.as_slice() != content {
+            return Err(ApplicationError::DuplicateClientId);
+        }
+        self.load_application(client)?.ok_or(ApplicationError::CorruptState).map(Some)
+    }
+
+    pub fn load_application(&self, client: [u8; 16])
+        -> Result<Option<PreparedApplication>, ApplicationError> {
+        if client == [0; 16] { return Err(ApplicationError::InvalidInput); }
+        let Some(row) = self.outbox_row(client)? else { return Ok(None); };
+        let conversation = fixed::<16>(&row.conversation)?;
+        let group = fixed::<32>(&row.group)?;
+        let epoch = u64::try_from(row.epoch).map_err(|_| ApplicationError::CorruptState)?;
+        let revision = u32::try_from(row.revision).map_err(|_| ApplicationError::CorruptState)?;
+        validate_content(&row.content, conversation, client).map_err(|_| ApplicationError::CorruptState)?;
+        if epoch != 1 || revision == 0 || row.wire.len() < 32 || row.wire.len() > MAX_WIRE ||
+            row.message_id.is_some() != row.time.is_some() ||
+            row.time.is_some_and(|value| value <= 0) ||
+            row.message_id.as_ref().is_some_and(|id| id.len() != 16)
+        {
+            return Err(ApplicationError::CorruptState);
+        }
+        let snapshot = self.initial_snapshot(conversation, group)?;
+        if snapshot.encoded != row.roster || snapshot.revision != revision {
+            return Err(ApplicationError::StaleEpoch);
+        }
+        let mls = self.open_initial_group(group, &snapshot)?;
+        if mls.epoch().as_u64() != epoch { return Err(ApplicationError::StaleEpoch); }
+        let own = self.own_member(&snapshot.members)?;
+        if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() ||
+            self.signer()?.to_public_vec() != row.key
+        {
+            return Err(ApplicationError::WrongSigner);
+        }
+        Ok(Some(PreparedApplication {
+            conversation_id: conversation, client_id: client, group_id: group, epoch,
+            membership_revision: revision, wire_version: VERSION as u32,
+            sender_device_id: self.device_id().into(),
+            roster: snapshot.members, wire: row.wire,
+        }))
+    }
+
+    pub fn pending_applications(&self) -> Result<Vec<PreparedApplication>, ApplicationError> {
+        let ids = {
+            let mut stmt = self.connection().prepare(
+                "select client_id from mls_send_outbox where message_id is null order by rowid")?;
+            stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        ids.into_iter().map(|id| self.load_application(fixed::<16>(&id)?)?
+            .ok_or(ApplicationError::CorruptState)).collect()
+    }
+
+    /// Called only after the host compares the EXACT confirmed relay wire/roster/identity to
+    /// `load_application`. Acknowledgment never moves the receive cursor or consumes an MLS wire.
+    pub fn acknowledge_application(
+        &self, client: [u8; 16], message: [u8; 16], created_at_us: i64,
+    ) -> Result<(), ApplicationError> {
+        if client == [0; 16] || message == [0; 16] || created_at_us <= 0 {
+            return Err(ApplicationError::InvalidInput);
+        }
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        let row = self.outbox_row(client)?.ok_or(ApplicationError::MissingOutbox)?;
+        let conversation = fixed::<16>(&row.conversation)?;
+        let group = fixed::<32>(&row.group)?;
+        let snapshot = self.initial_snapshot(conversation, group)?;
+        if snapshot.encoded != row.roster || snapshot.revision as i64 != row.revision {
+            return Err(ApplicationError::StaleEpoch);
+        }
+        self.open_initial_group(group, &snapshot)?;
+        validate_content(&row.content, conversation, client).map_err(|_| ApplicationError::CorruptState)?;
+        let own = self.own_member(&snapshot.members)?;
+        if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() {
+            return Err(ApplicationError::WrongSigner);
+        }
+        if let Some(saved) = row.message_id {
+            if saved == message && row.time == Some(created_at_us) {
+                tx.commit().map_err(|_| ApplicationError::Storage)?;
+                return Ok(());
+            }
+            return Err(ApplicationError::ReplayConflict);
+        }
+        let already: Option<(Vec<u8>, Vec<u8>)> = self.connection().query_row(
+            "select client_id,wire from mls_receive_inbox where message_id=?1",
+            params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        if already.is_some_and(|(saved_id, saved_wire)| saved_id != client || saved_wire != row.wire) {
+            return Err(ApplicationError::ReplayConflict);
+        }
+        let changed = self.connection().execute(
+            "update mls_send_outbox set message_id=?2,created_at_us=?3
+             where client_id=?1 and message_id is null",
+            params![client.as_slice(), message.as_slice(), created_at_us],
+        )?;
+        if changed != 1 { return Err(ApplicationError::ReplayConflict); }
+        tx.commit().map_err(|_| ApplicationError::Storage)
+    }
+
+    /// Strictly monotonic **committed** global delivery_order. It is NOT necessarily old+1:
+    /// orders from other conversations and rolled-back transactions create legitimate gaps.
+    pub fn application_cursor(&self, conversation: [u8; 16])
+        -> Result<Option<ApplicationCursor>, ApplicationError> {
+        if conversation == [0; 16] { return Err(ApplicationError::InvalidInput); }
+        let saved: Option<(i64, Vec<u8>)> = self.connection().query_row(
+            "select delivery_order,message_id from mls_receive_cursor where conversation_id=?1",
+            params![conversation.as_slice()], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        saved.map(|(delivery_order, id)| {
+            let message_id = fixed::<16>(&id)?;
+            let exists: i64 = self.connection().query_row(
+                "select exists(select 1 from mls_receive_inbox where message_id=?1
+                    and conversation_id=?2 and delivery_order=?3 and completed=1)",
+                params![id, conversation.as_slice(), delivery_order], |row| row.get(0),
+            )?;
+            if delivery_order <= 0 || exists != 1 { return Err(ApplicationError::CorruptState); }
+            Ok(ApplicationCursor { delivery_order, message_id })
+        }).transpose()
+    }
+
+    /// Commit the OpenMLS receive ratchet and local history before returning plaintext or
+    /// allowing any server order advancement. Repeating an exact staged row after a crash is OK;
+    /// a changed ciphertext, order or sender claim is not. Only one uncompleted row per group.
+    pub fn stage_application(&self, row: &ApplicationDelivery<'_>)
+        -> Result<OpenedApplication, ApplicationError> {
+        validate_delivery(row)?;
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        let snapshot = self.initial_snapshot(row.conversation_id, row.group_id)?;
+        if snapshot.revision != row.membership_revision || snapshot.members != canonical(row.roster) {
+            return Err(ApplicationError::UntrustedRoster);
+        }
+        let mut group = self.open_initial_group(row.group_id, &snapshot)?;
+        if group.epoch().as_u64() != row.epoch { return Err(ApplicationError::StaleEpoch); }
+        if let Some(saved) = self.inbox_row(row.message_id)? {
+            let opened = self.open_staged(&saved, row, &snapshot)?;
+            tx.commit().map_err(|_| ApplicationError::Storage)?;
+            return Ok(opened);
+        }
+        if self.application_cursor(row.conversation_id)?.is_some_and(|cursor|
+            row.delivery_order <= cursor.delivery_order
+        ) { return Err(ApplicationError::OutOfOrder); }
+        let conflict: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_receive_inbox where
+                (group_id=?1 and (client_id=?2 or wire=?3)) or
+                (conversation_id=?4 and delivery_order=?5) or
+                (conversation_id=?4 and completed=0))",
+            params![row.group_id.as_slice(), row.client_id.as_slice(), row.wire,
+                row.conversation_id.as_slice(), row.delivery_order], |r| r.get(0),
+        )?;
+        if conflict != 0 { return Err(ApplicationError::ReplayConflict); }
+        let expected = snapshot.members.iter().find(|member|
+            member.user_id == row.sender_id && member.device_id == row.sender_device_id
+        ).ok_or(ApplicationError::WrongSender)?;
+        let (sender, content) = if row.sender_id == self.owner() &&
+            row.sender_device_id == self.device_id()
+        {
+            // OpenMLS cannot decrypt our own sender ciphertext. The *identical* encrypted wire
+            // and context are already durably linked to our own content in the SQLCipher outbox.
+            let saved = self.outbox_row(row.client_id)?.ok_or(ApplicationError::WrongSender)?;
+            if saved.conversation.as_slice() != row.conversation_id.as_slice() || saved.group.as_slice() != row.group_id.as_slice() ||
+                saved.epoch != row.epoch as i64 || saved.revision != i64::from(row.membership_revision) ||
+                saved.roster != snapshot.encoded || saved.wire.as_slice() != row.wire ||
+                saved.credential != expected.credential() || saved.key.as_slice() != expected.signature_key.as_slice() ||
+                saved.message_id.as_ref().is_some_and(|id| id != &row.message_id) ||
+                saved.time.is_some_and(|time| time != row.created_at_us)
+            {
+                return Err(ApplicationError::ReplayConflict);
+            }
+            validate_content(&saved.content, row.conversation_id, row.client_id)
+                .map_err(|_| ApplicationError::CorruptState)?;
+            (expected.clone(), saved.content)
+        } else {
+            let incoming = MlsMessageIn::tls_deserialize_exact(row.wire)
+                .map_err(|_| ApplicationError::InvalidWire)?
+                .try_into_protocol_message().map_err(|_| ApplicationError::UnsupportedMessage)?;
+            if incoming.group_id().as_slice() != row.group_id.as_slice() {
+                return Err(ApplicationError::EnvelopeMismatch);
+            }
+            if incoming.is_handshake_message() { return Err(ApplicationError::UnsupportedMessage); }
+            if incoming.epoch().as_u64() != row.epoch { return Err(ApplicationError::StaleEpoch); }
+            let processed = group.process_message(self, incoming)
+                .map_err(|_| ApplicationError::InvalidWire)?;
+            let index = match processed.sender() {
+                Sender::Member(index) => *index,
+                _ => return Err(ApplicationError::WrongSender),
+            };
+            let member = group.members().find(|member| member.index == index)
+                .ok_or(ApplicationError::WrongSender)?;
+            if processed.credential().credential_type() != CredentialType::Basic ||
+                &member.credential != processed.credential() ||
+                processed.credential().serialized_content() != expected.credential() ||
+                member.signature_key.as_slice() != expected.signature_key.as_slice()
+            {
+                return Err(ApplicationError::WrongSender);
+            }
+            let opened = match processed.into_content() {
+                ProcessedMessageContent::ApplicationMessage(message) => message.into_bytes(),
+                _ => return Err(ApplicationError::UnsupportedMessage),
+            };
+            let content = decode_payload(&opened, row.group_id, row.conversation_id,
+                row.client_id, row.epoch)?.to_vec();
+            validate_content(&content, row.conversation_id, row.client_id)
+                .map_err(|_| ApplicationError::EnvelopeMismatch)?;
+            (expected.clone(), content)
+        };
+        self.connection().execute(
+            "insert into mls_receive_inbox(message_id,conversation_id,client_id,group_id,
+                epoch,membership_revision,roster,delivery_order,created_at_us,wire,
+                sender_credential,sender_key,content)
+             values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            params![row.message_id.as_slice(), row.conversation_id.as_slice(),
+                row.client_id.as_slice(), row.group_id.as_slice(), row.epoch as i64,
+                i64::from(row.membership_revision), snapshot.encoded, row.delivery_order,
+                row.created_at_us, row.wire, sender.credential(), sender.signature_key.as_slice(),
+                &content],
+        )?;
+        tx.commit().map_err(|_| ApplicationError::Storage)?;
+        Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
+            row.group_id, row.epoch, row.created_at_us, &sender, content))
+    }
+
+    /// Bind the *same* staged row to the cursor after the host independently validates the v2
+    /// content and row identity. Any gap in the globally generated order is legal; skipping a
+    /// locally staged predecessor or completing a different wire is not.
+    pub fn complete_application(&self, row: &ApplicationDelivery<'_>)
+        -> Result<OpenedApplication, ApplicationError> {
+        validate_delivery(row)?;
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        let snapshot = self.initial_snapshot(row.conversation_id, row.group_id)?;
+        if snapshot.revision != row.membership_revision || snapshot.members != canonical(row.roster) {
+            return Err(ApplicationError::UntrustedRoster);
+        }
+        self.open_initial_group(row.group_id, &snapshot)?;
+        let saved = self.inbox_row(row.message_id)?.ok_or(ApplicationError::OutOfOrder)?;
+        let opened = self.open_staged(&saved, row, &snapshot)?;
+        let cursor = self.application_cursor(row.conversation_id)?;
+        if saved.completed {
+            if cursor.is_none_or(|prior| prior.delivery_order < row.delivery_order) {
+                return Err(ApplicationError::CorruptState);
+            }
+        } else {
+            if cursor.is_some_and(|prior| prior.delivery_order >= row.delivery_order) {
+                return Err(ApplicationError::OutOfOrder);
+            }
+            let earlier: i64 = self.connection().query_row(
+                "select exists(select 1 from mls_receive_inbox where conversation_id=?1
+                    and completed=0 and delivery_order<?2)",
+                params![row.conversation_id.as_slice(), row.delivery_order], |r| r.get(0),
+            )?;
+            if earlier != 0 { return Err(ApplicationError::OutOfOrder); }
+            if self.connection().execute(
+                "update mls_receive_inbox set completed=1 where message_id=?1 and completed=0",
+                params![row.message_id.as_slice()],
+            )? != 1 { return Err(ApplicationError::CorruptState); }
+            self.connection().execute(
+                "insert into mls_receive_cursor(conversation_id,delivery_order,message_id)
+                 values(?1,?2,?3) on conflict(conversation_id) do update set
+                 delivery_order=excluded.delivery_order,message_id=excluded.message_id",
+                params![row.conversation_id.as_slice(), row.delivery_order, row.message_id.as_slice()],
+            )?;
+            if row.sender_id == self.owner() && row.sender_device_id == self.device_id() {
+                // An exact own echo also resolves a lost send ACK, never by opening our own MLS
+                // ciphertext and never by advancing the cursor just because send was ACKed.
+                self.acknowledge_echo(row)?;
+            }
+        }
+        tx.commit().map_err(|_| ApplicationError::Storage)?;
+        Ok(opened)
+    }
+
+    pub fn application_history(
+        &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
+    ) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        if conversation == [0; 16] || limit == 0 || limit > 100 ||
+            before.is_some_and(|(time, id)| time <= 0 || id == [0; 16])
+        {
+            return Err(ApplicationError::InvalidInput);
+        }
+        // Both confirmed local sends and completed receives live *only* in this SQLCipher DB.
+        // Own echoes replace the optimistic send row, not a duplicate timeline entry. Validate
+        // the one immutable group/pin snapshot ONCE per page rather than once per message.
+        let group: Option<Vec<u8>> = self.connection().query_row(
+            "select group_id from mls_group_binding where conversation_id=?1",
+            params![conversation.as_slice()], |row| row.get(0),
+        ).optional()?;
+        let group = fixed::<32>(&group.ok_or(ApplicationError::MissingGroup)?)?;
+        let snapshot = self.initial_snapshot(conversation, group)?;
+        self.open_initial_group(group, &snapshot)?;
+        let (before_time, before_id) = before.map_or((None, None), |(time, id)|
+            (Some(time), Some(id.to_vec())));
+        let mut stmt = self.connection().prepare(
+            "select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
+                    sender_credential,sender_key,content,membership_revision,roster from (
+                select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
+                    sender_credential,sender_key,content,membership_revision,roster
+                    from mls_receive_inbox where completed=1 and conversation_id=?1
+                union all
+                select s.message_id,s.conversation_id,s.client_id,s.group_id,s.epoch,
+                    s.created_at_us,s.sender_credential,s.sender_key,s.content,
+                    s.membership_revision,s.roster
+                from mls_send_outbox s where s.conversation_id=?1 and s.message_id is not null
+                    and not exists(select 1 from mls_receive_inbox i
+                        where i.message_id=s.message_id and i.completed=1)
+             ) where (?2 is null or created_at_us<?2 or
+                (created_at_us=?2 and message_id<?3))
+             order by created_at_us desc,message_id desc limit ?4")?;
+        let rows = stmt.query_map(params![conversation.as_slice(), before_time,
+            before_id, i64::from(limit)], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Vec<u8>>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?, r.get::<_, Vec<u8>>(6)?, r.get::<_, Vec<u8>>(7)?,
+                r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?))
+        })?.collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(|(message, saved_conversation, client, saved_group, epoch, time,
+            credential, key, content, revision, roster)| {
+            let id = fixed::<16>(&message)?;
+            let client = fixed::<16>(&client)?;
+            if saved_conversation.as_slice() != conversation.as_slice() ||
+                saved_group.as_slice() != group.as_slice() ||
+                revision != i64::from(snapshot.revision) || roster != snapshot.encoded ||
+                epoch != 1 || time <= 0
+            { return Err(ApplicationError::CorruptState); }
+            let sender = snapshot.members.iter().find(|member|
+                member.credential() == credential && member.signature_key.as_slice() == key.as_slice()
+            ).ok_or(ApplicationError::CorruptState)?;
+            validate_content(&content, conversation, client)
+                .map_err(|_| ApplicationError::CorruptState)?;
+            Ok(opened_application(id, conversation, client, group, epoch as u64,
+                time, sender, content))
+        }).collect()
+    }
+
+    /// A draft is plaintext *only within SQLCipher*. The host owns its format and must not copy
+    /// it to legacy Room drafts, telemetry, local notifications or unencrypted backup.
+    pub fn save_application_draft(&self, conversation: [u8; 16], draft: &[u8])
+        -> Result<(), ApplicationError> {
+        if conversation == [0; 16] || draft.is_empty() || draft.len() > MAX_CONTENT {
+            return Err(ApplicationError::InvalidInput);
+        }
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        let group: Option<Vec<u8>> = self.connection().query_row(
+            "select group_id from mls_group_binding where conversation_id=?1",
+            params![conversation.as_slice()], |r| r.get(0),
+        ).optional()?;
+        let group = fixed::<32>(&group.ok_or(ApplicationError::MissingGroup)?)?;
+        let snapshot = self.initial_snapshot(conversation, group)?;
+        self.open_initial_group(group, &snapshot)?;
+        self.connection().execute(
+            "insert into mls_protected_draft(conversation_id,content) values(?1,?2)
+             on conflict(conversation_id) do update set content=excluded.content",
+            params![conversation.as_slice(), draft],
+        )?;
+        tx.commit().map_err(|_| ApplicationError::Storage)
+    }
+
+    pub fn read_application_draft(&self, conversation: [u8; 16])
+        -> Result<Option<Vec<u8>>, ApplicationError> {
+        if !self.has_initial_group(conversation)? { return Err(ApplicationError::MissingGroup); }
+        self.connection().query_row(
+            "select content from mls_protected_draft where conversation_id=?1",
+            params![conversation.as_slice()], |r| r.get(0),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn clear_application_draft(&self, conversation: [u8; 16])
+        -> Result<(), ApplicationError> {
+        if !self.has_initial_group(conversation)? { return Err(ApplicationError::MissingGroup); }
+        self.connection().execute("delete from mls_protected_draft where conversation_id=?1",
+            params![conversation.as_slice()])?;
+        Ok(())
+    }
+
+    fn initial_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
+        -> Result<Snapshot, ApplicationError> {
+        self.check_binding(conversation, group)?;
+        let mut stmt = self.connection().prepare(
+            "select membership_revision,roster from mls_initial_welcome_outbox
+                where conversation_id=?1 and group_id=?2
+             union all
+             select membership_revision,roster from mls_initial_welcome_inbox
+                where conversation_id=?1 and group_id=?2")?;
+        let rows = stmt.query_map(params![conversation.as_slice(), group.as_slice()],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let [(revision, encoded)] = rows.as_slice() else { return Err(ApplicationError::CorruptState); };
+        let revision = u32::try_from(*revision).map_err(|_| ApplicationError::CorruptState)?;
+        if revision == 0 { return Err(ApplicationError::CorruptState); }
+        let members: Vec<Member> = serde_json::from_slice(encoded)
+            .map_err(|_| ApplicationError::CorruptState)?;
+        if self.check_roster(&members)? != *encoded { return Err(ApplicationError::CorruptState); }
+        self.own_member(&members)?;
+        Ok(Snapshot { members, encoded: encoded.clone(), revision })
+    }
+
+    fn open_initial_group(&self, group: [u8; 32], snapshot: &Snapshot)
+        -> Result<MlsGroup, ApplicationError> {
+        let mls = MlsGroup::load(self.storage(), &GroupId::from_slice(&group))
+            .map_err(|_| ApplicationError::Storage)?.ok_or(ApplicationError::MissingGroup)?;
+        if !mls.is_active() { return Err(ApplicationError::InactiveGroup); }
+        if mls.epoch().as_u64() != 1 { return Err(ApplicationError::StaleEpoch); }
+        self.check_members(mls.members(), &snapshot.members)?;
+        let own = self.own_member(&snapshot.members)?;
+        if !mls.own_leaf_node().is_some_and(|leaf|
+            leaf.credential().serialized_content() == own.credential() &&
+            leaf.signature_key().as_slice() == own.signature_key.as_slice()
+        ) { return Err(ApplicationError::WrongSigner); }
+        Ok(mls)
+    }
+
+    fn outbox_row(&self, client: [u8; 16]) -> Result<Option<OutboxRow>, ApplicationError> {
+        self.connection().query_row(
+            "select conversation_id,group_id,epoch,membership_revision,roster,
+                sender_credential,sender_key,content,wire,message_id,created_at_us
+             from mls_send_outbox where client_id=?1",
+            params![client.as_slice()], |r| Ok(OutboxRow {
+                conversation: r.get(0)?, group: r.get(1)?, epoch: r.get(2)?, revision: r.get(3)?,
+                roster: r.get(4)?, credential: r.get(5)?, key: r.get(6)?, content: r.get(7)?,
+                wire: r.get(8)?, message_id: r.get(9)?, time: r.get(10)?,
+            }),
+        ).optional().map_err(Into::into)
+    }
+
+    fn inbox_row(&self, message: [u8; 16]) -> Result<Option<InboxRow>, ApplicationError> {
+        self.connection().query_row(
+            "select conversation_id,client_id,group_id,epoch,membership_revision,roster,
+                delivery_order,created_at_us,wire,sender_credential,sender_key,content,completed
+             from mls_receive_inbox where message_id=?1",
+            params![message.as_slice()], |r| Ok(InboxRow {
+                conversation: r.get(0)?, client: r.get(1)?, group: r.get(2)?,
+                epoch: r.get(3)?, revision: r.get(4)?, roster: r.get(5)?,
+                order: r.get(6)?, time: r.get(7)?, wire: r.get(8)?,
+                credential: r.get(9)?, key: r.get(10)?, content: r.get(11)?,
+                completed: r.get::<_, i64>(12)? == 1,
+            }),
+        ).optional().map_err(Into::into)
+    }
+
+    fn open_staged(&self, saved: &InboxRow, row: &ApplicationDelivery<'_>, snapshot: &Snapshot)
+        -> Result<OpenedApplication, ApplicationError> {
+        let sender = snapshot.members.iter().find(|member|
+            member.user_id == row.sender_id && member.device_id == row.sender_device_id
+        ).ok_or(ApplicationError::WrongSender)?;
+        if saved.conversation.as_slice() != row.conversation_id.as_slice() || saved.client.as_slice() != row.client_id.as_slice() ||
+            saved.group.as_slice() != row.group_id.as_slice() || saved.epoch != row.epoch as i64 ||
+            saved.revision != i64::from(row.membership_revision) ||
+            saved.roster != snapshot.encoded || saved.order != row.delivery_order ||
+            saved.time != row.created_at_us || saved.wire.as_slice() != row.wire ||
+            saved.credential != sender.credential() || saved.key.as_slice() != sender.signature_key.as_slice()
+        { return Err(ApplicationError::ReplayConflict); }
+        validate_content(&saved.content, row.conversation_id, row.client_id)
+            .map_err(|_| ApplicationError::CorruptState)?;
+        Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
+            row.group_id, row.epoch, row.created_at_us, sender, saved.content.clone()))
+    }
+
+    fn acknowledge_echo(&self, row: &ApplicationDelivery<'_>) -> Result<(), ApplicationError> {
+        let saved = self.outbox_row(row.client_id)?.ok_or(ApplicationError::CorruptState)?;
+        if saved.wire.as_slice() != row.wire || saved.message_id.as_ref().is_some_and(|id| id != &row.message_id) ||
+            saved.time.is_some_and(|time| time != row.created_at_us)
+        { return Err(ApplicationError::ReplayConflict); }
+        self.connection().execute(
+            "update mls_send_outbox set message_id=?2,created_at_us=?3
+                where client_id=?1 and message_id is null",
+            params![row.client_id.as_slice(), row.message_id.as_slice(), row.created_at_us],
+        )?;
+        Ok(())
+    }
+}
+
+struct InboxRow {
+    conversation: Vec<u8>, client: Vec<u8>, group: Vec<u8>, epoch: i64, revision: i64,
+    roster: Vec<u8>, order: i64, time: i64, wire: Vec<u8>, credential: Vec<u8>,
+    key: Vec<u8>, content: Vec<u8>, completed: bool,
+}
+
+fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], ApplicationError> {
+    bytes.try_into().map_err(|_| ApplicationError::CorruptState)
+}
+
+fn canonical(members: &[Member]) -> Vec<Member> {
+    let mut result = members.to_vec();
+    result.sort_by_key(Member::credential);
+    result
+}
+
+fn validate_context(conversation: [u8; 16], client: [u8; 16])
+    -> Result<(), ApplicationError> {
+    if conversation == [0; 16] || client == [0; 16] {
+        return Err(ApplicationError::InvalidInput);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BoundContent {
+    conversation_id: String,
+    client_id: Option<String>,
+    content: serde_json::Value,
+}
+
+fn validate_content(content: &[u8], conversation: [u8; 16], client: [u8; 16])
+    -> Result<(), ApplicationError> {
+    if content.len() < 2 || content.len() > MAX_CONTENT || content[0] != 2 {
+        return Err(ApplicationError::InvalidInput);
+    }
+    let bound: BoundContent = serde_json::from_slice(&content[1..])
+        .map_err(|_| ApplicationError::InvalidInput)?;
+    if bound.conversation_id != format_uuid(conversation) ||
+        bound.client_id.as_deref() != Some(format_uuid(client).as_str()) ||
+        !bound.content.is_object()
+    { return Err(ApplicationError::InvalidInput); }
+    Ok(())
+}
+
+fn validate_delivery(row: &ApplicationDelivery<'_>) -> Result<(), ApplicationError> {
+    validate_context(row.conversation_id, row.client_id)?;
+    if row.message_id == [0; 16] || row.group_id == [0; 32] || row.epoch != 1 ||
+        row.membership_revision == 0 || row.wire_version != VERSION as u32 ||
+        row.sender_id == [0; 16] ||
+        row.sender_device_id.is_empty() || row.delivery_order <= 0 || row.created_at_us <= 0 ||
+        row.wire.len() < 32 || row.wire.len() > MAX_WIRE || row.roster.is_empty()
+    { return Err(ApplicationError::InvalidInput); }
+    Ok(())
+}
+
+fn encode_payload(group: [u8; 32], conversation: [u8; 16], client: [u8; 16],
+    epoch: u64, content: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(HEADER + content.len());
+    result.extend_from_slice(MAGIC);
+    result.push(VERSION);
+    result.extend_from_slice(&group);
+    result.extend_from_slice(&conversation);
+    result.extend_from_slice(&client);
+    result.extend_from_slice(&epoch.to_be_bytes());
+    result.extend_from_slice(&(content.len() as u32).to_be_bytes());
+    result.extend_from_slice(content);
+    result
+}
+
+fn decode_payload<'a>(raw: &'a [u8], group: [u8; 32], conversation: [u8; 16],
+    client: [u8; 16], epoch: u64) -> Result<&'a [u8], ApplicationError> {
+    if raw.len() < HEADER + 2 || &raw[..4] != MAGIC || raw[4] != VERSION ||
+        raw[5..37] != group || raw[37..53] != conversation || raw[53..69] != client ||
+        raw[69..77] != epoch.to_be_bytes()
+    { return Err(ApplicationError::EnvelopeMismatch); }
+    let length = u32::from_be_bytes(raw[77..81].try_into()
+        .map_err(|_| ApplicationError::EnvelopeMismatch)?) as usize;
+    if !(2..=MAX_CONTENT).contains(&length) || raw.len() != HEADER + length {
+        return Err(ApplicationError::EnvelopeMismatch);
+    }
+    Ok(&raw[HEADER..])
+}
+
+fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id: [u8; 16],
+    group_id: [u8; 32], epoch: u64, created_at_us: i64, sender: &Member, content: Vec<u8>,
+) -> OpenedApplication {
+    OpenedApplication {
+        message_id, conversation_id, client_id, group_id, epoch, created_at_us,
+        sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
+    }
+}

@@ -19,6 +19,8 @@ internal class ConversationThread(
     /** The newest message the thread shows; what "Mark as read" reports as read. */
     val lastMessageId: String?,
     val isMention: Boolean = false,
+    /** MLS alerts are generic until the native store authenticates a message in the app. */
+    val isMls: Boolean = false,
 ) {
 
     /** A mention has its own channel; every other message follows the chat's kind. */
@@ -31,6 +33,7 @@ internal class ConversationThread(
         putString(EXTRA_DEEP_LINK, deepLink)
         putString(EXTRA_LAST_MESSAGE_ID, lastMessageId)
         putBoolean(EXTRA_IS_MENTION, isMention)
+        putBoolean(EXTRA_IS_MLS, isMls)
     }
 
     companion object {
@@ -40,6 +43,7 @@ internal class ConversationThread(
         private const val EXTRA_DEEP_LINK = "com.metoly.metochat.push.thread.deep_link"
         private const val EXTRA_LAST_MESSAGE_ID = "com.metoly.metochat.push.thread.last_message_id"
         private const val EXTRA_IS_MENTION = "com.metoly.metochat.push.thread.is_mention"
+        private const val EXTRA_IS_MLS = "com.metoly.metochat.push.thread.is_mls"
 
         /** The thread of a pushed message; `null` when the push names no conversation. */
         fun of(payload: PushPayload): ConversationThread? {
@@ -53,6 +57,7 @@ internal class ConversationThread(
                 deepLink = payload.deepLink ?: "metochat://chat/$conversationId",
                 lastMessageId = payload.messageId,
                 isMention = payload.isMention,
+                isMls = payload.isMls,
             )
         }
 
@@ -67,6 +72,7 @@ internal class ConversationThread(
                 deepLink = extras.getString(EXTRA_DEEP_LINK) ?: "metochat://chat/$conversationId",
                 lastMessageId = extras.getString(EXTRA_LAST_MESSAGE_ID),
                 isMention = extras.getBoolean(EXTRA_IS_MENTION),
+                isMls = extras.getBoolean(EXTRA_IS_MLS),
             )
         }
     }

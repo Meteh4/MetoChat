@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -127,10 +128,14 @@ internal class StickerLibraryBackupSynchronizer(
                 }
             }
         }
-        // Picking the device up is the moment its library should show what the account has. A
-        // StateFlow emits each value once, so no extra de-duplication is needed here either.
+        // A real background -> foreground transition deserves an immediate pull. The first
+        // StateFlow emission is just the current state, not a transition: the owner/connection
+        // collector above already requests the start-up pass. Replaying an initial `true` here
+        // can queue a second network pass while the first one is running.
         applicationScope.launch {
-            liveUpdates.isAppInForeground.collect { foreground -> if (foreground) requestBackup() }
+            liveUpdates.isAppInForeground.drop(1).collect { foreground ->
+                if (foreground) requestBackup()
+            }
         }
         applicationScope.launch {
             for (userId in requests) {

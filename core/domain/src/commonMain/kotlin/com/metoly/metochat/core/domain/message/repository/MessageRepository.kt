@@ -94,6 +94,13 @@ public interface MessageRepository {
     public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
 
     /**
+     * Locally known participants of a direct conversation, not the sender claimed by a message
+     * row. `null` fails closed when ownership/peer identity is not available. Decryption checks the
+     * authenticated header key against this role before attributing plaintext to a user.
+     */
+    public suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = null
+
+    /**
      * Opens the group ciphertext of [message] (ADR 0057): the sender's epoch key must be pinned,
      * its independent signature must verify and its epoch must be one this device holds.
      *
@@ -113,6 +120,13 @@ public interface MessageRepository {
      * refused by the server (EG013), so the worst case is a visible failure, never a downgrade.
      */
     public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
+
+    /**
+     * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
+     * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming
+     * messages are already protected. Direct-chat key state is exposed by E2eeDeviceKeys.
+     */
+    public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = false
 
     public suspend fun storedMessage(messageId: MessageId): Message?
 
@@ -161,8 +175,10 @@ public interface MessageRepository {
 
     /**
      * Resolves server-side Open Graph metadata for [url] via the SSRF-allowlisted `unfurl-link`
-     * Edge Function (ADR 0045). Returns `Success(null)` when the URL carries no previewable
-     * metadata or is blocked by the server's SSRF policy; never fetches third-party HTML on device.
+     * Edge Function (ADR 0045). Only a known plaintext direct chat may request a card. Any
+     * encrypted chat, group (including one still in rollout), unknown chat or missing conversation
+     * ID returns `Success(null)` without sending the URL to the server. Non-previewable and
+     * SSRF-blocked URLs also return null. HTML is never fetched on device.
      */
     public suspend fun unfurlLink(
         url: String,

@@ -2,17 +2,24 @@
 
 ## Status
 
-Proposed; **not implemented or enabled**. The current group sender-key SQL is inert and does not
-provide group encryption. Do not display an encrypted-group indicator or block legacy group
-messages until the whole protocol and cutover have passed security and integration tests.
+Proposed; **not fully integrated, validated, or enabled**. The current group sender-key SQL and
+client components alone do not provide all-group encryption. Do not display an encrypted-group indicator until the whole protocol
+and acceptance tests have passed. [ADR 0058](0058-protocol-first-automatic-e2ee.md) sets the
+pre-release product goal; it does not enable this scaffold or waive its security gates.
 
 ## Product decision
 
-Encrypt new content in existing groups as well as newly created groups. Existing plaintext history
-remains plaintext and readable; it is not retroactively encrypted. The cutover must be visible and
-new messages must never silently fall back to plaintext. Old clients must update: after the cutover
-the server must reject their plaintext sends instead of creating a mixed-security conversation.
-The existing direct-chat protocol and legacy plaintext history must remain readable.
+MetoChat is not publicly released: there are **no production legacy groups**. At first public
+release, every group must encrypt all user-generated content from creation, just like direct chats.
+There is no requirement to preserve or upgrade plaintext histories of pre-release test groups;
+any disposal/reset of development data needs separate explicit authorization and is not happening
+now. The existing plaintext-capable group paths are development scaffolding, **not** a launch mode.
+An unavailable member key must stop sends, never fall back to plaintext. Old clients must be refused
+by the server; no group can be created with a plaintext mode or bypass the encrypted-write guard.
+This release goal supersedes this ADR's earlier plan to retain plaintext existing-group history.
+The sender-key design below documents pre-release work; it may be replaced by the reviewed group
+protocol chosen under ADR 0058 rather than completed unchanged. Its membership, sender-authentication
+and fail-closed requirements remain acceptance criteria.
 
 ## Required design
 
@@ -55,8 +62,9 @@ ciphertext-only per-recipient deliveries, membership and device-key epoch bumps 
 idempotent batch publication. It is not a complete group protocol: in particular message writes
 must still enforce the current epoch and refuse plaintext. Its device-key trigger conservatively
 rotates in ambiguous multi-identity cases and needs production load and concurrency testing.
-Rollout and minimum-client version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
-share an account identity as in ADR 0052; restores, key changes, unknown/offline members,
+Pre-release rollout and minimum-client enforcement must cover *every* group, not migrate production
+legacy groups. Linked devices currently share an account identity as in ADR 0052; restores, key
+changes, unknown/offline members,
 concurrent publication by linked devices and recipient verification need explicit failure/recovery
 flows. Sender keys live in the device-local key store beside the identity key, scoped to that
 identity and bounded to the newest 16 epochs per sender; re-keying cannot grow the database without
@@ -79,9 +87,12 @@ plaintext or unsigned row in an enabled group (so the direct-encryption RPC cann
 bypass it either), and `send_group_encrypted_message` locks the conversation, compares the supplied
 epoch with the current one, and requires the caller's complete delivery batch for exactly the
 current membership. A stale epoch or a missing batch is refused before anything is stored. The flag
-defaults to false for every existing group, which is the recoverable cutover point: flipping it is
-a deliberate server-side step once the client rollout is complete, not a client action. While it is
-false, the group keeps its legacy plaintext behavior.
+currently defaults to false for pre-release groups; that is a **development-only** transition
+mechanism, not the production policy. Before release, group creation must be encrypted by default.
+Any plaintext test groups may be discarded and re-created only with separate authorization; their
+history need not be migrated. Database-level guards must refuse plaintext user content regardless
+of the flag or RPC. Leaving it false permits plaintext in the current scaffold and therefore blocks
+public release.
 
 The client seam is `GroupMessageCipherSession`: sealing first publishes (or reuses) this device's
 epoch key, then signs the group/epoch/sender/client/ciphertext/nonce context, and returns an explicit
@@ -126,13 +137,15 @@ each signature against the voter's pinned key and the poll id inside the payload
 member who is no longer in the group is not counted, and when the member list or the ballots cannot
 be read the poll says votes are unavailable rather than showing a false zero.
 
-Rollout state: every group in the project is enabled, so a client that cannot seal a group message
-fails visibly and must be updated. A membership event stays exempt from the guard — the server
-already owns the member list, and sealing it would need a key from the member who was just removed.
+Required release state (not currently achieved): every group is encrypted, so a client that cannot
+seal a group message fails visibly and must be updated. A membership event stays exempt from the
+guard — the server already owns the member list, and sealing it would need a key from the member who
+was just removed. This server-authored membership metadata must not be described as private content.
 
-A plaintext row that predates the switch is left exactly as it was and stays readable; editing it
-is refused rather than writing new text in the clear, because an edit is a write and this group no
-longer accepts plaintext writes.
+In today's development implementation, a plaintext test row predating an enabled-group switch stays
+readable, but editing it is refused rather than writing new text in the clear. This is not a
+requirement to carry plaintext group history into the public release: dispose of such test data only
+after separate approval, then verify none remains.
 
 Media in a group takes the same path as a direct sealed chat: the file is uploaded as ciphertext
 and the key that opens it travels inside the sealed content, so a caption is never private while the

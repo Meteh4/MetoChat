@@ -83,7 +83,8 @@ private const val CONTENT_TYPE_DAY = 0
 private const val CONTENT_TYPE_TYPING = 1
 private const val CONTENT_TYPE_LOADING = 2
 private const val CONTENT_TYPE_MESSAGE_BASE = 3
-private const val MESSAGE_BODY_KIND_COUNT = 13
+// Indices 0..13 include the sealed-message layout (13); keep side/reply ranges disjoint.
+private const val MESSAGE_BODY_KIND_COUNT = 14
 private const val MESSAGE_SIDE_VARIANTS = 2
 private const val MESSAGE_REPLY_VARIANTS = 2
 private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +

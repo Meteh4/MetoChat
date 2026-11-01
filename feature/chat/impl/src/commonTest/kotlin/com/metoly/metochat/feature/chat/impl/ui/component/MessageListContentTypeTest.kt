@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
@@ -25,6 +26,7 @@ class MessageListContentTypeTest {
     fun contentTypesAreUniqueForEachMessageLayoutVariant() {
         val bodies = listOf(
             MessageBodyUi.Text("text"),
+            MessageBodyUi.Text("text with preview", linkPreview = LinkPreviewUi(url = "https://example.com", domain = "example.com")),
             MessageBodyUi.Images(persistentListOf(), caption = null),
             MessageBodyUi.Video(
                 source = MediaSource.Local("/video.mp4"),
@@ -91,7 +93,8 @@ class MessageListContentTypeTest {
             }
         }
 
-        assertEquals(52, contentTypes.size)
+        // Fourteen layouts (including text with preview and sealed content), two sides, two reply states.
+        assertEquals(56, contentTypes.size)
         assertFalse(0 in contentTypes || 1 in contentTypes || 2 in contentTypes)
         assertFalse(
             GroupEventItemUi(

@@ -13,11 +13,11 @@ import kotlinx.coroutines.test.runTest
 /**
  * Guards the migration chain without Room's `MigrationTestHelper`.
  *
- * The helper compares a migrated database against the **exported schemas**, and this repository has
- * not committed them yet (see `core/database/schemas/README.md`). Until the first build writes
- * `17.json`, these tests cover the two failures that a missing schema cannot excuse: a version bump
- * with no migration behind it, and a migration whose SQL does not do what its KDoc promises. They
- * are the floor, not the ceiling — the helper-based test belongs on top once the JSON is committed.
+ * The helper compares migrated databases with compiler-exported historical schemas, which this
+ * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
+ * version 21 exports only `21.json`; earlier versions need their original exports. These tests
+ * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
+ * Add helper-based migration validation after the real 1–21 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 

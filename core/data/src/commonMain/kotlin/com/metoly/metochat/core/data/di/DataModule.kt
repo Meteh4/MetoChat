@@ -19,14 +19,27 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
+import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
+import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsInitialActivation
+import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
+import com.metoly.metochat.core.data.e2ee.MlsInitialWelcomeReceiver
+import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
+import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
 import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.NativeSessionEraser
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
 import com.metoly.metochat.core.data.media.FileKitDeviceMediaSaver
@@ -157,11 +170,48 @@ public val dataModule: Module = module {
             eraser = get(),
             files = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            nativeEraser = getOrNull<NativeSessionEraser>(),
         )
     }
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
     single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
+    // Only the public retry ID lives in Room. No native MLS key, ratchet or Welcome is stored here.
+    single<MlsBootstrapIntentStore> {
+        RoomMlsBootstrapIntentStore(metadata = get(), transactions = get(), owner = get())
+    }
+    // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
+    single { MlsRoutingGate(remote = get(), owner = get()) }
+    // New chat creation, Welcome publication and text send must use the SAME native device
+    // database. Android has an owner-bound Keystore/JNI provider; other targets still lack a
+    // provider and fail closed. On Android, first-observed pins never pass independent send
+    // verification, even after onboarding. Missing native/remote state never calls legacy RPCs.
+    single {
+        val native = getOrNull<MlsNativeSessionStore>()
+        val activation = native?.let { store ->
+            MlsInitialActivation(welcome = get(), application = get(), native = store, owner = get())
+        }
+        val provisioner = MlsConversationProvisioner(
+            creation = get(),
+            native = native,
+            creator = native?.let { store ->
+                MlsInitialGroupCreator(directory = get(), welcome = get(), native = store,
+                    intents = get(), owner = get())
+            },
+            activation = activation,
+            intents = get(), owner = get(), identity = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+        if (native != null && activation != null) {
+            MlsWelcomeLifecycle(
+                native = native,
+                receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
+                activation = activation, intents = get(), owner = get(), identity = get(),
+                network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
+            ).start(get(named(APPLICATION_SCOPE)))
+        }
+        provisioner
+    }
     single { CryptoPlatform(keyStore = get()) }
     // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
     // used only for a group the server has switched on.
@@ -188,7 +238,10 @@ public val dataModule: Module = module {
             selfUserId = { owner.userId.value },
         )
     }
-    single { GroupEncryptionGate(remote = get()) }
+    single {
+        val conversations = get<ConversationDao>()
+        GroupEncryptionGate(remote = get(), conversationKind = { id -> conversations.get(id)?.kind })
+    }
     single {
         val conversations = get<ConversationDao>()
         E2eeKeyManager(
@@ -244,6 +297,7 @@ public val dataModule: Module = module {
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            mlsOnboarding = getOrNull<MlsDeviceOnboarding>(),
         )
     }
     // The Profile tab's blocked-accounts sheet (ADR 0029 §3): a management list read on demand.
@@ -278,6 +332,7 @@ public val dataModule: Module = module {
             network = get(),
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            mlsProvisioner = get(),
         )
     }
     single<GroupRepository> {
@@ -297,6 +352,7 @@ public val dataModule: Module = module {
             owner = get(),
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            mlsRouting = get(),
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in
@@ -393,12 +449,29 @@ public val dataModule: Module = module {
             clock = get(),
             groupSession = get(),
             groupGate = get(),
+            mlsRouting = get(),
+            // Only a real platform SQLCipher/OpenMLS binding may register this native store.
+            // Absent on an unprepared platform: MLS-only messages fail closed, not via Room.
+            mlsMessages = getOrNull<MlsNativeSessionStore>()?.let { native ->
+                val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
+                MlsApplicationMessages(
+                    native = native,
+                    remote = remote,
+                    delivery = MlsApplicationDelivery(native, remote, get(), native::isVerifiedForSend),
+                    owner = get(),
+                    applicationScope = get(named(APPLICATION_SCOPE)),
+                    verifiedForSend = native::isVerifiedForSend,
+                )
+            },
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
     single<RetentionJobRepository> { RetentionJobRepositoryImpl(supabase = get()) }
     single<ComposerDraftRepository> {
-        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
+        OfflineFirstComposerDraftRepository(
+            drafts = get(), owner = get(), clock = get(), mlsRouting = get(),
+            native = getOrNull<MlsNativeSessionStore>(),
+        )
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
 

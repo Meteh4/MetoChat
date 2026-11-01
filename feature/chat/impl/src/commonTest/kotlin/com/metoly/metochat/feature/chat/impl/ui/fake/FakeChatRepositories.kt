@@ -130,6 +130,11 @@ class FakeMessageRepository : MessageRepository {
     val discarded = mutableListOf<ClientMessageId>()
     var olderResult: EmptyResult<MessageError> = AppResult.Success(Unit)
     var olderLoads = 0
+    var requiresSealedSend: Boolean = false
+    var activeGroupEncryption: Boolean = false
+
+    override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend
+    override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = activeGroupEncryption
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = timeline
 

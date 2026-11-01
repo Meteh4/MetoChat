@@ -26,6 +26,9 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     val isGroup: Boolean get() = text("conversation_kind") == "group"
 
+    /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
+    val isMls: Boolean get() = text("protocol") == "mls"
+
     /** The message calls this account by name, so it gets its own channel and wording (ADR 0040). */
     val isMention: Boolean get() = type == TYPE_MENTION
 

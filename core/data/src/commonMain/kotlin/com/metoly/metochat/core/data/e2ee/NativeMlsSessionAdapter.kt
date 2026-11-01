@@ -1,0 +1,369 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.instantOfEpochMicros
+import com.metoly.metochat.core.data.local.toEpochMicros
+import com.metoly.metochat.core.model.message.ComposerDraft
+import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
+import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.io.encoding.Base64
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/**
+ * Platform-owned, serialized and owner-bound C ABI handle. Implementations MUST open with an
+ * OS-vault-protected key; never recreate on missing/wrong key, changed owner or sign-out failure.
+ * `execute` calls metochat_mls_v2_execute, copies its output, releases it with the v2 PRIVATE
+ * free function, and throws on a non-OK status without logging any JSON or key material.
+ * The v1 methods MUST use the very same native handle and refuse revoked installations.
+ *
+ * Android registers the Keystore/JNI host and runs post-device-registration enrollment, but
+ * iOS/Desktop hosts, complete offline/epoch-change lifecycle and Commits are still missing.
+ * The independent verify-before-send gate remains closed on this provider.
+ */
+internal interface NativeMlsSessionBridge {
+    suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray?
+    suspend fun observeDirectory(
+        ownerId: String, userId: String, revision: Long, devices: List<MlsPinnedDevice>,
+    ): MlsDirectoryObservation
+    suspend fun unpublishedPackages(ownerId: String, deviceId: String, now: Instant): List<MlsLocallyPreparedPackage>
+    suspend fun generatePackages(
+        ownerId: String, deviceId: String, count: Int, now: Instant, expiresAt: Instant,
+    )
+    suspend fun markPublished(ownerId: String, deviceId: String, references: List<ByteArray>): Boolean
+    suspend fun execute(ownerId: String, request: ByteArray): ByteArray
+}
+
+internal data class MlsPinnedDevice(val deviceId: String, val signatureKey: ByteArray)
+internal enum class MlsDirectoryObservation { FirstObservedUnverified, UnchangedUnverified, Changed, Rollback }
+
+@Serializable
+private data class NativeOpened(
+    @kotlinx.serialization.SerialName("message_id") val messageId: String,
+    @kotlinx.serialization.SerialName("conversation_id") val conversationId: String,
+    @kotlinx.serialization.SerialName("client_id") val clientId: String,
+    @kotlinx.serialization.SerialName("sender_id") val senderId: String,
+    @kotlinx.serialization.SerialName("sender_device_id") val senderDeviceId: String,
+    @kotlinx.serialization.SerialName("group_id") val groupId: String,
+    val epoch: Long,
+    @kotlinx.serialization.SerialName("created_at_us") val createdAtMicros: Long,
+    val content: String,
+) {
+    fun toApplication(): MlsOpenedApplicationMessage = MlsOpenedApplicationMessage(
+        messageId = messageId, conversationId = conversationId, clientId = clientId,
+        senderId = senderId, senderDeviceId = senderDeviceId, groupId = groupId, epoch = epoch,
+        createdAt = instantOfEpochMicros(createdAtMicros), content = Base64.Default.decode(content),
+    )
+}
+
+@Serializable
+private data class NativeCursor(
+    @kotlinx.serialization.SerialName("delivery_order") val deliveryOrder: Long,
+    @kotlinx.serialization.SerialName("message_id") val messageId: String,
+)
+
+/**
+ * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
+ * writes native content to Room, treats a server directory as independently verified, or falls
+ * back to a legacy sender. A fully implemented host bridge, OS vault/lifecycle, Commit support,
+ * native compilation, multi-platform testing and independent review are still release gates.
+ */
+internal class NativeMlsSessionAdapter(
+    private val bridge: NativeMlsSessionBridge,
+    private val owner: LocalDataOwner,
+) : MlsNativeSessionStore {
+    private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
+
+    override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
+        owner.userId.value == ownerId && bridge.signatureKey(ownerId, deviceId)
+            ?.let { it.size == 32 && it.any { byte -> byte != 0.toByte() } } == true &&
+            owner.userId.value == ownerId
+
+    override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean {
+        // A first-observed key is not independent authentication. Until a native confirmation
+        // ceremony and the security review exist, keep the existing verify-before-send gate.
+        return false
+    }
+
+    override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray? =
+        if (owner.userId.value == ownerId) bridge.signatureKey(ownerId, deviceId)
+            ?.takeIf { owner.userId.value == ownerId } else null
+
+    override suspend fun unpublishedPackages(
+        ownerId: String, deviceId: String, now: Instant,
+    ): List<MlsLocallyPreparedPackage> {
+        ensureOwner(ownerId)
+        val packages = bridge.unpublishedPackages(ownerId, deviceId, now)
+        ensureOwner(ownerId)
+        return packages
+    }
+
+    override suspend fun createPackages(
+        ownerId: String, deviceId: String, count: Int, now: Instant, expiresAt: Instant,
+    ) {
+        ensureOwner(ownerId)
+        bridge.generatePackages(ownerId, deviceId, count, now, expiresAt)
+        ensureOwner(ownerId)
+    }
+
+    override suspend fun markPublished(
+        ownerId: String, deviceId: String, references: List<ByteArray>,
+    ): Boolean {
+        ensureOwner(ownerId)
+        val marked = bridge.markPublished(ownerId, deviceId, references)
+        ensureOwner(ownerId)
+        return marked
+    }
+
+    override suspend fun verifyDirectory(
+        ownerId: String, conversationId: String, senderDeviceId: String,
+        roster: List<MlsWireRecipientDto>,
+    ): Boolean {
+        if (owner.userId.value != ownerId || !canonical(conversationId) ||
+            roster.size !in 2..256 || !deviceId(senderDeviceId) ||
+            roster.count { it.userId == ownerId && it.deviceId == senderDeviceId } != 1
+        ) return false
+        // Never silently omit an unenrolled installation: every directory row needs an exact
+        // signer before the first observed snapshot may be pinned, even for the author's account.
+        val grouped = roster.groupBy(MlsWireRecipientDto::userId)
+        for ((userId, members) in grouped) {
+            if (!canonical(userId) || members.any { it.revision <= 0 ||
+                    it.revision != members.first().revision || !deviceId(it.deviceId.orEmpty()) ||
+                    it.signatureKey.isNullOrBlank() ||
+                    it.credentialIdentity != "metochat:mls:v1:$userId:${it.deviceId}"
+                }
+            ) return false
+            val devices = members.map { member ->
+                val signature = runCatching { Base64.Default.decode(member.signatureKey!!) }.getOrNull()
+                    ?: return false
+                if (signature.size != 32 || Base64.Default.encode(signature) != member.signatureKey) return false
+                MlsPinnedDevice(member.deviceId!!, signature)
+            }
+            if (devices.map(MlsPinnedDevice::deviceId).distinct().size != devices.size) return false
+            ensureOwner(ownerId)
+            val observation = bridge.observeDirectory(ownerId, userId, members.first().revision, devices)
+            ensureOwner(ownerId)
+            if (observation !in listOf(MlsDirectoryObservation.FirstObservedUnverified,
+                    MlsDirectoryObservation.UnchangedUnverified)) return false
+        }
+        return request(ownerId, "verify_directory") {
+            put("roster", json.encodeToJsonElement(ListSerializer(MlsWireRecipientDto.serializer()), roster))
+        }.jsonObject["matches_first_observed"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun prepareInitial(
+        ownerId: String, conversationId: String, bootstrapId: String,
+        senderDeviceId: String, membershipRevision: Int, roster: List<MlsWireRecipientDto>,
+        claimed: List<MlsClaimedKeyPackageDto>,
+    ): MlsProtectedWelcome {
+        ensureOwner(ownerId)
+        require(senderDeviceId == roster.single { it.userId == ownerId && it.deviceId == senderDeviceId }.deviceId)
+        val result = request(ownerId, "prepare_initial") {
+            put("conversation_id", conversationId)
+            put("bootstrap_id", bootstrapId)
+            put("membership_revision", membershipRevision)
+            put("roster", json.encodeToJsonElement(ListSerializer(MlsWireRecipientDto.serializer()), roster))
+            put("claimed", json.encodeToJsonElement(ListSerializer(MlsClaimedKeyPackageDto.serializer()), claimed))
+        }
+        return json.decodeFromJsonElement(MlsProtectedWelcome.serializer(), result)
+            .also { require(it.ownerId == ownerId && it.prepared.senderDeviceId == senderDeviceId) }
+    }
+
+    override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? {
+        val result = request(ownerId, "load_initial") { put("conversation_id", conversationId) }
+        return result.takeUnless { it == JsonNull }
+            ?.let { json.decodeFromJsonElement(MlsProtectedWelcome.serializer(), it) }
+            ?.also { require(it.ownerId == ownerId && it.prepared.conversationId == conversationId) }
+    }
+
+    override suspend fun acceptInitial(
+        ownerId: String, recipientDeviceId: String, welcome: MlsReceivedWelcomeDto,
+    ): Boolean {
+        ensureOwner(ownerId)
+        if (welcome.roster.count { it.userId == ownerId && it.deviceId == recipientDeviceId } != 1) return false
+        val result = request(ownerId, "accept_initial") {
+            put("welcome", json.encodeToJsonElement(MlsReceivedWelcomeDto.serializer(), welcome))
+        }
+        return result.jsonObject["joined"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean =
+        request(ownerId, "has_group") { put("conversation_id", conversationId) }
+            .jsonPrimitive.content == "true"
+
+    override suspend fun preparedForContent(
+        ownerId: String, conversationId: String, clientId: String, content: ByteArray,
+    ): MlsProtectedAttempt? {
+        val result = request(ownerId, "prepared_for_content") {
+            put("conversation_id", conversationId)
+            put("client_id", clientId)
+            put("content", Base64.Default.encode(content))
+        }
+        return result.takeUnless { it == JsonNull }
+            ?.let { json.decodeFromJsonElement(MlsProtectedAttempt.serializer(), it) }
+            ?.also { require(it.ownerId == ownerId && it.prepared.clientId == clientId &&
+                it.prepared.conversationId == conversationId) }
+    }
+
+    override suspend fun prepareContent(
+        ownerId: String, conversationId: String, clientId: String, content: ByteArray,
+        state: MlsConversationStateDto,
+    ): MlsProtectedAttempt {
+        ensureOwner(ownerId)
+        require(state.enabled)
+        check(isVerifiedForSend(ownerId, conversationId)) { "MLS independent verification required" }
+        val result = request(ownerId, "prepare_content") {
+            put("conversation_id", conversationId)
+            put("client_id", clientId)
+            put("content", Base64.Default.encode(content))
+            put("enabled", state.enabled)
+            put("group_id", state.groupId)
+            put("epoch", state.epoch)
+            put("membership_revision", state.membershipRevision)
+        }
+        return json.decodeFromJsonElement(MlsProtectedAttempt.serializer(), result)
+            .also { require(it.ownerId == ownerId && it.prepared.conversationId == conversationId &&
+                it.prepared.clientId == clientId && it.prepared.groupId == state.groupId &&
+                it.prepared.epoch == state.epoch &&
+                it.prepared.membershipRevision == state.membershipRevision) }
+    }
+
+    override suspend fun load(clientId: String): MlsProtectedAttempt? {
+        val ownerId = owner.userId.value ?: return null
+        val result = request(ownerId, "load_content") { put("client_id", clientId) }
+        return result.takeUnless { it == JsonNull }
+            ?.let { json.decodeFromJsonElement(MlsProtectedAttempt.serializer(), it) }
+            ?.also { require(it.ownerId == ownerId && it.prepared.clientId == clientId) }
+    }
+
+    override suspend fun pending(ownerId: String): List<MlsProtectedAttempt> =
+        json.decodeFromJsonElement(ListSerializer(MlsProtectedAttempt.serializer()),
+            request(ownerId, "pending") {})
+            .also { require(it.all { attempt -> attempt.ownerId == ownerId }) }
+
+    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
+        val ownerId = owner.userId.value ?: error("No MLS owner")
+        request(ownerId, "acknowledge") {
+            put("client_id", clientId)
+            put("message_id", messageId)
+            put("created_at_us", createdAt.toEpochMicros())
+        }
+    }
+
+    override suspend fun receiveCursor(ownerId: String, conversationId: String): MlsReceiveCursor? {
+        val result = request(ownerId, "cursor") { put("conversation_id", conversationId) }
+        return result.takeUnless { it == JsonNull }
+            ?.let { json.decodeFromJsonElement(NativeCursor.serializer(), it) }
+            ?.let { MlsReceiveCursor(it.deliveryOrder, it.messageId) }
+    }
+
+    override suspend fun stage(ownerId: String, row: MlsApplicationMessageDto): MlsOpenedApplicationMessage =
+        openRow(ownerId, "stage", row)
+
+    override suspend fun complete(ownerId: String, row: MlsApplicationMessageDto): MlsOpenedApplicationMessage =
+        openRow(ownerId, "complete", row)
+
+    private suspend fun openRow(
+        ownerId: String, operation: String, row: MlsApplicationMessageDto,
+    ): MlsOpenedApplicationMessage {
+        ensureOwner(ownerId)
+        val input = JsonObject(json.encodeToJsonElement(MlsApplicationMessageDto.serializer(), row)
+            .jsonObject.toMutableMap().apply {
+                remove("created_at")
+                put("created_at_us", JsonPrimitive(row.createdAt.toEpochMicros()))
+            })
+        val opened = request(ownerId, operation) { put("row", input) }
+        return json.decodeFromJsonElement(NativeOpened.serializer(), opened).toApplication()
+            .also { require(it.messageId == row.id && it.conversationId == row.conversationId &&
+                it.clientId == row.clientId && it.senderId == row.senderId &&
+                it.senderDeviceId == row.senderDeviceId && it.groupId == row.groupId &&
+                it.epoch == row.epoch && it.createdAt == row.createdAt) }
+    }
+
+    override suspend fun history(
+        ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
+    ): List<MlsOpenedApplicationMessage> {
+        require(limit in 1..100)
+        val rows = request(ownerId, "history") {
+            put("conversation_id", conversationId)
+            put("before_created_at_us", before?.createdAt?.let { JsonPrimitive(it.toEpochMicros()) } ?: JsonNull)
+            put("before_message_id", before?.messageId?.let(::JsonPrimitive) ?: JsonNull)
+            put("limit", limit)
+        }
+        return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
+            .map { it.toApplication().also { message -> require(message.conversationId == conversationId) } }
+    }
+
+    override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? {
+        val result = request(ownerId, "read_draft") { put("conversation_id", conversationId) }
+        return result.takeUnless { it == JsonNull }?.let {
+            val bytes = Base64.Default.decode(it.jsonPrimitive.content)
+            json.decodeFromString(ComposerDraft.serializer(), bytes.decodeToString())
+        }
+    }
+
+    override suspend fun saveDraft(ownerId: String, conversationId: String, draft: ComposerDraft) {
+        request(ownerId, "save_draft") {
+            put("conversation_id", conversationId)
+            put("content", Base64.Default.encode(
+                json.encodeToString(ComposerDraft.serializer(), draft).encodeToByteArray()))
+        }
+    }
+
+    override suspend fun clearDraft(ownerId: String, conversationId: String) {
+        request(ownerId, "clear_draft") { put("conversation_id", conversationId) }
+    }
+
+    private suspend fun request(
+        ownerId: String, operation: String, fields: JsonObjectBuilder.() -> Unit,
+    ): JsonElement {
+        ensureOwner(ownerId)
+        val bytes = buildJsonObject {
+            put("owner_id", ownerId)
+            put("operation", operation)
+            fields()
+        }.toString().encodeToByteArray()
+        val result = try {
+            bridge.execute(ownerId, bytes)
+        } finally {
+            bytes.fill(0)
+        }
+        try {
+            ensureOwner(ownerId)
+            return json.parseToJsonElement(result.decodeToString())
+        } finally {
+            // JSON String/JsonElement copies are not zeroizable on the JVM; at least do not
+            // retain the raw wire request/response buffers across the native call.
+            result.fill(0)
+        }
+    }
+
+    private fun ensureOwner(ownerId: String) {
+        check(canonical(ownerId) && owner.userId.value == ownerId) { "MLS owner is unavailable" }
+    }
+
+    private fun canonical(value: String): Boolean =
+        runCatching { Uuid.parse(value).toString() == value }.getOrDefault(false)
+
+    private fun deviceId(value: String): Boolean =
+        value.length in 8..128 && value.all { it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-' }
+}

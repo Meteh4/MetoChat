@@ -26,6 +26,10 @@ supabase/
 > export is a legal obligation, so run `supabase db push` first, then `supabase functions deploy`.
 
 > **Never** use the `service_role` / secret key in the app. It bypasses Row Level Security.
+>
+> **Pre-release MLS work:** [MLS_TRANSPORT.md](MLS_TRANSPORT.md) lists the un-deployed,
+> disabled-by-default migrations and their non-activation/verification limits. Do not deploy
+> them as a shortcut to enabling messaging or remove the current verification gate.
 
 ## 2. Apply the configuration
 
@@ -198,6 +202,23 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
+**Pre-release message write guard:** `20261130120000_message_security_write_guard.sql` guards
+UPDATEs of previously sealed rows against plaintext downgrades and refuses new plaintext content
+in edits to legacy user rows inside enabled groups. Message identity and encryption markers are
+immutable across UPDATEs, preventing direct-to-group row moves or retroactive sealing. It also locks
+group INSERTs against the rollout
+switch and rejects signed rows that carry cleartext location coordinates or link previews. Metadata
+refresh, content-clearing deletes, quote scrubbing and server-authored membership events remain
+possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
+replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
+
+**Encrypted location shape:** `20261201120000_encrypted_location_shape.sql` permits `location`
+messages whose coordinates and label are only in the sealed envelope and requires public location
+columns to be null for every encrypted row, including direct chats. Plaintext locations retain
+mandatory coordinates. The atomic constraint change refuses to apply if existing sealed rows have
+public coordinates: inspect them in staging and do not silently erase data. Isolated SQL and client
+fixture tests are not a protocol/security review, nor evidence this migration is live.
+
 | RPC | Used by |
 | --- | --- |
 | `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
@@ -286,6 +307,33 @@ so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-ed
 | `inbox:<user_id>` | `conversations_changed` (new message, new chat, read cursor moved) | That user only |
 
 Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
+
+### Delete-for-me retention
+
+Apply migrations in order with the Supabase CLI, but review the pending migration list before
+`supabase db push`: it may include other future-dated features in this repository. The
+`20261108120000_retention_job.sql` migration originally expired per-user hidden markers after
+90 days; `20261129120000_preserve_message_hidden.sql` replaces that behavior without rewriting
+migration history. A hidden marker now remains while
+its message exists; deleting the message or account cascades the marker. The deprecated
+`retention_hidden_ttl_days` setting is removed, while the legacy `hidden_deleted` response/log
+field remains zero for new runs. The scheduled job still cleans tombstones and orphaned media.
+The migration adds a `message_id` index for cascading deletions; measure its build/lock time on a
+production-sized staging copy before deployment. Do not roll back to the old expiry function: a
+subsequent run could reveal still-existing messages again.
+
+Before rollout, an authorized database operator should inspect the historical audit trail:
+
+```sql
+select count(*) filter (where hidden_deleted > 0) as runs_with_expired_markers,
+       coalesce(sum(hidden_deleted), 0) as expired_markers
+from public.retention_run_log;
+```
+
+A positive count means previous jobs erased some delete-for-me markers; it does **not** identify
+affected users or allow those markers to be reconstructed. Coordinate any historical impact
+review with privacy and product owners. The isolated PostgreSQL fixture and its limits are in
+[`tools/retention-tests`](../tools/retention-tests/README.md).
 
 ## 5. Push notifications (Android and iOS)
 
@@ -486,6 +534,16 @@ open iosApp/iosApp.xcodeproj
 Run it: `./gradlew :androidApp:installDebug` (Android), ⌘R in Xcode on a real device (iOS — a Simulator
 never receives a real push), `./gradlew :desktopApp:run` (desktop, in-app banners only). The suites:
 `./gradlew allTests` and `deno test supabase/functions`.
+
+Before deploying `send-push`, type-check the Edge entrypoint and run its local JWT regression tests:
+
+```bash
+deno check supabase/functions/send-push/index.ts
+deno test supabase/functions/_shared/jwt_test.ts
+```
+
+These tests cover WebCrypto PKCS#8 key import and RS256 signing. EC key import alone does not verify
+ES256 JWT signature formatting; neither local test replaces a real APNs/FCM device delivery test.
 
 Check the state with SQL from the terminal, and read the log in the dashboard — the CLI no longer ships
 a `functions logs` command:

@@ -5,6 +5,8 @@
 // forward identifiers through pg_net:
 //   { "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
 //     (the function turns a message that mentions a recipient into a `mention` push, ADR 0040)
+//   { "type": "mls_message",        "conversation_id": …, "message_id": … }
+//     (an opaque, verified-on-device MLS wire: no content is forwarded to a push provider)
 //   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
 //   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
 //   { "type": "conversation_read",  "conversation_id": …, "user_id": … }
@@ -29,6 +31,13 @@ import {
 import { sendToInstallation } from "../_shared/fcm.ts";
 import { sendToDevice } from "../_shared/apns.ts";
 import type { PushNotification, PushResult } from "../_shared/push.ts";
+import {
+  eligibleMlsRecipients,
+  mlsNotification,
+  type MlsParticipantRow,
+  type MlsPreferenceRow,
+  type MlsPushRow,
+} from "./mls.ts";
 
 /** Notifications about older messages only annoy: the app already showed them when it was opened. */
 const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
@@ -89,6 +98,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
     switch (event.type) {
       case "message":
         return json(await handleMessage(config, rest, event));
+      case "mls_message":
+        return json(await handleMlsMessage(config, rest, event));
       case "friend_request":
         return json(await handleFriendRequest(config, rest, event));
       case "group_member_added":
@@ -240,6 +251,87 @@ async function handleMessage(
   }));
 
   return { delivered: delivery.reduce((total, count) => total + count, 0) };
+}
+
+/**
+ * A committed MLS wire wakes the other participants without making the server guess its
+ * message type or contents. Check the stored row and its delivery-order join boundary again:
+ * pg_net may deliver the trigger long after membership or preferences changed. All provider
+ * payloads are identical, ciphertext-free and generic even when previews are enabled.
+ */
+async function handleMlsMessage(
+  config: PushConfig,
+  rest: RestClient,
+  event: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const conversationId = asText(event.conversation_id);
+  const messageId = asText(event.message_id);
+  if (!conversationId || !messageId) return { ignored: "missing_ids" };
+  const messages = await rest.select<MlsPushRow>("mls_application_messages", {
+    id: `eq.${messageId}`,
+    select: "id,conversation_id,sender_id,created_at,delivery_order",
+    limit: "1",
+  });
+  const message = messages[0];
+  if (!message || message.conversation_id !== conversationId) {
+    return { ignored: "message_gone" };
+  }
+  const sentAt = Date.parse(message.created_at);
+  if (!Number.isFinite(sentAt) || Date.now() - sentAt > MAX_MESSAGE_AGE_MS) {
+    return { ignored: "message_too_old" };
+  }
+  const [conversations, participants] = await Promise.all([
+    rest.select<{ kind: string }>("conversations", {
+      id: `eq.${conversationId}`,
+      select: "kind",
+      limit: "1",
+    }),
+    rest.select<MlsParticipantRow>("conversation_participants", {
+      conversation_id: `eq.${conversationId}`,
+      select: "user_id,muted_until,mls_join_delivery_order,mls_read_delivery_order,mls_clear_delivery_order",
+    }),
+  ]);
+  if (
+    conversations[0]?.kind !== "direct" && conversations[0]?.kind !== "group"
+  ) {
+    return { ignored: "conversation_gone" };
+  }
+  const isGroup = conversations[0].kind === "group";
+  const candidates = eligibleMlsRecipients(
+    message,
+    participants,
+    [],
+    isGroup,
+    Date.now(),
+  );
+  if (candidates.length === 0) {
+    return { delivered: 0, reason: "nobody_to_notify" };
+  }
+  const preferences = await rest.select<MlsPreferenceRow>(
+    "notification_preferences",
+    {
+      user_id: inFilter(candidates),
+      select: "user_id,messages_enabled,groups_enabled",
+    },
+  );
+  const recipients = eligibleMlsRecipients(
+    message,
+    participants,
+    preferences,
+    isGroup,
+    Date.now(),
+  );
+  if (recipients.length === 0) {
+    return { delivered: 0, reason: "disabled_by_preference" };
+  }
+  const devices = await loadDevices(rest, recipients);
+  const notification = mlsNotification(message, isGroup);
+  const delivered = await Promise.all(
+    recipients.map((userId) =>
+      deliver(config, rest, userId, devices, notification)
+    ),
+  );
+  return { delivered: delivered.reduce((total, count) => total + count, 0) };
 }
 
 /**

@@ -4,8 +4,8 @@
 
     `cloud-backup` is what leaves the device; `device-transfer` is what a new phone receives over
     the cable. Both would otherwise carry the E2EE identity key and the decrypted media, which would
-    make the password-sealed key backup beside the point: the key would simply arrive in the new
-    install, without the password.
+    make the password-sealed key backup beside the point. The MLS installation ID and its wrapped
+    SQLCipher key are separately stored in noBackupFilesDir, so neither can be copied as a setting.
 -->
 <data-extraction-rules>
     <cloud-backup>

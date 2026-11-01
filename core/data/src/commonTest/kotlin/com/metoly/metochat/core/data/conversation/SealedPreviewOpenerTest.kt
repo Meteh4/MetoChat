@@ -18,6 +18,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -91,7 +92,7 @@ class SealedPreviewOpenerTest {
     fun aPreviewSealedByAKeyTheChatIsNotPinnedToIsNotShown() = runTest {
         val mine = CryptoPlatform()
         val opener = openerOf(mine)
-        val impersonator = CryptoPlatform()
+        val impersonator = CryptoPlatform().also { it.ensureIdentity() }
         val myIdentity = mine.ensureIdentity()
         val pinned = CryptoPlatform().ensureIdentity().publicKey
         pinPeerKey(pinned)
@@ -102,6 +103,34 @@ class SealedPreviewOpenerTest {
 
         // Untouched: the list then draws its "encrypted message" label instead of the forged text.
         assertEquals("", opened.lastMessage?.text)
+    }
+
+    @Test
+    fun cachedPeerTextCannotBeReusedUnderAnOwnOrUnknownSenderLabel() = runTest {
+        val mine = CryptoPlatform()
+        val opener = openerOf(mine)
+        val theirs = CryptoPlatform().also { it.ensureIdentity() }
+        pinPeerKey(theirs.identityOrNull()!!.publicKey)
+        val sealed = seal(theirs, mine.identityOrNull()!!.publicKey, MessageContent.Text("authentic peer text"))
+
+        assertEquals("authentic peer text", opener.open(conversation(sealed)).lastMessage?.text)
+        assertEquals("", opener.open(conversation(sealed, senderId = USER_ID)).lastMessage?.text)
+        assertEquals("", opener.open(conversation(sealed, senderId = "outsider")).lastMessage?.text)
+        assertEquals("", opener.open(conversation(sealed, displayedPeerId = "wrong-header-peer")).lastMessage?.text)
+    }
+
+    @Test
+    fun cachedTextCannotBypassTheNonceOrCurrentPeerPin() = runTest {
+        val mine = CryptoPlatform()
+        val opener = openerOf(mine)
+        val theirs = CryptoPlatform().also { it.ensureIdentity() }
+        pinPeerKey(theirs.identityOrNull()!!.publicKey)
+        val sealed = seal(theirs, mine.identityOrNull()!!.publicKey, MessageContent.Text("the real text"))
+
+        assertEquals("the real text", opener.open(conversation(sealed)).lastMessage?.text)
+        assertEquals("", opener.open(conversation(sealed.copy(nonce = "AAAA"))).lastMessage?.text)
+        pinPeerKey(CryptoPlatform().ensureIdentity().publicKey)
+        assertEquals("", opener.open(conversation(sealed)).lastMessage?.text)
     }
 
     @Test
@@ -124,7 +153,10 @@ class SealedPreviewOpenerTest {
     }
 
     private fun pinPeerKey(publicKey: String) {
-        metadata.rows.value = metadata.rows.value + (E2eeKeyManager.PEER_KEY_PREFIX + CHAT to publicKey)
+        metadata.rows.value = metadata.rows.value + mapOf(
+            E2eeKeyManager.PEER_KEY_PREFIX + CHAT to publicKey,
+            E2eeKeyManager.PEER_ACCOUNT_PREFIX + CHAT to PEER_ID,
+        )
     }
 
     private fun seal(
@@ -142,13 +174,17 @@ class SealedPreviewOpenerTest {
         )
     }
 
-    private fun conversation(sealed: SealedPreview?): ConversationPreview = ConversationPreview(
+    private fun conversation(
+        sealed: SealedPreview?,
+        senderId: String = PEER_ID,
+        displayedPeerId: String = PEER_ID,
+    ): ConversationPreview = ConversationPreview(
         id = ConversationId(CHAT),
-        peer = null,
+        peer = UserProfile(id = UserId(displayedPeerId), username = "peer", displayName = "Peer"),
         lastActivityAt = SENT_AT,
         lastMessage = LastMessagePreview(
             id = MessageId("message-1"),
-            senderId = UserId(PEER_ID),
+            senderId = UserId(senderId),
             kind = MessageKind.Text,
             text = if (sealed == null) "hello" else "",
             sentAt = SENT_AT,
