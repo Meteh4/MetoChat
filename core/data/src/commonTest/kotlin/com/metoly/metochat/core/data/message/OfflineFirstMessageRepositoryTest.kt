@@ -34,6 +34,7 @@ import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.MlsMediaLocks
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.VideoDetails
@@ -231,6 +232,7 @@ class OfflineFirstMessageRepositoryTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             crypto = cryptoPlatform, ioDispatcher = StandardTestDispatcher(testScheduler), owner = owner,
+            mlsLocks = MlsMediaLocks(),
         )
         return ForwardMessageUseCase(
             repository, SendMessageUseCase(repository), DownloadMediaUseCase(mediaFiles),

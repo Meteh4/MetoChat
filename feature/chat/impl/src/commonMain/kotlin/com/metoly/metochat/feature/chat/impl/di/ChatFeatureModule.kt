@@ -27,6 +27,9 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.media.gallery.ConversationMediaViewModel
 import com.metoly.metochat.feature.chat.impl.ui.ChatSearchViewModel
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
@@ -35,9 +38,20 @@ import org.koin.dsl.module
 
 val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
-    // Where a file is for this device outlives the screen showing it: leaving a chat does not
-    // forget what its downloads achieved, and coming back does not ask for them again.
-    single { MediaDownloads() }
+    // Where a file is for this device outlives the screen showing it. The MLS portion is only
+    // in memory, so sign-out MUST clear it even if no chat is open (and a late download result
+    // must not populate the next owner's bubble).
+    single {
+        val session = get<SessionRepository>()
+        val downloads = MediaDownloads(
+            currentUserId = { (session.authState.value as? AuthState.SignedIn)?.user?.id },
+        )
+        val scope: CoroutineScope = get(named(APPLICATION_SCOPE))
+        scope.launch {
+            session.authState.collect { downloads.refreshOwner() }
+        }
+        downloads
+    }
     single {
         val session = get<SessionRepository>()
         ChatOpeningCache(

@@ -43,6 +43,7 @@ internal class SupabaseMediaRepository(
     private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
     private val owner: LocalDataOwner,
+    private val mlsLocks: MlsMediaLocks,
 ) : MediaRepository {
 
     private class OwnerChanged : Exception("Media owner changed during download")
@@ -156,20 +157,30 @@ internal class SupabaseMediaRepository(
             val userId = owner.userId.value ?: return@withContext AppResult.Failure(MediaError.SessionExpired)
             if (path.startsWith(MlsMediaPath.PREFIX) &&
                 (key == null || expectedPlaintextBytes == null || expectedPlaintextBytes < 0 ||
-                    !MlsMediaCache.safeExtension(fileExtension) || MlsMediaPath.objectNameOrNull(path) == null)
+                    !MlsMediaCache.safeOwnerId(userId) || !MlsMediaCache.safeExtension(fileExtension) ||
+                    MlsMediaPath.objectNameOrNull(path) == null)
             ) {
                 return@withContext AppResult.Failure(MediaError.Unknown)
             }
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
                 val target = if (path.startsWith(MlsMediaPath.PREFIX) && key != null && expectedPlaintextBytes != null) {
-                    MlsMediaCache.target(files, crypto, path, key, expectedPlaintextBytes, requireNotNull(fileExtension))
+                    MlsMediaCache.target(files, crypto, userId, path, key, expectedPlaintextBytes, requireNotNull(fileExtension))
                 } else {
                     val directory = files.child(files.downloadsDirectory(), path.replace('/', '_'))
                     files.child(directory, SafeMediaFileNames.of(fileName))
                 }
                 if (owner.userId.value != userId) return@withLock AppResult.Failure(MediaError.SessionExpired)
-                if (files.exists(target)) return@withLock AppResult.Success(target)
+                if (files.exists(target)) {
+                    if (!path.startsWith(MlsMediaPath.PREFIX) ||
+                        runCatching { files.size(target) == expectedPlaintextBytes }.getOrDefault(false)
+                    ) return@withLock AppResult.Success(target)
+                    // The OS may clear cache files, or a partial copy may remain after a crash.
+                    // Never pass an incomplete plaintext file to the image loader/player.
+                    if (suspendRunCatching { files.delete(target) }.isFailure) {
+                        return@withLock AppResult.Failure(MediaError.Unknown)
+                    }
+                }
 
                 val partial = "$target$PARTIAL_SUFFIX"
                 val sealedCopy = "$partial$SEALED_SUFFIX"
@@ -218,6 +229,7 @@ internal class SupabaseMediaRepository(
         }
 
     private fun lockFor(path: String): Mutex {
+        if (path.startsWith(MlsMediaPath.PREFIX)) return mlsLocks.forPath(path)
         downloadLocks.value[path]?.let { return it }
         return downloadLocks.updateAndGet { current -> if (path in current) current else current + (path to Mutex()) }.getValue(path)
     }

@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MediaSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -39,20 +40,22 @@ class PersistentMediaFileRepositoryTest {
     private val files = FakeLocalFileStore()
     private val records = FakeMediaFileDao()
     private val crypto = CryptoPlatform()
+    private val mlsLocks = MlsMediaLocks()
     /** The minimum supported chunk size; tests exercise the same key constraints as production. */
     private val sealedChunkSize = 64 * 1024
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(DOWNLOADED_AT_SECONDS)
     }
 
-    private fun TestScope.store() = PersistentMediaFileRepository(
+    private fun TestScope.store(owner: FakeLocalDataOwner = FakeLocalDataOwner(OWNER)) = PersistentMediaFileRepository(
         remote = remote,
         files = files,
         records = records,
         clock = clock,
         crypto = crypto,
         ioDispatcher = StandardTestDispatcher(testScheduler),
-        owner = FakeLocalDataOwner("11111111-1111-1111-1111-111111111111"),
+        owner = owner,
+        mlsLocks = mlsLocks,
     )
 
     @Test
@@ -74,9 +77,28 @@ class PersistentMediaFileRepositoryTest {
         assertTrue(downloaded is AppResult.Success)
         val copy = (downloaded as AppResult.Success).data
         assertTrue(plaintext.contentEquals(files.files[copy]))
-        assertTrue(copy.startsWith("cache/downloads/mls-cache/"))
+        assertTrue(copy.startsWith("cache/downloads/mls-cache/$OWNER/"))
         assertNull(store.localFileFor(path), "A path without its key cannot identify a trusted MLS copy")
+        val source = MediaSource.Remote(path, key = key, sizeBytes = 72, fileExtension = "jpg")
+        assertEquals(copy, store.cachedMlsCopy(source), "A restarted chat may probe only the exact reference")
+        assertNull(store.cachedMlsCopy(source.copy(key = null)))
+        assertNull(store.cachedMlsCopy(source.copy(key = crypto.newFileKey(sealedChunkSize))))
+        assertNull(store.cachedMlsCopy(source.copy(sizeBytes = 73)))
+        assertNull(store.cachedMlsCopy(source.copy(fileExtension = "png")))
+        assertNull(store.cachedMlsCopy(source.copy(path = "mls/invalid")))
         assertTrue(records.rows.value.isEmpty(), "Original MLS filename and MIME must not enter Room")
+        // A crash/OS truncation must not be adopted as a finished plaintext download, even
+        // though its path and authenticated key/length still match the old cache filename.
+        files.files[copy] = plaintext.copyOf(10)
+        assertNull(store.cachedMlsCopy(source))
+        assertEquals(copy, (store.ensureDownloaded(path, "0.jpg", MediaFileKind.Image,
+            sizeBytes = 72, key = key) as AppResult.Success).data)
+        assertTrue(plaintext.contentEquals(files.files[copy]))
+        val imageLoader = SupabaseMediaRepository(remote, files, clock, crypto,
+            StandardTestDispatcher(testScheduler), FakeLocalDataOwner(OWNER), mlsLocks)
+        files.files[copy] = plaintext.copyOf(8)
+        assertEquals(copy, (imageLoader.decryptedCopy(source) as AppResult.Success).data)
+        assertTrue(plaintext.contentEquals(files.files[copy]), "The image loader must also reject a short cache hit")
         remote.objects.clear()
         assertEquals(copy, (store.ensureDownloaded(path, "private-name.jpg", MediaFileKind.Image,
             sizeBytes = 72, key = key) as AppResult.Success).data)
@@ -86,6 +108,29 @@ class PersistentMediaFileRepositoryTest {
         assertEquals(AppResult.Failure(MediaError.NotFound), store.ensureDownloaded(
             path, "0.jpg", MediaFileKind.Image, sizeBytes = 73, key = key,
         ), "A changed declared length cannot reuse the existing plaintext copy")
+    }
+
+    @Test
+    fun mlsCacheCannotBeAdoptedByTheNextOwnerEvenIfLocalCleanupIsDelayed() = runTest {
+        val owner = FakeLocalDataOwner(OWNER)
+        val store = store(owner)
+        val path = "mls/$OWNER/22222222-2222-2222-2222-222222222222/" +
+            "33333333-3333-3333-3333-333333333333/0.bin"
+        val key = crypto.newFileKey(sealedChunkSize)
+        val source = MediaSource.Remote(path, key = key, sizeBytes = 7, fileExtension = "jpg")
+        remote.objects[path] = sealForStorage(key, ByteArray(7) { it.toByte() })
+        val oldCopy = (store.ensureDownloaded(path, "0.jpg", MediaFileKind.Image,
+            sizeBytes = 7, key = key) as AppResult.Success).data
+        assertEquals(oldCopy, store.cachedMlsCopy(source))
+        owner.userId.value = "44444444-4444-4444-4444-444444444444"
+        // Production wipes caches BEFORE publishing an owner. The namespace also prevents a
+        // stale reference from adopting an old copy if an alternate owner implementation lags.
+        assertNull(store.cachedMlsCopy(source))
+        remote.objects.clear()
+        assertEquals(AppResult.Failure(MediaError.NotFound), store.ensureDownloaded(
+            path, "0.jpg", MediaFileKind.Image, sizeBytes = 7, key = key,
+        ))
+        assertTrue(oldCopy in files.files, "The test deliberately left the prior owner's cache on disk")
     }
 
     @Test
@@ -312,6 +357,7 @@ class PersistentMediaFileRepositoryTest {
     }
 }
 
+private const val OWNER = "11111111-1111-1111-1111-111111111111"
 private const val VOICE = "c/jane/voice.m4a"
 private const val CLIP = "c/jane/clip.mp4"
 private const val VOICE_DIRECTORY = "files/media/c_jane_voice.m4a"

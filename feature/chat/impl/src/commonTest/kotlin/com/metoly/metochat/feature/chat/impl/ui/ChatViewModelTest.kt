@@ -78,6 +78,7 @@ import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaQuality
@@ -88,6 +89,7 @@ import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ComposerDraft
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -97,6 +99,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
@@ -350,7 +353,7 @@ class ChatViewModelTest {
             clock = object : Clock {
                 override fun now(): Instant = now
             },
-            downloads = MediaDownloads(),
+            downloads = MediaDownloads(currentUserId = { "me" }),
             applicationScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
@@ -1395,6 +1398,36 @@ class ChatViewModelTest {
         assertEquals(listOf("clip.mp4"), mediaFiles.downloadNames)
         assertEquals(MediaDownloadUi.Downloaded("/files/media/c_u_1_0.mp4"), viewModel.downloads.stateOf(source))
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun openedMlsTimelineRestoresExactOfflinePhotoAndVideoPosterWithoutRoomOrNetwork() = runTest(dispatcher) {
+        val source = MediaSource.Remote(
+            path = "mls/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/" +
+                "33333333-3333-3333-3333-333333333333/0.bin",
+            key = FileKey("test-key", "test-nonce", 65_536), sizeBytes = 72, fileExtension = "jpg",
+        )
+        val poster = source.copy(path = source.path.replace("/0.bin", "/1.bin"), sizeBytes = 12)
+        val photo = message(1).copy(content = MessageContent.Image(ImageAttachment(source, sizeBytes = 72)))
+        val movie = message(2).copy(content = MessageContent.Video(
+            VideoAttachment(source = source, thumbnail = poster, sizeBytes = 72, thumbnailSizeBytes = 12),
+        ))
+        mediaFiles.cachedMls[source] = "/cache/private/0.jpg"
+        mediaFiles.cachedMls[poster] = "/cache/private/1.jpg"
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(movie, photo))
+        advanceUntilIdle()
+
+        assertEquals(MediaDownloadUi.Downloaded("/cache/private/0.jpg"), viewModel.downloads.stateOf(source))
+        assertEquals(MediaDownloadUi.Downloaded("/cache/private/1.jpg"), viewModel.downloads.stateOf(poster))
+        assertTrue(mediaFiles.downloads.isEmpty(), "A cache probe must never fetch Storage")
+        assertTrue(mediaFiles.stored.value.isEmpty(), "MLS metadata must not be put in Room's list")
+
+        mediaFiles.cachedMls.remove(source)
+        messages.timeline.emit(timeline(message(3), movie, photo))
+        advanceUntilIdle()
+        assertEquals(MediaDownloadUi.NotDownloaded, viewModel.downloads.stateOf(source))
+        assertEquals(MediaDownloadUi.Downloaded("/cache/private/1.jpg"), viewModel.downloads.stateOf(poster))
     }
 
     @Test

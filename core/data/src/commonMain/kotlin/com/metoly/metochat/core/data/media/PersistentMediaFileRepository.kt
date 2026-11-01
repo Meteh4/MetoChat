@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -49,6 +50,7 @@ internal class PersistentMediaFileRepository(
     private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
     private val owner: LocalDataOwner,
+    private val mlsLocks: MlsMediaLocks,
 ) : MediaFileRepository {
 
     private class OwnerChanged : Exception("Media owner changed during download")
@@ -65,6 +67,22 @@ internal class PersistentMediaFileRepository(
         // The copy is gone (deleted outside the app): forget it instead of going on promising it.
         forget(path)
         null
+    }
+
+    override suspend fun cachedMlsCopy(source: MediaSource.Remote): String? = withContext(ioDispatcher) {
+        val userId = owner.userId.value ?: return@withContext null
+        val key = source.key ?: return@withContext null
+        val size = source.sizeBytes ?: return@withContext null
+        val extension = source.fileExtension ?: return@withContext null
+        if (size < 0 || MlsMediaPath.objectNameOrNull(source.path) == null ||
+            !MlsMediaCache.safeExtension(extension)
+        ) return@withContext null
+        // The same target derivation as an actual download, but no network request and no Room
+        // lookup. A file with an altered/truncated local length is not an offline-ready copy.
+        val target = runCatching { MlsMediaCache.target(files, crypto, userId, source.path, key, size, extension) }
+            .getOrNull() ?: return@withContext null
+        val present = runCatching { files.exists(target) && files.size(target) == size }.getOrDefault(false)
+        target.takeIf { present && owner.userId.value == userId }
     }
 
     override fun storedFiles(): Flow<List<StoredMediaFile>> = records
@@ -85,7 +103,8 @@ internal class PersistentMediaFileRepository(
         // Never adopt an older plaintext cache entry or download an MLS object without the
         // key AND the authenticated length that detects a chunk-boundary truncation.
         if (path.startsWith(MlsMediaPath.PREFIX) &&
-            (key == null || sizeBytes == null || sizeBytes < 0 || MlsMediaPath.objectNameOrNull(path) == null)
+            (key == null || sizeBytes == null || sizeBytes < 0 ||
+                !MlsMediaCache.safeOwnerId(userId) || MlsMediaPath.objectNameOrNull(path) == null)
         ) {
             return@withContext AppResult.Failure(MediaError.Unknown)
         }
@@ -108,8 +127,12 @@ internal class PersistentMediaFileRepository(
         withContext(ioDispatcher) {
             lockFor(path).withLock {
                 // The file's whole directory: its copy and any partial download of it.
-                val directory = if (path.startsWith(MlsMediaPath.PREFIX)) MlsMediaCache.directory(files, path)
-                    else directoryFor(path)
+                val directory = if (path.startsWith(MlsMediaPath.PREFIX)) {
+                    val userId = owner.userId.value ?: return@withLock
+                    // A stale screen cannot delete another owner's cache directory.
+                    runCatching { MlsMediaCache.directory(files, userId, path) }.getOrNull()
+                        ?: return@withLock
+                } else directoryFor(path)
                 suspendRunCatching { files.delete(directory) }
                     .onFailure { log.w(it) { "Deleting a media copy failed" } }
                 if (!path.startsWith(MlsMediaPath.PREFIX)) forget(path)
@@ -157,16 +180,21 @@ internal class PersistentMediaFileRepository(
     ): AppResult<String, MediaError> {
         val mls = path.startsWith(MlsMediaPath.PREFIX)
         val target = if (mls) MlsMediaCache.target(
-            files, crypto, path, requireNotNull(key), requireNotNull(sizeBytes),
+            files, crypto, userId, path, requireNotNull(key), requireNotNull(sizeBytes),
             MimeTypes.safeExtension(fileName, fallback = "bin"),
         ) else files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
         if (files.exists(target)) {
             if (owner.userId.value != userId) return AppResult.Failure(MediaError.SessionExpired)
-            // MLS copies are cache-only and keyed to the encrypted reference. Never write the
-            // original name, type or storage path into a Room media_files row.
-            if (!mls) record(path, target, fileName, kind, mimeType)
-            onProgress(1f)
-            return AppResult.Success(target)
+            if (!mls || runCatching { files.size(target) == sizeBytes }.getOrDefault(false)) {
+                // MLS copies are cache-only and keyed to the encrypted reference. Never write the
+                // original name, type or storage path into a Room media_files row.
+                if (!mls) record(path, target, fileName, kind, mimeType)
+                onProgress(1f)
+                return AppResult.Success(target)
+            }
+            // An evicted/shortened cache file cannot count as a completed download. Do not
+            // report it ready; a fresh ciphertext download must pass GCM and the length check.
+            if (suspendRunCatching { files.delete(target) }.isFailure) return AppResult.Failure(MediaError.Unknown)
         }
         val partial = "$target$PARTIAL_SUFFIX"
         val sealedCopy = "$partial$SEALED_SUFFIX"
@@ -244,6 +272,7 @@ internal class PersistentMediaFileRepository(
         files.child(files.mediaDirectory(), path.replace('/', '_'))
 
     private fun lockFor(path: String): Mutex {
+        if (path.startsWith(MlsMediaPath.PREFIX)) return mlsLocks.forPath(path)
         locks.value[path]?.let { return it }
         return locks.updateAndGet { current -> if (path in current) current else current + (path to Mutex()) }.getValue(path)
     }

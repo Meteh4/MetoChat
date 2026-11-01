@@ -376,9 +376,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
       Cache hits bind the exact per-object key, nonce prefix and declared plaintext length. Cache
       and recording directories are wiped before a new account is published, and an in-flight
-      download refuses to publish after owner change. Cache-only manual downloads can be evicted
-      and lack a protected native index; offline indicators after restart, backup and Desktop cache
-      inspection remain open.
+      download refuses to publish after owner change.
+    - [x] **Code written (Kotlin tests not run):** MLS chat bubbles now identify downloads by the
+      *whole* authenticated media reference, not a path-only Room record. An opened native timeline
+      can rehydrate photo/album, video/poster, audio, document and uploaded-sticker offline states
+      after restart via a read-only, owner-bound key/nonce/length/extension cache probe; missing or
+      short copies no longer count as downloaded. MLS cache paths are owner-namespaced and the two
+      cache writers/deleters share a lock; session changes clear volatile UI states and invalidate
+      late download completions. No private
+      names, keys or MLS download rows are added to Room. This restores only media currently opened
+      in a chat: cache-only files can still be evicted, with no protected persistent download index
+      or saved-to-gallery flags for the global storage list. Backup/Desktop cache inspection and
+      device acceptance remain open.
     - [x] **Code written (isolated SQL/Edge tests passed):** DSAR export now includes paginated
       opaque MLS application wires in `mls_messages.json`, never server-decrypted content.
       A service-role-only SQL RPC rechecks CURRENT participation and post-join/clear delivery

@@ -22,6 +22,9 @@ import com.metoly.metochat.core.model.media.MlsMediaPath
  */
 public class DownloadMediaUseCase(private val mediaFiles: MediaFileRepository) {
 
+    /** Rehydrate an MLS bubble after reopening a chat without fetching media or trusting a path-only Room row. */
+    public suspend fun cachedMlsCopy(source: MediaSource.Remote): String? = mediaFiles.cachedMlsCopy(source)
+
     public suspend operator fun invoke(
         source: MediaSource,
         fileName: String,

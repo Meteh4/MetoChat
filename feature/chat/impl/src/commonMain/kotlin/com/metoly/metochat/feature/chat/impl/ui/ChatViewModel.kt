@@ -27,6 +27,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ComposerDraft
@@ -39,6 +40,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.sticker.StickerBackupStatus
@@ -52,9 +54,9 @@ import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.presenceStatusFlow
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.videoSendNotice
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadTicket
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
-import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
@@ -2243,6 +2245,21 @@ internal class ChatViewModel(
                 .catch { error -> log.w(error) { "Observing the downloaded files failed" } }
                 .collect { files -> downloads.publish(files) }
         }
+        viewModelScope.launch {
+            // Room intentionally has no MLS file metadata. On every opened native timeline,
+            // independently ask the cache for each exact, authenticated reference. This restores
+            // offline/playable bubbles after process restart without fetching from Storage; a
+            // path-only Room entry can never claim an MLS file is decrypted.
+            messages.map { state ->
+                state.viewerId to state.searchableMessages.flatMap { it.content.mlsMediaSources() }.distinct()
+            }.collectLatest { (viewerId, sources) ->
+                val viewer = viewerId?.takeIf { it.isNotEmpty() } ?: return@collectLatest
+                for (source in sources) {
+                    val local = useCases.media.downloadMedia.cachedMlsCopy(source)
+                    downloads.refreshCachedMls(source, local, viewer)
+                }
+            }
+        }
     }
 
     /**
@@ -2256,27 +2273,27 @@ internal class ChatViewModel(
     private fun downloadMedia(source: MediaSource, file: MediaFileUi, isAutomatic: Boolean) {
         // A file the user picked is on the device already: there is nothing to fetch.
         if (source !is MediaSource.Remote) return
-        val key = source.fileKey
-        if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
-        downloads.begin(key)
+        if (downloads.isBusy(source) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
+        val ticket = downloads.begin(source) ?: return
         applicationScope.launch {
             var settled = false
             try {
-                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
+                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file, ticket) }
+                    else fetch(source, file, ticket)
                 when (result) {
                     is AppResult.Success -> {
                         settled = true
-                        downloads.complete(key, result.data)
+                        downloads.complete(source, result.data, ticket)
                     }
                     is AppResult.Failure -> {
                         settled = true
-                        downloads.fail(key)
+                        downloads.fail(source, ticket)
                         // A photo nobody asked for fails quietly: its bubble offers the download again.
                         if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
                     }
                 }
             } finally {
-                if (!settled) downloads.fail(key)
+                if (!settled) downloads.fail(source, ticket)
             }
         }
     }
@@ -2287,14 +2304,15 @@ internal class ChatViewModel(
      * not move the ring is dropped there, so a fast download does not redraw its bubble hundreds
      * of times (R-PERF-9).
      */
-    private suspend fun fetch(source: MediaSource, file: MediaFileUi) = useCases.media.downloadMedia(
-        source = source,
-        fileName = file.fileName,
-        kind = file.kind,
-        mimeType = file.mimeType,
-        sizeBytes = file.sizeBytes,
-        onProgress = { fraction -> downloads.progress(source.fileKey, fraction) },
-    )
+    private suspend fun fetch(source: MediaSource.Remote, file: MediaFileUi, ticket: MediaDownloadTicket) =
+        useCases.media.downloadMedia(
+            source = source,
+            fileName = file.fileName,
+            kind = file.kind,
+            mimeType = file.mimeType,
+            sizeBytes = file.sizeBytes,
+            onProgress = { fraction -> downloads.progress(source, fraction, ticket) },
+        )
 
     private fun prepareAudio(key: String, source: MediaSource) {
         viewModelScope.launch {
@@ -2400,6 +2418,27 @@ internal class ChatViewModel(
 
 /** The list key of a stored message (see [buildChatItems]). */
 private fun Message.itemKey(): String = "${senderId.value}:${clientId.value}"
+
+/** Only opened native/legacy timeline content supplies a reference, never a server preview row. */
+private fun MessageContent.mlsMediaSources(): List<MediaSource.Remote> = buildList {
+    fun addIfMls(source: MediaSource?) {
+        val remote = source as? MediaSource.Remote ?: return
+        if (remote.path.startsWith(MlsMediaPath.PREFIX)) add(remote)
+    }
+    when (val content = this@mlsMediaSources) {
+        is MessageContent.Image -> addIfMls(content.image.source)
+        is MessageContent.MultiImage -> content.images.forEach { addIfMls(it.source) }
+        is MessageContent.Video -> {
+            addIfMls(content.video.source)
+            addIfMls(content.video.thumbnail)
+        }
+        is MessageContent.Audio -> addIfMls(content.audio.source)
+        is MessageContent.AudioFile -> addIfMls(content.audio.source)
+        is MessageContent.Document -> addIfMls(content.document.source)
+        is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.let { addIfMls(it.image.source) }
+        else -> Unit
+    }
+}
 
 /** A friendship failure as the chat tells failures: the connection, the session, or nothing specific. */
 private fun FriendError.toConversationError(): ConversationError = when (this) {

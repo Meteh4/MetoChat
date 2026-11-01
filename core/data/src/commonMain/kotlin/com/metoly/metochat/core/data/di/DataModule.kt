@@ -49,6 +49,7 @@ import com.metoly.metochat.core.data.media.FileKitImageCompressor
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.MlsMediaLocks
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.media.VideoTranscoder
@@ -425,6 +426,8 @@ public val dataModule: Module = module {
             videoTranscoder = get(),
         )
     }
+    // Both cache users resolve the same locks; MLS scratch/target files must not race.
+    single { MlsMediaLocks() }
     single<MediaRepository> {
         SupabaseMediaRepository(
             remote = get(),
@@ -433,6 +436,7 @@ public val dataModule: Module = module {
             crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
             owner = get(),
+            mlsLocks = get(),
         )
     }
     single<MediaFileRepository> {
@@ -444,6 +448,7 @@ public val dataModule: Module = module {
             crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
             owner = get(),
+            mlsLocks = get(),
         )
     }
     single<LocationRepository> {

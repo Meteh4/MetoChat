@@ -7,6 +7,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +20,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class FakeMediaFileRepository : MediaFileRepository {
     var downloadResult: AppResult<String, MediaError> = AppResult.Success("/files/media/c_u_1_0.pdf/file.pdf")
 
-    /** Local copies this device holds, by Storage path. */
+    /** Legacy copies by path; MLS cache references must include their exact bound key/length. */
     val localCopies = mutableMapOf<String, String>()
+    val cachedMls = mutableMapOf<MediaSource.Remote, String>()
 
     /**
      * What the storage list shows; a test pushes the records it wants to see. Deletions and a
@@ -36,6 +38,8 @@ class FakeMediaFileRepository : MediaFileRepository {
     var deleteAllCount = 0
 
     override suspend fun localFileFor(path: String): String? = localCopies[path]
+
+    override suspend fun cachedMlsCopy(source: MediaSource.Remote): String? = cachedMls[source]
 
     override fun storedFiles(): Flow<List<StoredMediaFile>> = stored
 
@@ -77,12 +81,14 @@ class FakeMediaFileRepository : MediaFileRepository {
     override suspend fun delete(path: String) {
         deleted += path
         localCopies -= path
+        cachedMls.keys.removeAll { it.path == path }
         stored.value = stored.value.filterNot { it.path == path }
     }
 
     override suspend fun deleteAll() {
         deleteAllCount++
         localCopies.clear()
+        cachedMls.clear()
         stored.value = emptyList()
     }
 
