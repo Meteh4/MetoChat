@@ -39,19 +39,20 @@ kotlin {
         withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     }
 
-    // Both Apple targets use the same SQLCipher-only C ABI as Android. The static archives are
-    // built manually before linking; no probe or plaintext fallback is linked into the app.
+    // Both Apple targets use the same SQLCipher-only C ABI as Android. The iOS archive's
+    // sqlite3_* symbols are namespaced so they cannot bind to Room's ordinary SQLite.
+    // Archives are built manually before linking; no plaintext fallback is linked.
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         val rustTarget = if (target.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
         val archive = rootProject.file(
-            "core/mls-native/target/$rustTarget/release/libmetochat_mls_native.a",
+            "core/mls-native/target/$rustTarget/release/libmetochat_mls_native_namespaced.a",
         )
         target.compilations.getByName("main").cinterops.create("metochatMls") {
             defFile(project.file("src/nativeInterop/cinterop/metochatMls.def"))
             includeDirs(rootProject.file("core/mls-native/include"))
             linkerOpts(
                 "-L${archive.parentFile.absolutePath}",
-                "-lmetochat_mls_native", "-framework", "Security",
+                "-lmetochat_mls_native_namespaced", "-framework", "Security",
             )
         }
         // C interop resolves declarations, but its linkerOpts are not automatically carried

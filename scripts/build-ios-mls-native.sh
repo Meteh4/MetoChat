@@ -5,8 +5,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ "$(uname -s)" == Darwin ]] || { echo "An Xcode-equipped Mac is required." >&2; exit 1; }
-for tool in xcrun rustup; do
-    command -v "$tool" >/dev/null || { echo "Install Xcode and rustup (Rust 1.91+): missing $tool" >&2; exit 1; }
+for tool in xcrun rustup python3; do
+    command -v "$tool" >/dev/null || { echo "Install Xcode, rustup (Rust 1.91+) and Python 3: missing $tool" >&2; exit 1; }
 done
 RUSTC_BIN="$(rustup which rustc)" || { echo "Select a rustup Rust toolchain (1.91+)." >&2; exit 1; }
 CARGO_BIN="$(rustup which cargo)" || exit 1
@@ -16,7 +16,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=18.2
 
 build_one() {
     local target="$1" sdk="$2"
-    local sdk_path clang ar ranlib env_target cc_env_target manifest library
+    local sdk_path clang ar ranlib env_target cc_env_target manifest library isolated
     sdk_path="$(xcrun --sdk "$sdk" --show-sdk-path)"
     clang="$(xcrun --sdk "$sdk" --find clang)"
     ar="$(xcrun --sdk "$sdk" --find ar)"
@@ -48,7 +48,15 @@ build_one() {
     "$CARGO_BIN" build --manifest-path "$manifest" --release --locked --target "$target"
     library="$ROOT/core/mls-native/target/$target/release/libmetochat_mls_native.a"
     [[ -s "$library" ]] || { echo "Missing MLS static archive: $library" >&2; exit 1; }
-    echo "Built $library (local generated archive; do not commit it)."
+    # The app also uses Room's ordinary SQLite. Apple's linker may resolve overlapping
+    # sqlite3_* symbols against that library even though Cargo bundled SQLCipher. Rename
+    # both definitions and Rust references in a COPY of the iOS staticlib, then regenerate
+    # the ar index. A missing SQLCipher object/reference stops the build, never falls back.
+    isolated="${library%.a}_namespaced.a"
+    python3 "$ROOT/scripts/namespace_ios_mls_sqlcipher.py" "$library" "$isolated"
+    "$ranlib" "$isolated"
+    [[ -s "$isolated" ]] || { echo "Missing isolated iOS SQLCipher archive: $isolated" >&2; exit 1; }
+    echo "Built $isolated (local generated archive; do not commit it)."
 }
 
 case "${1:-all}" in

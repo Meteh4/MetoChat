@@ -48,8 +48,9 @@ but SpringBoard denied launch before any tests ran (`FBProcessExit 64` → `RBS 
 The last log also showed an uninstall still in flight at launch; neither observation proves
 its cause. The runner now avoids unconditional uninstall/reinstall, links the test-only XML/DER
 entitlements into the test Mach-O like Xcode, signs without an entitlement blob, and widens
-launch diagnostics; the proposed signing layout has **not** run on the user's Mac yet. The iOS
-device archive, frameworks and app remain unverified;
+launch diagnostics. The next Mac run launched all three iOS tests without the former Keychain
+`-34018`, but each failed during Rust SQLCipher `create` with native status 5 (`CIPHER_UNAVAILABLE`).
+This is not an accepted smoke result. The iOS device archive, frameworks and app remain unverified;
 this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -144,12 +145,19 @@ The final `xcodebuild` command is **compile/link only**: `CODE_SIGNING_ALLOWED=N
 validate runtime Keychain access. For real app execution use appropriate Xcode signing; the
 separate test-only ad-hoc signature below does not sign or modify the production app.
 
-The script builds an uncommitted target-specific `libmetochat_mls_native.a` under
-`core/mls-native/target/<rust-target>/release`. `core:data` imports the header through cinterop
-and links the matching archive into its standalone iOS test binary. `Shared` links the matching
-Rust static archive for each Apple target, not the Android `.so`. If the archive was not built,
-run the script before either Gradle link task; cinterop compilation alone cannot provide the
-Rust C ABI symbols.
+The script builds an uncommitted target-specific `libmetochat_mls_native.a` and derives a
+`libmetochat_mls_native_namespaced.a` under `core/mls-native/target/<rust-target>/release`.
+The iOS copy rewrites Mach-O `sqlite3*` symbol-table names in BOTH bundled SQLCipher definitions
+and Rust references, then Xcode `ranlib` rebuilds its archive index. The original Rust archive
+and Android JNI `.so` are not changed. Room's normal SQLite and the private MLS SQLCipher must
+never resolve the same unprefixed SQLite symbols: the Mac test reached Rust but failed closed
+with `CIPHER_UNAVAILABLE` on all three cases before this isolation. This guards against the
+[SQLCipher/SQLite symbol collision](https://github.com/sqlcipher/sqlcipher/issues/385); the
+specific Mac failure cause is still a hypothesis pending the rerun, and no SQLCipher check has
+been disabled. `core:data`
+imports the C header through cinterop and links the isolated archive into its test binary;
+`Shared` also links the isolated archive for each Apple target. Run the native build script
+before either Gradle link task; cinterop compilation alone cannot provide Rust C ABI symbols.
 The default Kotlin/Native `iosSimulatorArm64Test` task uses a bare `simctl spawn --standalone`
 process. On the user's Mac, that process reported `-25291` (Keychain unavailable) for all three
 MLS smoke tests; each test's `finally` then failed in `eraseAll`, hiding the original exception.
@@ -169,14 +177,16 @@ Signing those same Keychain entitlements into the ad-hoc signature on the user's
 but SpringBoard refused to start it; the last trace reported `FBProcessExit 64 / RBS 5 / POSIX 163`
 and ongoing uninstall events, not a proven root cause. The runner now skips an unchanged install
 and never uninstalls every run. Its first Mac link attempt stopped before testing because
-Kotlin/Native forwarded `-Xlinker` directly to Apple `ld`; the test binary now passes bare
-`-sectcreate` linker options instead and still needs a Mac rerun. On a launch denial it saves
-verified section/signature details and a short `amfid`/`launchd_sim`/`runningboardd`/SpringBoard
-window as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log` under
+Kotlin/Native forwarded `-Xlinker` directly to Apple `ld`; bare `-sectcreate` options fixed the
+link. The following Mac run launched the three tests, which all failed during SQLCipher creation
+with native status 5 (`CIPHER_UNAVAILABLE`); the iOS archive now isolates its SQLite symbols and
+must be rebuilt and retested. On a launch denial the runner saves verified section/signature
+details and a short `amfid`/`launchd_sim`/`runningboardd`/SpringBoard window as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log` under
 `core/data/build/ios-mls-signed-tests`.
 **Review diagnostics before sharing**: system logs can mention other simulator apps. If signing,
 linking or launch fails, stop and share the first error and relevant logs; do not change product
-Keychain behavior. The new layout is not Mac-tested and there is no accepted iOS smoke result yet.
+Keychain behavior. The namespaced SQLCipher archive is not Mac-tested and there is no accepted
+iOS smoke result yet.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)

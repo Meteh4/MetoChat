@@ -11,10 +11,11 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
-            // core:data owns the interop; the final framework must link the matching archive.
+            // The product must use the same isolated SQLCipher archive as core:data tests;
+            // Room's ordinary SQLite must never satisfy the MLS crypto backend's symbols.
             linkerOpts(
                 "-L${rootProject.file("core/mls-native/target/$rustTarget/release").absolutePath}",
-                "-lmetochat_mls_native",
+                "-lmetochat_mls_native_namespaced",
                 "-framework", "Security",
             )
         }

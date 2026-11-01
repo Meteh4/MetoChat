@@ -330,10 +330,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       code-signature entitlement blob, verifies those sections, avoids unconditional uninstall/
       reinstall, and captures a broader launch window. The first Mac link attempt with these
       sections failed before testing: Kotlin/Native sent `-Xlinker` options straight to Apple
-      `ld`; the test linker flags now use bare `-sectcreate` and await a Mac rerun. The adapter
-      fix is likewise unverified; `-34018` is not known to be fixed and no iOS test passes are
-      claimed. The device Rust archive, device/simulator `Shared` framework, Xcode app,
-      passing isolated iOS smoke, real server and cross-platform proof remain open.
+      `ld`; bare `-sectcreate` fixed the link. The next Mac run launched the test app and all
+      three smoke cases without the earlier `-34018`, but every case failed closed at Rust
+      SQLCipher create with native status 5 (`CIPHER_UNAVAILABLE`). The iOS Rust build script now
+      namespaces the bundled SQLCipher `sqlite3*` definitions AND references in a separate
+      archive to prevent resolution against Room/system SQLite; both the test and `Shared` Apple
+      frameworks link that copy. This collision hypothesis and the adapter fix still await a real
+      rerun; no passing iOS test is claimed. The device Rust archive, device/simulator `Shared`
+      framework, Xcode app, passing isolated iOS smoke, real server and cross-platform proof
+      remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
