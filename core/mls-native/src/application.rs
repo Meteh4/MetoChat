@@ -244,8 +244,9 @@ impl MlsDeviceStore {
         let ids = {
             let mut stmt = self.connection().prepare(
                 "select client_id from mls_send_outbox where message_id is null order by rowid")?;
-            stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
-                .collect::<Result<Vec<_>, _>>()?
+            let ids = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids
         };
         ids.into_iter().map(|id| self.load_application(fixed::<16>(&id)?)?
             .ok_or(ApplicationError::CorruptState)).collect()

@@ -10,7 +10,7 @@ use openmls_basic_credential::SignatureKeyPair;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::{format_uuid, valid_device_id, MlsDeviceStore, StoreError, Transaction, SUITE};
+use crate::{format_uuid, valid_device_id, MlsDeviceStore, Transaction, SUITE};
 
 const MAX_MEMBERS: usize = 256;
 const MAX_WELCOME: usize = 262_144;
