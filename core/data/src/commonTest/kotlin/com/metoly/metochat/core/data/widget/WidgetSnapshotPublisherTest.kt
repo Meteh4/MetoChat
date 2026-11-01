@@ -19,6 +19,7 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -63,15 +64,99 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
-    fun loadingAndAccountSwitchPublishNothing() = runTest {
+    fun loadingDoesNotPublishButAccountMismatchClearsThePreviousSnapshot() = runTest {
         val sink = FakeSink()
         val reloader = FakeReloader()
+        val avatars = FakeAvatars()
         harness(authState = AuthState.Loading, ownerId = null, sink = sink, reloader = reloader)
-        harness(authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me", sink = sink, reloader = reloader)
-
         assertTrue(sink.publishes.isEmpty())
         assertTrue(sink.signedOut.isEmpty())
-        assertEquals(0, reloader.count)
+        harness(
+            authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me",
+            sink = sink, reloader = reloader, avatars = avatars,
+        )
+
+        assertTrue(sink.publishes.isEmpty())
+        val cleared = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.signedOut.single())
+        assertFalse(cleared.signedIn)
+        assertEquals(1, reloader.count)
+        assertTrue(avatars.cleared)
+    }
+
+    @Test
+    fun switchingAccountsWhileAvatarsLoadCannotPublishTheOldOwnersSnapshot() = runTest {
+        val sink = FakeSink()
+        val reloader = FakeReloader()
+        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
+        val owner = FakeOwner("me")
+        val avatars = FakeAvatars()
+        val gate = CompletableDeferred<Unit>()
+        avatars.loadGate = gate
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = sessions,
+            owner = owner,
+            sink = sink,
+            avatars = avatars,
+            reloader = reloader,
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(sink.publishes.isEmpty(), "The old account's avatar read is still in flight")
+
+        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(sink.publishes.isEmpty(), "An old draft cannot race with the new account's widget")
+        assertEquals(1, sink.signedOut.size)
+        assertTrue(avatars.cleared)
+        assertEquals(1, reloader.count)
+        owner.current.value = "other"
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(1, sink.publishes.size)
+        assertEquals(2, reloader.count)
+    }
+
+    @Test
+    fun aFailedOldOwnerWriteIsNotRetriedIntoTheNewAccount() = runTest {
+        val sink = FakeSink(failures = 1)
+        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
+        val owner = FakeOwner("me")
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = sessions,
+            owner = owner,
+            sink = sink,
+            avatars = FakeAvatars(),
+            reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(1, sink.attempts)
+        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
+        runCurrent()
+        assertEquals(1, sink.signedOut.size, "A failed write must not delay account revocation")
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(1, sink.attempts, "The stale data write must not be retried")
+        assertTrue(sink.publishes.isEmpty())
+        assertEquals(1, sink.signedOut.size)
     }
 
     @Test
@@ -179,13 +264,15 @@ class WidgetSnapshotPublisherTest {
     }
 
     private class FakeSessions(initial: AuthState) : SessionRepository {
-        override val authState: StateFlow<AuthState> = MutableStateFlow(initial)
+        val state = MutableStateFlow(initial)
+        override val authState: StateFlow<AuthState> = state
         override suspend fun signOut(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
         override suspend fun sendReauthenticationCode(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
     }
 
     private class FakeOwner(initial: String?) : LocalDataOwner {
-        override val userId: StateFlow<String?> = MutableStateFlow(initial)
+        val current = MutableStateFlow(initial)
+        override val userId: StateFlow<String?> = current
     }
 
     private class FakeThemePreferences(initial: ThemePreference) : ThemePreferencesRepository {
@@ -209,7 +296,11 @@ class WidgetSnapshotPublisherTest {
 
     private class FakeAvatars : WidgetAvatarProvider {
         var cleared = false
-        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> = emptyMap()
+        var loadGate: CompletableDeferred<Unit>? = null
+        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> {
+            loadGate?.await()
+            return emptyMap()
+        }
         override suspend fun clear() { cleared = true }
     }
 
