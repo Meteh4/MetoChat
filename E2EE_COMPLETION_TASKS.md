@@ -23,9 +23,9 @@ plaintext fallback.
   identities; never register the probe or ship the incomplete new engine.
 - Android has a Keystore/JNI `MlsNativeSessionStore` registered and guarded post-session enrollment;
   its native `.so` files still require manual NDK packaging. An iOS Keychain/C-interop host is now
-  wired in source; three isolated Keychain/SQLCipher smoke tests now pass in a signed Mac iOS
-  simulator app. The complete iOS suite/device and product app remain unverified; Desktop still
-  lacks a provider.
+  wired in source; three isolated Keychain/SQLCipher smoke tests and the full 501-test
+  `core:data` suite pass in a signed Mac iOS simulator app. The iOS device build and product app
+  remain unverified; Desktop still lacks a provider.
   The MLS server migrations have not been deployed. The new conversation path refuses unprovisioned
   creation and never falls back to legacy messaging. `verify_before_send` remains false on both
   product adapters, so product sends and named MLS groups are not usable yet.
@@ -101,14 +101,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       ID with a new signer. Isolated device tests exercise key loss, partial provisioning, changed
       installation, multi-owner erase and restart; the Android device-test task passed on an
       SM-S911B per the 2026-11-01 user log.
-    - [x] **Code written (iOS; NOT built/tested on a Mac yet):** `IosMlsKeyVault` stores a unique
-      random SQLCipher key in an app-scoped, ThisDeviceOnly Keychain item, keeps the database and
-      reservation under a no-backup file-protected directory, and refuses partial/lost-key/wrong-
-      owner opens. `IosDeviceIdentity` ignores the backed-up legacy preference, atomically writes
-      a no-backup installation ID and rotates it before native sign-out/account-switch erasure.
-      Simulator-only isolated key loss, restart, partial-marker and owner tests are written. Mac
-      build, backup/restore, race/revocation and OS protection review are still outstanding;
-      Desktop still has no protected vault.
+    - [x] **Code written (iOS; signed simulator smoke/full suite passed):** `IosMlsKeyVault`
+      stores a unique random SQLCipher key in an app-scoped, ThisDeviceOnly Keychain item, keeps
+      the database and reservation under a no-backup file-protected directory, and refuses
+      partial/lost-key/wrong-owner opens. `IosDeviceIdentity` ignores the backed-up legacy
+      preference, atomically writes a no-backup installation ID and rotates it before native
+      sign-out/account-switch erasure. A Mac simulator native build and linked test binary passed
+      the signed Keychain/SQLCipher smoke (3/3) and the `core:data` suite (501/501). Actual iOS
+      device/product-app execution, backup/restore, race/revocation and OS protection review
+      remain outstanding; Desktop still has no protected vault.
 - [ ] **T05 — Implement independent per-installation enrollment.** Generate and persist the native
       signing identity and one-time KeyPackages; bind the enrolled device to the current
       authenticated installation, register/publish via the existing MLS RPCs, replenish consumed
@@ -132,12 +133,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the server's old device ID. Missing native libs/key or remote failure stays unavailable.
       Live registration/reconnect retry, revoked-device races and server migrations remain open;
       the isolated Android device test did not exercise the authenticated server path.
-    - [x] **Code written (iOS; Mac test pending):** the iOS DI now binds the same
+    - [x] **Code written (iOS; signed simulator tests passed):** the iOS DI binds the same
       `NativeMlsSessionAdapter`/`MlsDeviceEnrollment` to `IosMlsSessionBridge`. The post-device-
-      registration flow explicitly creates a signer only for an entirely unused vault, then
-      publishes and confirms the exact pending packages. `SessionLocalDataOwner` closes/erases
-      Keychain/SQLCipher before another owner is published. Live registration, revocation,
-      offline retry and actual iOS ABI execution remain unverified.
+      registration flow creates a signer only for an entirely unused vault, then publishes and
+      confirms the exact pending packages. `SessionLocalDataOwner` closes/erases Keychain/
+      SQLCipher before another owner is published. The test-only signed simulator app exercised
+      the native iOS ABI in three Keychain/SQLCipher smoke tests and passed the 501-test `core:data`
+      suite. Authenticated live registration, revocation, offline retry and product-app execution
+      remain unverified.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
       locally; detect changed keys, device-set changes, stale directory revisions, and
       split/rollback observations. Specify how routine first contact can proceed without mandatory
@@ -157,12 +160,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** direct and group setup across multiple devices survives lost RPC replies,
       offline recipients, and process death without duplicate groups or false ACKs.
     - [x] **Code written:** SQL single-use Welcome/ACK/activation and KMP sender/recipient
-      orchestration are written (not yet connected to the native engine).
-    - [x] **Code written:** `core/mls-native/src/initial.rs` now prepares a real OpenMLS epoch-1
-      group and immutable Welcome in the owner-bound SQLCipher transaction, reopens exact retries
-      and validates/decrypts each recipient's Welcome before a local receipt. Rust multi-device,
-      tamper and interrupted-write tests were added but cannot run here; app ABI/interop and a
-      real platform provider are still open.
+      orchestration are mapped to the native ABI through `NativeMlsSessionAdapter` and the
+      Android/iOS hosts in source. Live multi-device joins and server acceptance remain open.
+    - [x] **Code written:** `core/mls-native/src/initial.rs` prepares a real OpenMLS epoch-1 group
+      and immutable Welcome in the owner-bound SQLCipher transaction, reopens exact retries and
+      validates/decrypts each recipient's Welcome before a local receipt. Rust multi-device,
+      tamper and interrupted-write tests were added but have not run here; the signed iOS
+      `core:data` suite passed, not a real live-server Welcome transaction.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same
@@ -172,13 +176,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       restart, and send-versus-join tests produce one authenticated result or a visible safe
       failure—never a second encryption for the same attempted ID.
     - [x] **Code written:** SQL opaque application relay/ordered inbox and KMP send/receive/outbox
-      coordination are written (not yet connected to the native engine).
-    - [x] **Code written:** `core/mls-native/src/application.rs` now implements epoch-1 OpenMLS
-      send/receive on the owner-bound SQLCipher connection, atomic ratchet/outbox/SQLCipher-encrypted
-      sent history, exact retry and own-device echo, staged then completed monotonic delivery cursor, protected
-      paginated history/pending and drafts. Multi-device/tamper/restart/v2 ABI Rust tests are
-      written but cannot run here. Membership Commits, native↔KMP binding, independent verification
-      and real app/device acceptance are still open.
+      coordination are mapped to the native ABI through the Android/iOS app hosts in source;
+      the independent-verification gate still blocks unverified product sends.
+    - [x] **Code written:** `core/mls-native/src/application.rs` implements epoch-1 OpenMLS
+      send/receive on the owner-bound SQLCipher connection, atomic ratchet/outbox/SQLCipher-
+      encrypted sent history, exact retry and own-device echo, staged then completed monotonic
+      delivery cursor, protected paginated history/pending and drafts. Multi-device/tamper/
+      restart/v2 ABI Rust tests are written but have not run here. Membership Commits, independent
+      verification and real app/device acceptance are still open.
 - [ ] **T09 — Implement ordered MLS membership Commits.** Add/remove devices and people, rotate
       epochs, authenticate the resulting roster, distribute/confirm Commit and Welcome in a defined
       order, and prevent removed devices from reading new content. Handle concurrent
@@ -204,9 +209,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       operations into KMP's real session interfaces via a serialized host-bridge contract, with
       fake-bridge owner/pin/row/draft tests. Directory rows are now all validated before any
       native first-observed pin is written. The isolated Android arm64 native/JNI/device-test
-      build passed; the iOS signed simulator Keychain/SQLCipher smoke passed (3/3), while the
-      full iOS suite remains to be rerun. Audited artifacts, host unit tests, iOS device and
-      Desktop linkage, MLS Commits and cross-platform app interoperability remain open.
+      build passed; the iOS signed simulator Keychain/SQLCipher smoke (3/3) and full `core:data`
+      suite (501/501) passed. Audited artifacts, Rust host unit tests, iOS device and Desktop
+      linkage, MLS Commits and cross-platform app interoperability remain open.
     - [x] **Code written (Android):** a JNI v1/v2 transport that copies and frees Rust-owned
       buffers, checks ABI version/status, a Keystore-bound serialized `AndroidMlsSessionBridge`,
       manual arm64-v8a/x86_64 NDK packaging (with other ABIs selectable), and isolated
@@ -217,14 +222,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       2026-11-01 (six synthetic cases discovered in the previous run). Native artifact/signature
       review, Rust host unit tests, iOS/Desktop and real cross-platform wire interoperability
       remain open.
-    - [x] **Code written (iOS; signed simulator smoke passed):** the same header's v1/v2 ABI is
-      imported via Kotlin/Native C interop, checked for version/status and called under one
-      serialized handle. Rust-owned v1/v2 buffers are copied and freed with the matching API,
-      never logged. The Rust build script isolates the bundled SQLCipher symbols from Room's
-      SQLite in a separate iOS archive; the linked, test-only signed simulator app passed three
-      Keychain/SQLCipher/reopen/fail-closed smoke cases on the user's Mac (2026-11-01). The
-      full 501-test suite, device archive, `Shared` frameworks, Xcode product app and real server/
-      cross-platform interoperability are NOT verified by that result.
+    - [x] **Code written (iOS; signed simulator smoke and full data suite passed):** the same
+      header's v1/v2 ABI is imported via Kotlin/Native C interop, checked for version/status and
+      called under one serialized handle. Rust-owned v1/v2 buffers are copied and freed with the
+      matching API, never logged. The Rust build script isolates the bundled SQLCipher symbols
+      from Room's SQLite in a separate iOS archive; the linked, test-only signed simulator app
+      passed three Keychain/SQLCipher/reopen/fail-closed smoke cases and the full 501-test
+      `core:data` suite on the user's Mac (2026-11-01). The device archive, `Shared` frameworks,
+      Xcode product app and real server/cross-platform interoperability are NOT verified.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -237,11 +242,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** `NativeMlsSessionAdapter` maps v1/v2 native enrollment, first-observed
       directory, Welcome, application send/receive/history, pending and drafts into KMP contracts.
       It deliberately returns false for `isVerifiedForSend`; both Android Keystore/JNI and iOS
-      Keychain/C-interop hosts are now app-registered with post-device-session onboarding and
+      Keychain/C-interop hosts are app-registered with post-device-session onboarding and
       owner-switch erasure. Android arm64 artifacts passed a synthetic device test; the iOS
-      signed simulator passed three isolated smoke tests, but its full suite/product app remain
-      unverified. Desktop lacks a host, and server migrations/release artifact review remain
-      open. This does not enable an independently unverified send on any platform.
+      signed simulator passed three isolated smoke tests and the full 501-test `core:data` suite,
+      but the Xcode product app remains unverified. Desktop lacks a host, and server migrations/
+      release artifact review remain open. This does not enable an independently unverified send
+      on any platform.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read
@@ -317,20 +323,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       `CIPHER_UNAVAILABLE` failures did not recur. The rust-objcopy/libLLVM warning and the
       unsupported cinterop `linkerOpts` warning were nonfatal in this build; neither is a
       release/artifact audit. No plaintext fallback or weakened SQLCipher check was added.
-    - [x] **Signed test output capture coded (Mac rerun pending):** the first signed `all` run
-      stalled in Kermit's `Throwable` console `write` during an expected retry test (confirmed by
-      the user's process sample). The runner now redirects both simulator app streams into files
-      in the simulator's own TMPDIR instead of piping `simctl --console` through `tee`; it keeps
-      complete error logs and fails closed if progress stalls. Mocked runner, failure, noisy
-      output and watchdog tests pass locally; the new transport has NOT run on the user's Mac.
-    - [ ] **iOS full suite and product proof still needed:** the older bare standalone
-      `:core:data:iosSimulatorArm64Test` run found 501 tests (497 passed, four failed): three
-      Keychain cases could not run in that standalone process; the fourth exposed an adapter
-      pinning error fixed in source but not rerun. Rerun the `all` mode of the signed test app
-      with the file-based capture to check the full suite (including the adapter) before claiming
-      an iOS test pass beyond smoke.
-      Device Rust archive, simulator/device `Shared` framework, Xcode app, live server and
-      cross-platform proof remain open. Individual Mac commands are in `core/mls-native/README.md`.
+    - [x] **Signed simulator output capture validated (user log, 2026-11-01):** the first signed
+      `all` run stalled in Kermit's `Throwable` console `write` (confirmed by a process sample).
+      The runner now redirects both app streams into files in the simulator's own TMPDIR, keeps
+      complete error logs and fails closed if progress stalls. The subsequent Mac run advanced
+      past the earlier stall and finished; mocked runner/failure/noisy-output/watchdog tests also
+      passed locally. Production logging was not silenced.
+    - [x] **iOS signed simulator `core:data` full suite passed (user log, 2026-11-01):**
+      `./scripts/run-ios-mls-signed-tests.sh all` launched the test-only signed app, printed
+      `[  PASSED  ] 501 tests.`, and the strict runner reported
+      `Signed iOS all test verification passed: 501 real simulator tests.` This rerun checks the
+      linked full test binary after the adapter pinning fix as well as the three native smoke
+      cases; it is not a product-app or live-server test.
+    - [ ] **iOS device/product and cross-platform proof still needed:** build the device Rust
+      archive and simulator/device `Shared` frameworks, build and run the signed Xcode product
+      app, then verify real-server enrollment, cross-platform interoperability and the T18
+      acceptance matrix. Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the

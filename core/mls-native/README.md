@@ -1,7 +1,9 @@
 # MLS native store (in progress)
 
-This **pre-release, Android-hosted and iOS-simulator smoke-tested (3/3; full suite open)** Rust
-library starts the SQLCipher-only product engine. It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed SQLite connection.
+This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native smoke; 501/501
+`core:data` suite; product app untested)** Rust library starts the SQLCipher-only product engine.
+It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
+SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
 signer, database owner, installation ID and pre-release schema format 2 are checked on restart.
 An older/unknown native file fails closed rather than being silently migrated or replaced; a
@@ -39,14 +41,16 @@ files must be packaged before the app can actually use this host; missing librar
 creating an identity. iOS now registers `IosMlsSessionBridge` using Kotlin/Native C interop with
 this same v1/v2 ABI, a ThisDeviceOnly Keychain SQLCipher key, a no-backup installation ID, and
 owner-switch erasure. The user's first standalone iOS simulator run executed 501 tests
-(497 passed, four failed): the adapter pinning test exposed a source bug since fixed but not
-rerun, while three Keychain cases lacked an app process (`-25291`). An initial signed test app
-failed at `-34018`; signing restricted entitlements into the ad-hoc signature then prevented
+(497 passed, four failed): the adapter pinning test exposed a source bug subsequently fixed,
+while three Keychain cases lacked an app process (`-25291`). An initial signed test app failed
+at `-34018`; signing restricted entitlements into the ad-hoc signature then prevented
 SpringBoard launch. Linking test-only XML/DER entitlements into the Mach-O fixed launch and
 Keychain access, exposing `CIPHER_UNAVAILABLE` in Rust. Isolating SQLCipher's SQLite symbols
 from Room's SQLite fixed that smoke path in the next Mac run: **three signed simulator
-Keychain/SQLCipher tests passed (3/3) on 2026-11-01**. The full 501-test suite, iOS device
-archive, frameworks and product app remain unverified; this is NOT iOS product validation.
+Keychain/SQLCipher tests passed (3/3) on 2026-11-01**. A subsequent signed `all` run with
+file-based stdout/stderr capture passed the **full 501/501 `core:data` suite**, including the
+corrected adapter test. The iOS device archive, frameworks and product app remain unverified;
+this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
 tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -174,21 +178,22 @@ Signing those same Keychain entitlements into an ad-hoc signature previously ins
 SpringBoard refused to start the app; bare `-sectcreate` linker options embed them instead.
 The runner skips an unchanged install and never uninstalls every run. After the namespaced
 SQLCipher archive was linked, the user ran all three signed simulator smoke tests successfully
-(3/3). This validates that isolated test path, NOT the whole iOS suite or product app. The first
-signed `all` run then stalled while the app printed an expected Throwable: a Mac process sample
-placed the test's main thread in Kermit's console `write`, not the retry backoff or SQLCipher.
-The runner now redirects stdout/stderr directly to files in the simulator's own TMPDIR, copies
-complete output into `smoke.log` or `all.log`, and prints short progress to the terminal. It does
-**not** mute the production logger or skip any test. If a test stops advancing for two minutes,
-it samples and terminates **only** the disposable test app; the local sample is named
-`all-hang-<pid>-sample.txt`. This transport change has passed mocked Python runner tests but has
-NOT been validated on the user's Mac. The existing linked binary can be reused for an `all`
-rerun after pulling these scripts; no native archive rebuild or Gradle relink is needed for a
-script-only change. On a launch denial the runner saves section/signature details and a short
-simulator process window as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside
-`smoke.log` under `core/data/build/ios-mls-signed-tests`. **Review diagnostics before sharing**:
-system logs and process samples can mention other simulator apps. If signing, linking or tests
-fail, stop and share the first error and relevant logs; do not change product Keychain behavior.
+(3/3). This validates that isolated test path, NOT the product app. The first signed `all` run
+then stalled while the app printed an expected Throwable: a Mac process sample placed the test's
+main thread in Kermit's console `write`, not the retry backoff or SQLCipher. The runner now
+redirects stdout/stderr directly to files in the simulator's own TMPDIR, copies complete output
+into `smoke.log` or `all.log`, and prints short progress to the terminal. It does **not** mute
+the production logger or skip any test. If a test stops advancing for two minutes, it samples
+and terminates **only** the disposable test app; the local sample is named
+`all-hang-<pid>-sample.txt`. On 2026-11-01 the user ran the updated runner on a Mac: the signed
+`all` mode completed with `[  PASSED  ] 501 tests.`, followed by
+`Signed iOS all test verification passed: 501 real simulator tests.` This verifies the test-only
+linked data-module suite, not the Xcode product app, device archive or live chat. On a launch
+denial the runner saves section/signature details and a short simulator process window as
+`smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log` under
+`core/data/build/ios-mls-signed-tests`. **Review diagnostics before sharing**: system logs and
+process samples can mention other simulator apps. If signing, linking or tests fail, stop and
+share the first error and relevant logs; do not change product Keychain behavior.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)
