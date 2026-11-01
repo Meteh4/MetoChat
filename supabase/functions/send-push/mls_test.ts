@@ -3,6 +3,7 @@ import { deepEqual, equal } from "node:assert/strict";
 import {
   bindMlsRecipientData,
   eligibleMlsRecipients,
+  ignoreLegacyChatPushEvent,
   mlsNotification,
   type MlsParticipantRow,
   type MlsPushRow,
@@ -39,6 +40,16 @@ const participants: MlsParticipantRow[] = [
   mls_clear_delivery_order: 0,
 }));
 const now = Date.parse("2026-11-01T12:01:00Z");
+
+Deno.test("first-release push ignores legacy content and orderless reads before a row lookup", () => {
+  equal(ignoreLegacyChatPushEvent({ type: "message", body: "private" }), true);
+  equal(ignoreLegacyChatPushEvent({ type: "group_member_added", title: "private" }), true);
+  equal(ignoreLegacyChatPushEvent({ type: "conversation_read" }), true);
+  equal(ignoreLegacyChatPushEvent({ type: "conversation_read", protocol: "legacy" }), true);
+  equal(ignoreLegacyChatPushEvent({ type: "conversation_read", protocol: "mls" }), false);
+  equal(ignoreLegacyChatPushEvent({ type: "mls_message", body: "not read by handler" }), false);
+  equal(ignoreLegacyChatPushEvent({ type: "friend_request" }), false);
+});
 
 Deno.test("MLS push uses only delivery order and current recipient preferences", () => {
   deepEqual(eligibleMlsRecipients(message, participants, [], true, now), [

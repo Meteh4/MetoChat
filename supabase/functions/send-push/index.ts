@@ -36,6 +36,7 @@ import type { PushNotification, PushResult } from "../_shared/push.ts";
 import {
   bindMlsRecipientData,
   eligibleMlsRecipients,
+  ignoreLegacyChatPushEvent,
   mlsNotification,
   type MlsParticipantRow,
   type MlsPreferenceRow,
@@ -78,8 +79,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
   let config: PushConfig;
   try {
     config = readConfig();
-  } catch (error) {
-    console.error(`The function is not configured: ${error}`);
+  } catch {
+    console.error("The push function is not configured");
     return json({ error: "Not configured" }, 500);
   }
 
@@ -96,6 +97,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return json({ error: "Invalid JSON" }, 400);
   }
 
+  // A queued old pg_net job or a service-role caller must not fetch a legacy message/group
+  // title into memory or publish it to FCM/APNs. MLS pushes stay generic and order-bound.
+  if (ignoreLegacyChatPushEvent(event)) return json({ ignored: "legacy_content_disabled" });
+
   const rest = new RestClient(config);
   try {
     switch (event.type) {
@@ -110,14 +115,15 @@ Deno.serve(async (request: Request): Promise<Response> => {
       case "conversation_read":
         return json(await handleConversationRead(config, rest, event));
       default:
-        console.warn(`Ignoring unknown event type: ${JSON.stringify(event)}`);
+        // An event body can include user-supplied fields; never dump it into Edge logs.
+        console.warn("Ignoring unknown push event type");
         return json({ ignored: "unknown_type" });
     }
-  } catch (error) {
-    // A 200 keeps pg_net from retrying a payload that will fail the same way next time; the reason
-    // stays in the function log.
-    console.error(`Handling ${JSON.stringify(event)} failed: ${error}`);
-    return json({ failed: `${error}` });
+  } catch {
+    // Do not echo an untrusted event or downstream HTTP response to logs or pg_net; they may
+    // contain a message body, URL or bearer token. A 200 avoids retrying a stale notification.
+    console.error("Handling push event failed");
+    return json({ failed: "internal_error" });
   }
 });
 
@@ -354,8 +360,8 @@ async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promi
       limit: "1",
     });
     return attachments[0] ?? null;
-  } catch (error) {
-    console.warn(`Reading the attachment of message ${message.id} failed: ${error}`);
+  } catch {
+    console.warn("Reading a legacy attachment failed");
     return null;
   }
 }
@@ -535,17 +541,17 @@ async function deliver(
         ? await sendWithApns(config, device, payload)
         : await sendWithFcm(config, device, payload);
       return { device, result };
-    } catch (error) {
-      // One unreachable device must not cancel the other devices of this account: delivery is best
-      // effort, and the reason stays in the log.
-      console.error(`Sending to the device ${device.id} failed: ${error}`);
+    } catch {
+      // One unreachable device must not cancel the other devices of this account. Provider
+      // errors may echo a token or notification body, so neither the error nor the ID is logged.
+      console.error("Sending a push to a device failed");
       return { device, result: "failed" as PushResult };
     }
   }));
 
   await Promise.all(results.filter(({ result }) => result === "invalid").map(async ({ device }) => {
-    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
-      console.error(`Removing the retired device ${device.id} failed: ${error}`)
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch(() =>
+      console.error("Removing a retired push device failed")
     );
   }));
 
@@ -601,8 +607,8 @@ async function loadDevices(rest: RestClient, userIds: string[]): Promise<DeviceR
   );
   const stale = devices.filter((device) => !fresh.includes(device));
   await Promise.all(stale.map(async (device) => {
-    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
-      console.error(`Removing the stale device ${device.id} failed: ${error}`)
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch(() =>
+      console.error("Removing a stale push device failed")
     );
   }));
   return fresh;
@@ -613,8 +619,8 @@ async function unreadBadge(rest: RestClient, userId: string): Promise<number> {
   try {
     const badge = await rest.rpc<number | null>("get_unread_message_count", { p_user_id: userId });
     return typeof badge === "number" ? badge : 0;
-  } catch (error) {
-    console.warn(`Reading the badge count failed: ${error}`);
+  } catch {
+    console.warn("Reading the badge count failed");
     return 0;
   }
 }

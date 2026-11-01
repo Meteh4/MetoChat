@@ -5,6 +5,14 @@
 
 import type { PushNotification } from "../_shared/push.ts";
 
+/** Old database message/roster events can still be queued by pg_net or a privileged job.
+ * The first-release handler must not even fetch their plaintext rows before deciding to
+ * ignore them. A legacy/orderless read must not dismiss a newer MLS notification either. */
+export function ignoreLegacyChatPushEvent(event: Record<string, unknown>): boolean {
+  return event.type === "message" || event.type === "group_member_added" ||
+    (event.type === "conversation_read" && event.protocol !== "mls");
+}
+
 export interface MlsPushRow {
   id: string;
   conversation_id: string;
