@@ -41,8 +41,11 @@ this same v1/v2 ABI, a ThisDeviceOnly Keychain SQLCipher key, a no-backup instal
 owner-switch erasure. A user reported a successful simulator Rust static archive build and a
 linked simulator test binary executing 501 tests (497 passed, four failed). The adapter pinning
 failure has a source fix awaiting rerun; the other three failures exposed `-25291` (Keychain
-unavailable) during cleanup in the standalone simulator runner. A signed app-hosted test runner
-has been written but not yet run. The iOS device archive, frameworks and app remain unverified;
+unavailable) during cleanup in the standalone simulator runner. The first app-hosted rerun
+launched the three tests but returned `-34018` (missing Keychain entitlement) at `hasAny`;
+its ad-hoc signature did not contain an app identity/group. The test runner now signs with a
+**test-only** application identifier and Keychain group; that revision awaits a Mac rerun. The
+iOS device archive, frameworks and app remain unverified;
 this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -132,6 +135,10 @@ rustup target add aarch64-apple-ios-sim
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+The final `xcodebuild` command is **compile/link only**: `CODE_SIGNING_ALLOWED=NO` cannot
+validate runtime Keychain access. For real app execution use appropriate Xcode signing; the
+separate test-only ad-hoc signature below does not sign or modify the production app.
+
 The script builds an uncommitted target-specific `libmetochat_mls_native.a` under
 `core/mls-native/target/<rust-target>/release`. `core:data` imports the header through cinterop
 and links the matching archive into its standalone iOS test binary. `Shared` links the matching
@@ -144,11 +151,14 @@ MLS smoke tests; each test's `finally` then failed in `eraseAll`, hiding the ori
 The test fixture now preserves the original failure with cleanup errors suppressed, and Keychain
 errors identify their operation. **Do not** disable Keychain protection or silently pass these
 smoke cases. `run-ios-mls-signed-tests.sh` packages the *same* linked test executable in a
-separately signed/installed iOS simulator app, runs the three smoke cases first and optionally
-the whole suite, and fails if they are not all observed to pass. This app-hosted test runner is
-written but has **not yet been executed on a Mac**. If app installation, signing, launch or
-Keychain still fails, send the script output and its log from
-`core/data/build/ios-mls-signed-tests/`; there is no accepted iOS smoke result yet.
+separately installed iOS simulator app, runs the three smoke cases first and optionally the
+whole suite, and fails if they are not all observed to pass. The first Mac run confirmed that
+this app launches, but ad-hoc signing **without entitlements** failed at the initial `hasAny`
+with `-34018` (missing entitlement). The script now signs the disposable app with its own
+`application-identifier` and `keychain-access-groups`; it requests no production ID, App Group,
+APNs or privileged capability. This revision still needs a Mac rerun. If Keychain or any test still fails, send the script
+output and saved log from `core/data/build/ios-mls-signed-tests/`; there is no accepted iOS smoke
+result yet.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)

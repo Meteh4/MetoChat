@@ -222,9 +222,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the `Shared` framework links the target-specific archive; isolated simulator smoke tests
       are written for SQLCipher, Keychain, exact KeyPackage retry and fail-closed loss. A user
       built the simulator archive and linked/ran 501 tests (four failed); the standalone test
-      runner reported Keychain unavailable (`-25291`). A signed app-hosted test runner is now
-      written but unverified on Mac. This is not a passing iOS smoke test, device/framework
-      build, or cross-platform product test.
+      runner reported Keychain unavailable (`-25291`). The first signed app-hosted run executed
+      three tests but its ad-hoc signature lacked Keychain entitlement (`-34018` at `hasAny`).
+      The test runner now signs with an isolated test-only app identifier/Keychain group; that
+      revision is unverified on Mac. This is not a passing iOS smoke test, device/framework build,
+      or cross-platform product test.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -316,10 +318,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       needed. The three `IosMlsNativeSmokeTest` XML failures report `-25291` (Keychain
       unavailable) in `eraseAll` from the bare Kotlin/Native simulator process, which masked the
       first error. Test cleanup now preserves the primary failure and reports Keychain operation
-      names. A separate signed app-hosted simulator runner has been written to run the **actual**
-      native Keychain/SQLCipher tests without disabling Keychain; it awaits a Mac run. The device
-      Rust archive, device/simulator `Shared` framework, Xcode app, passing isolated iOS smoke,
-      real server and cross-platform proof remain open.
+      names. The first app-hosted simulator rerun successfully booted, installed, launched and
+      ran the three native smoke tests, but all failed at `hasAny` with `-34018` (the ad-hoc app
+      signature lacked an application identifier/Keychain entitlement). The runner now signs only
+      the disposable test app with its own `application-identifier` and `keychain-access-groups`,
+      not the production app's ID, App Group, or APNs; this change awaits a Mac rerun.
+      The device Rust archive, device/simulator `Shared` framework, Xcode app, passing isolated
+      iOS smoke, real server and cross-platform proof remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no

@@ -77,7 +77,21 @@ cat > "$app/Info.plist" <<EOF
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 </dict></plist>
 EOF
-codesign --force --sign - --timestamp=none --identifier "$bundle_id" "$app"
+# A code signature without an application identifier/keychain group still returns -34018
+# (errSecMissingEntitlement) on modern iOS simulators. Grant ONLY this disposable test app
+# its own Keychain group; never reuse the production app ID or request App Groups/APNs.
+entitlements="$work/MetoChatMlsTests.entitlements"
+cat > "$entitlements" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>application-identifier</key><string>$bundle_id</string>
+<key>keychain-access-groups</key><array><string>$bundle_id</string></array>
+</dict></plist>
+EOF
+codesign --force --sign - --timestamp=none --identifier "$bundle_id" \
+    --entitlements "$entitlements" "$app"
+codesign --verify --strict "$app"
 xcrun simctl install "$device" "$app"
 log="$log_dir/$mode.log"
 echo "Running $mode tests in signed app $bundle_id on $device; log: $log"
