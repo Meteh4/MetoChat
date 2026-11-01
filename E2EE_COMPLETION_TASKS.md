@@ -309,8 +309,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       errors; those sources were fixed, and the next user run passed the main compilation but
       stopped at `:core:data:compileTestKotlinIosSimulatorArm64` on four missing search-cursor
       arguments and three test names containing commas. The seven common-test sources were
-      corrected; a simulator test rerun is pending. Isolated iOS tests have NOT passed; real server
-      and cross-platform proof remain open.
+      corrected. The next run reached Kotlin/Native's test processor, which rejected an
+      expression-bodied test returning the `assertFailsWith` exception rather than Unit; its return
+      was fixed too. A simulator test rerun is pending. Isolated iOS tests have NOT passed; real
+      server and cross-platform proof remain open.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the

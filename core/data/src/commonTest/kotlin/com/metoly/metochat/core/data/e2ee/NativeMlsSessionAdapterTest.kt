@@ -149,7 +149,7 @@ internal class NativeMlsSessionAdapterTest {
     }
 
     @Test
-    fun protectedDraftIsPassedOnlyToTheBoundNativeHandle() = runBlocking {
+    fun protectedDraftIsPassedOnlyToTheBoundNativeHandle(): Unit = runBlocking {
         val bridge = Bridge()
         val adapter = NativeMlsSessionAdapter(bridge, owner)
         val draft = ComposerDraft("only in encrypted native storage")
@@ -159,6 +159,7 @@ internal class NativeMlsSessionAdapterTest {
         assertEquals(null, adapter.readDraft(alice, conversation))
         owner.userId.value = bob
         assertFailsWith<IllegalStateException> { adapter.saveDraft(alice, conversation, draft) }
+        Unit // kotlin.test.assertFailsWith returns the exception; Native @Test must return Unit.
     }
 
     @Test
