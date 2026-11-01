@@ -142,10 +142,10 @@ internal class NativeMlsSessionAdapter(
             roster.size !in 2..256 || !deviceId(senderDeviceId) ||
             roster.count { it.userId == ownerId && it.deviceId == senderDeviceId } != 1
         ) return false
-        // Never silently omit an unenrolled installation: every directory row needs an exact
-        // signer before the first observed snapshot may be pinned, even for the author's account.
-        val grouped = roster.groupBy(MlsWireRecipientDto::userId)
-        for ((userId, members) in grouped) {
+        // Validate EVERY user's signer and device set before writing ANY first-observed pins.
+        // Otherwise a missing/invalid peer row could persist a partial directory for the owner.
+        val validated = mutableListOf<Triple<String, Long, List<MlsPinnedDevice>>>()
+        for ((userId, members) in roster.groupBy(MlsWireRecipientDto::userId)) {
             if (!canonical(userId) || members.any { it.revision <= 0 ||
                     it.revision != members.first().revision || !deviceId(it.deviceId.orEmpty()) ||
                     it.signatureKey.isNullOrBlank() ||
@@ -159,8 +159,11 @@ internal class NativeMlsSessionAdapter(
                 MlsPinnedDevice(member.deviceId!!, signature)
             }
             if (devices.map(MlsPinnedDevice::deviceId).distinct().size != devices.size) return false
+            validated += Triple(userId, members.first().revision, devices)
+        }
+        for ((userId, revision, devices) in validated) {
             ensureOwner(ownerId)
-            val observation = bridge.observeDirectory(ownerId, userId, members.first().revision, devices)
+            val observation = bridge.observeDirectory(ownerId, userId, revision, devices)
             ensureOwner(ownerId)
             if (observation !in listOf(MlsDirectoryObservation.FirstObservedUnverified,
                     MlsDirectoryObservation.UnchangedUnverified)) return false

@@ -1,6 +1,6 @@
 # MLS native store (in progress)
 
-This **pre-release, Android-hosted and iOS-wired (not Mac-built)** Rust library starts the SQLCipher-only product engine. It generates an
+This **pre-release, Android-hosted and iOS-simulator-linked (smoke failures open)** Rust library starts the SQLCipher-only product engine. It generates an
 Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
 signer, database owner, installation ID and pre-release schema format 2 are checked on restart.
@@ -38,8 +38,11 @@ vault aliases/files before publishing a different owner. The manual JNI `.so`
 files must be packaged before the app can actually use this host; missing libraries stop before
 creating an identity. iOS now registers `IosMlsSessionBridge` using Kotlin/Native C interop with
 this same v1/v2 ABI, a ThisDeviceOnly Keychain SQLCipher key, a no-backup installation ID, and
-owner-switch erasure. Its static libraries and simulator tests are NOT built/verified here and
-must be run on a Mac before claiming iOS support. Server migrations have **not** been deployed,
+owner-switch erasure. A user reported a successful simulator Rust static archive build and a
+linked simulator test binary executing 501 tests (497 passed, four failed). The adapter pinning
+failure has a source fix awaiting rerun; three native iOS smoke exceptions require their test
+XML messages for diagnosis. The iOS device archive, frameworks and app remain unverified;
+this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
 detection and encrypted media remain open. Never ship the incomplete engine or substitute the disposable
@@ -139,6 +142,32 @@ erasure. The installation ID test ignores a backed-up legacy preference and chec
 A build/smoke result is NOT live onboarding, three-device interoperability or a product send
 permit. The `verify_before_send` gate is still false; do not delete a real vault to make a
 failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
+Gradle's `--stacktrace` does not print the individual test exceptions. From the project root,
+run the following separately to extract failures from the existing simulator XML (no rerun):
+
+```sh
+cd /Users/bordo/AndroidStudioProjects/MetoChat
+python3 - <<'PY'
+from pathlib import Path
+from xml.etree import ElementTree as ET
+reports = Path('core/data/build/test-results/iosSimulatorArm64Test')
+files = sorted(reports.rglob('*.xml'))
+print(f'Found {len(files)} simulator XML reports in {reports}')
+failures = 0
+for path in files:
+    root = ET.parse(path).getroot()
+    for case in root.iter('testcase'):
+        for failure in (*case.findall('failure'), *case.findall('error')):
+            failures += 1
+            print(f'\n{path}: {case.get("classname", "")} {case.get("name", "")}')
+            print(f'Message: {failure.get("message", "")}')
+            print((failure.text or '').strip()[:8000])
+print(f'Printed {failures} test failures')
+PY
+```
+
+Share the failure messages/stacktraces, especially the three `IosMlsNativeSmokeTest` entries;
+the earlier 501-test result's Gradle console alone cannot identify their cause.
 
 The host MUST generate a different high-entropy 32-byte key and installation ID for each
 installation, keep the key in an OS credential vault (never the DB/backup), use an app-private

@@ -81,9 +81,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** `core/mls-native` adds a SQLCipher-only owner/installation-bound
       OpenMLS signer and transactional KeyPackage/outbox store with restart, wrong-key/owner,
       plaintext-file and unknown-format fail-closed tests. Epoch-1 group/application ratchets now
-      share that store. An Android arm64-v8a release cross-build completed on a user machine;
-      Rust host unit tests, real schema migration, full-file rollback detection, production
-      lockfile/license audit and other platform linkage remain open.
+      share that store. User-reported Android arm64-v8a and iOS simulator Rust release archives
+      built; the standalone iOS test binary linked and executed. Rust host unit tests, real schema
+      migration, full-file rollback detection, production lockfile/license audit, iOS device
+      and Desktop linkage remain open.
 - [ ] **T04 — Protect and lifecycle-manage native keys on each OS.** Android Keystore, iOS Keychain,
       and an appropriate protected credential store for every supported Desktop OS must protect the
       database/cache keys independently of the database. Define lock/unlock, backup/restore, sign-out,
@@ -199,9 +200,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Welcome and epoch-1 application session calls on that same handle; native ABI test cases
       are written and C11 header syntax checks pass. `NativeMlsSessionAdapter.kt` maps those
       operations into KMP's real session interfaces via a serialized host-bridge contract, with
-      fake-bridge owner/pin/row/draft tests. The isolated Android arm64 native/JNI/device-test
-      build passed; audited artifacts, host unit tests, iOS manual linkage and Desktop provider,
-      MLS Commits and cross-platform app interoperability remain open.
+      fake-bridge owner/pin/row/draft tests. Directory rows are now all validated before any
+      native first-observed pin is written. The isolated Android arm64 native/JNI/device-test
+      build passed; an iOS simulator test binary linked and ran (four tests still failing).
+      Audited artifacts, host unit tests, iOS device and Desktop linkage, MLS Commits and
+      cross-platform app interoperability remain open.
     - [x] **Code written (Android):** a JNI v1/v2 transport that copies and frees Rust-owned
       buffers, checks ABI version/status, a Keystore-bound serialized `AndroidMlsSessionBridge`,
       manual arm64-v8a/x86_64 NDK packaging (with other ABIs selectable), and isolated
@@ -212,13 +215,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       2026-11-01 (six synthetic cases discovered in the previous run). Native artifact/signature
       review, Rust host unit tests, iOS/Desktop and real cross-platform wire interoperability
       remain open.
-    - [x] **Code written (iOS; compile/link pending on Mac):** the same header's v1/v2 ABI is
-      imported via Kotlin/Native C interop, checked for version/status and called under one
+    - [x] **Code written (iOS; simulator runtime failures still open):** the same header's v1/v2 ABI
+      is imported via Kotlin/Native C interop, checked for version/status and called under one
       serialized handle. Rust-owned v1/v2 buffers are copied and freed with the matching API,
       never logged. `scripts/build-ios-mls-native.sh` builds device/simulator static archives and
       the `Shared` framework links the target-specific archive; isolated simulator smoke tests
-      are written for SQLCipher, Keychain, exact KeyPackage retry and fail-closed loss. This is
-      not a passing iOS build or cross-platform product test.
+      are written for SQLCipher, Keychain, exact KeyPackage retry and fail-closed loss. A user
+      built the simulator archive and linked/ran 501 tests (four failed); this is not a passing
+      iOS smoke test, device/framework build, or cross-platform product test.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -302,22 +306,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       an SM-S911B (six synthetic cases discovered in the previous run). This proves only the
       isolated Keystore/JNI/SQLCipher/epoch-1 smoke path; Rust host tests, cross-platform/live
       server acceptance, native artifact audit and production PostgreSQL validation remain open.
-    - [ ] **iOS manual proof still needed:** build both Apple Rust static archives, run
-      `:core:data:iosSimulatorArm64Test`, link device/simulator `Shared`, and build the Xcode app
-      using the individual commands in `core/mls-native/README.md`. A user-reported Xcode Debug
-      simulator build exposed six Kotlin/Native Foundation factory/import and `synchronized`
-      errors; those sources were fixed, and the next user run passed the main compilation but
-      stopped at `:core:data:compileTestKotlinIosSimulatorArm64` on four missing search-cursor
-      arguments and three test names containing commas. The seven common-test sources were
-      corrected. The next run reached Kotlin/Native's test processor, which rejected an
-      expression-bodied test returning the `assertFailsWith` exception rather than Unit; its return
-      was fixed too. The next user run compiled the test sources, then the standalone iOS test
-      executable failed to link all Rust MLS C ABI symbols; `core:data` now explicitly links its
-      target-specific static archive into that binary. The first user-reported simulator archive
-      build stopped in vendored OpenSSL Configure because the iOS script supplied a duplicate
-      `-target` in CFLAGS; the script now lets cc/openssl-src choose the target and SDK. Archive
-      rebuild and simulator test rerun are pending. Isolated iOS tests have NOT passed; real server
-      and cross-platform proof remain open.
+    - [ ] **iOS manual proof still needed:** the user successfully built the Apple simulator Rust
+      archive (`rust-objcopy` printed a nonfatal missing-libLLVM warning) and linked/executed
+      `:core:data:iosSimulatorArm64Test`: **501 tests, 497 passed, 4 failed**. The common adapter
+      test `missingOrChangedDevicePinStopsBeforeNativePreparation` exposed premature native pinning
+      and its code path is now fixed by validating the entire roster first; a rerun is still
+      needed. The three `IosMlsNativeSmokeTest` failures are `IllegalStateException` with messages
+      only in the Mac's test XML, not the pasted Gradle console; diagnose from that report before
+      changing Keychain/SQLCipher behavior. The device Rust archive, device/simulator `Shared`
+      framework, Xcode app, isolated iOS smoke, real server and cross-platform proof remain open.
+      Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the
