@@ -10,8 +10,13 @@ if [[ -z "$NDK" || ! -d "$NDK/toolchains/llvm/prebuilt" ]]; then
     echo "Set ANDROID_NDK_HOME to an installed Android NDK directory." >&2
     exit 1
 fi
-command -v cargo >/dev/null || { echo "Rust 1.91+ Cargo is required." >&2; exit 1; }
 command -v rustup >/dev/null || { echo "rustup and an installed Android Rust target are required." >&2; exit 1; }
+# `rustup target add` installs stdlib into a rustup toolchain, not Homebrew's Rust.
+# Resolve both binaries from the *same active toolchain* even when Homebrew precedes rustup on PATH.
+RUSTC_BIN="$(rustup which rustc)" || { echo "Install an active rustup Rust toolchain (1.91+)." >&2; exit 1; }
+CARGO_BIN="$(rustup which cargo)" || { echo "Install Cargo for the active rustup toolchain." >&2; exit 1; }
+export RUSTC="$RUSTC_BIN"
+export PATH="$(dirname "$RUSTC_BIN"):$PATH"
 
 ABI="${1:-arm64-v8a}"
 case "$ABI" in
@@ -39,10 +44,16 @@ if ! rustup target list --installed | grep -qx "$TARGET"; then
     echo "Install the Rust target first: rustup target add $TARGET" >&2
     exit 1
 fi
+TARGET_LIBDIR="$("$RUSTC_BIN" --print target-libdir --target "$TARGET")"
+if ! compgen -G "$TARGET_LIBDIR/libcore-*.rlib" >/dev/null; then
+    echo "Active rustup compiler is missing libcore for $TARGET: $TARGET_LIBDIR" >&2
+    echo "With enough free disk space, reinstall it: rustup target remove $TARGET && rustup target add $TARGET" >&2
+    exit 1
+fi
 MANIFEST="$ROOT/core/mls-native/Cargo.toml"
 if [[ ! -f "$ROOT/core/mls-native/Cargo.lock" ]]; then
     echo "Creating a lockfile; review the resolved dependency and license inventory before release."
-    cargo generate-lockfile --manifest-path "$MANIFEST"
+    "$CARGO_BIN" generate-lockfile --manifest-path "$MANIFEST"
 fi
 # SQLCipher's vendored OpenSSL/C code must use the same NDK clang as the Rust linker.
 ENV_TARGET="$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')"
@@ -50,7 +61,7 @@ export "CARGO_TARGET_${ENV_TARGET}_LINKER=$COMPILER"
 export "CC_$(echo "$TARGET" | tr '-' '_')=$COMPILER"
 export AR="$BIN/llvm-ar"
 export ANDROID_NDK_HOME="$NDK"
-cargo build --manifest-path "$MANIFEST" --release --locked --target "$TARGET"
+"$CARGO_BIN" build --manifest-path "$MANIFEST" --release --locked --target "$TARGET"
 
 LIB="$ROOT/core/mls-native/target/$TARGET/release/libmetochat_mls_native.so"
 [[ -s "$LIB" ]] || { echo "Missing native SQLCipher library: $LIB" >&2; exit 1; }

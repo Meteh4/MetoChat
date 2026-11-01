@@ -60,6 +60,11 @@ test uses synthetic accounts and never contacts Supabase.
 Prerequisites: JDK/Android SDK+NDK, Rust **1.91+** with `cargo` and `rustup`, a connected
 **arm64-v8a** phone with USB debugging, and a working Gradle environment. Use the project's
 minSdk 24; the script cross-compiles both libraries with the NDK API-24 clang wrapper.
+It runs Cargo and rustc from the active **rustup** toolchain, even when macOS Homebrew's Rust is
+first on `PATH`: the Android Rust standard library installed by `rustup target add` is not present
+in Homebrew's sysroot. If the script reports a missing `libcore`, ensure there is enough disk space
+and reinstall that rustup target before retrying; do not proceed to the device tests without both
+`.so` files.
 
 ```sh
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<installed-version>"
