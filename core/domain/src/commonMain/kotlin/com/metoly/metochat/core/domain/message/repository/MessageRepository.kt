@@ -121,6 +121,11 @@ public interface MessageRepository {
      */
     public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
 
+    /** MLS's protected native history can search all local pages without asking the relay.
+     * Legacy encrypted chats still search only their already-opened timeline. Fail closed on
+     * an unknown route; this flag must never authorize a plaintext server query. */
+    public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = false
+
     /**
      * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
      * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming

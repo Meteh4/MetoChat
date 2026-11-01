@@ -691,6 +691,9 @@ fn validate_context(conversation: [u8; 16], client: [u8; 16])
     Ok(())
 }
 
+// Only the stable context is interpreted here. Optional replyTo/mentions (inside the exact MLS
+// ciphertext) are preserved byte-for-byte in the protected outbox/history. Kotlin openMls checks
+// their schema after authenticated opening; a server cannot add or change these JSON fields.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BoundContent {
@@ -758,5 +761,31 @@ fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id
     OpenedApplication {
         message_id, conversation_id, client_id, group_id, epoch, created_at_us,
         sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
+    }
+}
+
+#[cfg(test)]
+mod bound_content_tests {
+    use super::*;
+
+    #[test]
+    fn encrypted_reply_and_mentions_keep_the_v2_context_binding() {
+        let conversation = [1u8; 16];
+        let client = [2u8; 16];
+        let json = serde_json::json!({
+            "conversationId": format_uuid(conversation),
+            "clientId": format_uuid(client),
+            "content": {"type": "com.metoly.metochat.core.model.message.MessageContent.Text", "body": "hello"},
+            "replyTo": {"messageId": "quoted", "senderId": "peer", "kind": "Text", "text": "private"},
+            "mentions": ["peer"],
+        });
+        let mut payload = vec![2u8];
+        payload.extend_from_slice(&serde_json::to_vec(&json).unwrap());
+        assert!(validate_content(&payload, conversation, client).is_ok());
+        assert_eq!(validate_content(&payload, conversation, [3u8; 16]),
+            Err(ApplicationError::InvalidInput));
+        payload[0] = 1;
+        assert_eq!(validate_content(&payload, conversation, client),
+            Err(ApplicationError::InvalidInput));
     }
 }

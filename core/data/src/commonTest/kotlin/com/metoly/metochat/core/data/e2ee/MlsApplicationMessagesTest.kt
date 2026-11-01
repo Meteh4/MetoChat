@@ -5,13 +5,23 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,6 +83,104 @@ internal class MlsApplicationMessagesTest {
             .last().data.messages.map { (it.content as MessageContent.Text).body })
         assertEquals(1, native.completed.size, "Own wire is opened in receive order after the ack")
         assertEquals(remote.rows.single().id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun inlineReplyMentionsLocationAndBundledStickerOpenFromProtectedHistory() = runTest {
+        val service = service()
+        val quote = ReplyPreview(MessageId("earlier-message"), UserId(bob), MessageKind.Text, "private quote")
+        val mentions = listOf(UserId(bob))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(
+            conversation, client, MessageContent.Text("  hello Bob  "), quote, mentions,
+        ))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(
+            conversation, "55555555-5555-5555-5555-555555555555",
+            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"),
+        ))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(
+            conversation, "66666666-6666-6666-6666-666666666666",
+            MessageContent.Sticker(StickerArt.Bundled("wave")),
+        ))
+        val seen = watch(service).filterIsInstance<AppResult.Success<MessageTimeline>>().last().data.messages
+        assertEquals(3, seen.size)
+        val text = seen.single { it.content is MessageContent.Text }
+        assertEquals(MessageContent.Text("hello Bob"), text.content)
+        assertEquals(quote, text.replyTo)
+        assertEquals(mentions, text.mentions)
+        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"),
+            seen.single { it.content is MessageContent.Location }.content)
+        assertEquals(MessageContent.Sticker(StickerArt.Bundled("wave")),
+            seen.single { it.content is MessageContent.Sticker }.content)
+        assertEquals(3, remote.sent.size)
+        assertFalse(remote.sent.toString().contains("private quote"), "Relay only sees prepared MLS wires")
+    }
+
+    @Test
+    fun localMlsSearchScansOlderProtectedPagesWithoutSendingTheQueryToTheRelay() = runTest {
+        val service = service()
+        repeat(530) { n ->
+            val id = "77777777-7777-7777-7777-${n.toString().padStart(12, '0')}"
+            val messageClient = "88888888-8888-8888-8888-${n.toString().padStart(12, '0')}"
+            remote.rows += remote.row(id, messageClient, conversation, bob)
+            native.incomingContent[id] = text(messageClient, if (n in listOf(1, 510, 525)) "hidden term $n" else "other $n")
+        }
+        watch(service)
+        val remoteCalls = remote.fetchCursors.size
+        val first = assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "hidden term", null),
+        ).data
+        assertEquals(2, first.items.size)
+        assertTrue(first.hasMore)
+        val next = assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "hidden term", first.nextCursor),
+        ).data
+        assertEquals(1, next.items.size)
+        assertFalse(next.hasMore)
+        assertEquals(remoteCalls, remote.fetchCursors.size, "Local search must not query the relay")
+    }
+
+    @Test
+    fun peerLocationAndPrivateQuoteOpenOnlyAfterNativeSenderAuthentication() = runTest {
+        val peerClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val row = remote.row("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", peerClient, conversation, bob)
+        remote.rows += row
+        val quote = ReplyPreview(MessageId("quoted-id"), UserId(alice), MessageKind.Text, "not server metadata")
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"),
+            SealedContent.Context(conversation, peerClient), quote,
+        )
+        val opened = watch(service()).filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single()
+        assertEquals(bob, opened.senderId.value)
+        assertEquals(quote, opened.replyTo)
+        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), opened.content)
+        assertEquals(row.id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun peerCannotForgeADeletedOrSystemMessageThroughAnApplicationWire() = runTest {
+        val row = remote.row("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbc", client, conversation, bob)
+        remote.rows += row
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Deleted, SealedContent.Context(conversation, client),
+        )
+        val results = watch(service())
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertTrue(native.completed.isEmpty(), "A fabricated event cannot advance the native cursor")
+        assertEquals(null, native.receiveCursor(alice, conversation))
+    }
+
+    @Test
+    fun unsupportedInlineContentFailsBeforeNativeRatchetOrRelay() = runTest {
+        val service = service()
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, client, MessageContent.Sticker(StickerArt.Bundled("BAD ID")),
+        ))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, client, MessageContent.Location(GeoPoint(200.0, 0.0)),
+        ))
+        assertEquals(0, native.prepareCalls)
+        assertTrue(remote.sent.isEmpty())
     }
 
     @Test

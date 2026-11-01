@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -52,6 +53,7 @@ import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -81,6 +83,7 @@ internal class OfflineFirstGroupRepository(
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
     private val mlsRouting: MlsRoutingGate,
+    private val nativeGroups: MlsNativeApplicationStore? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -200,7 +203,7 @@ internal class OfflineFirstGroupRepository(
         // An MLS group's photo must be sealed and referenced through an authenticated MLS
         // message. The legacy Storage bucket accepts raw JPEG bytes; guard BEFORE reading any
         // picked file, compressing, or uploading even if the server rejects the path later.
-        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+        if (!mayUseLegacyGroupRpc(conversationId)) {
             return AppResult.Failure(GroupError.EncryptionUnavailable)
         }
 
@@ -281,6 +284,7 @@ internal class OfflineFirstGroupRepository(
     override suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError> {
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        if (!mayUseLegacyGroupRpc(conversationId)) return AppResult.Failure(GroupError.EncryptionUnavailable)
         val error = suspendRunCatching {
             val current = remote.fetchGroup(conversationId.value)
                 ?: throw GroupOperationException(GroupError.NotFound)
@@ -336,6 +340,21 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
+    /** A protected local group outranks a server claiming legacy. If the OS vault cannot be
+     * checked, no plaintext metadata, member RPC or Storage upload may be attempted. */
+    private suspend fun mayUseLegacyGroupRpc(conversationId: ConversationId): Boolean {
+        val userId = owner.userId.value ?: return false
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) return false
+        val native = nativeGroups ?: return owner.userId.value == userId
+        return try {
+            !native.hasLocalGroup(userId, conversationId.value) && owner.userId.value == userId
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun mutate(
         conversationId: ConversationId,
         refreshAfterSuccess: Boolean = true,
@@ -346,7 +365,7 @@ internal class OfflineFirstGroupRepository(
         // Old metadata/member RPCs write plaintext or change the roster without an MLS Commit.
         // Unknown routing is not permission to invoke them. A future native membership coordinator
         // must publish an authenticated Commit before offering these actions in MLS chats.
-        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+        if (!mayUseLegacyGroupRpc(conversationId)) {
             return AppResult.Failure(GroupError.EncryptionUnavailable)
         }
         val error = suspendRunCatching { operation() }.exceptionOrNull()

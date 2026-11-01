@@ -354,6 +354,7 @@ public val dataModule: Module = module {
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             mlsRouting = get(),
+            nativeGroups = getOrNull<MlsNativeSessionStore>(),
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in

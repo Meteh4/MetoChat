@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.group
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
@@ -36,7 +38,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
     private val routingRemote = FakeMlsRoutingRemoteDataSource()
     private val cached = FakeConversationDao()
 
-    private fun TestScope.repository() = OfflineFirstGroupRepository(
+    private fun TestScope.repository(nativeGroups: MlsNativeApplicationStore? = null) = OfflineFirstGroupRepository(
         remote = NoGroupRemote(), // Every legacy group RPC throws if accidentally invoked.
         media = FakeMediaRemoteDataSource(),
         files = FileKitLocalFileStore(),
@@ -48,6 +50,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         transactions = ImmediateTransactions, owner = owner, network = network,
         applicationScope = backgroundScope,
         mlsRouting = MlsRoutingGate(routingRemote, owner),
+        nativeGroups = nativeGroups,
     )
 
     @Test
@@ -56,6 +59,22 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
             repo.createGroup("Private family plans", listOf(UserId("friend"))))
         assertEquals(AppResult.Failure(GroupError.InvalidTitle), repo.createGroup("  ", listOf(UserId("friend"))))
+        assertEquals(emptyList(), cached.rows.value.values.toList())
+    }
+
+    @Test
+    fun aLocalMlsGroupOrLockedVaultBlocksLegacyGroupMutationsDespiteServerLegacyClaim() = runTest {
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        val repo = repository(native)
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
+            repo.renameGroup(chatId, "Private family name"))
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
+            repo.addMembers(chatId, listOf(UserId("new member"))))
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.removeGroupPhoto(chatId))
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.leaveGroup(chatId))
+        native.localGroupError = true
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
+            repo.renameGroup(chatId, "Still private"))
         assertEquals(emptyList(), cached.rows.value.values.toList())
     }
 

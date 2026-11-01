@@ -304,6 +304,120 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `locally protected MLS group vetoes a false legacy route before Room or network`() = runTest {
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        // The relay still calls this conversation legacy. A local authenticated group wins.
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("veto plaintext"))
+        runCurrent()
+        assertEquals(listOf("veto plaintext"), latest.texts())
+        assertEquals(1, relay.sent.size)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+
+        native.localGroupError = true
+        // The routing service still says Legacy; a locked store is no permission to downgrade.
+        repository.sendMessage(conversationId, MessageDraft.Text("locked store secret"))
+        runCurrent()
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `offline MLS inline draft waits for connectivity without a Room plaintext outbox`() = runTest {
+        network.isOnline.value = false
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("wait until online"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+        assertTrue(relay.sent.isEmpty())
+        assertEquals(0, native.prepareCalls)
+        assertTrue(outboxDao.rows.value.isEmpty())
+        network.isOnline.value = true
+        runCurrent()
+        assertEquals(listOf("wait until online"), latest.texts())
+        assertEquals(1, relay.sent.size)
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS composer sends replies mentions locations and bundled stickers only through native history`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("first"))
+        runCurrent()
+        val quote = latest.messages.single().toReplyPreview()
+        repository.sendMessage(conversationId, MessageDraft.Text("reply", mentions = listOf(UserId(PEER))), quote)
+        runCurrent()
+        repository.sendMessage(conversationId, MessageDraft.Location(GeoPoint(41.2867, 36.33), "Samsun"))
+        runCurrent()
+        repository.sendMessage(conversationId, MessageDraft.BundledSticker("wave"))
+        runCurrent()
+
+        assertEquals(4, relay.sent.size)
+        val opened = latest.messages
+        assertEquals(quote, opened.single { it.content == MessageContent.Text("reply") }.replyTo)
+        assertEquals(listOf(UserId(PEER)), opened.single { it.content == MessageContent.Text("reply") }.mentions)
+        assertTrue(opened.any { it.content == MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun") })
+        assertTrue(opened.any { it.content == MessageContent.Sticker(
+            com.metoly.metochat.core.model.message.StickerArt.Bundled("wave")) })
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(remote.sentGroupRequests.isEmpty())
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+
+        val search = assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "reply", null))
+        assertTrue((search.data as com.metoly.metochat.core.model.paging.SearchPage<*, *>).items.isNotEmpty())
+        assertTrue(remote.searchedQueries.isEmpty(), "Even the quote and search term stay off the old RPC")
+    }
+
+    @Test
+    fun `MLS poll is blocked before its unimplemented ballot can escape to a legacy RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Poll("Lunch?", listOf("Yes", "No"), false))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(relay.sent.isEmpty())
+        assertTrue(remote.sentRequests.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
     fun `MLS-from-birth group cannot be mistaken for the older sealed-group transport`() = runTest {
         mlsRemote.protectedConversations += CONVERSATION
         val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = true, epoch = 1) }
@@ -342,7 +456,7 @@ class OfflineFirstMessageRepositoryTest {
     fun `an offline queued draft is stopped when the conversation requires MLS on reconnect`() = runTest {
         network.isOnline.value = false
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply { localGroup = false }
         val relay = FakeMlsApplicationRemote(ME, groupId)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
@@ -355,6 +469,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
 
         mlsRemote.protectedConversations += CONVERSATION
+        native.localGroup = true
         network.isOnline.value = true
         runCurrent()
 

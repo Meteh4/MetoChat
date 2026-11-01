@@ -5,8 +5,11 @@ package com.metoly.metochat.core.model.message
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -74,6 +77,44 @@ class SealedContentTest {
         assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(legacy, CONTEXT))
         val missingId = SealedContent.encode(content, SealedContent.Context(CHAT))
         assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(missingId, CONTEXT))
+    }
+
+    @Test
+    fun mlsReplyAndMentionsTravelInTheBoundInnerEnvelopeOnly() {
+        val reply = ReplyPreview(MessageId("quoted-id"), UserId("author-id"), MessageKind.Text, text = "private quote")
+        val mentions = listOf(UserId("mentioned-id"))
+        val payload = SealedContent.encodeMls(MessageContent.Text("hey"), CONTEXT, reply, mentions)
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.openMls(payload, CONTEXT))
+        assertEquals(MessageContent.Text("hey"), opened.content)
+        assertEquals(reply, opened.replyTo)
+        assertEquals(mentions, opened.mentions)
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            payload, SealedContent.Context(CHAT, "different-client"),
+        ))
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
+            payload, SealedContent.Context("different-chat", CLIENT),
+        ))
+    }
+
+    @Test
+    fun mlsPlainTextKeepsTheOriginalBoundBytesForProtectedOutboxRetries() {
+        val content = MessageContent.Text("same protected attempt")
+        assertContentEquals(SealedContent.encode(content, CONTEXT), SealedContent.encodeMls(content, CONTEXT))
+        val oldPayload = SealedContent.encode(content, CONTEXT)
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.openMls(oldPayload, CONTEXT))
+        assertEquals(null, opened.replyTo)
+        assertTrue(opened.mentions.isEmpty())
+    }
+
+    @Test
+    fun mlsQuoteCannotCarryAnUnsealedThumbnail() {
+        val reply = ReplyPreview(
+            MessageId("quoted-id"), UserId("author-id"), MessageKind.Image,
+            thumbnail = MediaSource.Local("file:///private/photo.jpg"),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            SealedContent.encodeMls(MessageContent.Text("reply"), CONTEXT, reply)
+        }
     }
 
     @Test

@@ -281,7 +281,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       receipts and local timeline/search/preview behavior.
     - **Acceptance:** each feature has sender→recipient tests plus a server-value inspection; named
       group creation and membership management work without sending a plaintext name/photo.
-    - [x] **Code written:** KMP MLS text preparation/routing and legacy edit/reaction/search leak guards are written (non-text content still missing).
+    - [x] **Code written:** MLS text, file-free locations and bundled stickers use the same native
+      protected outbox/history. Replies and mentions stay inside the conversation/client-bound
+      authenticated inner payload; older text attempts keep their exact bytes for outbox retry.
+      Unsupported file/poll sends still fail before any old RPC or Storage upload.
+    - [x] **Code written:** MLS search pages protected native history from the actual search screen,
+      not the server RPC or only the visible timeline. Local groups veto false legacy routing for
+      sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
+      authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. Edits, reactions,
+      forwards, polls, encrypted group metadata, Commit events and user media are NOT implemented
+      over MLS.
 - [ ] **T13 — Encrypt files before Storage upload.** Generate independent authenticated per-object
       keys; seal bytes, captions, filenames/sensitive metadata, thumbnail/previews, and recipient
       key envelopes as appropriate. Bind authorization and conversation/epoch context; handle upload
@@ -289,6 +298,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** honest clients upload only encrypted objects for new chats; old
       upload/reference routes cannot attach plaintext to an MLS conversation. A server cannot prove
       that arbitrary opaque bytes supplied by a malicious client are encrypted; document this limit.
+    - [x] **Code written (fail closed, not media support):** MLS message attachments and group-photo
+      uploads cannot enter legacy Storage paths, including if an existing local MLS group is
+      misreported as legacy. Encrypted upload/download/key envelopes are still missing.
 - [ ] **T14 — Preserve privacy in local and peripheral surfaces.** Native encrypted drafts/history
       and protected temporary media must not leak into Room JSON, logs, shared preferences, widgets,
       notification payloads, exports, app backups, or desktop caches. Push may carry routing
@@ -299,8 +311,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** KMP refuses plaintext Room MLS drafts/outbox and accepts native protected
       history only when a provider is present.
     - [x] **Code written:** The owner-bound native SQLCipher store now holds epoch-1 sent/received
-      history and drafts, with exact own-device echo and no Room plaintext copy. Actual OS vault,
-      backup/log/export/widget inspection and platform hookup remain open.
+      history and composer drafts, with exact own-device echo and no Room plaintext copy. The
+      repository also vetoes a false legacy routing answer when a native MLS group is present;
+      a locked native store blocks new Room drafts and legacy uploads. Actual device storage,
+      backup/log/export/widget inspection and product app acceptance remain open.
 ## 4. Enforce the protocol at the server boundary — blocking
 
 - [ ] **T15 — Complete transport for Commit epochs and device lifecycle.** Add forward-only SQL/RPC

@@ -4,15 +4,23 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.domain.message.MessageMentions
+import com.metoly.metochat.core.domain.message.MessageSearchText
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.ReplyPreviewDefaults
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.message.StickerIds
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
@@ -47,14 +55,11 @@ private class MlsContentRejected : Exception("MLS content could not be authentic
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
 /**
- * App-facing text send, offline catch-up and timeline over a native transactional MLS store.
- * No MLS plaintext goes into Room's message table or its legacy JSON outbox. The UI sees
- * only native-authenticated content from protected history; a bad ciphertext stops the ordered
- * feed without advancing the cursor, rather than skipping the message or trying a legacy RPC.
- *
- * This component is connected to [com.metoly.metochat.core.data.message.OfflineFirstMessageRepository]
- * when a real [MlsNativeApplicationStore] is installed. The Rust feasibility tool is NOT that
- * implementation: it has no app key lifecycle, platform bridge or safe identity enrollment.
+ * App-facing file-free send, offline catch-up, protected local search and timeline over a native
+ * transactional MLS store. No MLS plaintext enters Room messages or the legacy JSON outbox.
+ * Only native-authenticated content from protected history reaches the UI; bad ciphertext stops
+ * the ordered feed without advancing its cursor or trying a legacy RPC. A platform installation
+ * still requires its owner-bound native vault and independently verified send policy.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MlsApplicationMessages(
@@ -83,115 +88,153 @@ internal class MlsApplicationMessages(
         }
     }
 
-    suspend fun hasLocalGroup(conversationId: String): Boolean {
-        val userId = owner.userId.value ?: return false
+    /** Null is NOT a negative answer: a locked/lost vault cannot authorize an old RPC. */
+    suspend fun localGroupStatus(conversationId: String): Boolean? {
+        val userId = owner.userId.value ?: return null
         return try {
-            native.hasLocalGroup(userId, conversationId) && owner.userId.value == userId
+            val found = native.hasLocalGroup(userId, conversationId)
+            found.takeIf { owner.userId.value == userId }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
-    /** No untrusted server field is displayed as message content. Only text is enabled until
-     * encrypted file/key handling and MLS poll ballots have their own native receive paths. */
-    suspend fun sendText(conversationId: String, clientId: String, text: String): MlsTextSendOutcome {
+    /** No untrusted server field is displayed as message content. Keep the text-only entrypoint
+     * for callers that have no reply/mentions; both paths enter the same protected outbox. */
+    suspend fun sendText(conversationId: String, clientId: String, text: String): MlsTextSendOutcome =
+        sendInline(conversationId, clientId, MessageContent.Text(text))
+
+    /** File-free MLS content. Poll ballots, uploaded stickers, and media remain unavailable until
+     * their encrypted storage and authenticated receive protocols exist. Quotes and mentions are
+     * never copied to server metadata fields; they travel in the exact bound v2 MLS ciphertext. */
+    suspend fun sendInline(
+        conversationId: String, clientId: String, plaintext: MessageContent,
+        replyTo: ReplyPreview? = null, mentions: List<UserId> = emptyList(),
+    ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (conversationId.isBlank() || clientId.isBlank()) {
             return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
         }
-        val normalized = MessageValidator.normalize(text)
-        MessageValidator.validate(normalized)?.let { return MlsTextSendOutcome.Failed(it) }
-        val content = SealedContent.encode(
-            MessageContent.Text(normalized), SealedContent.Context(conversationId, clientId),
-        )
-        return lockFor(userId, conversationId).withLock {
-            if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-            val existing = try {
-                native.preparedForContent(userId, conversationId, clientId, content)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        val supported = when (plaintext) {
+            is MessageContent.Text -> {
+                val text = MessageValidator.normalize(plaintext.body)
+                MessageValidator.validate(text)?.let { return MlsTextSendOutcome.Failed(it) }
+                MessageContent.Text(text)
             }
-            if (existing == null) {
-                // The old verify-before-send policy is not a UI decoration. An initial Welcome
-                // or a server directory result cannot authorize a new native ratchet step.
-                val verified = try {
-                    verifiedForSend(userId, conversationId)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    false
-                }
+            is MessageContent.Location -> if (plaintext.point.isValid &&
+                (plaintext.label == null || plaintext.label.isNotBlank() && plaintext.label.length <= MAX_LOCATION_LABEL)
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            is MessageContent.Sticker -> if (plaintext.art is StickerArt.Bundled &&
+                StickerIds.isValid(plaintext.art.id)) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+        }
+        if (replyTo?.thumbnail != null || (replyTo?.text?.length ?: 0) > ReplyPreviewDefaults.MAX_TEXT_LENGTH ||
+            mentions.size > MessageMentions.MAX_MENTIONS || mentions.distinct().size != mentions.size ||
+            (supported !is MessageContent.Text && mentions.isNotEmpty())
+        ) return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+        val content = try {
+            SealedContent.encodeMls(supported, SealedContent.Context(conversationId, clientId), replyTo, mentions)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+        }
+        if (content.size > 65_536) {
+            content.fill(0)
+            return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+        }
+        return try {
+            lockFor(userId, conversationId).withLock {
                 if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-                if (!verified) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
-                // Do not advance this sender ratchet again while an earlier committed wire may
-                // still be missing from the relay. Re-encrypting a later draft could strand a
-                // peer at a generation gap. The native store MUST enforce this atomically too.
-                val pending = try {
-                    native.pending(userId)
+                val existing = try {
+                    native.preparedForContent(userId, conversationId, clientId, content)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
                 }
-                if (pending.any { it.ownerId != userId }) {
-                    return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-                }
-                if (pending.any { it.prepared.conversationId == conversationId }) {
-                    return@withLock MlsTextSendOutcome.Failed(MessageError.Network)
-                }
-                val state = try {
-                    remote.state(conversationId)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    return@withLock MlsTextSendOutcome.Failed(MessageError.Network)
-                }
-                if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-                if (state?.enabled != true) return@withLock MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-                val prepared = try {
-                    native.prepareContent(userId, conversationId, clientId, content, state)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // If native committed just before failing, its exact protected attempt is
-                    // discovered on retry; never fabricate another MLS wire here.
-                    return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-                }
-                if (!sameAttempt(prepared, userId, conversationId, clientId, state.groupId, state.epoch,
-                        state.membershipRevision)
-                ) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-            } else if (existing.ownerId != userId || existing.prepared.conversationId != conversationId ||
-                existing.prepared.clientId != clientId
-            ) {
-                return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-            }
-            if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-            when (val result = delivery.sendCommitted(clientId)) {
-                is MlsDeliveryOutcome.Confirmed -> {
-                    // The native acknowledgment has durably attached the server ID/time to local
-                    // sealed history. A receive-feed cursor is advanced only on later native open.
-                    try {
-                        refresh(userId, conversationId)
+                if (existing == null) {
+                    // The old verify-before-send policy is not a UI decoration. An initial Welcome
+                    // or a server directory result cannot authorize a new native ratchet step.
+                    val verified = try {
+                        verifiedForSend(userId, conversationId)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        // Already delivered: never claim it was not sent or try new ciphertext.
+                        false
                     }
-                    MlsTextSendOutcome.Confirmed(result.messageId)
+                    if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                    if (!verified) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+                    // Do not advance this sender ratchet again while an earlier committed wire may
+                    // still be missing from the relay. Re-encrypting a later draft could strand a
+                    // peer at a generation gap. The native store MUST enforce this atomically too.
+                    val pending = try {
+                        native.pending(userId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                    }
+                    if (pending.any { it.ownerId != userId }) {
+                        return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                    }
+                    if (pending.any { it.prepared.conversationId == conversationId }) {
+                        return@withLock MlsTextSendOutcome.Failed(MessageError.Network)
+                    }
+                    val state = try {
+                        remote.state(conversationId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        return@withLock MlsTextSendOutcome.Failed(MessageError.Network)
+                    }
+                    if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                    if (state?.enabled != true) return@withLock MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+                    val prepared = try {
+                        native.prepareContent(userId, conversationId, clientId, content, state)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // If native committed just before failing, its exact protected attempt is
+                        // discovered on retry; never fabricate another MLS wire here.
+                        return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                    }
+                    if (!sameAttempt(prepared, userId, conversationId, clientId, state.groupId, state.epoch,
+                            state.membershipRevision)
+                    ) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                } else if (existing.ownerId != userId || existing.prepared.conversationId != conversationId ||
+                    existing.prepared.clientId != clientId
+                ) {
+                    return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
                 }
-                MlsDeliveryOutcome.SessionChanged -> MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-                MlsDeliveryOutcome.VerificationRequired -> MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
-                MlsDeliveryOutcome.StaleEpoch -> MlsTextSendOutcome.Failed(MessageError.KeyChangedDuringSend)
-                MlsDeliveryOutcome.RetryExactWire -> MlsTextSendOutcome.Failed(MessageError.Network)
-                MlsDeliveryOutcome.NotEnabled, MlsDeliveryOutcome.ProtectedStoreUnavailable ->
-                    MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-                MlsDeliveryOutcome.NoPreparedWire, MlsDeliveryOutcome.ConfirmationUnknown ->
-                    MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                when (val result = delivery.sendCommitted(clientId)) {
+                    is MlsDeliveryOutcome.Confirmed -> {
+                        // The native acknowledgment has durably attached the server ID/time to local
+                        // sealed history. A receive-feed cursor is advanced only on later native open.
+                        try {
+                            refresh(userId, conversationId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Already delivered: never claim it was not sent or try new ciphertext.
+                        }
+                        MlsTextSendOutcome.Confirmed(result.messageId)
+                    }
+                    MlsDeliveryOutcome.SessionChanged -> MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                    MlsDeliveryOutcome.VerificationRequired -> MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+                    MlsDeliveryOutcome.StaleEpoch -> MlsTextSendOutcome.Failed(MessageError.KeyChangedDuringSend)
+                    MlsDeliveryOutcome.RetryExactWire -> MlsTextSendOutcome.Failed(MessageError.Network)
+                    MlsDeliveryOutcome.NotEnabled, MlsDeliveryOutcome.ProtectedStoreUnavailable ->
+                        MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+                    MlsDeliveryOutcome.NoPreparedWire, MlsDeliveryOutcome.ConfirmationUnknown ->
+                        MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                }
             }
+        } finally {
+            content.fill(0)
         }
     }
 
@@ -260,6 +303,65 @@ internal class MlsApplicationMessages(
                     windows.update { it + (key to Window(items, rows.size == PAGE_SIZE)) }
                 }
                 AppResult.Success(Unit)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AppResult.Failure(MessageError.DecryptionFailed)
+        }
+    }
+
+    /** Local-only search through native-authenticated, SQLCipher-backed history. The query is
+     * never sent to Supabase, included in a widget snapshot or persisted as Room plaintext.
+     * A page scans at most 500 rows; nextCursor is the last INSPECTED row, not the last match,
+     * so gaps in sparse results cannot repeat or omit rows across page requests. */
+    suspend fun search(
+        conversationId: String, query: String, after: MessageCursor?,
+    ): AppResult<SearchPage<Message, MessageCursor>, MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val term = MessageSearchText.normalizeQuery(query).takeIf { it.isNotEmpty() }
+            ?: return AppResult.Failure(MessageError.ActionNotAllowed)
+        return try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                if (!native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock AppResult.Failure(MessageError.EncryptionFailed)
+                }
+                val matches = mutableListOf<Message>()
+                var cursor = after?.let { MlsHistoryCursor(it.sentAt, it.messageId.value) }
+                var scanned = 0
+                var more = false
+                do {
+                    val count = minOf(PAGE_SIZE, MAX_SEARCH_SCAN - scanned)
+                    val batch = native.history(userId, conversationId, cursor, count)
+                    if (batch.size > count) throw MlsContentRejected()
+                    more = batch.size == count
+                    for (row in batch) {
+                        val position = MlsHistoryCursor(row.createdAt, row.messageId)
+                        if (cursor != null && (position.createdAt > cursor.createdAt ||
+                            position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
+                        ) throw MlsContentRejected()
+                        val message = row.toMessage(conversationId)
+                        cursor = position
+                        scanned++
+                        if (MessageSearchText.matches(message, term)) matches += message
+                        if (matches.size == SEARCH_PAGE_SIZE) {
+                            if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                            return@withLock AppResult.Success(SearchPage(
+                                items = matches,
+                                nextCursor = MessageCursor(position.createdAt, MessageId(position.messageId)),
+                                hasMore = true,
+                            ))
+                        }
+                    }
+                } while (more && scanned < MAX_SEARCH_SCAN && owner.userId.value == userId)
+                if (owner.userId.value != userId) AppResult.Failure(MessageError.SessionExpired)
+                else AppResult.Success(SearchPage(
+                    items = matches,
+                    nextCursor = if (more && cursor != null) MessageCursor(cursor.createdAt, MessageId(cursor.messageId))
+                        else null,
+                    hasMore = more,
+                ))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -346,12 +448,25 @@ internal class MlsApplicationMessages(
             senderId.isBlank() || senderDeviceId.isBlank() || groupId.isBlank() || epoch <= 0
         ) throw MlsContentRejected()
         val opened = SealedContent.openMls(content, SealedContent.Context(conversationId, clientId))
-        val text = (opened as? SealedContent.Opened.Content)?.content as? MessageContent.Text
-            ?: throw MlsContentRejected()
+            as? SealedContent.Opened.Content ?: throw MlsContentRejected()
+        val checked = when (val value = opened.content) {
+            is MessageContent.Text -> value.takeIf { MessageValidator.validate(value.body) == null &&
+                MessageValidator.normalize(value.body) == value.body }
+            is MessageContent.Location -> value.takeIf { it.point.isValid &&
+                (it.label == null || it.label.isNotBlank() && it.label.length <= MAX_LOCATION_LABEL) }
+            is MessageContent.Sticker -> value.takeIf { it.art is StickerArt.Bundled &&
+                StickerIds.isValid(it.art.id) }
+            else -> null // No unsealed media, forged system event or unimplemented poll ballot.
+        } ?: throw MlsContentRejected()
+        if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
+            opened.mentions.distinct().size != opened.mentions.size ||
+            checked !is MessageContent.Text && opened.mentions.isNotEmpty()
+        ) throw MlsContentRejected()
         return Message(
             id = MessageId(messageId), clientId = ClientMessageId(clientId),
             conversationId = ConversationId(conversationId), senderId = UserId(senderId),
-            content = text, sentAt = createdAt,
+            content = checked, sentAt = createdAt, replyTo = opened.replyTo,
+            mentions = opened.mentions,
         )
     }
 
@@ -385,5 +500,8 @@ internal class MlsApplicationMessages(
     private companion object {
         const val PAGE_SIZE = 100
         const val MAX_WINDOW = 500
+        const val SEARCH_PAGE_SIZE = 30
+        const val MAX_SEARCH_SCAN = 500
+        const val MAX_LOCATION_LABEL = 200
     }
 }

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeDraftStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
@@ -17,6 +18,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.serializer
 
 /**
@@ -34,13 +36,14 @@ internal class OfflineFirstComposerDraftRepository(
     private val clock: Clock,
     private val mlsRouting: MlsRoutingGate,
     private val native: MlsNativeDraftStore?,
+    private val nativeGroups: MlsNativeApplicationStore? = native as? MlsNativeApplicationStore,
 ) : ComposerDraftRepository {
 
     private val log = Logger.withTag("ComposerDraftRepository")
 
     override suspend fun readDraft(conversationId: ConversationId): ComposerDraft? {
         val userId = owner.userId.value ?: return null
-        return when (mlsRouting.mode(conversationId.value)) {
+        return when (draftMode(userId, conversationId)) {
             MlsRoutingMode.MlsOnly -> {
                 // A previous client may have cached a stale plaintext draft. Never display it
                 // as an MLS draft, and erase it without transferring its bytes to the native DB.
@@ -62,7 +65,7 @@ internal class OfflineFirstComposerDraftRepository(
             clearDraft(conversationId)
             return
         }
-        when (mlsRouting.mode(conversationId.value)) {
+        when (draftMode(userId, conversationId)) {
             MlsRoutingMode.MlsOnly -> {
                 eraseLegacyDraft(conversationId)
                 suspendRunCatching {
@@ -89,6 +92,26 @@ internal class OfflineFirstComposerDraftRepository(
         eraseLegacyDraft(conversationId)
         suspendRunCatching { native?.clearDraft(userId, conversationId.value) }
             .onFailure { error -> log.w(error) { "Clearing the protected draft failed" } }
+    }
+
+    /** A locally enrolled MLS group vetoes a stale or compromised legacy routing answer.
+     * If the protected store cannot answer, do not write the draft into unencrypted Room. */
+    private suspend fun draftMode(userId: String, conversationId: ConversationId): MlsRoutingMode {
+        val remoteMode = mlsRouting.mode(conversationId.value)
+        if (remoteMode == MlsRoutingMode.MlsOnly) return remoteMode
+        val groups = nativeGroups ?: return remoteMode
+        return try {
+            val local = groups.hasLocalGroup(userId, conversationId.value)
+            when {
+                owner.userId.value != userId -> MlsRoutingMode.Unavailable
+                local -> MlsRoutingMode.MlsOnly
+                else -> remoteMode
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsRoutingMode.Unavailable
+        }
     }
 
     private suspend fun eraseLegacyDraft(conversationId: ConversationId) {

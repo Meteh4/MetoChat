@@ -2078,6 +2078,39 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun mlsSearchUsesProtectedHistoryPagesInsteadOfReplacingResultsWithTheVisibleWindow() = runTest(dispatcher) {
+        messages.fullLocalSearch = true
+        messages.requiresSealedSend = true
+        val vm = createSearchViewModel()
+        messages.timeline.emit(timeline(message(1), hasOlder = true))
+        conversations.conversation.value = AppResult.Success(preview())
+        val matchOutsideVisibleWindow = message(2)
+        val cursor = MessageCursor(matchOutsideVisibleWindow.sentAt, matchOutsideVisibleWindow.id)
+        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(
+            items = listOf(matchOutsideVisibleWindow), nextCursor = cursor, hasMore = true,
+        )))
+        advanceUntilIdle()
+        vm.onAction(ChatSearchAction.QueryChanged("private result"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isLocal)
+        assertFalse(vm.state.value.localHistoryLimited)
+        assertTrue(vm.state.value.hasMore)
+        assertEquals(listOf(matchOutsideVisibleWindow.id.value), vm.state.value.results.map { it.messageId })
+        assertEquals(listOf("private result" to null), messages.searches)
+
+        // A timeline refresh has only its small window, not the native search's older matches.
+        messages.timeline.emit(timeline(message(1), hasOlder = true))
+        advanceUntilIdle()
+        assertEquals(listOf(matchOutsideVisibleWindow.id.value), vm.state.value.results.map { it.messageId })
+        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(3)))))
+        vm.onAction(ChatSearchAction.LoadMore)
+        advanceUntilIdle()
+        assertEquals(listOf("private result" to null, "private result" to cursor), messages.searches)
+        assertEquals(listOf(matchOutsideVisibleWindow.id.value, message(3).id.value),
+            vm.state.value.results.map { it.messageId })
+    }
+
+    @Test
     fun encryptedChatSearchWorksOfflineAndClearsWithoutARemoteRequest() = runTest(dispatcher) {
         val viewModel = createSearchViewModel(encrypted = true)
         conversations.conversation.value = AppResult.Success(preview())

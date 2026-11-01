@@ -26,12 +26,15 @@ internal class FakeMlsApplicationStore(
     val received = mutableListOf<String>()
     val completed = mutableListOf<String>()
     var localGroup = true
+    var localGroupError = false
     var failNextStage = false
     var loadError = false
     var prepareCalls = 0
 
-    override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean =
-        ownerId == userId && localGroup
+    override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean {
+        if (localGroupError) error("test protected store unavailable")
+        return ownerId == userId && localGroup
+    }
 
     override suspend fun preparedForContent(
         ownerId: String, conversationId: String, clientId: String, content: ByteArray,

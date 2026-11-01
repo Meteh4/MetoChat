@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeDraftStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -101,6 +102,25 @@ class OfflineFirstComposerDraftRepositoryTest {
         assertEquals(protected, protectedDrafts["$USER_ID/${conversationId.value}"])
         repository.clearDraft(conversationId)
         assertTrue(protectedDrafts.isEmpty())
+    }
+
+    @Test
+    fun localMlsGroupOverridesServerLegacyAnswerForPrivateComposerDrafts() = runTest {
+        val groups = FakeMlsApplicationStore(USER_ID, "test-device", "test-group")
+        val privateRepository = OfflineFirstComposerDraftRepository(
+            drafts, owner, clock, MlsRoutingGate(routingRemote, owner), native, groups,
+        )
+        privateRepository.saveDraft(conversationId, ComposerDraft("Encrypted at rest", quote))
+        assertTrue(drafts.rows.value.isEmpty())
+        assertEquals("Encrypted at rest", privateRepository.readDraft(conversationId)?.text)
+        assertEquals("Encrypted at rest", protectedDrafts["$USER_ID/${conversationId.value}"]?.text)
+
+        routingRemote.failure = IllegalStateException("offline")
+        assertEquals("Encrypted at rest", privateRepository.readDraft(conversationId)?.text)
+        groups.localGroupError = true
+        privateRepository.saveDraft(conversationId, ComposerDraft("Do not use plaintext fallback"))
+        assertTrue(drafts.rows.value.isEmpty(), "A locked native vault cannot authorize a Room draft")
+        assertNull(privateRepository.readDraft(conversationId))
     }
 
     @Test

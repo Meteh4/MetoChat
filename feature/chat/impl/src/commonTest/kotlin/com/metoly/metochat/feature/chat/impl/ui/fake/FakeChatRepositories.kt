@@ -131,9 +131,11 @@ class FakeMessageRepository : MessageRepository {
     var olderResult: EmptyResult<MessageError> = AppResult.Success(Unit)
     var olderLoads = 0
     var requiresSealedSend: Boolean = false
+    var fullLocalSearch: Boolean = false
     var activeGroupEncryption: Boolean = false
 
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend
+    override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = fullLocalSearch
     override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = activeGroupEncryption
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = timeline

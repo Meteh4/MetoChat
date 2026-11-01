@@ -11,12 +11,9 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.paging.SearchPage
 
 /**
- * One page of the messages of a conversation whose text matches [query], newest first; the server
- * answers it (R-PAGE-8). [after] continues after the oldest match of the previous page.
- *
- * A conversation whose messages are sealed has nothing the server could match — its rows carry
- * ciphertext only — so the screen searches what this device has already opened
- * ([isLocalOnly]). Asking the server there would answer "no results" for a chat full of messages.
+ * One page of matching messages, newest first. Plaintext chats ask the server (R-PAGE-8).
+ * MLS chats search the protected native history on this device, including unopened pages; other
+ * encrypted chats search only the already-opened timeline. No encrypted query goes to the server.
  */
 public class SearchMessagesUseCase(private val repository: MessageRepository) {
 
@@ -26,6 +23,10 @@ public class SearchMessagesUseCase(private val repository: MessageRepository) {
      */
     public suspend fun isLocalOnly(conversationId: ConversationId): Boolean =
         repository.requiresSealedSend(conversationId)
+
+    /** MLS's native history can scan older pages without making a server search request. */
+    public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean =
+        repository.supportsFullLocalSearch(conversationId)
 
     public suspend operator fun invoke(
         conversationId: ConversationId,

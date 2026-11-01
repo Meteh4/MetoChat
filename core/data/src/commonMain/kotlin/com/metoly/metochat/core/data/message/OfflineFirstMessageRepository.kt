@@ -297,12 +297,10 @@ internal class OfflineFirstMessageRepository(
                 // when the server becomes reachable. An unknown route is never permission to SEND
                 // through the legacy transport; only already-stored legacy history can be read.
                 combine(network.isOnline, remote.messageChanges(conversationId.value).onStart { emit(Unit) }) { _, _ -> Unit }
-                    .mapLatest { mlsRouting.mode(conversationId.value) }
+                    .mapLatest { mlsMode(conversationId.value) }
                     .distinctUntilChanged()
                     .flatMapLatest { mode ->
-                        val localMls = mode == MlsRoutingMode.Unavailable &&
-                            mlsMessages?.hasLocalGroup(conversationId.value) == true
-                        if (mode == MlsRoutingMode.MlsOnly || localMls) {
+                        if (mode == MlsRoutingMode.MlsOnly) {
                             val native = mlsMessages
                             if (native == null) {
                                 currentStore.outgoing.map { outgoing ->
@@ -495,14 +493,10 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
-        val mode = mlsRouting.mode(conversationId.value)
-        if (mode == MlsRoutingMode.MlsOnly ||
-            mode == MlsRoutingMode.Unavailable && mlsMessages?.hasLocalGroup(conversationId.value) == true
-        ) return mlsMessages?.loadOlder(conversationId.value)
+        val mode = mlsMode(conversationId.value)
+        if (mode == MlsRoutingMode.MlsOnly) return mlsMessages?.loadOlder(conversationId.value)
             ?: AppResult.Failure(MessageError.EncryptionFailed)
-        if (mode == MlsRoutingMode.Unavailable && network.isOnline.value) {
-            return AppResult.Failure(MessageError.Network)
-        }
+        if (mode == MlsRoutingMode.Unavailable) return AppResult.Failure(MessageError.EncryptionFailed)
         return suspendRunCatching { store(userId, conversationId).pager.loadMore(network.isOnline.value) }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
@@ -654,17 +648,33 @@ internal class OfflineFirstMessageRepository(
             GroupSendMode.Direct, GroupSendMode.LegacyGroup, null -> false
         }
 
+    /** A local MLS group vetoes a server claiming this conversation is legacy. A native vault
+     * error is UNKNOWN, never permission for a plaintext send, draft, upload or search. */
+    private suspend fun mlsMode(conversationId: String): MlsRoutingMode {
+        val remoteMode = mlsRouting.mode(conversationId)
+        if (remoteMode == MlsRoutingMode.MlsOnly) return remoteMode
+        val local = mlsMessages ?: return remoteMode
+        return when (local.localGroupStatus(conversationId)) {
+            true -> MlsRoutingMode.MlsOnly
+            false -> remoteMode
+            null -> MlsRoutingMode.Unavailable
+        }
+    }
+
     /**
      * Whether a send must use the local sealed path or be stopped: an E2EE direct chat, an enabled
      * group, or a conversation whose group status cannot be confirmed (ADR 0057). A server-side
      * forward/edit/search must not silently copy or expose plaintext on an unknown answer.
      */
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
-        mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy ||
+        mlsMode(conversationId.value) != MlsRoutingMode.Legacy ||
             e2ee.stateFor(conversationId).isE2ee || groupRequiresLocalSend(conversationId)
 
+    override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean =
+        mlsMessages != null && mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly
+
     override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
-        groupSession != null && mlsRouting.mode(conversationId.value) == MlsRoutingMode.Legacy &&
+        groupSession != null && mlsMode(conversationId.value) == MlsRoutingMode.Legacy &&
             groupGate?.sendMode(conversationId.value) == GroupSendMode.SealedGroup
 
     /**
@@ -735,7 +745,7 @@ internal class OfflineFirstMessageRepository(
             // sending the edit text. Stop here rather than leak it to the old RPC.
             val stored = storedMessage(messageId)
                 ?: throw MessagePreparationException(MessageError.MessageNotFound)
-            if (mlsRouting.mode(stored.conversationId.value) != MlsRoutingMode.Legacy) {
+            if (mlsMode(stored.conversationId.value) != MlsRoutingMode.Legacy) {
                 throw MessagePreparationException(MessageError.EncryptionFailed)
             }
             val content = stored.content
@@ -905,7 +915,7 @@ internal class OfflineFirstMessageRepository(
         // is not in Room, so without a known legacy row there is no conversation to verify before
         // the network request. Refuse instead of handing an unclassified reaction to the server.
         val before = messages.get(messageId.value) ?: return AppResult.Failure(MessageError.MessageNotFound)
-        if (mlsRouting.mode(before.conversationId) != MlsRoutingMode.Legacy) {
+        if (mlsMode(before.conversationId) != MlsRoutingMode.Legacy) {
             return AppResult.Failure(MessageError.EncryptionFailed)
         }
         val previewed = before.toDomain().withReaction(UserId(viewerId), emoji).toEntity()
@@ -973,7 +983,7 @@ internal class OfflineFirstMessageRepository(
     ): EmptyResult<MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
-        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.Legacy) {
+        if (mlsMode(conversationId.value) != MlsRoutingMode.Legacy) {
             return AppResult.Failure(MessageError.EncryptionFailed)
         }
         val before = messages.get(messageId.value)
@@ -1129,10 +1139,18 @@ internal class OfflineFirstMessageRepository(
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
 
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
-        // The screen normally searches opened ciphertext locally, but callers can invoke this
-        // repository directly. A search query can contain private message text; never pass it to
-        // the legacy server search when MLS routing, direct E2EE, or group sealing is required or
-        // unknown. This check must precede the network call, not rely on the ViewModel's state.
+        // Native MLS search is always local, even for a caller outside the chat ViewModel.
+        // Do not ask the legacy search RPC for private message text or a quote. An offline
+        // native group remains MLS even if the routing service cannot answer right now.
+        val route = mlsMode(conversationId.value)
+        if (route == MlsRoutingMode.MlsOnly) {
+            return mlsMessages?.search(conversationId.value, term, after)
+                ?: AppResult.Failure(MessageError.ActionNotAllowed)
+        }
+        if (route == MlsRoutingMode.Unavailable) return AppResult.Failure(MessageError.ActionNotAllowed)
+        // A search query can contain private message text; never pass it to the legacy server
+        // search when direct E2EE or group sealing is required. This is a repository boundary,
+        // not just a disabled ViewModel action.
         val localOnly = try {
             requiresSealedSend(conversationId)
         } catch (cancelled: CancellationException) {
@@ -1176,7 +1194,7 @@ internal class OfflineFirstMessageRepository(
         // only a known plaintext direct chat may ask the server for a card. Check BEFORE the cache.
         if (conversationId == null) return AppResult.Success(null)
         val mayUnfurl = try {
-            mlsRouting.mode(conversationId.value) == MlsRoutingMode.Legacy &&
+            mlsMode(conversationId.value) == MlsRoutingMode.Legacy &&
                 !e2ee.isEndToEnd(conversationId) &&
                 (groupGate == null || groupGate.sendMode(conversationId.value) == GroupSendMode.Direct)
         } catch (cancelled: CancellationException) {
@@ -1350,12 +1368,12 @@ internal class OfflineFirstMessageRepository(
         // Resolve the *server* route before persisting a new plaintext draft into Room, creating
         // a media scratch copy or checking the old direct-chat QR gate. MLS has its own native
         // group and protected outbox; even a missing native library is not a legacy fallback.
-        var routing = mlsRouting.mode(store.conversationId.value)
+        var routing = mlsMode(store.conversationId.value)
         if (routing == MlsRoutingMode.Unavailable) {
             // Keep an unclassified draft in memory while offline. Existing legacy chats can
             // still enter the durable outbox if the routing service positively answers Legacy.
             network.awaitOnline()
-            routing = mlsRouting.mode(store.conversationId.value)
+            routing = mlsMode(store.conversationId.value)
         }
         when (routing) {
             MlsRoutingMode.MlsOnly -> {
@@ -1376,17 +1394,30 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.ConfirmationUnknown)
                     return
                 }
-                val text = initial.draft as? MessageDraft.Text
-                if (mlsMessages == null || text == null || initial.replyTo != null ||
-                    text.mentions.isNotEmpty() || text.linkPreview != null ||
-                    initial.plan?.uploads?.isNotEmpty() == true || initial.sealedContent != null ||
+                val inlinePlan = initial.plan?.takeIf { it.uploads.isEmpty() && it.poll == null }
+                if (mlsMessages == null || inlinePlan == null || initial.sealedContent != null ||
                     initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null
+                ) {
+                    // A file, poll ballot, stale legacy ciphertext or unprepared draft must not
+                    // enter an MLS RPC or leak into Storage/Room by taking the old sender path.
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
+                }
+                // Preserve an offline draft in memory until the relay is reachable; never ask
+                // native to advance a ratchet for a wire that cannot yet be confirmed.
+                network.awaitOnline()
+                if (owner.userId.value != store.userId ||
+                    mlsMode(store.conversationId.value) != MlsRoutingMode.MlsOnly
                 ) {
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
                 if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
-                when (val result = mlsMessages.sendText(store.conversationId.value, clientId.value, text.text)) {
+                val text = initial.draft as? MessageDraft.Text
+                when (val result = mlsMessages.sendInline(
+                    store.conversationId.value, clientId.value, inlinePlan.content,
+                    replyTo = initial.replyTo, mentions = text?.mentions.orEmpty(),
+                )) {
                     is MlsTextSendOutcome.Confirmed -> {
                         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
                         store.deliveries.update { it - clientId }
@@ -1440,7 +1471,7 @@ internal class OfflineFirstMessageRepository(
         // Wait when offline; never treat a lookup error or missing authorization as legacy.
         // SQL guards still decide atomically if the status changes after this lookup.
         network.awaitOnline()
-        val currentMode = mlsRouting.mode(store.conversationId.value)
+        val currentMode = mlsMode(store.conversationId.value)
         if (currentMode != MlsRoutingMode.Legacy) {
             if (currentMode == MlsRoutingMode.MlsOnly) {
                 // An old, already durable draft must not linger in the Room plaintext outbox.
