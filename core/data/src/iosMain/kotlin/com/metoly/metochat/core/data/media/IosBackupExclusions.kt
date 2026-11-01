@@ -15,8 +15,9 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
  * Keeps MetoChat's own data out of the iCloud/iTunes backup (ADR 0048 §2.5).
  *
  * Two directories matter, and both hold what E2EE promises stays on this device: [databasesDir]
- * holds the Room database — including the `crypto:` identity key that opens every E2EE message —
- * and [filesDir] holds the decrypted copies of sealed media, the outbox and the sticker library. An
+ * holds the Room database, the no-backup device installation ID and the native MLS/SQLCipher vault
+ * (whose OS key lives in this-device-only Keychain). It also holds the legacy `crypto:` identity
+ * key. [filesDir] holds decrypted sealed-media copies, the outbox and the sticker library. An
  * app container is in the device backup by default, so without this the key travels to iCloud and a
  * restore on another device can read history that the backup password was supposed to guard.
  *

@@ -5,6 +5,13 @@ package com.metoly.metochat.core.data.di
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.connectivity.IosNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.IosMlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.IosMlsSessionBridge
+import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
+import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
+import com.metoly.metochat.core.data.e2ee.NativeMlsSessionAdapter
+import com.metoly.metochat.core.data.local.NativeSessionEraser
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.IosAudioInspector
 import com.metoly.metochat.core.data.media.IosVideoInspector
@@ -45,7 +52,21 @@ internal actual val platformDataModule: Module = module {
     single<AudioInspector> { IosAudioInspector() }
     single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     single<StickerBackgroundRemover> { IosStickerBackgroundRemover() }
-    single<DeviceIdentity> { IosDeviceIdentity(preferences = get()) }
+    single { IosDeviceIdentity(preferences = get()) }
+    single<DeviceIdentity> { get<IosDeviceIdentity>() }
+    // Keychain, no-backup device identity and the SQLCipher handle share the same owner lifecycle
+    // as Android: sign-out/account-switch erasure finishes before publishing another Room owner.
+    single {
+        val identity = get<IosDeviceIdentity>()
+        IosMlsSessionBridge({ identity.deviceInfo().deviceId },
+            rotateInstallation = identity::rotateInstallationId)
+    }
+    single<NativeSessionEraser> { get<IosMlsSessionBridge>() }
+    single<MlsNativeSessionStore> { NativeMlsSessionAdapter(bridge = get<IosMlsSessionBridge>(), owner = get()) }
+    single { MlsDeviceEnrollment(native = get<MlsNativeSessionStore>(), remote = get(), owner = get()) }
+    single<MlsDeviceOnboarding> {
+        IosMlsDeviceOnboarding(bridge = get(), enrollment = get(), owner = get())
+    }
     // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
     single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
     // Home-screen widgets (ADR 0049): the snapshot is written into the App Group container that

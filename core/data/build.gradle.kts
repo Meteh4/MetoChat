@@ -17,6 +17,20 @@ kotlin {
         withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     }
 
+    // Both Apple targets use the same SQLCipher-only C ABI as Android. The static archives are
+    // built manually before linking; no probe or plaintext fallback is linked into the app.
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        val rustTarget = if (target.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
+        target.compilations.getByName("main").cinterops.create("metochatMls") {
+            defFile(project.file("src/nativeInterop/cinterop/metochatMls.def"))
+            includeDirs(rootProject.file("core/mls-native/include"))
+            linkerOpts(
+                "-L${rootProject.file("core/mls-native/target/$rustTarget/release").absolutePath}",
+                "-lmetochat_mls_native", "-framework", "Security",
+            )
+        }
+    }
+
     sourceSets {
         commonMain.dependencies {
             api(projects.core.domain)

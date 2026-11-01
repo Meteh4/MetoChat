@@ -1,6 +1,6 @@
 # MLS native store (in progress)
 
-This **pre-release, Android-hosted** Rust library starts the SQLCipher-only product engine. It generates an
+This **pre-release, Android-hosted and iOS-wired (not Mac-built)** Rust library starts the SQLCipher-only product engine. It generates an
 Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
 signer, database owner, installation ID and pre-release schema format 2 are checked on restart.
@@ -36,13 +36,16 @@ and refresh succeed. The app's sign-out/account-switch eraser closes the handle,
 no-backup device ID (avoiding server-pinned key replacement) and invalidates all production MLS
 vault aliases/files before publishing a different owner. The manual JNI `.so`
 files must be packaged before the app can actually use this host; missing libraries stop before
-creating an identity. Server migrations have **not** been deployed, so live onboarding/chat has
-not worked or been tested. iOS/Desktop hosts, complete offline/reconnect enrollment and membership
-Commits, independent identity verification, full-database rollback detection and encrypted media
-remain open. Never ship the incomplete engine or substitute the disposable
+creating an identity. iOS now registers `IosMlsSessionBridge` using Kotlin/Native C interop with
+this same v1/v2 ABI, a ThisDeviceOnly Keychain SQLCipher key, a no-backup installation ID, and
+owner-switch erasure. Its static libraries and simulator tests are NOT built/verified here and
+must be run on a Mac before claiming iOS support. Server migrations have **not** been deployed,
+so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
+lifecycle and membership Commits, independent identity verification, full-database rollback
+detection and encrypted media remain open. Never ship the incomplete engine or substitute the disposable
 `tools/openmls-feasibility` probe (which also supports plaintext storage). `verify_before_send`
-stays in force and the Android product adapter rejects every unverified send; the isolated smoke
-test uses synthetic accounts and never contacts Supabase.
+stays in force and both mobile product adapters reject every unverified send; the isolated smoke
+tests use synthetic accounts and never contact Supabase.
 
 ## Manual verification on a Rust-equipped machine
 
@@ -97,6 +100,39 @@ review signatures/ABI/license inventory and package **all** supported ABIs befor
 For an emulator, install the x86_64 Rust target and rerun the script with `x86_64`.
 Report the first Rust/NDK/Gradle/test failure with the entire stacktrace; do not erase a real
 user's MLS database to make a failed open pass. The local test namespace is separate.
+
+## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
+
+Use Xcode with iOS 18.2+ SDK, JDK, Gradle and the active rustup Rust 1.91+ toolchain. Run the
+following commands **one at a time in the same terminal**; the `cd` below is the checkout path
+from the reported Android build. Substitute it only if your checkout moved. Build the simulator
+and device archives BEFORE Gradle or Xcode tries to link `Shared`.
+
+```sh
+cd /Users/bordo/AndroidStudioProjects/MetoChat
+xcode-select -p
+xcrun --sdk iphonesimulator --show-sdk-path
+rustup target add aarch64-apple-ios
+rustup target add aarch64-apple-ios-sim
+./scripts/build-ios-mls-native.sh all
+./gradlew :core:data:jvmTest --stacktrace --no-daemon
+./gradlew :core:data:iosSimulatorArm64Test --stacktrace --no-daemon
+./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --stacktrace --no-daemon
+./gradlew :shared:linkReleaseFrameworkIosArm64 --stacktrace --no-daemon
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+The script builds an uncommitted target-specific `libmetochat_mls_native.a` under
+`core/mls-native/target/<rust-target>/release`. `core:data` imports the header through cinterop;
+`Shared` links the matching Rust static archive for each Apple target, not the Android `.so`.
+The simulator tests use fresh random owner IDs, a private test directory and a separate
+Keychain service; they never open or delete a logged-in user's database. They cover a stable
+signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)
+header, a wrong key/owner, a missing Keychain item, a partial reservation, and service-scoped
+erasure. The installation ID test ignores a backed-up legacy preference and checks rotation.
+A build/smoke result is NOT live onboarding, three-device interoperability or a product send
+permit. The `verify_before_send` gate is still false; do not delete a real vault to make a
+failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
 
 The host MUST generate a different high-entropy 32-byte key and installation ID for each
 installation, keep the key in an OS credential vault (never the DB/backup), use an app-private

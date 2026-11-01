@@ -36,9 +36,9 @@ import kotlinx.serialization.json.put
  * free function, and throws on a non-OK status without logging any JSON or key material.
  * The v1 methods MUST use the very same native handle and refuse revoked installations.
  *
- * Android registers the Keystore/JNI host and runs post-device-registration enrollment, but
- * iOS/Desktop hosts, complete offline/epoch-change lifecycle and Commits are still missing.
- * The independent verify-before-send gate remains closed on this provider.
+ * Android registers Keystore/JNI and iOS registers Keychain/C interop for post-registration
+ * enrollment. Desktop, full offline/epoch-change lifecycle and ordered membership Commits are
+ * still missing. The independent verify-before-send gate remains closed on this provider.
  */
 internal interface NativeMlsSessionBridge {
     suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray?
@@ -84,8 +84,8 @@ private data class NativeCursor(
 /**
  * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
  * writes native content to Room, treats a server directory as independently verified, or falls
- * back to a legacy sender. A fully implemented host bridge, OS vault/lifecycle, Commit support,
- * native compilation, multi-platform testing and independent review are still release gates.
+ * back to a legacy sender. Desktop hosting, ordered Commits, full lifecycle, iOS native
+ * compilation, multi-platform testing and independent review are still release gates.
  */
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,

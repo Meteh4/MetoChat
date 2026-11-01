@@ -7,9 +7,16 @@ plugins {
 
 kotlin {
     listOf(iosArm64(), iosSimulatorArm64()).forEach { iosTarget ->
+        val rustTarget = if (iosTarget.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
+            // core:data owns the interop; the final framework must link the matching archive.
+            linkerOpts(
+                "-L${rootProject.file("core/mls-native/target/$rustTarget/release").absolutePath}",
+                "-lmetochat_mls_native",
+                "-framework", "Security",
+            )
         }
     }
 

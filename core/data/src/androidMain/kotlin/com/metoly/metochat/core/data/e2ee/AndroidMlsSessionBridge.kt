@@ -2,9 +2,6 @@ package com.metoly.metochat.core.data.e2ee
 
 import android.content.Context
 import com.metoly.metochat.core.data.local.NativeSessionEraser
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.UUID
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -42,7 +39,7 @@ internal class AndroidMlsSessionBridge(
     /** Only the authenticated, registered-device onboarding flow may call this in production. */
     suspend fun provisionForRegisteredDevice(ownerId: String, deviceId: String) = ioLocked {
         checkDevice(deviceId)
-        val owner = uuidBytes(ownerId)
+        val owner = nativeMlsUuidBytes(ownerId)
         // Check that JNI and the ABI are actually present BEFORE reserving a key envelope.
         val jni = native
         check(handle == 0L && currentOwner == null) { "MLS handle already open" }
@@ -61,7 +58,7 @@ internal class AndroidMlsSessionBridge(
 
     /** Fail closed on account changes; the caller's owner lifecycle must erase on sign-out. */
     private fun open(ownerId: String): Long {
-        val owner = uuidBytes(ownerId)
+        val owner = nativeMlsUuidBytes(ownerId)
         try {
             if (currentOwner != null && currentOwner != ownerId) closeHandle()
             if (handle != 0L) return handle
@@ -110,7 +107,7 @@ internal class AndroidMlsSessionBridge(
 
     /** Explicit sign-out/owner erasure. Other accounts and unrelated files are never touched. */
     suspend fun eraseOwner(ownerId: String, deviceId: String) = ioLocked {
-        uuidBytes(ownerId).fill(0)
+        nativeMlsUuidBytes(ownerId).fill(0)
         checkDevice(deviceId)
         if (currentOwner == ownerId) closeHandle()
         vault.erase(ownerId, installedId())
@@ -118,7 +115,7 @@ internal class AndroidMlsSessionBridge(
 
     override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray? = ioLocked {
         checkDevice(deviceId)
-        uuidBytes(ownerId).fill(0)
+        nativeMlsUuidBytes(ownerId).fill(0)
         if (currentOwner != null && currentOwner != ownerId) closeHandle()
         // Absent means never provisioned. Corruption/alias loss must throw, not return null.
         // Wipe even this short-lived copy; open() performs the actual second unwrap.
@@ -132,19 +129,8 @@ internal class AndroidMlsSessionBridge(
         ownerId: String, userId: String, revision: Long, devices: List<MlsPinnedDevice>,
     ): MlsDirectoryObservation = ioLocked {
         require(revision > 0 && devices.size in 1..256) { "Invalid MLS directory" }
-        val ids = devices.map { it.deviceId }
-        require(ids.distinct().size == ids.size && ids.all(::validDeviceId) &&
-            devices.all { it.signatureKey.size == 32 }) { "Invalid MLS device roster" }
-        val size = 2 + devices.sumOf { 1 + it.deviceId.length + 32 }
-        val wire = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN).apply {
-            putShort(devices.size.toShort())
-            devices.forEach { member ->
-                put(member.deviceId.length.toByte())
-                put(member.deviceId.toByteArray(Charsets.US_ASCII))
-                put(member.signatureKey)
-            }
-        }.array()
-        val user = uuidBytes(userId)
+        val wire = nativeMlsRoster(devices)
+        val user = nativeMlsUuidBytes(userId)
         try {
             when (native.observeDirectory(open(ownerId), user, revision, wire)) {
                 0 -> MlsDirectoryObservation.FirstObservedUnverified
@@ -173,7 +159,7 @@ internal class AndroidMlsSessionBridge(
     ): List<MlsLocallyPreparedPackage> = ioLocked {
         checkDevice(deviceId)
         val bytes = native.unpublishedPackages(open(ownerId), now.epochSeconds)
-        try { decodePackages(bytes) } finally { bytes.fill(0) }
+        try { nativeMlsPackages(bytes) } finally { bytes.fill(0) }
     }
 
     override suspend fun markPublished(
@@ -202,35 +188,6 @@ internal class AndroidMlsSessionBridge(
 
     private fun checkDevice(deviceId: String) {
         require(deviceId == installedId()) { "MLS installation changed" }
-    }
-
-    private fun uuidBytes(value: String): ByteArray {
-        val parsed = UUID.fromString(value)
-        require(parsed.toString() == value) { "Invalid MLS account ID" }
-        return ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
-            .putLong(parsed.mostSignificantBits).putLong(parsed.leastSignificantBits).array()
-    }
-
-    private fun decodePackages(bytes: ByteArray): List<MlsLocallyPreparedPackage> {
-        if (bytes.isEmpty()) return emptyList()
-        val input = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        require(input.remaining() >= 4) { "Invalid MLS package buffer" }
-        val count = input.int
-        require(count in 1..100) { "Invalid MLS package count" }
-        val packages = ArrayList<MlsLocallyPreparedPackage>(count)
-        repeat(count) {
-            require(input.remaining() >= 32 + 8 + 4) { "Truncated MLS package buffer" }
-            val reference = ByteArray(32)
-            input.get(reference)
-            val expiry = input.long
-            val length = input.int
-            require(length in 32..32768 && input.remaining() >= length) { "Invalid MLS package wire" }
-            val wire = ByteArray(length)
-            input.get(wire)
-            packages.add(MlsLocallyPreparedPackage(reference, wire, Instant.fromEpochSeconds(expiry)))
-        }
-        require(!input.hasRemaining()) { "Trailing MLS package bytes" }
-        return packages
     }
 
     private companion object {

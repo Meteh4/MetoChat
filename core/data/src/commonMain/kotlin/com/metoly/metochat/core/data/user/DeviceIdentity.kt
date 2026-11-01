@@ -4,8 +4,8 @@ package com.metoly.metochat.core.data.user
 
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 
-/** Legacy/general preference key (iOS/Desktop still use it). Android moves its installation ID
- * to noBackupFilesDir so a restored preference cannot clone a pinned MLS device identity. */
+/** Legacy/general preference key (Desktop still uses it). Android/iOS deliberately ignore the
+ * backed-up value and store their installation IDs in private no-backup locations instead. */
 internal const val DEVICE_ID_PREFERENCE_KEY: String = "device_installation_id"
 
 /**

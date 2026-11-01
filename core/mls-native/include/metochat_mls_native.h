@@ -1,7 +1,7 @@
 /* MetoChat native MLS ABI: v1 enrollment and v2 epoch-1 session operations.
- * The Android Keystore/JNI host can be manually packaged and is registered for fail-closed
- * app enrollment plus isolated device tests. iOS, Desktop and ordered membership Commits are
- * NOT implemented. Never ship this incomplete engine. Every operation is single-threaded
+ * Android Keystore/JNI and iOS Keychain/C interop hosts are wired to the app. Android has an
+ * isolated device smoke; iOS native builds/tests, Desktop and ordered membership Commits are
+ * NOT verified/implemented. Never ship this incomplete engine. Every operation is single-threaded
  * per handle; do not use an unguarded handle concurrently.
  */
 #ifndef METOCHAT_MLS_NATIVE_H
