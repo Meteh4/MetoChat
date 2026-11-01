@@ -54,7 +54,7 @@ internal class ConversationNotifications(private val context: Context) {
                 val hasSession = async { AndroidPushSession.awaitSession(SESSION_TIMEOUT) }
                 val picture = async { if (hasSession.await()) media.picture(payload) else null }
                 val photo = async {
-                    if (thread.isGroup && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
+                    if (thread.isGroup && !thread.isMls && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
                 }
                 Parts(senderName, avatar.await(), picture.await(), photo.await())
             }
@@ -68,10 +68,10 @@ internal class ConversationNotifications(private val context: Context) {
     }
 
     /** Adds what the user typed in the panel to the thread, as "You"; nothing without a thread. */
-    fun appendOwnReply(conversationId: String, text: String) {
-        val posted = active(conversationId) ?: return
-        val thread = ConversationThread.from(posted.notification) ?: return
-        val existing = MessagingStyle.extractMessagingStyleFromNotification(posted.notification) ?: return
+    fun appendOwnReply(conversationId: String, text: String) = synchronized(threadLock) {
+        val posted = active(conversationId) ?: return@synchronized
+        val thread = ConversationThread.from(posted.notification) ?: return@synchronized
+        val existing = MessagingStyle.extractMessagingStyleFromNotification(posted.notification) ?: return@synchronized
         val me = me()
         val reply = MessagingStyle.Message(text, System.currentTimeMillis(), me)
         val style = styleOf(thread, me, history = existing.messages, message = reply)
@@ -85,8 +85,8 @@ internal class ConversationNotifications(private val context: Context) {
 
     /** Posts the thread of [conversationId] again as it is; ends the panel's "sending" spinner. */
     @SuppressLint("MissingPermission") // It is already in the panel: the permission was there.
-    fun refresh(conversationId: String) {
-        val posted = active(conversationId) ?: return
+    fun refresh(conversationId: String) = synchronized(threadLock) {
+        val posted = active(conversationId) ?: return@synchronized
         runCatching { manager.notify(conversationId, ID_CONVERSATION, posted.notification) }
     }
 
@@ -95,7 +95,7 @@ internal class ConversationNotifications(private val context: Context) {
         active(conversationId)?.let { ConversationThread.from(it.notification) }
 
     /** Drops the thread of [conversationId]: the user read it here or elsewhere. */
-    fun dismiss(conversationId: String) {
+    fun dismiss(conversationId: String) = synchronized(threadLock) {
         manager.cancel(conversationId, ID_CONVERSATION)
         summary.update()
     }
@@ -104,21 +104,25 @@ internal class ConversationNotifications(private val context: Context) {
      * The account read [conversationId] on some device. The thread goes — unless its last line is
      * the user's own reply from this panel: that read was theirs, and the reply stays visible.
      */
-    fun dismissIfUnanswered(conversationId: String) {
-        val posted = active(conversationId) ?: return
+    fun dismissIfUnanswered(conversationId: String) = synchronized(threadLock) {
+        val posted = active(conversationId) ?: return@synchronized
         val last = MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.lastOrNull()
-        if (last?.person?.key == KEY_ME) return
+        if (last?.person?.key == KEY_ME) return@synchronized
         dismiss(conversationId)
     }
 
     /** Clears everything of this account (sign-out): the panel, the shortcuts, the cached pictures. */
-    fun cancelAll() {
+    fun cancelAll() = synchronized(threadLock) {
         manager.cancelAll()
         ConversationShortcuts.removeAll(context)
         NotificationImages.clear(context)
     }
 
-    private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean) {
+    private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean) = synchronized(threadLock) {
+        val existing = active(thread.conversationId)?.notification
+        // A read, sign-out or newer message may have removed/replaced the quick post while the
+        // avatar was loading. Never resurrect a dismissed thread with a late silent re-post.
+        if (!alert && !mayRepostRich(existing, thread, payload)) return@synchronized
         val sender = Person.Builder()
             .setName(parts.senderName)
             .setKey(payload.senderId ?: parts.senderName)
@@ -135,7 +139,6 @@ internal class ConversationNotifications(private val context: Context) {
             parts.picture?.let { setData(PICTURE_MIME_TYPE, it) }
             payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
         }
-        val existing = active(thread.conversationId)?.notification
         val history = existing
             ?.takeIf { ConversationThread.from(it)?.isMls == thread.isMls }
             ?.let { MessagingStyle.extractMessagingStyleFromNotification(it) }
@@ -167,6 +170,17 @@ internal class ConversationNotifications(private val context: Context) {
         )
         notify(thread, notification)
         summary.update(payload.badge)
+    }
+
+    private fun mayRepostRich(existing: Notification?, thread: ConversationThread, payload: PushPayload): Boolean {
+        val posted = existing ?: return false
+        val current = ConversationThread.from(posted) ?: return false
+        if (current.conversationId != thread.conversationId || current.isMls != thread.isMls ||
+            current.lastMessageId != payload.messageId
+        ) return false
+        val last = MessagingStyle.extractMessagingStyleFromNotification(posted)?.messages?.lastOrNull() ?: return false
+        return last.person?.key != KEY_ME && last.timestamp == payload.sentAtMillis &&
+            (payload.messageId == null || last.extras.getString(EXTRA_MESSAGE_ID) == payload.messageId)
     }
 
     /**
@@ -246,6 +260,9 @@ internal class ConversationNotifications(private val context: Context) {
     )
 
     companion object {
+        /** Shared by every short-lived notification helper in this process. */
+        private val threadLock = Any()
+
         /** The id of every conversation notification; the tag tells them apart. */
         const val ID_CONVERSATION: Int = 1
 

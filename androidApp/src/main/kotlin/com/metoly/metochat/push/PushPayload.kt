@@ -29,6 +29,32 @@ internal class PushPayload(private val data: Map<String, String>) {
     /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
     val isMls: Boolean get() = text("protocol") == "mls"
 
+    /**
+     * Never render a server-provided MLS title, body, preview, sender, attachment or avatar. A
+     * buggy/old push worker (or malicious metadata) must not make a ciphertext-only conversation
+     * look like a plaintext notification. Keep only checked routing IDs and a bounded badge; the
+     * generic words are supplied by Android resources, not by FCM.
+     */
+    fun genericMls(appTitle: String, genericBody: String): PushPayload {
+        if (!isMls) return this
+        val safe = mutableMapOf(
+            KEY_TYPE to TYPE_MESSAGE,
+            "protocol" to "mls",
+            KEY_TITLE to appTitle,
+            KEY_BODY to genericBody,
+            KEY_PREVIEW to genericBody,
+            "conversation_kind" to if (isGroup) "group" else "direct",
+        )
+        conversationId?.takeIf(MLS_UUID::matches)?.let { id ->
+            safe[KEY_CONVERSATION_ID] = id
+            safe["deep_link"] = "metochat://chat/$id"
+        }
+        messageId?.takeIf(MLS_UUID::matches)?.let { safe["message_id"] = it }
+        badge?.takeIf { it in 0..MAX_BADGE }?.let { safe["badge"] = it.toString() }
+        text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }?.let { safe["sent_at"] = it.toString() }
+        return PushPayload(safe)
+    }
+
     /** The message calls this account by name, so it gets its own channel and wording (ADR 0040). */
     val isMention: Boolean get() = type == TYPE_MENTION
 
@@ -90,5 +116,7 @@ internal class PushPayload(private val data: Map<String, String>) {
         private const val KEY_BODY: String = "body"
         private const val KEY_CONVERSATION_ID: String = "conversation_id"
         private const val KEY_PREVIEW: String = "preview"
+        private const val MAX_BADGE: Int = 10_000
+        private val MLS_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
     }
 }

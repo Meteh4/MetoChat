@@ -361,7 +361,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       mocked JWT/APNs tests are not enough.
     - **Acceptance:** offline, delayed, revoked, muted, and already-read pushes do not disclose
       content or resurrect cleared notifications.
-    - [x] **Code written:** MLS SQL read/clear cursors, generic Edge push, and Android preview/inline-action guards are written (real APNs still pending).
+    - [x] **Code written:** MLS SQL read/clear cursors, generic Edge push and Android preview/inline-action guards are written. Android now discards any server-supplied MLS preview, title, sender, image or arbitrary deep link before displaying a notification; a delayed rich update cannot repost a dismissed or superseded thread. This does not prove delayed/revoked/muted push acceptance, a missing protocol marker, or real-device APNs delivery.
 ## 5. Cross-platform proof and release — blocking
 
 - [ ] **T18 — Run manual real-toolchain builds and tests.** On equipped machines build

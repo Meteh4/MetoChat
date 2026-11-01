@@ -29,6 +29,7 @@ dependencies {
     // Logging: the push service reports what FCM delivered, so a missing notification can be traced
     // with `adb logcat` (R-*: logging uses Kermit, never println).
     implementation(libs.kermit)
+    testImplementation(kotlin("test"))
 }
 
 android {

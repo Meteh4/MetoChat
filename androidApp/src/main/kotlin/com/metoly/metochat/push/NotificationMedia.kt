@@ -72,6 +72,9 @@ internal class NotificationMedia(private val context: Context) {
      * the app's resources, or the photo / poster / uploaded sticker from the private bucket.
      */
     suspend fun picture(payload: PushPayload): Uri? {
+        // FCM never supplies an MLS decryption key. Do not open a legacy media path that an old
+        // worker mistakenly included in an otherwise MLS-labelled push.
+        if (payload.isMls) return null
         payload.stickerId?.let { return bundledSticker(it) }
         val path = payload.attachmentPath ?: return null
         val messageId = payload.messageId ?: path.hashCode().toString()

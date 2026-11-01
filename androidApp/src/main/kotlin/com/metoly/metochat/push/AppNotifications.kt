@@ -3,6 +3,7 @@
 package com.metoly.metochat.push
 
 import android.content.Context
+import com.metoly.metochat.R
 
 /**
  * The system notifications of this app (ADR 0013, ADR 0023).
@@ -23,11 +24,18 @@ internal object AppNotifications {
      * hides notifications of this kind. The caller logs it, which is what makes a push that arrived
      * but stayed invisible distinguishable from one that never arrived.
      */
-    suspend fun show(context: Context, payload: PushPayload): Boolean = when (payload.type) {
-        PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload)
-        PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
-        PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
-        else -> SocialNotifications(context).showGeneric(payload)
+    suspend fun show(context: Context, received: PushPayload): Boolean {
+        // The MLS marker is a routing hint, not permission to render sender-supplied fields.
+        // Normalize BEFORE choosing a channel or calling the media/shortcut builders.
+        val payload = received.genericMls(
+            context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
+        )
+        return when (payload.type) {
+            PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload)
+            PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
+            PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
+            else -> SocialNotifications(context).showGeneric(payload)
+        }
     }
 
     /** The account read [conversationId] somewhere: its thread leaves this panel too. */

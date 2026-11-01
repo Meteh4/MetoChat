@@ -19,6 +19,7 @@
     <string name="notification_reply_hint">Message</string>
     <string name="notification_action_mark_read">Mark as read</string>
     <string name="notification_reply_failed">Your reply could not be sent. Open the chat to try again.</string>
+    <string name="notification_mls_generic">New encrypted message</string>
     <plurals name="notification_summary_messages">
         <item quantity="one">%d new message</item>
         <item quantity="other">%d new messages</item>

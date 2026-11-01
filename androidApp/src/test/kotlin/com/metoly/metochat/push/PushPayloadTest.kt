@@ -1,0 +1,66 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.push
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class PushPayloadTest {
+    private val conversation = "11111111-1111-1111-1111-111111111111"
+    private val message = "22222222-2222-2222-2222-222222222222"
+
+    @Test
+    fun mlsPayloadCanNeverRenderOrFetchUntrustedPreviewAndMediaFields() {
+        val original = PushPayload(mapOf(
+            "type" to "mention", "protocol" to "mls", "conversation_id" to conversation,
+            "message_id" to message, "conversation_kind" to "group",
+            "title" to "Private group", "conversation_title" to "Private group",
+            "body" to "private message", "preview" to "private message",
+            "sender_id" to "someone", "sender_name" to "Private sender",
+            "sender_avatar_url" to "https://example.com/avatar", "conversation_photo_path" to "raw-photo",
+            "attachment_path" to "raw-attachment", "sticker_id" to "heart",
+            "deep_link" to "https://example.com/open?secret=private", "badge" to "10001",
+            "sent_at" to "1712345678000",
+        ))
+        val safe = original.genericMls("MetoChat", "New encrypted message")
+
+        assertTrue(safe.isMls)
+        assertFalse(safe.isMention)
+        assertEquals(PushPayload.TYPE_MESSAGE, safe.type)
+        assertEquals("MetoChat", safe.title)
+        assertEquals("MetoChat", safe.senderName)
+        assertEquals("New encrypted message", safe.body)
+        assertEquals("New encrypted message", safe.preview)
+        assertEquals(conversation, safe.conversationId)
+        assertEquals(message, safe.messageId)
+        assertTrue(safe.isGroup)
+        assertEquals("metochat://chat/$conversation", safe.deepLink)
+        assertEquals(1712345678000L, safe.sentAtMillis)
+        assertNull(safe.badge)
+        assertNull(safe.senderId)
+        assertNull(safe.senderAvatarUrl)
+        assertNull(safe.conversationTitle)
+        assertNull(safe.conversationPhotoPath)
+        assertNull(safe.attachmentPath)
+        assertNull(safe.stickerId)
+        assertNull(safe.friendshipId)
+        assertNull(safe.messageKind)
+    }
+
+    @Test
+    fun aMalformedMlsRoutingIdCannotBecomeADeepLinkAndLegacyMessagesAreUntouched() {
+        val invalid = PushPayload(mapOf("protocol" to "mls", "type" to "friend_request",
+            "conversation_id" to "../../another-chat", "deep_link" to "https://example.com"))
+        val safe = invalid.genericMls("MetoChat", "New encrypted message")
+        assertNull(safe.conversationId)
+        assertNull(safe.deepLink)
+        assertEquals(PushPayload.TYPE_MESSAGE, safe.type)
+
+        val legacy = PushPayload(mapOf("type" to "message", "preview" to "legacy text"))
+        assertSame(legacy, legacy.genericMls("MetoChat", "New encrypted message"))
+    }
+}
