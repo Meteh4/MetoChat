@@ -107,7 +107,9 @@ internal class FakeMlsApplicationStore(
         check(old == null || row.deliveryOrder > old.deliveryOrder)
         val already = history[row.id]
         check(already == null || already.content.contentEquals(opened.content))
-        history[row.id] = opened.copy(isStarred = already?.isStarred ?: false)
+        history[row.id] = opened.copy(
+            isStarred = already?.isStarred ?: false, isHidden = already?.isHidden ?: false,
+        )
         cursors[row.conversationId] = MlsReceiveCursor(row.deliveryOrder, row.id)
         completed += row.id
         return opened
@@ -117,7 +119,7 @@ internal class FakeMlsApplicationStore(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage> {
         check(ownerId == userId)
-        return history.values.asSequence().filter { it.conversationId == conversationId }
+        return history.values.asSequence().filter { it.conversationId == conversationId && !it.isHidden }
             .filter { before == null || it.createdAt < before.createdAt ||
                 it.createdAt == before.createdAt && it.messageId < before.messageId }
             .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
@@ -125,16 +127,30 @@ internal class FakeMlsApplicationStore(
             .take(limit).toList()
     }
 
+    override suspend fun authenticatedRecord(
+        ownerId: String, conversationId: String, messageId: String,
+    ): MlsOpenedApplicationMessage? {
+        check(ownerId == userId && localGroup)
+        return history[messageId]?.takeIf { it.conversationId == conversationId }
+    }
+
+    override suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>) {
+        check(ownerId == userId && localGroup && messageIds.size in 1..100 &&
+            messageIds.distinct().size == messageIds.size &&
+            messageIds.all { history[it]?.conversationId == conversationId })
+        messageIds.forEach { id -> history[id] = history.getValue(id).copy(isHidden = true, isStarred = false) }
+    }
+
     override suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean) {
         check(ownerId == userId && localGroup)
         val opened = history.getValue(messageId)
-        check(opened.conversationId == conversationId)
+        check(opened.conversationId == conversationId && !opened.isHidden)
         history[messageId] = opened.copy(isStarred = starred)
     }
 
     override suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage> {
         check(ownerId == userId)
-        return history.values.asSequence().filter { it.isStarred }
+        return history.values.asSequence().filter { it.isStarred && !it.isHidden }
             .filter { before == null || it.createdAt < before }
             .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
                 .thenByDescending { it.messageId })

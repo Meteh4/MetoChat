@@ -931,16 +931,34 @@ internal class OfflineFirstMessageRepository(
             }
         }
 
-    override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> =
-        runAction("Deleting messages for me") {
-            val ids = messageIds.map { it.value }.distinct()
-            if (ids.isEmpty()) return@runAction
-            // Preflight the *entire* batch before the first network chunk. A mixed MLS/legacy
-            // selection must not partially delete old rows or send MLS IDs to a legacy RPC.
+    override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val ids = messageIds.map { it.value }.distinct()
+        if (ids.isEmpty()) return AppResult.Success(Unit)
+        val rows = suspendRunCatching { ids.map { messages.get(it) } }
+            .getOrElse { return AppResult.Failure(it.toMessageError()) }
+        if (rows.any { it == null }) {
+            // A mixed Room/native selection is refused as a whole. Only opened messages from a
+            // SINGLE protected chat may enter the native atomic hide; no MLS ID reaches the old
+            // delete RPC and no encrypted history or receive cursor is physically erased.
+            if (rows.any { it != null } || ids.size > 100) return AppResult.Failure(MessageError.ActionNotAllowed)
+            val native = mlsMessages ?: return AppResult.Failure(MessageError.ActionNotAllowed)
+            val conversationId = ids.map { native.loadedMessage(it)?.conversationId?.value }
+                .distinct().singleOrNull() ?: return AppResult.Failure(MessageError.ActionNotAllowed)
+            if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+            if (mlsMode(conversationId) != MlsRoutingMode.MlsOnly) {
+                return AppResult.Failure(MessageError.ActionNotAllowed)
+            }
+            return native.hideForMe(ids)
+        }
+        return runAction("Deleting messages for me") {
+            // Preflight the entire legacy batch before the first network chunk. A stale Room row
+            // can never overrule a native group or an explicitly MLS-routed conversation.
             requireLegacyMessageRows(ids)
             for (chunk in ids.chunked(MAX_IDS_PER_DELETE)) remote.deleteMessagesForMe(chunk)
             transactions.write { for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk) }
         }
+    }
 
     override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)

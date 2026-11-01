@@ -375,6 +375,47 @@ fn local_star_requires_authenticated_completed_history_and_survives_restart() {
 }
 
 #[test]
+fn local_hide_is_atomic_preserves_authenticated_read_boundary_and_does_not_touch_peer() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    fixture.accept(&fixture.tablet, &welcome).unwrap();
+    let client = [0x78; 16];
+    let message = [0x79; 16];
+    let prepared = fixture.alice.store.prepare_application(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "hidden locally"), welcome.group_id, 1, REVISION).unwrap();
+    let row = delivery(&prepared, &fixture.alice.member, message, 11);
+    fixture.tablet.store.stage_application(&row).unwrap();
+    fixture.tablet.store.complete_application(&row).unwrap();
+    fixture.bob.store.stage_application(&row).unwrap();
+    assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION, &[message]),
+        Err(ApplicationError::MissingOutbox), "A staged row must never be hidden");
+    fixture.bob.store.complete_application(&row).unwrap();
+    fixture.bob.store.set_application_starred(CONVERSATION, message, true).unwrap();
+    let cursor = fixture.bob.store.application_cursor(CONVERSATION).unwrap();
+    assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION,
+        &[message, [0x7a; 16]]), Err(ApplicationError::MissingOutbox));
+    assert!(fixture.bob.store.application_record(CONVERSATION, message).unwrap().unwrap().is_starred);
+    assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION,
+        &[message, message]), Err(ApplicationError::InvalidInput));
+    assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION, &[message]), Ok(()));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(), cursor);
+    assert!(fixture.bob.store.application_history(CONVERSATION, None, 10).unwrap().is_empty());
+    assert!(fixture.bob.store.starred_applications(None, 10).unwrap().is_empty());
+    let record = fixture.bob.reopen().application_record(CONVERSATION, message).unwrap().unwrap();
+    assert!(record.is_hidden);
+    assert!(!record.is_starred);
+    assert_eq!(record.content, bound_content(CONVERSATION, client, "hidden locally"));
+    assert_eq!(fixture.bob.reopen().application_cursor(CONVERSATION).unwrap(), cursor);
+    assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION, &[message]), Ok(()));
+    assert_eq!(fixture.bob.store.set_application_starred(CONVERSATION, message, true),
+        Err(ApplicationError::MissingOutbox));
+    // A personal UI mask never becomes an MLS event or changes another member's view.
+    assert_eq!(fixture.tablet.store.application_history(CONVERSATION, None, 10).unwrap().len(), 1);
+    assert!(!fixture.tablet.store.application_record(CONVERSATION, message).unwrap().unwrap().is_hidden);
+}
+
+#[test]
 fn tamper_replay_out_of_order_and_wrong_sender_roll_back_without_advancing_cursor() {
     let fixture = Fixture::new();
     let welcome = fixture.prepare().unwrap();
@@ -552,6 +593,26 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
     assert_eq!(starred[0]["is_starred"], true);
     assert_eq!(starred[0]["content"], STANDARD.encode(&content));
     assert_eq!(starred.as_array().unwrap().len(), 1);
+    let hidden = json!({"operation":"hide_for_me",
+        "conversation_id":crate::format_uuid(CONVERSATION),
+        "message_ids":[crate::format_uuid([0xa2; 16])],
+    });
+    assert_eq!(execute(&fixture.bob.store, ALICE, hidden.clone()).0, 4);
+    assert_eq!(execute(&fixture.bob.store, BOB, hidden), (0, json!(true)));
+    let (code, record) = execute(&fixture.bob.reopen(), BOB, json!({
+        "operation":"history_record", "conversation_id":crate::format_uuid(CONVERSATION),
+        "message_id":crate::format_uuid([0xa2; 16]),
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(record["is_hidden"], true);
+    assert_eq!(record["is_starred"], false);
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({
+        "operation":"starred", "before_created_at_us":null, "limit":30,
+    })), (0, json!([])));
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({
+        "operation":"history", "conversation_id":crate::format_uuid(CONVERSATION),
+        "before_created_at_us":null, "before_message_id":null, "limit":30,
+    })), (0, json!([])));
     assert_eq!(execute(&fixture.bob.store, BOB, json!({
         "operation":"stage", "row":{
             "id":crate::format_uuid([0xa2; 16]),

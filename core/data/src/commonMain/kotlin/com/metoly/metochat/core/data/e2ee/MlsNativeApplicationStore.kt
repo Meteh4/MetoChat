@@ -37,6 +37,8 @@ internal data class MlsOpenedApplicationMessage(
     val content: ByteArray,
     /** Personal SQLCipher-only state, never sent with the MLS application wire. */
     val isStarred: Boolean = false,
+    /** Hidden rows are ONLY returned by [MlsNativeApplicationStore.authenticatedRecord]. */
+    val isHidden: Boolean = false,
 )
 
 /**
@@ -90,6 +92,16 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
     suspend fun history(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage>
+
+    /** Exact ID lookup includes locally hidden rows for read-boundary/replay authentication.
+     * It MUST use completed history/current pins, not a server row or a plaintext Room cache. */
+    suspend fun authenticatedRecord(
+        ownerId: String, conversationId: String, messageId: String,
+    ): MlsOpenedApplicationMessage?
+
+    /** Atomic local-only hide for a single native chat. The SQLCipher history and receive cursor
+     * remain available for authenticated reads/replay, while visible pages exclude these IDs. */
+    suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>)
 
     /** Only an authenticated, confirmed local message can be starred. This personal preference
      * stays in SQLCipher on this installation: no server star RPC, Room row or MLS wire event. */

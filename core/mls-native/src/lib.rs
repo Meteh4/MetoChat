@@ -24,9 +24,9 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only the explicit v2→v3 additive local-star migration is supported. Unknown formats stop
-// before writes; never replace an existing identity, member pin or MLS ratchet.
-const STORE_FORMAT: i64 = 3;
+// Only additive local preference migrations (v2→v4 and v3→v4) are supported. Unknown formats
+// stop before writes; never replace an existing identity, member pin or MLS ratchet.
+const STORE_FORMAT: i64 = 4;
 const LOCAL_STAR_SCHEMA: &str = "
     create table mls_message_star (
         message_id blob primary key not null check (length(message_id) = 16),
@@ -34,6 +34,13 @@ const LOCAL_STAR_SCHEMA: &str = "
         created_at_us integer not null check (created_at_us > 0)
     );
     create index mls_message_star_page_idx on mls_message_star(created_at_us desc,message_id desc);
+";
+const LOCAL_HIDE_SCHEMA: &str = "
+    create table mls_message_hide (
+        message_id blob primary key not null check (length(message_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        created_at_us integer not null check (created_at_us > 0)
+    );
 ";
 const SCHEMA: &str = "
     create table device_identity (
@@ -146,6 +153,11 @@ const SCHEMA: &str = "
         created_at_us integer not null check (created_at_us > 0)
     );
     create index mls_message_star_page_idx on mls_message_star(created_at_us desc,message_id desc);
+    create table mls_message_hide (
+        message_id blob primary key not null check (length(message_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        created_at_us integer not null check (created_at_us > 0)
+    );
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -275,7 +287,9 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && version != 2 { return Err(StoreError::IncompleteIdentity); }
+        if version != STORE_FORMAT && version != 2 && version != 3 {
+            return Err(StoreError::IncompleteIdentity);
+        }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
             "select owner,device_id,signature_key from device_identity \
              where marker='device' and format=1", [],
@@ -292,15 +306,24 @@ impl MlsDeviceStore {
         if signer.to_public_vec().as_slice() != public_key.as_slice() {
             return Err(StoreError::IncompleteIdentity);
         }
+        // A v3/v4 file MUST already have its personal star index. Reject a damaged v3 file
+        // before even attempting the hide-table upgrade; no new marker can paper over loss.
+        if version >= 3 {
+            connection.prepare("select message_id,conversation_id,created_at_us from mls_message_star limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+        }
         // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
-        // older file. The only upgrade is additive: no ciphertext, ratchet or pin is rewritten.
-        if version == 2 {
+        // older file. The only upgrades are additive: no ciphertext, ratchet or pin is rewritten.
+        if version != STORE_FORMAT {
             let tx = Transaction::begin(&connection)?;
-            connection.execute_batch(LOCAL_STAR_SCHEMA)?;
+            if version == 2 { connection.execute_batch(LOCAL_STAR_SCHEMA)?; }
+            connection.execute_batch(LOCAL_HIDE_SCHEMA)?;
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
         connection.prepare("select message_id,conversation_id,created_at_us from mls_message_star limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
+        connection.prepare("select message_id,conversation_id,created_at_us from mls_message_hide limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         Ok(Self {
             crypto: RustCrypto::default(), connection, storage, owner,
@@ -645,13 +668,15 @@ mod tests {
     }
 
     #[test]
-    fn v2_star_schema_upgrade_requires_the_same_owner_key_device_and_signer() {
+    fn v2_local_preferences_upgrade_requires_the_same_owner_key_device_and_signer() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("v2.db");
         let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
         let signature = store.signature_key();
-        // Recreate a pre-star version-2 file without touching its encrypted identity.
-        store.connection().execute_batch("drop table mls_message_star; pragma user_version=2;").unwrap();
+        // Recreate a pre-preference version-2 file without touching its encrypted identity.
+        store.connection().execute_batch(
+            "drop table mls_message_star; drop table mls_message_hide; pragma user_version=2;"
+        ).unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -664,6 +689,33 @@ mod tests {
         assert_eq!(reopened.starred_applications(None, 10).unwrap().len(), 0);
         drop(reopened);
         assert_eq!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap().signature_key(), signature);
+    }
+
+    #[test]
+    fn v3_local_stars_survive_additive_hide_upgrade() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v3.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let star_id = [0x44; 16];
+        let conversation = [0x55; 16];
+        store.connection().execute(
+            "insert into mls_message_star(message_id,conversation_id,created_at_us) values(?1,?2,?3)",
+            params![star_id.as_slice(), conversation.as_slice(), 1_700_000_000_000_000i64],
+        ).unwrap();
+        store.connection().execute_batch("drop table mls_message_hide; pragma user_version=3;").unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, "other-phone-02", &KEY),
+            Err(StoreError::WrongOwnerOrInstallation)));
+        let reopened = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        let saved: (Vec<u8>, Vec<u8>, i64) = reopened.connection().query_row(
+            "select message_id,conversation_id,created_at_us from mls_message_star", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(saved, (star_id.to_vec(), conversation.to_vec(), 1_700_000_000_000_000));
+        let version: i64 = reopened.connection().pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, STORE_FORMAT);
+        assert_eq!(reopened.connection().query_row("select count(*) from mls_message_hide", [],
+            |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

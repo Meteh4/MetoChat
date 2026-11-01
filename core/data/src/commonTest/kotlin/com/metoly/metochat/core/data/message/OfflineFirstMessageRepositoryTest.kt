@@ -382,6 +382,39 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `MLS delete for me hides locally offline but a mixed legacy batch does nothing`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("hide only on this device"))
+        runCurrent()
+        val nativeId = latest.messages.single().id
+        val staleLegacyRow = remote.storeFromPeer("a stale Room row")
+        messageDao.upsert(listOf(staleLegacyRow.toDomain().toEntity()))
+        network.isOnline.value = false
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.deleteMessagesForMe(
+            listOf(MessageId(staleLegacyRow.id), nativeId)))
+        assertTrue(latest.messages.single().id == nativeId)
+        assertTrue(remote.hiddenIds.isEmpty())
+        assertNotNull(messageDao.get(staleLegacyRow.id))
+        assertEquals(AppResult.Success(Unit), repository.deleteMessagesForMe(listOf(nativeId)))
+        runCurrent()
+        assertTrue(latest.messages.isEmpty())
+        assertTrue(remote.hiddenIds.isEmpty())
+        assertEquals(true, mls.hasAuthenticatedMessage(CONVERSATION, nativeId.value),
+            "Read validation still has the original completed native record")
+        assertTrue(native.authenticatedRecord(ME, CONVERSATION, nativeId.value)?.isHidden == true)
+        assertNotNull(messageDao.get(staleLegacyRow.id), "A native delete must not alter legacy Room rows")
+    }
+
+    @Test
     fun `locally protected MLS group vetoes a false legacy route before Room or network`() = runTest {
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
         val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)

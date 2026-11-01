@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -69,12 +70,13 @@ private data class NativeOpened(
     @kotlinx.serialization.SerialName("created_at_us") val createdAtMicros: Long,
     val content: String,
     @kotlinx.serialization.SerialName("is_starred") val isStarred: Boolean = false,
+    @kotlinx.serialization.SerialName("is_hidden") val isHidden: Boolean = false,
 ) {
     fun toApplication(): MlsOpenedApplicationMessage = MlsOpenedApplicationMessage(
         messageId = messageId, conversationId = conversationId, clientId = clientId,
         senderId = senderId, senderDeviceId = senderDeviceId, groupId = groupId, epoch = epoch,
         createdAt = instantOfEpochMicros(createdAtMicros), content = Base64.Default.decode(content),
-        isStarred = isStarred,
+        isStarred = isStarred, isHidden = isHidden,
     )
 }
 
@@ -316,7 +318,29 @@ internal class NativeMlsSessionAdapter(
             put("limit", limit)
         }
         return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
-            .map { it.toApplication().also { message -> require(message.conversationId == conversationId) } }
+            .map { it.toApplication().also { message ->
+                require(message.conversationId == conversationId && !message.isHidden)
+            } }
+    }
+
+    override suspend fun authenticatedRecord(
+        ownerId: String, conversationId: String, messageId: String,
+    ): MlsOpenedApplicationMessage? = request(ownerId, "history_record") {
+        put("conversation_id", conversationId)
+        put("message_id", messageId)
+    }.takeUnless { it == JsonNull }?.let {
+        json.decodeFromJsonElement(NativeOpened.serializer(), it).toApplication().also { opened ->
+            require(opened.conversationId == conversationId && opened.messageId == messageId)
+        }
+    }
+
+    override suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>) {
+        require(messageIds.size in 1..100 && messageIds.distinct().size == messageIds.size)
+        val result = request(ownerId, "hide_for_me") {
+            put("conversation_id", conversationId)
+            put("message_ids", buildJsonArray { messageIds.forEach { add(JsonPrimitive(it)) } })
+        }
+        check(result.jsonPrimitive.content == "true") { "Native MLS hide was refused" }
     }
 
     override suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean) {
@@ -335,7 +359,7 @@ internal class NativeMlsSessionAdapter(
             put("limit", limit)
         }
         return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
-            .map { it.toApplication().also { message -> require(message.isStarred) } }
+            .map { it.toApplication().also { message -> require(message.isStarred && !message.isHidden) } }
     }
 
     override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? {

@@ -412,6 +412,49 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** One native conversation's already opened selection only. The native transaction checks
+     * EVERY completed ID/pin before masking any row, leaving read/replay history intact. A local
+     * hide never sends the IDs to the relay or a legacy delete RPC. */
+    suspend fun hideForMe(messageIds: List<String>): AppResult<Unit, MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (messageIds.size !in 1..100 || messageIds.distinct().size != messageIds.size) {
+            return AppResult.Failure(MessageError.ActionNotAllowed)
+        }
+        val conversationId = messageIds.map { loadedMessage(it, userId)?.conversationId?.value }
+            .distinct().singleOrNull() ?: return AppResult.Failure(MessageError.ActionNotAllowed)
+        val ids = messageIds.toSet()
+        return try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                if (messageIds.any { loadedMessage(it, userId)?.conversationId?.value != conversationId }) {
+                    return@withLock AppResult.Failure(MessageError.ActionNotAllowed)
+                }
+                native.hideForMe(userId, conversationId, messageIds)
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                val windowKey = key(userId, conversationId)
+                windows.update { current ->
+                    val window = current[windowKey] ?: return@update current
+                    current + (windowKey to window.copy(items = window.items.filterNot { it.id.value in ids }))
+                }
+                starredIndex.update { current -> current - ids.map { "$userId/$it" }.toSet() }
+                // Fill the now-free window slots with older visible native history. If the vault
+                // locks just after the committed hide, keep the filtered UI and retry on next sync.
+                try {
+                    refresh(userId, conversationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The local mask has already committed.
+                }
+                AppResult.Success(Unit)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AppResult.Failure(MessageError.EncryptionFailed)
+        }
+    }
+
     /** Pages from protected, account-bound history. Every row is revalidated through the same
      * sealed-content opener as the chat timeline before it can enter the global starred screen. */
     suspend fun starred(before: Instant?, limit: Int): AppResult<List<Message>, MessageError> {
@@ -421,7 +464,7 @@ internal class MlsApplicationMessages(
             val rows = if (hasLocalVault?.invoke(userId) == false) emptyList()
                 else native.starred(userId, before, limit)
             if (rows.size > limit || rows.map { it.messageId }.distinct().size != rows.size ||
-                rows.any { !it.isStarred || before != null && it.createdAt >= before }
+                rows.any { !it.isStarred || it.isHidden || before != null && it.createdAt >= before }
             ) throw MlsContentRejected()
             val opened = rows.map { it.toMessage(it.conversationId) }
             if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
@@ -436,9 +479,10 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** A read receipt may reference only this owner's opened MLS history, not a server ID or a
-     * stale Room row. Scan protected history when resuming a receipt after a process restart: the
-     * in-memory window need not have been opened yet. Null means the native vault is unavailable. */
+    /** A read receipt may reference only this owner's completed MLS history, not a server ID or
+     * stale Room row. Unlike visible history, this exact authenticated lookup still includes a
+     * locally hidden row: a pending read/clear boundary must survive delete-for-me and restart.
+     * Null means the native vault is unavailable, false means no completed record exists. */
     suspend fun hasAuthenticatedMessage(conversationId: String, messageId: String): Boolean? {
         val userId = owner.userId.value ?: return null
         if (conversationId.isBlank() || messageId.isBlank()) return false
@@ -446,25 +490,11 @@ internal class MlsApplicationMessages(
             lockFor(userId, conversationId).withLock {
                 if (owner.userId.value != userId) return@withLock null
                 if (!native.hasLocalGroup(userId, conversationId)) return@withLock false
-                loadedMessage(messageId, userId)?.let { return@withLock it.conversationId.value == conversationId }
-                var before: MlsHistoryCursor? = null
-                while (owner.userId.value == userId) {
-                    val batch = native.history(userId, conversationId, before, PAGE_SIZE)
-                    if (batch.size > PAGE_SIZE) throw MlsContentRejected()
-                    val matched = batch.singleOrNull { it.messageId == messageId }
-                    if (matched != null) {
-                        matched.toMessage(conversationId)
-                        return@withLock if (owner.userId.value == userId) true else null
-                    }
-                    if (batch.size < PAGE_SIZE) return@withLock if (owner.userId.value == userId) false else null
-                    val oldest = batch.last()
-                    if (before != null && (oldest.createdAt > before.createdAt ||
-                        oldest.createdAt == before.createdAt && oldest.messageId >= before.messageId)
-                    ) throw MlsContentRejected()
-                    before = MlsHistoryCursor(oldest.createdAt, oldest.messageId)
-                    yield()
-                }
-                null
+                val record = native.authenticatedRecord(userId, conversationId, messageId)
+                    ?: return@withLock if (owner.userId.value == userId) false else null
+                if (record.messageId != messageId) throw MlsContentRejected()
+                record.toMessage(conversationId)
+                if (owner.userId.value == userId) true else null
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -651,12 +681,12 @@ internal class MlsApplicationMessages(
         val recent = native.history(userId, conversationId, before = null, limit = limit)
             .map { it.toMessage(conversationId) }
         if (owner.userId.value != userId) return
-        val items = (recent + previous?.items.orEmpty()).distinctBy { it.id }
+        // The native query already covers the entire prior visible window plus one page. Never
+        // union an old in-memory item: another owner-bound view may have hidden it since last sync.
+        val items = recent.distinctBy { it.id }
             .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
             .take(MAX_WINDOW)
-        windows.update { it + (key to Window(
-            items, previous?.hasOlder == true || recent.size == limit || items.size == MAX_WINDOW,
-        )) }
+        windows.update { it + (key to Window(items, recent.size == limit || items.size == MAX_WINDOW)) }
     }
 
     private fun validate(opened: MlsOpenedApplicationMessage, row: MlsApplicationMessageDto, conversationId: String) {

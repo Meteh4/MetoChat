@@ -84,13 +84,15 @@ its name or using a legacy RPC; old group mutation and unencrypted group-photo u
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
 `core/mls-native` now provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
-protected draft/outbox/history and native application send/receive. An additive v2→v3 local
-schema upgrade now stores per-installation personal stars in SQLCipher after checking the same
-owner, device and signer. Native star/list operations validate completed history and current pins;
-no star preference is sent to Supabase or copied to Room. The existing starred screen merges
-this protected page with its legacy list while online and shows only native stars while offline;
-stars do not synchronize across devices. An absent (never-provisioned) vault has no native page;
-a damaged or locked existing vault fails closed rather than appearing empty.
+protected draft/outbox/history and native application send/receive. Additive v2/v3→v4 local
+schema upgrades store per-installation personal stars and hide flags in SQLCipher only after
+checking the owner, device and signer. A native star or single-chat hide revalidates completed
+history and current pins; the hide masks the message from visible history/search/preview/widgets,
+removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
+hide preference is sent to Supabase or copied to Room. The existing starred screen merges its
+protected page with the legacy list while online and shows only native stars while offline;
+these personal settings do not synchronize across devices. An absent (never-provisioned) vault
+has no native page; a damaged or locked existing vault fails closed rather than appearing empty.
 Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
 suite ran; this is
 **not** a cross-installation product acceptance, security review or approval to send before

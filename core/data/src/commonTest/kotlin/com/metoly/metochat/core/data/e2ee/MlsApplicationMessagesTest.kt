@@ -123,6 +123,46 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun nativeHideIsLocalAndPreservesHiddenReadBoundaryAfterRestart() = runTest {
+        val hidden = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
+        val visibleClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val visible = remote.row("99999999-9999-9999-9999-999999999994", visibleClient, conversation, bob,
+            deliveryOrder = 2)
+        remote.rows += listOf(hidden, visible)
+        native.incomingContent[hidden.id] = text(client, "hidden local only")
+        native.incomingContent[visible.id] = text(visibleClient, "still visible")
+        val service = service()
+        val seen = watch(service)
+        assertEquals(2, seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.size)
+        assertEquals(AppResult.Success(Unit), service.setStarred(hidden.id, true))
+        online.value = false
+        runCurrent()
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), service.hideForMe(listOf(
+            hidden.id, "88888888-8888-8888-8888-888888888888",
+        )), "The entire selection must be authenticated before any local mask")
+        assertEquals(listOf(hidden.id), assertIs<AppResult.Success<List<Message>>>(
+            service.starred(null, 30)).data.map { it.id.value })
+        assertEquals(AppResult.Success(Unit), service.hideForMe(listOf(hidden.id)))
+        runCurrent()
+        assertEquals(listOf(visible.id), seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.map { it.id.value })
+        assertNull(service.loadedMessage(hidden.id))
+        assertTrue(assertIs<AppResult.Success<List<Message>>>(service.starred(null, 30)).data.isEmpty())
+        assertTrue(assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "hidden local only", null)).data.items.isEmpty())
+        assertEquals(listOf(visible.id), native.history(alice, conversation, null, 30).map { it.messageId })
+        assertTrue(native.authenticatedRecord(alice, conversation, hidden.id)?.isHidden == true)
+        val restarted = service()
+        assertTrue(restarted.hasAuthenticatedMessage(conversation, hidden.id) == true)
+        assertEquals(MlsReadBoundary.Ready(MessageId(visible.id)),
+            restarted.readBoundary(conversation, hidden.id),
+            "Deleting for me cannot invalidate an already queued native read boundary")
+        val widget = NativeMlsWidgetMetadataSource(native, owner).recent(alice, listOf(conversation), 2)
+        assertEquals(visible.id, widget.single().newest?.messageId)
+    }
+
+    @Test
     fun absentNativeEnrollmentIsEmptyButAnUnopenableVaultIsNot() = runTest {
         val absent = service(hasLocalVault = { false })
         assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(absent.starred(null, 30)).data)

@@ -106,6 +106,24 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun localHideRemovesThePreviewWithoutResurrectingServerTextAndFindsTheNextVisibleRow() = runTest {
+        completed()
+        network.isOnline.value = false
+        native.hideForMe(me, chat, listOf(id))
+        assertNull(opener().open(preview()).lastMessage)
+        val olderId = "66666666-6666-6666-6666-666666666665"
+        val olderClient = "55555555-5555-5555-5555-555555555554"
+        val older = remote.row(olderId, olderClient, chat, peer,
+            createdAt = Instant.parse("2026-12-08T13:59:00Z"), deliveryOrder = 2)
+        native.incomingContent[olderId] = SealedContent.encodeMls(
+            MessageContent.Text("next visible native line"), SealedContent.Context(chat, olderClient))
+        native.stage(me, older)
+        native.complete(me, older)
+        assertEquals(olderId, opener().open(preview()).lastMessage?.id?.value)
+        assertEquals("next visible native line", opener().open(preview()).lastMessage?.text)
+    }
+
+    @Test
     fun aNewWireIsCompletedByTheSharedReceiverBeforeTheInboxPreviewOpens() = runTest {
         val row = remote.row(id, client, chat, peer, createdAt = date)
         remote.rows += row

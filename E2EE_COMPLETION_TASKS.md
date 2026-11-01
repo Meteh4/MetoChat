@@ -396,11 +396,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       star RPCs now require every ID to be a locally stored message in an explicitly legacy-routed
       chat; a native MLS ID, stale row in an MLS-routed chat or mixed batch cannot reach the old
       RPC. The starred-list loader refuses rows attributed to an MLS/unknown route and rechecks
-      the owner before display. Native-local starring is implemented separately below; protected
-      MLS deletion and authenticated everyone-visible edit/reaction events remain open.
+      the owner before display. Local MLS hide/star are implemented separately below; MLS
+      delete-for-everyone and authenticated everyone-visible edit/reaction events remain open.
     - [x] **Code written (Rust/Kotlin build and device tests not run here):** MLS stars now live only
       in an owner/installation-bound SQLCipher table, not a plaintext Room row, MLS wire or legacy
-      `set_message_star` RPC. An additive native v2→v3 schema upgrade authenticates the owner,
+      `set_message_star` RPC. Additive native v2/v3→v4 schema upgrades authenticate the owner,
       installation and signer before altering the file. The v2 session ABI admits star/unstar only
       for a completed or confirmed native history row and reopens its pinned roster/inner context;
       global starred pages revalidate every row. The chat's visible star changes offline, and the
@@ -409,7 +409,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       a Rust/Kotlin toolchain in this sandbox. Stars are per installation (no cross-device star
       sync); offline starred pages show only local native stars because the legacy page has no
       protected local index. A never-enrolled owner does not accidentally open a vault, while a
-      damaged/locked existing vault fails closed rather than returning an empty page.
+      damaged/locked existing vault fails closed rather than returning an empty page. The mixed
+      starred screen still uses a timestamp-only cursor inherited from the legacy RPC: equal-time
+      boundary rows may be skipped; composite cursor paging remains open.
+    - [x] **Code written (Rust/Kotlin build and device tests not run here):** the same owner-bound
+      SQLCipher store now atomically hides an entire *single-chat* MLS selection only after every ID
+      is verified against completed pinned history. No ciphertext row, receive cursor or peer
+      message is deleted; exact authenticated ID lookup still validates a hidden read boundary
+      after offline/restart. Native visible history filters the mask before paging, so timeline,
+      preview, widget, local search and global stars no longer surface the hidden content. The
+      repository accepts this path offline and rejects mixed native/legacy batches without any
+      legacy delete RPC. Native/Kotlin/adapter/preview/widget regressions are written, not run on
+      equipped devices. A personal hide is per installation, not synchronized between devices;
+      delete-for-everyone and authenticated everyone-visible edits/reactions remain open.
 - [ ] **T17 — Finish generic notification/read delivery.** Verify join/read/clear cursors,
       mute/preferences, and no preview/inline reply downgrade for MLS on Android, iOS, and Desktop.
       Complete **F01** with signed real-device APNs delivery and negative/privacy tests; existing

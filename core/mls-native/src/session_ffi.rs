@@ -114,6 +114,8 @@ enum SessionOperation {
         before_message_id: Option<String>, limit: u32 },
     SetStarred { conversation_id: String, message_id: String, starred: bool },
     Starred { before_created_at_us: Option<i64>, limit: u32 },
+    HistoryRecord { conversation_id: String, message_id: String },
+    HideForMe { conversation_id: String, message_ids: Vec<String> },
     SaveDraft { conversation_id: String, content: String },
     ReadDraft { conversation_id: String },
     ClearDraft { conversation_id: String },
@@ -284,6 +286,16 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::Starred { before_created_at_us, limit } =>
             Ok(Value::Array(store.starred_applications(before_created_at_us, limit)
                 .map_err(application_status)?.into_iter().map(opened_value).collect())),
+        SessionOperation::HistoryRecord { conversation_id, message_id } =>
+            Ok(store.application_record(uuid(&conversation_id)?, uuid(&message_id)?)
+                .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),
+        SessionOperation::HideForMe { conversation_id, message_ids } => {
+            if message_ids.is_empty() || message_ids.len() > 100 { return Err(INVALID); }
+            let ids = message_ids.iter().map(|id| uuid(id)).collect::<Result<Vec<_>, _>>()?;
+            store.hide_applications_for_me(uuid(&conversation_id)?, &ids)
+                .map_err(application_status)?;
+            Ok(json!(true))
+        }
         SessionOperation::SaveDraft { conversation_id, content } => {
             store.save_application_draft(uuid(&conversation_id)?, &b64(&content, 65_536)?)
                 .map_err(application_status)?;
@@ -398,7 +410,7 @@ fn opened_value(opened: OpenedApplication) -> Value {
         "sender_device_id": opened.sender_device_id,
         "group_id": STANDARD.encode(opened.group_id), "epoch": opened.epoch,
         "created_at_us": opened.created_at_us, "content": STANDARD.encode(opened.content),
-        "is_starred": opened.is_starred,
+        "is_starred": opened.is_starred, "is_hidden": opened.is_hidden,
     })
 }
 

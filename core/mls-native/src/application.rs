@@ -5,6 +5,8 @@
 //! transition to legacy messages. Membership Commits and verified first contact are NOT provided.
 //! The caller must recheck the live relay state and the independent verify-before-send policy.
 
+use std::collections::HashSet;
+
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
@@ -103,6 +105,8 @@ pub struct OpenedApplication {
     pub content: Vec<u8>,
     /// Local-only metadata inside the owner's SQLCipher DB. Never part of an MLS wire.
     pub is_starred: bool,
+    /// Delete-for-me is a personal UI mask; the authenticated row and receive cursor remain.
+    pub is_hidden: bool,
 }
 
 // A failing assertion or log must never accidentally print decrypted message content.
@@ -473,22 +477,23 @@ impl MlsDeviceStore {
     pub fn application_history(
         &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
-        self.authenticated_history(conversation, before, limit, None)
+        self.authenticated_history(conversation, before, limit, None, false)
     }
 
     /// Exact native ID lookup uses the SAME pin/roster/content validation as paged history.
-    /// It cannot trust a bare server ID and must not page-scan until it finds one.
+    /// Include hidden rows ONLY for read-boundary authentication and local updates; they must
+    /// not reappear in the chat, search, previews, widgets or the global starred page.
     pub fn application_record(
         &self, conversation: [u8; 16], message_id: [u8; 16],
     ) -> Result<Option<OpenedApplication>, ApplicationError> {
-        let mut rows = self.authenticated_history(conversation, None, 2, Some(message_id))?;
+        let mut rows = self.authenticated_history(conversation, None, 2, Some(message_id), true)?;
         if rows.len() > 1 { return Err(ApplicationError::CorruptState); }
         Ok(rows.pop())
     }
 
     fn authenticated_history(
         &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
-        exact: Option<[u8; 16]>,
+        exact: Option<[u8; 16]>, include_hidden: bool,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
         if conversation == [0; 16] || limit == 0 || limit > 100 ||
             exact.is_some_and(|id| id == [0; 16]) ||
@@ -511,7 +516,8 @@ impl MlsDeviceStore {
         let mut stmt = self.connection().prepare(
             "select h.message_id,h.conversation_id,h.client_id,h.group_id,h.epoch,h.created_at_us,
                     h.sender_credential,h.sender_key,h.content,h.membership_revision,h.roster,
-                    star.created_at_us,star.conversation_id from (
+                    star.created_at_us,star.conversation_id,
+                    hide.created_at_us,hide.conversation_id from (
                 select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
                     sender_credential,sender_key,content,membership_revision,roster
                     from mls_receive_inbox where completed=1 and conversation_id=?1
@@ -523,20 +529,24 @@ impl MlsDeviceStore {
                     and not exists(select 1 from mls_receive_inbox i
                         where i.message_id=s.message_id and i.completed=1)
              ) h left join mls_message_star star on star.message_id=h.message_id
+                 left join mls_message_hide hide on hide.message_id=h.message_id
              where (?2 is null or h.created_at_us<?2 or
                 (h.created_at_us=?2 and h.message_id<?3))
                and (?5 is null or h.message_id=?5)
+               and (?6=1 or hide.message_id is null)
              order by h.created_at_us desc,h.message_id desc limit ?4")?;
         let rows = stmt.query_map(params![conversation.as_slice(), before_time,
-            before_id, i64::from(limit), exact.map(|id| id.to_vec())], |r| {
+            before_id, i64::from(limit), exact.map(|id| id.to_vec()), include_hidden as i64], |r| {
             Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?, r.get::<_, Vec<u8>>(6)?, r.get::<_, Vec<u8>>(7)?,
                 r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?,
-                r.get::<_, Option<i64>>(11)?, r.get::<_, Option<Vec<u8>>>(12)?))
+                r.get::<_, Option<i64>>(11)?, r.get::<_, Option<Vec<u8>>>(12)?,
+                r.get::<_, Option<i64>>(13)?, r.get::<_, Option<Vec<u8>>>(14)?))
         })?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter().map(|(message, saved_conversation, client, saved_group, epoch, time,
-            credential, key, content, revision, roster, star_time, star_conversation)| {
+            credential, key, content, revision, roster, star_time, star_conversation,
+            hide_time, hide_conversation)| {
             let id = fixed::<16>(&message)?;
             let client = fixed::<16>(&client)?;
             if saved_conversation.as_slice() != conversation.as_slice() ||
@@ -545,7 +555,11 @@ impl MlsDeviceStore {
                 epoch != 1 || time <= 0 ||
                 star_time.is_some() != star_conversation.is_some() ||
                 star_time.is_some_and(|saved| saved != time) ||
-                star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice())
+                star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
+                hide_time.is_some() != hide_conversation.is_some() ||
+                hide_time.is_some_and(|saved| saved != time) ||
+                hide_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
+                hide_time.is_some() && star_time.is_some()
             { return Err(ApplicationError::CorruptState); }
             let sender = snapshot.members.iter().find(|member|
                 member.credential() == credential && member.signature_key.as_slice() == key.as_slice()
@@ -555,6 +569,7 @@ impl MlsDeviceStore {
             let mut opened = opened_application(id, conversation, client, group, epoch as u64,
                 time, sender, content);
             opened.is_starred = star_time.is_some();
+            opened.is_hidden = hide_time.is_some();
             Ok(opened)
         }).collect()
     }
@@ -567,6 +582,7 @@ impl MlsDeviceStore {
         let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
         let opened = self.application_record(conversation, message_id)?
             .ok_or(ApplicationError::MissingOutbox)?;
+        if opened.is_hidden { return Err(ApplicationError::MissingOutbox); }
         if starred {
             self.connection().execute(
                 "insert into mls_message_star(message_id,conversation_id,created_at_us)
@@ -577,6 +593,35 @@ impl MlsDeviceStore {
             self.connection().execute(
                 "delete from mls_message_star where message_id=?1 and conversation_id=?2",
                 params![message_id.as_slice(), conversation.as_slice()],
+            )?;
+        }
+        tx.commit().map_err(|_| ApplicationError::Storage)
+    }
+
+    /// Locally hide a whole visible-chat selection in ONE owner-bound SQLCipher transaction.
+    /// Never delete the authenticated receive/outbox row or move its delivery cursor: a delayed
+    /// read boundary or a later replay must still authenticate the exact completed message.
+    pub fn hide_applications_for_me(
+        &self, conversation: [u8; 16], message_ids: &[[u8; 16]],
+    ) -> Result<(), ApplicationError> {
+        let mut seen = HashSet::new();
+        if conversation == [0; 16] || message_ids.is_empty() || message_ids.len() > 100 ||
+            message_ids.iter().any(|id| *id == [0; 16] || !seen.insert(*id))
+        { return Err(ApplicationError::InvalidInput); }
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        // Preflight ALL IDs against completed native history and current pins before changing
+        // even one local flag. Missing/staged IDs, cross-chat selections and tampered rows fail.
+        let opened: Vec<_> = message_ids.iter().map(|id| self.application_record(conversation, *id)?
+            .ok_or(ApplicationError::MissingOutbox)).collect::<Result<_, _>>()?;
+        for row in opened {
+            self.connection().execute(
+                "insert into mls_message_hide(message_id,conversation_id,created_at_us)
+                 values(?1,?2,?3) on conflict(message_id) do nothing",
+                params![row.message_id.as_slice(), conversation.as_slice(), row.created_at_us],
+            )?;
+            self.connection().execute(
+                "delete from mls_message_star where message_id=?1 and conversation_id=?2",
+                params![row.message_id.as_slice(), conversation.as_slice()],
             )?;
         }
         tx.commit().map_err(|_| ApplicationError::Storage)
@@ -842,7 +887,7 @@ fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id
     OpenedApplication {
         message_id, conversation_id, client_id, group_id, epoch, created_at_us,
         sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
-        is_starred: false,
+        is_starred: false, is_hidden: false,
     }
 }
 

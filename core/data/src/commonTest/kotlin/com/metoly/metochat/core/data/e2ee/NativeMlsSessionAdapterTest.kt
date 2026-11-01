@@ -54,6 +54,20 @@ internal class NativeMlsSessionAdapterTest {
         var draft: String? = null
         var prepared: JsonElement = JsonNull
         var starred = false
+        var hidden = false
+        private fun opened(): JsonElement = buildJsonObject {
+            put("message_id", "55555555-5555-5555-5555-555555555555")
+            put("conversation_id", "11111111-1111-1111-1111-111111111111")
+            put("client_id", "22222222-2222-2222-2222-222222222222")
+            put("sender_id", "44444444-4444-4444-4444-444444444444")
+            put("sender_device_id", "bob-phone-01")
+            put("group_id", Base64.Default.encode(ByteArray(32) { 7 }))
+            put("epoch", 1)
+            put("created_at_us", 1_700_000_000_000_000L)
+            put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
+            put("is_starred", starred)
+            put("is_hidden", hidden)
+        }
         override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray = ByteArray(32) { 1 }
         override suspend fun observeDirectory(
             ownerId: String, userId: String, revision: Long, devices: List<MlsPinnedDevice>,
@@ -82,19 +96,12 @@ internal class NativeMlsSessionAdapterTest {
                 "set_starred" -> JsonPrimitive(true).also {
                     starred = command.getValue("starred").jsonPrimitive.content == "true"
                 }
-                "starred" -> buildJsonArray {
-                    if (starred) add(buildJsonObject {
-                        put("message_id", "55555555-5555-5555-5555-555555555555")
-                        put("conversation_id", "11111111-1111-1111-1111-111111111111")
-                        put("client_id", "22222222-2222-2222-2222-222222222222")
-                        put("sender_id", "44444444-4444-4444-4444-444444444444")
-                        put("sender_device_id", "bob-phone-01")
-                        put("group_id", Base64.Default.encode(ByteArray(32) { 7 }))
-                        put("epoch", 1)
-                        put("created_at_us", 1_700_000_000_000_000L)
-                        put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
-                        put("is_starred", true)
-                    })
+                "starred" -> buildJsonArray { if (starred && !hidden) add(opened()) }
+                "history" -> buildJsonArray { if (!hidden) add(opened()) }
+                "history_record" -> opened()
+                "hide_for_me" -> JsonPrimitive(true).also {
+                    hidden = true
+                    starred = false
                 }
                 "read_draft" -> draft?.let(::JsonPrimitive) ?: JsonNull
                 "save_draft" -> JsonPrimitive(true).also { draft = command["content"]?.jsonPrimitive?.content }
@@ -197,6 +204,27 @@ internal class NativeMlsSessionAdapterTest {
         owner.userId.value = bob
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.setStarred(alice, conversation, message, true) }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun privateHideKeepsTheExactAuthenticatedReadRecordButNotAVisiblePage() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        adapter.setStarred(alice, conversation, message, true)
+        adapter.hideForMe(alice, conversation, listOf(message))
+        val request = bridge.requests.last().jsonObject
+        assertEquals("hide_for_me", request.getValue("operation").jsonPrimitive.content)
+        assertEquals(alice, request.getValue("owner_id").jsonPrimitive.content)
+        assertEquals("[\"$message\"]", request.getValue("message_ids").toString())
+        assertTrue(adapter.history(alice, conversation, null, 30).isEmpty())
+        assertTrue(adapter.starred(alice, null, 30).isEmpty())
+        val record = adapter.authenticatedRecord(alice, conversation, message)
+        assertTrue(record?.isHidden == true)
+        assertFalse(record?.isStarred ?: true)
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> { adapter.hideForMe(alice, conversation, listOf(message)) }
         assertEquals(calls, bridge.requests.size)
     }
 
