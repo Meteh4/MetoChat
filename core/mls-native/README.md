@@ -135,11 +135,39 @@ appropriate. Linux also requires a running Secret Service and the OS-provided `s
 runtime. The scripts put an ignored Rust cdylib, JNI shim and SHA-256 manifest in
 `core/data/src/jvmMain/resources/metochat/mls-native/<host>`; Desktop packaging refuses a
 missing native pair. The JVM checks both hashes and ABI version before use. No native binaries,
-keys, credentials or generated data are committed to Git. **None of these Desktop native
-builds, OS vaults, installation packages or live-server flows has run in this checkout.** A
-release still needs code signing, transitive license/artifact audit, OS storage review and real
-cross-platform tests. `verify_before_send=false` remains in force: wiring a native provider is
-not permission to send to an independently unverified device or fall back to plaintext.
+keys, credentials or generated data are committed to Git. **Desktop native builds, OS vaults,
+installation packages and live-server flows are not yet verified.** A release still needs code
+signing, transitive license/artifact audit, OS storage review and real cross-platform tests.
+`verify_before_send=false` remains in force: wiring a native provider is not permission to send
+to an independently unverified device or fall back to plaintext.
+
+## Manual macOS Desktop native smoke (offline; no app account or Supabase changes)
+
+On a Mac with an unlocked login Keychain, install a JDK with JNI headers, Xcode Command Line
+Tools and the active rustup Rust 1.91+ toolchain. Gradle also requires this project's usual
+Android SDK for KMP configuration. Run these commands **one at a time**, from the user's existing
+checkout; stop on the first failure and send its complete output/stacktrace:
+
+```sh
+cd /Users/bordo/AndroidStudioProjects/MetoChat
+git fetch origin arena/d7b6ed64-metochat
+git switch arena/d7b6ed64-metochat
+git pull --ff-only origin arena/d7b6ed64-metochat
+./scripts/build-desktop-mls-native.sh
+./gradlew :core:data:jvmTest --tests '*DesktopMlsNativeSmokeTest' --stacktrace --no-daemon
+```
+
+Do **not** run the JVM smoke until the native script completes and writes both the shim and
+`sha256.txt` under the ignored `macos-<arch>` resource directory. The test uses new random
+UUID-suffixed **test-only** Keychain services and `metochat-mls-native-test-*` temporary vaults;
+it cannot select the production Keychain service or product MLS root. Its three cases cover
+JNI/ABI loading, SQLCipher header and wrong-key rejection, signer/KeyPackage cold reopen, v2
+JSON, partial provisioning, lost credentials and service-scoped erasure. Cleanup is attempted
+for only those random services and temporary files, including on failure; report cleanup errors.
+This is **not** an app login, a Desktop package/run, a server migration, or proof of cross-platform
+interoperability.
+The native Rust lockfile may be generated locally; do not commit generated artifacts without
+review. The smoke has been written but **has not yet run on macOS** in this checkout.
 
 ## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
 

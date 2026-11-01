@@ -23,18 +23,38 @@ import kotlin.uuid.Uuid
 internal class DesktopMlsKeyVault(
     private val root: Path = Path.of(FileKit.filesDir.path).resolve("mls-native"),
     private val platform: String = System.getProperty("os.name").lowercase(),
+    private val serviceName: String = DESKTOP_MLS_PRODUCTION_SERVICE,
 ) {
     internal data class Opened(val db: Path, val key: ByteArray)
 
     private val lockChannel: FileChannel
     private val processLock: FileLock
-    private val macKeychain by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { DesktopMlsMacKeychain() }
-    private val linuxSecret by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { DesktopMlsLinuxSecretService() }
+    private val macKeychain by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DesktopMlsMacKeychain(serviceName)
+    }
+    private val linuxSecret by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DesktopMlsLinuxSecretService(service = serviceName)
+    }
     private val windows: Boolean = platform.startsWith("windows")
 
     init {
         check(platform.startsWith("mac") || platform.startsWith("linux") || windows) {
             "Unsupported MLS desktop credential store"
+        }
+        // A synthetic test must never point at the product root/service (nor vice versa).
+        val productRoot = Path.of(FileKit.filesDir.path).resolve("mls-native").toAbsolutePath().normalize()
+        val path = root.toAbsolutePath().normalize()
+        val testId = serviceName.removePrefix(DESKTOP_MLS_TEST_SERVICE_PREFIX)
+        if (serviceName == DESKTOP_MLS_PRODUCTION_SERVICE) {
+            check(path == productRoot) { "Production MLS credential requires the product vault" }
+        } else {
+            check(serviceName.startsWith(DESKTOP_MLS_TEST_SERVICE_PREFIX) &&
+                runCatching { Uuid.parse(testId).toString() == testId }.getOrDefault(false) &&
+                path != productRoot && path.fileName.toString() == "mls-native" &&
+                path.parent.fileName.toString().startsWith("metochat-mls-native-test-") &&
+                path.startsWith(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize())) {
+                "Invalid isolated MLS test service or vault"
+            }
         }
         Files.createDirectories(root.parent)
         check(Files.isDirectory(root.parent, LinkOption.NOFOLLOW_LINKS)) {

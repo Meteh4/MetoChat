@@ -19,13 +19,24 @@ internal interface DesktopMlsSecretStore {
 }
 
 /** macOS uses Security.framework directly, not `security -w <secret>` (argv exposes secrets). */
-internal class DesktopMlsMacKeychain : DesktopMlsSecretStore {
+internal class DesktopMlsMacKeychain(
+    private val service: String = DESKTOP_MLS_PRODUCTION_SERVICE,
+) : DesktopMlsSecretStore {
     init { DesktopMlsNativeLoader.ensureLoaded() }
-    external override fun hasAny(): Boolean
-    external override fun read(account: String): ByteArray?
-    external override fun add(account: String, key: ByteArray)
-    external override fun eraseAll()
+    override fun hasAny(): Boolean = hasAnyNative(service)
+    override fun read(account: String): ByteArray? = readNative(service, account)
+    override fun add(account: String, key: ByteArray) = addNative(service, account, key)
+    override fun eraseAll() = eraseAllNative(service)
+
+    // Native code accepts ONLY the product service or an isolated, UUID-suffixed test service.
+    private external fun hasAnyNative(service: String): Boolean
+    private external fun readNative(service: String, account: String): ByteArray?
+    private external fun addNative(service: String, account: String, key: ByteArray)
+    private external fun eraseAllNative(service: String)
 }
+
+internal const val DESKTOP_MLS_PRODUCTION_SERVICE = "com.metoly.metochat.mls.native.v1"
+internal const val DESKTOP_MLS_TEST_SERVICE_PREFIX = "com.metoly.metochat.mls.test.desktop."
 
 /**
  * Linux Secret Service (system `secret-tool`). A Linux desktop without an unlocked credential
@@ -34,8 +45,8 @@ internal class DesktopMlsMacKeychain : DesktopMlsSecretStore {
  */
 internal class DesktopMlsLinuxSecretService(
     private val tool: String = "/usr/bin/secret-tool",
+    private val service: String = DESKTOP_MLS_PRODUCTION_SERVICE,
 ) : DesktopMlsSecretStore {
-    private val service = "com.metoly.metochat.mls.native.v1"
     private val args = listOf("metochat-service", service)
 
     override fun hasAny(): Boolean {

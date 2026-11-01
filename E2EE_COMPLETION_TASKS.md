@@ -114,8 +114,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written (Desktop; unbuilt/unverified):** a JVM Keychain/CurrentUser DPAPI/Linux
       Secret Service vault now protects the owner/device SQLCipher key. Desktop has an app-private
       reservation, one-process file lock, an installation ID independent of backed-up general
-      preferences, and sign-out ID rotation plus scoped key/file erasure. Native builds, actual
-      per-OS credential availability, multi-installation/recovery and release audit remain open.
+      preferences, and sign-out ID rotation plus scoped key/file erasure. A three-case, offline
+      macOS JVM native smoke uses only UUID-scoped test Keychain services and temporary vaults;
+      it has been written but not run. Native builds, actual per-OS credential availability,
+      multi-installation/recovery and release audit remain open.
 - [ ] **T05 — Implement independent per-installation enrollment.** Generate and persist the native
       signing identity and one-time KeyPackages; bind the enrolled device to the current
       authenticated installation, register/publish via the existing MLS RPCs, replenish consumed
