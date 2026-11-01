@@ -342,9 +342,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar
       loading so a suspended write cannot publish the previous owner's payload after a switch.
       Encrypted chat-list previews discard untrusted body fields from both server DTOs and old Room
-      rows, so a missing ciphertext cannot fall back to widget plaintext. Widget content itself is
-      still based on legacy Room history; native MLS widget previews require a separate
-      authenticated metadata design.
+      rows, so a missing ciphertext cannot fall back to widget plaintext. The app now reads bounded,
+      owner-bound native history for widget routing metadata, renders generic encrypted chat/message
+      rows with native-authenticated IDs, and never copies MLS bodies, keys or attachments into the
+      shared snapshot. A locked native vault suppresses any stale Room fallback. The widget's
+      visible unread badge comes from the batched MLS count RPC; richer locally decrypted previews
+      are deliberately not copied into an unprotected widget file. Device/backup and account-switch
+      widget acceptance is still open.
     - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
       Cache hits bind the exact per-object key, nonce prefix and declared plaintext length. Cache

@@ -43,15 +43,19 @@ internal fun buildWidgetDraft(
     showPreviews: Boolean,
     darkTheme: Boolean?,
     nowEpochMillis: Long,
+    nativeHistories: List<MlsWidgetHistory> = emptyList(),
 ): WidgetDraft {
     val refs = LinkedHashSet<WidgetAvatarRef>()
     val previews = conversations.map { it.toDomain() }
     val byId = previews.associateBy { it.id.value }
+    val nativeById = nativeHistories.associateBy { it.conversationId }
 
     val visible = previews
         .filterNot { it.isArchived }
         .take(WidgetContract.MAX_CHATS)
-    val chats = visible.map { preview -> preview.toWidgetChat(showPreviews, refs) }
+    val chats = visible.map { preview ->
+        preview.toWidgetChat(showPreviews, refs, nativeById[preview.id.value])
+    }
 
     // The DAO already balances this list (at most PER_CHAT_CAP per conversation), but the mapper
     // enforces the same cap as a last line of defence: a future query change must not let one busy
@@ -61,13 +65,28 @@ internal fun buildWidgetDraft(
         .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
         .mapNotNull { entity ->
             val conversation = byId[entity.conversationId] ?: return@mapNotNull null
-            if (conversation.isArchived) return@mapNotNull null
+            // Native MLS history, even when the vault is temporarily locked, cannot fall back
+            // to a stale plaintext Room message from an older protocol in this widget.
+            if (conversation.isArchived || entity.conversationId in nativeById) return@mapNotNull null
             val seen = perChat[entity.conversationId] ?: 0
             if (seen >= WidgetContract.PER_CHAT_CAP) return@mapNotNull null
             val mapped = entity.toWidgetMessage(conversation, viewerId, showPreviews, refs)
             if (mapped != null) perChat[entity.conversationId] = seen + 1
             mapped
         }
+        .take(WidgetContract.MAX_MESSAGES)
+    // A protected history yields ONLY generic encrypted rows and locally authenticated IDs.
+    // Never serialize its decrypted body, attachment details or sender device into a widget file.
+    val nativeMessages = nativeHistories.flatMap { history ->
+        val conversation = byId[history.conversationId]
+            ?.takeUnless { it.isArchived } ?: return@flatMap emptyList()
+        history.incoming.take(WidgetContract.PER_CHAT_CAP).mapNotNull { entry ->
+            entry.takeIf { it.conversationId == history.conversationId && it.senderId != viewerId }
+                ?.toWidgetMessage(conversation, refs)
+        }
+    }
+    val feed = (widgetMessages + nativeMessages)
+        .sortedWith(compareByDescending<WidgetMessage> { it.sentAtEpochMillis }.thenByDescending { it.messageId })
         .take(WidgetContract.MAX_MESSAGES)
 
     val snapshot = WidgetSnapshot(
@@ -76,7 +95,7 @@ internal fun buildWidgetDraft(
         darkTheme = darkTheme,
         unreadTotal = visible.sumOf { it.unreadCount.coerceAtLeast(0) },
         chats = chats,
-        messages = widgetMessages,
+        messages = feed,
         updatedAtEpochMillis = nowEpochMillis,
     )
     return WidgetDraft(snapshot, refs)
@@ -85,11 +104,15 @@ internal fun buildWidgetDraft(
 private fun ConversationPreview.toWidgetChat(
     showPreviews: Boolean,
     refs: MutableSet<WidgetAvatarRef>,
+    native: MlsWidgetHistory?,
 ): WidgetChat {
     val title = widgetTitle()
     val last = lastMessage
-    val contentKind = last?.widgetContentKind() ?: WidgetContentKind.None
-    val text = if (showPreviews) last?.text?.takeIf { it.isNotBlank() } else null
+    val contentKind = when {
+        native != null -> if (native.newest != null) WidgetContentKind.Encrypted else WidgetContentKind.None
+        else -> last?.widgetContentKind() ?: WidgetContentKind.None
+    }
+    val text = if (showPreviews && native == null) last?.text?.takeIf { it.isNotBlank() } else null
     val avatar = avatarRef()
     if (avatar != null) refs += avatar
     return WidgetChat(
@@ -142,6 +165,36 @@ private fun MessageEntity.toWidgetMessage(
         text = if (showPreviews) rawText?.takeIf { it.isNotBlank() } else null,
         contentKind = contentKind,
         sentAtEpochMillis = instantOfEpochMicros(sentAtMicros).toEpochMilliseconds(),
+        unreadCount = conversation.unreadCount.coerceAtLeast(0),
+    )
+}
+
+private fun MlsWidgetMessage.toWidgetMessage(
+    conversation: ConversationPreview,
+    refs: MutableSet<WidgetAvatarRef>,
+): WidgetMessage {
+    val chatTitle = conversation.widgetTitle()
+    val isGroup = conversation.kind == ConversationKind.Group
+    val sender = conversation.senderOf(senderId, isGroup)
+    val senderName = if (isGroup) displayNameOf(sender) ?: chatTitle else chatTitle
+    val avatar = if (isGroup) {
+        WidgetAvatarRef.publicOrNull(sender?.avatarUrl)
+            ?: WidgetAvatarRef.privateOrNull(conversation.groupPhotoPath)
+    } else {
+        WidgetAvatarRef.publicOrNull(conversation.peer?.avatarUrl)
+    }
+    if (avatar != null) refs += avatar
+    return WidgetMessage(
+        messageId = messageId,
+        conversationId = conversationId,
+        chatTitle = chatTitle,
+        isGroup = isGroup,
+        senderName = senderName,
+        senderInitials = initialsOf(senderName),
+        avatarFileName = avatar?.fileName,
+        text = null,
+        contentKind = WidgetContentKind.Encrypted,
+        sentAtEpochMillis = sentAtEpochMillis,
         unreadCount = conversation.unreadCount.coerceAtLeast(0),
     )
 }

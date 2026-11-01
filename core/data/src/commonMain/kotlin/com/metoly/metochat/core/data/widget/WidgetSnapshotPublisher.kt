@@ -71,6 +71,7 @@ internal class WidgetSnapshotPublisher(
     private val ioDispatcher: CoroutineDispatcher,
     private val clock: Clock,
     applicationScope: CoroutineScope,
+    private val mlsMetadata: MlsWidgetMetadataSource? = null,
 ) {
 
     private val log = Logger.withTag("WidgetSnapshotPublisher")
@@ -116,6 +117,18 @@ internal class WidgetSnapshotPublisher(
             }
             is WidgetInput.Data -> {
                 val draft = withContext(ioDispatcher) {
+                    // The widget never opens a remote wire or puts MLS plaintext in its snapshot.
+                    // Native metadata is read only while this installation owns its vault; each
+                    // source failure suppresses legacy fallback for that protected conversation.
+                    val listed = input.conversations.filter { it.archivedAtMicros == null }
+                    val listedIds = listed.map { it.id }.toSet()
+                    // Include EVERY Room message candidate as well as the first native chats: a
+                    // selected older chat must not get a plaintext widget fallback just because
+                    // it is beyond the first page. The Room feed is capped at 160 candidates.
+                    val ids = (listed.take(WidgetContract.MAX_MESSAGES).map { it.id } +
+                        input.messages.map { it.conversationId }.filter { it in listedIds }).distinct()
+                    val native = mlsMetadata?.recent(input.viewerId, ids, WidgetContract.PER_CHAT_CAP).orEmpty()
+                    if (!isCurrent(input)) return@withContext null
                     buildWidgetDraft(
                         viewerId = input.viewerId,
                         conversations = input.conversations,
@@ -123,8 +136,9 @@ internal class WidgetSnapshotPublisher(
                         showPreviews = input.showPreviews,
                         darkTheme = input.darkTheme,
                         nowEpochMillis = clock.now().toEpochMilliseconds(),
+                        nativeHistories = native,
                     )
-                }
+                } ?: return
                 // An owner can change while a widget draft or an avatar is being read.
                 if (!isCurrent(input)) return
                 val avatarFiles = avatars.load(draft.avatarRefs)

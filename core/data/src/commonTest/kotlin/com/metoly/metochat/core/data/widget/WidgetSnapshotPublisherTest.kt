@@ -19,6 +19,7 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
+import com.metoly.metochat.core.model.widget.WidgetContentKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -210,6 +211,72 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
+    fun accountSwitchDuringNativeWidgetReadCannotPublishTheOldOwner() = runTest {
+        val sink = FakeSink()
+        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
+        val owner = FakeOwner("me")
+        val gate = CompletableDeferred<Unit>()
+        val metadata = object : MlsWidgetMetadataSource {
+            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
+                gate.await()
+                return listOf(MlsWidgetHistory("old-owner", null, emptyList()))
+            }
+        }
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = sessions, owner = owner, sink = sink,
+            avatars = FakeAvatars(), reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined, clock = Clock.System,
+            applicationScope = backgroundScope, mlsMetadata = metadata,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(sink.publishes.isEmpty())
+        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(sink.publishes.isEmpty())
+        assertEquals(1, sink.signedOut.size)
+    }
+
+    @Test
+    fun signedInPublisherAddsNativeMetadataWithoutWritingAnMlsBody() = runTest {
+        val sink = FakeSink()
+        val chat = ConversationEntity(
+            id = "c1", lastActivityMicros = 1_700_000_000_000_000,
+            peerId = "peer", peerUsername = "peer", peerDisplayName = "Peer", peerAvatarUrl = null,
+            peerLastReadMicros = null, unreadCount = 1,
+            lastMessageId = null, lastMessageSenderId = null, lastMessageKind = null,
+            lastMessageText = null, lastMessageSentMicros = null, lastMessageAttachmentCount = 0,
+            lastMessageFileName = null, lastMessageDurationMillis = null,
+        )
+        val dataSources = object : WidgetDataSources {
+            override fun conversations(): Flow<List<ConversationEntity>> = flowOf(listOf(chat))
+            override fun recentMessages(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
+                flowOf(emptyList())
+        }
+        val metadata = object : MlsWidgetMetadataSource {
+            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
+                assertEquals("me", ownerId)
+                assertEquals(listOf("c1"), conversationIds)
+                val item = MlsWidgetMessage("native-id", "c1", "peer", 1_700_000_000_000L)
+                return listOf(MlsWidgetHistory("c1", item, listOf(item)))
+            }
+        }
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = dataSources, mlsMetadata = metadata)
+        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
+        assertEquals(WidgetContentKind.Encrypted, snapshot.chats.single().subtitleKind)
+        assertEquals("native-id", snapshot.messages.single().messageId)
+        assertNull(snapshot.messages.single().text)
+        assertEquals(1, snapshot.unreadTotal)
+    }
+
+    @Test
     fun aFailedWriteIsRetriedAndTheWidgetsOnlyReloadAfterSuccess() = runTest {
         val sink = FakeSink(failures = 1)
         val reloader = FakeReloader()
@@ -234,9 +301,11 @@ class WidgetSnapshotPublisherTest {
         sink: FakeSink = FakeSink(),
         reloader: FakeReloader = FakeReloader(),
         avatars: FakeAvatars = FakeAvatars(),
+        dataSources: WidgetDataSources = EmptyDataSources,
+        mlsMetadata: MlsWidgetMetadataSource? = null,
     ) {
         WidgetSnapshotPublisher(
-            dataSources = EmptyDataSources,
+            dataSources = dataSources,
             notifications = FakeNotificationRepository(preferences),
             themePreferences = FakeThemePreferences(theme),
             sessions = FakeSessions(authState),
@@ -247,6 +316,7 @@ class WidgetSnapshotPublisherTest {
             ioDispatcher = Dispatchers.Unconfined,
             clock = Clock.System,
             applicationScope = backgroundScope,
+            mlsMetadata = mlsMetadata,
         )
         // backgroundScope work is intentionally skipped by advanceUntilIdle. Drive the publisher's
         // debounce and the first retry explicitly so every assertion observes a completed write.

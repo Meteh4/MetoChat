@@ -83,6 +83,40 @@ class WidgetSnapshotMapperTest {
     }
 
     @Test
+    fun nativeHistoryProducesGenericWidgetRowsWithoutCopyingLegacyOrMlsPlaintext() {
+        val native = MlsWidgetMessage("native-1", "c1", peer, now)
+        val history = MlsWidgetHistory("c1", native, listOf(native))
+        val draft = draft(
+            conversations = listOf(directChat().copy(lastMessageText = "stale legacy secret")),
+            messages = listOf(textMessage("m1", "stale legacy secret")),
+            showPreviews = true,
+            nativeHistories = listOf(history),
+        )
+        assertNull(draft.snapshot.chats.single().subtitle)
+        assertEquals(WidgetContentKind.Encrypted, draft.snapshot.chats.single().subtitleKind)
+        assertEquals("native-1", draft.snapshot.messages.single().messageId)
+        assertEquals(WidgetContentKind.Encrypted, draft.snapshot.messages.single().contentKind)
+        assertNull(draft.snapshot.messages.single().text)
+        assertEquals(2, draft.snapshot.unreadTotal)
+        val json = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot)
+        assertFalse("stale legacy secret" in json)
+    }
+
+    @Test
+    fun temporarilyLockedNativeVaultNeverFallsBackToStaleRoomContent() {
+        val draft = draft(
+            conversations = listOf(directChat().copy(lastMessageText = "do not resurrect")),
+            messages = listOf(textMessage("legacy", "do not resurrect")),
+            showPreviews = true,
+            nativeHistories = listOf(MlsWidgetHistory("c1", newest = null, incoming = emptyList())),
+        )
+        assertEquals(WidgetContentKind.None, draft.snapshot.chats.single().subtitleKind)
+        assertNull(draft.snapshot.chats.single().subtitle)
+        assertTrue(draft.snapshot.messages.isEmpty())
+        assertFalse("do not resurrect" in WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot))
+    }
+
+    @Test
     fun deletedMessagesAreDroppedFromTheFeed() {
         val deleted = textMessage(
             id = "m2",
@@ -188,6 +222,7 @@ class WidgetSnapshotMapperTest {
         messages: List<MessageEntity>,
         showPreviews: Boolean,
         darkTheme: Boolean? = null,
+        nativeHistories: List<MlsWidgetHistory> = emptyList(),
     ) = buildWidgetDraft(
         viewerId = viewer,
         conversations = conversations,
@@ -195,6 +230,7 @@ class WidgetSnapshotMapperTest {
         showPreviews = showPreviews,
         darkTheme = darkTheme,
         nowEpochMillis = now,
+        nativeHistories = nativeHistories,
     )
 
     private fun directChat(

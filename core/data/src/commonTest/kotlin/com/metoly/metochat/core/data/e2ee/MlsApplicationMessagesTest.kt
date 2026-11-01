@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.widget.NativeMlsWidgetMetadataSource
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
@@ -110,6 +111,28 @@ internal class MlsApplicationMessagesTest {
         owner.userId.value = alice
         runCurrent()
         assertNull(service.loadedMessage(messageId), "An erased window must be explicitly opened again")
+    }
+
+    @Test
+    fun widgetReadsOnlyAuthenticatedNativeMetadataAndNeverSerializesPlaintext() = runTest {
+        val row = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
+        remote.rows += row
+        native.incomingContent[row.id] = text(client, "private widget content")
+        watch(service())
+
+        val source = NativeMlsWidgetMetadataSource(native, owner)
+        val history = source.recent(alice, listOf(conversation), perChat = 3).single()
+        assertEquals(row.id, history.newest?.messageId)
+        assertEquals(listOf(bob), history.incoming.map { it.senderId })
+        assertFalse(history.toString().contains("private widget content"))
+
+        owner.userId.value = bob
+        assertTrue(source.recent(alice, listOf(conversation), perChat = 3).isEmpty())
+        owner.userId.value = alice
+        native.localGroupError = true
+        val locked = source.recent(alice, listOf(conversation), perChat = 3).single()
+        assertNull(locked.newest)
+        assertTrue(locked.incoming.isEmpty())
     }
 
     @Test

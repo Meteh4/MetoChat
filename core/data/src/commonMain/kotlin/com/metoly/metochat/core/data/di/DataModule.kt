@@ -74,6 +74,7 @@ import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
 import com.metoly.metochat.core.data.widget.DefaultPendingMessageJump
+import com.metoly.metochat.core.data.widget.NativeMlsWidgetMetadataSource
 import com.metoly.metochat.core.data.widget.RoomWidgetDataSources
 import com.metoly.metochat.core.data.widget.WidgetAvatarLoader
 import com.metoly.metochat.core.data.widget.WidgetAvatarProvider
@@ -565,6 +566,9 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            mlsMetadata = getOrNull<MlsNativeSessionStore>()?.let { store ->
+                NativeMlsWidgetMetadataSource(store, get<LocalDataOwner>())
+            },
         )
     }
 }
