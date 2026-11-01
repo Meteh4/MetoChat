@@ -424,6 +424,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       inspect actual client uploads in end-to-end tests. Supabase can still see documented routing
       metadata; do not claim metadata secrecy.
     - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
+    - [x] **Code written (isolated SQL tests passed; not deployed):** first-release server cutover revokes signed-in/anonymous `EXECUTE` on every existing overload of legacy send/edit/forward/reaction/poll and plaintext search RPCs. It drops only the old `chat-media` INSERT policy, preventing a raw upload even before a rejected send; historical objects, erasure/read RPCs, profile/sticker policies, MLS creation/transport and private MLS media upload remain. A new insert trigger prevents privileged writes from seeding a plaintext title/photo in an MLS-from-birth conversation before Welcome. The PGlite test covers old-role denial, overloads, historical reads, new MLS creation and the birth guard. Client-side legacy send preparation/URL unfurl, privileged service and live PostgreSQL/RLS audit, explicit protocol-version enforcement and native cross-device validation remain open; server grant changes alone do not establish full T16 acceptance.
     - [x] **Code written (Kotlin tests not run):** legacy delete-for-everyone, delete-for-me and
       star RPCs now require every ID to be a locally stored message in an explicitly legacy-routed
       chat; a native MLS ID, stale row in an MLS-routed chat or mixed batch cannot reach the old
@@ -479,7 +480,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** encrypted direct/group messages and media work across *three independently
       enrolled installations* on Android, iOS, and Desktop; offline/restart, KeyPackage depletion,
       add/remove, revocation, corruption, and malicious wire cases pass.
-    - [x] **Code written:** Twelve isolated PGlite test groups pass locally (including MLS media RLS, membership-scoped opaque export and legacy starred keyset paging); this is not native, PostgreSQL-concurrency, or device validation.
+    - [x] **Code written:** Thirteen isolated PGlite test groups pass locally (including MLS media RLS, membership-scoped opaque export, legacy-content cutover and legacy starred keyset paging); this is not native, PostgreSQL-concurrency, or device validation.
     - [x] **Android device smoke passed (user log, 2026-11-01):** the arm64-v8a Rust release
       cross-build packaged the native/JNI libraries and
       `./gradlew :core:data:connectedAndroidDeviceTest --stacktrace` finished BUILD SUCCESSFUL on
