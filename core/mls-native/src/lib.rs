@@ -24,9 +24,17 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// This pre-release store does not auto-migrate an older MLS secret database. A missing/unknown
-// schema stops before any operation; never silently replace an existing identity or ratchet.
-const STORE_FORMAT: i64 = 2;
+// Only the explicit v2→v3 additive local-star migration is supported. Unknown formats stop
+// before writes; never replace an existing identity, member pin or MLS ratchet.
+const STORE_FORMAT: i64 = 3;
+const LOCAL_STAR_SCHEMA: &str = "
+    create table mls_message_star (
+        message_id blob primary key not null check (length(message_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        created_at_us integer not null check (created_at_us > 0)
+    );
+    create index mls_message_star_page_idx on mls_message_star(created_at_us desc,message_id desc);
+";
 const SCHEMA: &str = "
     create table device_identity (
         marker text primary key not null check (marker = 'device'),
@@ -132,6 +140,12 @@ const SCHEMA: &str = "
         conversation_id blob primary key not null check (length(conversation_id) = 16),
         content blob not null check (length(content) between 1 and 65536)
     );
+    create table mls_message_star (
+        message_id blob primary key not null check (length(message_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        created_at_us integer not null check (created_at_us > 0)
+    );
+    create index mls_message_star_page_idx on mls_message_star(created_at_us desc,message_id desc);
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -261,7 +275,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT { return Err(StoreError::IncompleteIdentity); }
+        if version != STORE_FORMAT && version != 2 { return Err(StoreError::IncompleteIdentity); }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
             "select owner,device_id,signature_key from device_identity \
              where marker='device' and format=1", [],
@@ -278,6 +292,16 @@ impl MlsDeviceStore {
         if signer.to_public_vec().as_slice() != public_key.as_slice() {
             return Err(StoreError::IncompleteIdentity);
         }
+        // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
+        // older file. The only upgrade is additive: no ciphertext, ratchet or pin is rewritten.
+        if version == 2 {
+            let tx = Transaction::begin(&connection)?;
+            connection.execute_batch(LOCAL_STAR_SCHEMA)?;
+            connection.pragma_update(None, "user_version", STORE_FORMAT)?;
+            tx.commit()?;
+        }
+        connection.prepare("select message_id,conversation_id,created_at_us from mls_message_star limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
         Ok(Self {
             crypto: RustCrypto::default(), connection, storage, owner,
             device_id: device_id.to_owned(), signature_key: public_key,
@@ -618,6 +642,28 @@ mod tests {
         // The authenticated server count limits *available* packages. The local SQLCipher store
         // must not treat 100 previously published/possibly claimed packages as 100 pending RPCs.
         assert_eq!(store.generate_packages(1, 2_000_000, 1_000_000).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn v2_star_schema_upgrade_requires_the_same_owner_key_device_and_signer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v2.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let signature = store.signature_key();
+        // Recreate a pre-star version-2 file without touching its encrypted identity.
+        store.connection().execute_batch("drop table mls_message_star; pragma user_version=2;").unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
+            Err(StoreError::WrongOwnerOrInstallation)));
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
+            Err(StoreError::LockedOrCorrupt)));
+        let reopened = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(reopened.signature_key(), signature);
+        let version: i64 = reopened.connection().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, STORE_FORMAT);
+        assert_eq!(reopened.starred_applications(None, 10).unwrap().len(), 0);
+        drop(reopened);
+        assert_eq!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap().signature_key(), signature);
     }
 
     #[test]

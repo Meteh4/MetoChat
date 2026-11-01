@@ -68,11 +68,13 @@ private data class NativeOpened(
     val epoch: Long,
     @kotlinx.serialization.SerialName("created_at_us") val createdAtMicros: Long,
     val content: String,
+    @kotlinx.serialization.SerialName("is_starred") val isStarred: Boolean = false,
 ) {
     fun toApplication(): MlsOpenedApplicationMessage = MlsOpenedApplicationMessage(
         messageId = messageId, conversationId = conversationId, clientId = clientId,
         senderId = senderId, senderDeviceId = senderDeviceId, groupId = groupId, epoch = epoch,
         createdAt = instantOfEpochMicros(createdAtMicros), content = Base64.Default.decode(content),
+        isStarred = isStarred,
     )
 }
 
@@ -315,6 +317,25 @@ internal class NativeMlsSessionAdapter(
         }
         return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
             .map { it.toApplication().also { message -> require(message.conversationId == conversationId) } }
+    }
+
+    override suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean) {
+        val result = request(ownerId, "set_starred") {
+            put("conversation_id", conversationId)
+            put("message_id", messageId)
+            put("starred", starred)
+        }
+        check(result.jsonPrimitive.content == "true") { "Native MLS star update was refused" }
+    }
+
+    override suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage> {
+        require(limit in 1..100)
+        val rows = request(ownerId, "starred") {
+            put("before_created_at_us", before?.let { JsonPrimitive(it.toEpochMicros()) } ?: JsonNull)
+            put("limit", limit)
+        }
+        return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
+            .map { it.toApplication().also { message -> require(message.isStarred) } }
     }
 
     override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? {

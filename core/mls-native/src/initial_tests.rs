@@ -342,6 +342,39 @@ fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
 }
 
 #[test]
+fn local_star_requires_authenticated_completed_history_and_survives_restart() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let client = [0x73; 16];
+    let message = [0x74; 16];
+    let prepared = fixture.alice.store.prepare_application(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "private star"), welcome.group_id, 1, REVISION).unwrap();
+    let row = delivery(&prepared, &fixture.alice.member, message, 11);
+    fixture.bob.store.stage_application(&row).unwrap();
+    assert_eq!(fixture.bob.store.set_application_starred(CONVERSATION, message, true),
+        Err(ApplicationError::MissingOutbox), "An uncompleted receive is not a message");
+    assert_eq!(fixture.bob.store.starred_applications(None, 10).unwrap().len(), 0);
+    fixture.bob.store.complete_application(&row).unwrap();
+    assert_eq!(fixture.bob.store.set_application_starred([0x99; 16], message, true),
+        Err(ApplicationError::MissingGroup));
+    assert_eq!(fixture.bob.store.set_application_starred(CONVERSATION, [0x75; 16], true),
+        Err(ApplicationError::MissingOutbox));
+    fixture.bob.store.set_application_starred(CONVERSATION, message, true).unwrap();
+    fixture.bob.store.set_application_starred(CONVERSATION, message, true).unwrap();
+    assert!(fixture.bob.reopen().application_record(CONVERSATION, message).unwrap().unwrap().is_starred);
+    let starred = fixture.bob.reopen().starred_applications(None, 10).unwrap();
+    assert_eq!(starred.len(), 1);
+    assert_eq!(starred[0].message_id, message);
+    assert!(starred[0].is_starred);
+    fixture.bob.store.set_application_starred(CONVERSATION, message, false).unwrap();
+    assert!(fixture.bob.store.starred_applications(None, 10).unwrap().is_empty());
+    assert!(!fixture.bob.reopen().application_history(CONVERSATION, None, 10).unwrap()[0].is_starred);
+    // Only the local account/device changed; this cannot mutate the sender's history.
+    assert!(fixture.alice.store.starred_applications(None, 10).unwrap().is_empty());
+}
+
+#[test]
 fn tamper_replay_out_of_order_and_wrong_sender_roll_back_without_advancing_cursor() {
     let fixture = Fixture::new();
     let welcome = fixture.prepare().unwrap();
@@ -507,6 +540,18 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
     assert_eq!(code, 0);
     assert_eq!(history.as_array().unwrap().len(), 1);
     assert_eq!(history[0], staged);
+    let star = json!({"operation":"set_starred",
+        "conversation_id":crate::format_uuid(CONVERSATION),
+        "message_id":crate::format_uuid([0xa2; 16]), "starred":true});
+    assert_eq!(execute(&fixture.bob.store, ALICE, star.clone()).0, 4);
+    assert_eq!(execute(&fixture.bob.store, BOB, star), (0, json!(true)));
+    let (code, starred) = execute(&fixture.bob.reopen(), BOB, json!({
+        "operation":"starred", "before_created_at_us":null, "limit":30,
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(starred[0]["is_starred"], true);
+    assert_eq!(starred[0]["content"], STANDARD.encode(&content));
+    assert_eq!(starred.as_array().unwrap().len(), 1);
     assert_eq!(execute(&fixture.bob.store, BOB, json!({
         "operation":"stage", "row":{
             "id":crate::format_uuid([0xa2; 16]),

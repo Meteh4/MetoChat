@@ -47,7 +47,7 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         id = MessageId(messageId), clientId = ClientMessageId(clientId),
         conversationId = ConversationId(conversationId), senderId = UserId(senderId),
         content = checked, sentAt = createdAt, replyTo = opened.replyTo,
-        mentions = opened.mentions,
+        mentions = opened.mentions, isStarred = isStarred,
     )
 }
 

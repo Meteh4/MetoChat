@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -52,6 +53,7 @@ internal class NativeMlsSessionAdapterTest {
         var stagedSender: String? = null
         var draft: String? = null
         var prepared: JsonElement = JsonNull
+        var starred = false
         override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray = ByteArray(32) { 1 }
         override suspend fun observeDirectory(
             ownerId: String, userId: String, revision: Long, devices: List<MlsPinnedDevice>,
@@ -77,6 +79,23 @@ internal class NativeMlsSessionAdapterTest {
                     put("independently_verified", false)
                 }
                 "has_group" -> JsonPrimitive(true)
+                "set_starred" -> JsonPrimitive(true).also {
+                    starred = command.getValue("starred").jsonPrimitive.content == "true"
+                }
+                "starred" -> buildJsonArray {
+                    if (starred) add(buildJsonObject {
+                        put("message_id", "55555555-5555-5555-5555-555555555555")
+                        put("conversation_id", "11111111-1111-1111-1111-111111111111")
+                        put("client_id", "22222222-2222-2222-2222-222222222222")
+                        put("sender_id", "44444444-4444-4444-4444-444444444444")
+                        put("sender_device_id", "bob-phone-01")
+                        put("group_id", Base64.Default.encode(ByteArray(32) { 7 }))
+                        put("epoch", 1)
+                        put("created_at_us", 1_700_000_000_000_000L)
+                        put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
+                        put("is_starred", true)
+                    })
+                }
                 "read_draft" -> draft?.let(::JsonPrimitive) ?: JsonNull
                 "save_draft" -> JsonPrimitive(true).also { draft = command["content"]?.jsonPrimitive?.content }
                 "clear_draft" -> JsonPrimitive(true).also { draft = null }
@@ -160,6 +179,25 @@ internal class NativeMlsSessionAdapterTest {
         owner.userId.value = bob
         assertFailsWith<IllegalStateException> { adapter.saveDraft(alice, conversation, draft) }
         assertEquals(null, bridge.draft, "A changed owner must not write a protected draft")
+    }
+
+    @Test
+    fun personalStarsUseOnlyOwnerBoundPrivateAbiAndRejectAnOwnerSwitch() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        adapter.setStarred(alice, conversation, message, true)
+        val updated = bridge.requests.last().jsonObject
+        assertEquals("set_starred", updated.getValue("operation").jsonPrimitive.content)
+        assertEquals(alice, updated.getValue("owner_id").jsonPrimitive.content)
+        assertEquals(message, updated.getValue("message_id").jsonPrimitive.content)
+        assertEquals(true, adapter.starred(alice, null, 30).single().isStarred)
+        assertEquals("starred", bridge.requests.last().jsonObject.getValue("operation").jsonPrimitive.content)
+        adapter.setStarred(alice, conversation, message, false)
+        assertTrue(adapter.starred(alice, null, 30).isEmpty())
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> { adapter.setStarred(alice, conversation, message, true) }
+        assertEquals(calls, bridge.requests.size)
     }
 
     @Test

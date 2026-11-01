@@ -68,10 +68,15 @@ internal class MlsApplicationMessages(
     private val owner: LocalDataOwner,
     applicationScope: CoroutineScope,
     private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
+    // Null in synthetic tests only. A never-provisioned installation has no native stars;
+    // a corrupt/locked existing vault must throw rather than masquerade as an empty page.
+    private val hasLocalVault: (suspend (ownerId: String) -> Boolean)? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
+    /** ID→chat routing from authenticated native star pages, not Room or a server star RPC. */
+    private val starredIndex = MutableStateFlow<Map<String, String>>(emptyMap())
     private val locksGuard = Mutex()
     private val locks = mutableMapOf<String, Mutex>()
 
@@ -80,6 +85,9 @@ internal class MlsApplicationMessages(
             owner.userId.collect { userId ->
                 // Account switching must not retain decrypted content from the previous owner.
                 windows.update { current ->
+                    if (userId == null) emptyMap() else current.filterKeys { it.startsWith("$userId/") }
+                }
+                starredIndex.update { current ->
                     if (userId == null) emptyMap() else current.filterKeys { it.startsWith("$userId/") }
                 }
                 locksGuard.withLock { locks.keys.retainAll { it.startsWith("$userId/") } }
@@ -368,6 +376,64 @@ internal class MlsApplicationMessages(
             .filter { it.id.value == messageId }
             .take(2).toList()
         return matches.singleOrNull()?.takeIf { owner.userId.value == userId }
+    }
+
+    /** A local personal preference, never an MLS event or a legacy star RPC. A chat message
+     * must already be opened in this owner's native timeline; the starred screen can unstar an
+     * older message only after loading an authenticated native star page. The native store checks
+     * the exact completed row and current group pins again inside its SQLCipher transaction. */
+    suspend fun setStarred(messageId: String, starred: Boolean): AppResult<Unit, MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val conversationId = loadedMessage(messageId, userId)?.conversationId?.value
+            ?: starredIndex.value["$userId/$messageId"]
+            ?: return AppResult.Failure(MessageError.ActionNotAllowed)
+        return try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                native.setStarred(userId, conversationId, messageId, starred)
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                val windowKey = key(userId, conversationId)
+                windows.update { current ->
+                    val window = current[windowKey] ?: return@update current
+                    current + (windowKey to window.copy(items = window.items.map { message ->
+                        if (message.id.value == messageId) message.copy(isStarred = starred) else message
+                    }))
+                }
+                starredIndex.update { current ->
+                    if (starred) current + ("$userId/$messageId" to conversationId)
+                    else current - "$userId/$messageId"
+                }
+                AppResult.Success(Unit)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AppResult.Failure(MessageError.EncryptionFailed)
+        }
+    }
+
+    /** Pages from protected, account-bound history. Every row is revalidated through the same
+     * sealed-content opener as the chat timeline before it can enter the global starred screen. */
+    suspend fun starred(before: Instant?, limit: Int): AppResult<List<Message>, MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (limit !in 1..100) return AppResult.Failure(MessageError.ActionNotAllowed)
+        return try {
+            val rows = if (hasLocalVault?.invoke(userId) == false) emptyList()
+                else native.starred(userId, before, limit)
+            if (rows.size > limit || rows.map { it.messageId }.distinct().size != rows.size ||
+                rows.any { !it.isStarred || before != null && it.createdAt >= before }
+            ) throw MlsContentRejected()
+            val opened = rows.map { it.toMessage(it.conversationId) }
+            if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+            starredIndex.update { current ->
+                current + opened.associate { "$userId/${it.id.value}" to it.conversationId.value }
+            }
+            AppResult.Success(opened)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AppResult.Failure(MessageError.DecryptionFailed)
+        }
     }
 
     /** A read receipt may reference only this owner's opened MLS history, not a server ID or a

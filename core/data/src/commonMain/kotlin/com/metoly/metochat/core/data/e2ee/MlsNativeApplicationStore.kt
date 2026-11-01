@@ -35,6 +35,8 @@ internal data class MlsOpenedApplicationMessage(
     val epoch: Long,
     @Serializable(with = InstantIso8601Serializer::class) val createdAt: Instant,
     val content: ByteArray,
+    /** Personal SQLCipher-only state, never sent with the MLS application wire. */
+    val isStarred: Boolean = false,
 )
 
 /**
@@ -88,6 +90,13 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
     suspend fun history(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage>
+
+    /** Only an authenticated, confirmed local message can be starred. This personal preference
+     * stays in SQLCipher on this installation: no server star RPC, Room row or MLS wire event. */
+    suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean)
+
+    /** Global personal star page, validated against the current native group and owner. */
+    suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage>
 
     /** Committed native attempts awaiting exact server confirmation after an app restart. */
     suspend fun pending(ownerId: String): List<MlsProtectedAttempt>

@@ -101,6 +101,8 @@ pub struct OpenedApplication {
     pub sender_id: [u8; 16],
     pub sender_device_id: String,
     pub content: Vec<u8>,
+    /// Local-only metadata inside the owner's SQLCipher DB. Never part of an MLS wire.
+    pub is_starred: bool,
 }
 
 // A failing assertion or log must never accidentally print decrypted message content.
@@ -471,7 +473,25 @@ impl MlsDeviceStore {
     pub fn application_history(
         &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        self.authenticated_history(conversation, before, limit, None)
+    }
+
+    /// Exact native ID lookup uses the SAME pin/roster/content validation as paged history.
+    /// It cannot trust a bare server ID and must not page-scan until it finds one.
+    pub fn application_record(
+        &self, conversation: [u8; 16], message_id: [u8; 16],
+    ) -> Result<Option<OpenedApplication>, ApplicationError> {
+        let mut rows = self.authenticated_history(conversation, None, 2, Some(message_id))?;
+        if rows.len() > 1 { return Err(ApplicationError::CorruptState); }
+        Ok(rows.pop())
+    }
+
+    fn authenticated_history(
+        &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
+        exact: Option<[u8; 16]>,
+    ) -> Result<Vec<OpenedApplication>, ApplicationError> {
         if conversation == [0; 16] || limit == 0 || limit > 100 ||
+            exact.is_some_and(|id| id == [0; 16]) ||
             before.is_some_and(|(time, id)| time <= 0 || id == [0; 16])
         {
             return Err(ApplicationError::InvalidInput);
@@ -489,8 +509,9 @@ impl MlsDeviceStore {
         let (before_time, before_id) = before.map_or((None, None), |(time, id)|
             (Some(time), Some(id.to_vec())));
         let mut stmt = self.connection().prepare(
-            "select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
-                    sender_credential,sender_key,content,membership_revision,roster from (
+            "select h.message_id,h.conversation_id,h.client_id,h.group_id,h.epoch,h.created_at_us,
+                    h.sender_credential,h.sender_key,h.content,h.membership_revision,h.roster,
+                    star.created_at_us,star.conversation_id from (
                 select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
                     sender_credential,sender_key,content,membership_revision,roster
                     from mls_receive_inbox where completed=1 and conversation_id=?1
@@ -501,32 +522,92 @@ impl MlsDeviceStore {
                 from mls_send_outbox s where s.conversation_id=?1 and s.message_id is not null
                     and not exists(select 1 from mls_receive_inbox i
                         where i.message_id=s.message_id and i.completed=1)
-             ) where (?2 is null or created_at_us<?2 or
-                (created_at_us=?2 and message_id<?3))
-             order by created_at_us desc,message_id desc limit ?4")?;
+             ) h left join mls_message_star star on star.message_id=h.message_id
+             where (?2 is null or h.created_at_us<?2 or
+                (h.created_at_us=?2 and h.message_id<?3))
+               and (?5 is null or h.message_id=?5)
+             order by h.created_at_us desc,h.message_id desc limit ?4")?;
         let rows = stmt.query_map(params![conversation.as_slice(), before_time,
-            before_id, i64::from(limit)], |r| {
+            before_id, i64::from(limit), exact.map(|id| id.to_vec())], |r| {
             Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?, r.get::<_, Vec<u8>>(6)?, r.get::<_, Vec<u8>>(7)?,
-                r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?))
+                r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?,
+                r.get::<_, Option<i64>>(11)?, r.get::<_, Option<Vec<u8>>>(12)?))
         })?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter().map(|(message, saved_conversation, client, saved_group, epoch, time,
-            credential, key, content, revision, roster)| {
+            credential, key, content, revision, roster, star_time, star_conversation)| {
             let id = fixed::<16>(&message)?;
             let client = fixed::<16>(&client)?;
             if saved_conversation.as_slice() != conversation.as_slice() ||
                 saved_group.as_slice() != group.as_slice() ||
                 revision != i64::from(snapshot.revision) || roster != snapshot.encoded ||
-                epoch != 1 || time <= 0
+                epoch != 1 || time <= 0 ||
+                star_time.is_some() != star_conversation.is_some() ||
+                star_time.is_some_and(|saved| saved != time) ||
+                star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice())
             { return Err(ApplicationError::CorruptState); }
             let sender = snapshot.members.iter().find(|member|
                 member.credential() == credential && member.signature_key.as_slice() == key.as_slice()
             ).ok_or(ApplicationError::CorruptState)?;
             validate_content(&content, conversation, client)
                 .map_err(|_| ApplicationError::CorruptState)?;
-            Ok(opened_application(id, conversation, client, group, epoch as u64,
-                time, sender, content))
+            let mut opened = opened_application(id, conversation, client, group, epoch as u64,
+                time, sender, content);
+            opened.is_starred = star_time.is_some();
+            Ok(opened)
+        }).collect()
+    }
+
+    /// Star metadata is personal to this installation. The relay must never learn that a
+    /// message is starred, nor can an unconfirmed/unopened server ID become a local star.
+    pub fn set_application_starred(
+        &self, conversation: [u8; 16], message_id: [u8; 16], starred: bool,
+    ) -> Result<(), ApplicationError> {
+        let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
+        let opened = self.application_record(conversation, message_id)?
+            .ok_or(ApplicationError::MissingOutbox)?;
+        if starred {
+            self.connection().execute(
+                "insert into mls_message_star(message_id,conversation_id,created_at_us)
+                 values(?1,?2,?3) on conflict(message_id) do nothing",
+                params![message_id.as_slice(), conversation.as_slice(), opened.created_at_us],
+            )?;
+        } else {
+            self.connection().execute(
+                "delete from mls_message_star where message_id=?1 and conversation_id=?2",
+                params![message_id.as_slice(), conversation.as_slice()],
+            )?;
+        }
+        tx.commit().map_err(|_| ApplicationError::Storage)
+    }
+
+    /// Page across this owner's *locally starred* authenticated history. Every index row is
+    /// re-opened against the current pinned group snapshot; stale or forged rows fail the page,
+    /// rather than showing content from a server star RPC or a different conversation.
+    pub fn starred_applications(
+        &self, before_created_at_us: Option<i64>, limit: u32,
+    ) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        if before_created_at_us.is_some_and(|time| time <= 0) || limit == 0 || limit > 100 {
+            return Err(ApplicationError::InvalidInput);
+        }
+        let mut stmt = self.connection().prepare(
+            "select message_id,conversation_id,created_at_us from mls_message_star
+             where (?1 is null or created_at_us<?1)
+             order by created_at_us desc,message_id desc limit ?2",
+        )?;
+        let rows = stmt.query_map(params![before_created_at_us, i64::from(limit)], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, i64>(2)?))
+        })?.collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(|(message, conversation, time)| {
+            let id = fixed::<16>(&message)?;
+            let conversation = fixed::<16>(&conversation)?;
+            let opened = self.application_record(conversation, id)?
+                .ok_or(ApplicationError::CorruptState)?;
+            if !opened.is_starred || opened.created_at_us != time {
+                return Err(ApplicationError::CorruptState);
+            }
+            Ok(opened)
         }).collect()
     }
 
@@ -761,6 +842,7 @@ fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id
     OpenedApplication {
         message_id, conversation_id, client_id, group_id, epoch, created_at_us,
         sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
+        is_starred: false,
     }
 }
 

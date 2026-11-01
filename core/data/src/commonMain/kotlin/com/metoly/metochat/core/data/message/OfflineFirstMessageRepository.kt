@@ -1000,12 +1000,19 @@ internal class OfflineFirstMessageRepository(
             ?.toList()
             .orEmpty()
 
-    override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
-        runAction("Starring a message") {
+    override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> {
+        // MLS history is absent from Room: a previously authenticated native message may be
+        // starred offline without exposing its ID/preference to the legacy set_message_star RPC.
+        if (messages.get(messageId.value) == null) {
+            return mlsMessages?.setStarred(messageId.value, starred)
+                ?: AppResult.Failure(MessageError.ActionNotAllowed)
+        }
+        return runAction("Starring a message") {
             requireLegacyMessageRows(listOf(messageId.value))
             remote.setStar(messageId.value, starred)
             transactions.write { messages.setStarred(messageId.value, starred) }
         }
+    }
 
     /** No MLS message is in Room. A bare server ID does not authorize any old delete/star RPC;
      * the correct protected message might exist only in the native vault. Even on legacy chats,
@@ -1197,17 +1204,34 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
-        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        val protected = when (val result = mlsMessages?.starred(before, STARRED_PAGE_SIZE)) {
+            null -> emptyList()
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return result
+        }
+        // A signed-in offline device can still browse its native protected stars. The legacy
+        // starred RPC has no local page, so offline results contain only MLS rows, not a purported
+        // complete legacy list; a device without the native provider retains the old Network error.
+        if (!network.isOnline.value) {
+            if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+            return if (mlsMessages != null) AppResult.Success(protected)
+                else AppResult.Failure(MessageError.Network)
+        }
         return suspendRunCatching {
-            val page = remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE)
+            val legacy = remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE)
                 .map { it.toDomain() }
-            for (conversationId in page.map { it.conversationId.value }.distinct()) {
+            for (conversationId in legacy.map { it.conversationId.value }.distinct()) {
                 if (mlsMode(conversationId) != MlsRoutingMode.Legacy) {
                     throw MessagePreparationException(MessageError.ActionNotAllowed)
                 }
             }
+            if (protected.any { native -> legacy.any { it.id == native.id } }) {
+                throw MessagePreparationException(MessageError.ActionNotAllowed)
+            }
             if (owner.userId.value != userId) throw MessagePreparationException(MessageError.SessionExpired)
-            page
+            (protected + legacy)
+                .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
+                .take(STARRED_PAGE_SIZE)
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { error ->

@@ -84,8 +84,15 @@ its name or using a legacy RPC; old group mutation and unencrypted group-photo u
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
 `core/mls-native` now provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
-protected draft/outbox/history and native application send/receive. Android, iOS and Desktop
-bridges are registered. Earlier native smoke tests and a signed iOS data suite ran; this is
+protected draft/outbox/history and native application send/receive. An additive v2→v3 local
+schema upgrade now stores per-installation personal stars in SQLCipher after checking the same
+owner, device and signer. Native star/list operations validate completed history and current pins;
+no star preference is sent to Supabase or copied to Room. The existing starred screen merges
+this protected page with its legacy list while online and shows only native stars while offline;
+stars do not synchronize across devices. An absent (never-provisioned) vault has no native page;
+a damaged or locked existing vault fails closed rather than appearing empty.
+Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
+suite ran; this is
 **not** a cross-installation product acceptance, security review or approval to send before
 independent identity verification. Ordered membership Commits, recovery and epoch rotation
 are still missing; `verify_before_send` remains false. `tools/openmls-feasibility/` is an

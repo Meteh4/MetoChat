@@ -107,7 +107,7 @@ internal class FakeMlsApplicationStore(
         check(old == null || row.deliveryOrder > old.deliveryOrder)
         val already = history[row.id]
         check(already == null || already.content.contentEquals(opened.content))
-        history[row.id] = opened
+        history[row.id] = opened.copy(isStarred = already?.isStarred ?: false)
         cursors[row.conversationId] = MlsReceiveCursor(row.deliveryOrder, row.id)
         completed += row.id
         return opened
@@ -120,6 +120,22 @@ internal class FakeMlsApplicationStore(
         return history.values.asSequence().filter { it.conversationId == conversationId }
             .filter { before == null || it.createdAt < before.createdAt ||
                 it.createdAt == before.createdAt && it.messageId < before.messageId }
+            .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
+                .thenByDescending { it.messageId })
+            .take(limit).toList()
+    }
+
+    override suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean) {
+        check(ownerId == userId && localGroup)
+        val opened = history.getValue(messageId)
+        check(opened.conversationId == conversationId)
+        history[messageId] = opened.copy(isStarred = starred)
+    }
+
+    override suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage> {
+        check(ownerId == userId)
+        return history.values.asSequence().filter { it.isStarred }
+            .filter { before == null || it.createdAt < before }
             .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
                 .thenByDescending { it.messageId })
             .take(limit).toList()

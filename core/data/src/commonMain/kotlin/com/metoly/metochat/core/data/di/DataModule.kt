@@ -71,6 +71,7 @@ import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepositor
 import com.metoly.metochat.core.data.sticker.StickerAnimationNormalizer
 import com.metoly.metochat.core.data.sticker.StickerFileImporter
 import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
+import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
@@ -453,6 +454,7 @@ public val dataModule: Module = module {
         val native = getOrNull<MlsNativeSessionStore>()
         MlsApplicationRuntime(native?.let { store ->
             val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
+            val identity = get<DeviceIdentity>()
             MlsApplicationMessages(
                 native = store,
                 remote = remote,
@@ -460,6 +462,7 @@ public val dataModule: Module = module {
                 owner = get(),
                 applicationScope = get(named(APPLICATION_SCOPE)),
                 verifiedForSend = store::isVerifiedForSend,
+                hasLocalVault = { ownerId -> store.isEnrolled(ownerId, identity.deviceInfo().deviceId) },
             )
         })
     }

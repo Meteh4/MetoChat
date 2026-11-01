@@ -346,6 +346,42 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `MLS personal stars stay in native history and join the starred screen without legacy star writes`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("native-only star"))
+        runCurrent()
+        val id = latest.messages.single().id
+        network.isOnline.value = false
+        assertEquals(AppResult.Success(Unit), repository.setStarred(id, true))
+        runCurrent()
+        assertTrue(latest.messages.single().isStarred)
+        assertTrue(remote.starCalls.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+        val offlinePage = assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(null)).data
+        assertEquals(listOf(id), offlinePage.map { it.id }, "Native stars must be browsable offline")
+        network.isOnline.value = true
+        runCurrent()
+        val page = assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(null)).data
+        assertEquals(listOf(id), page.map { it.id })
+        assertEquals("native-only star", (page.single().content as MessageContent.Text).body)
+        assertTrue(page.single().isStarred)
+        assertEquals(AppResult.Success(Unit), repository.setStarred(id, false))
+        runCurrent()
+        assertFalse(latest.messages.single().isStarred)
+        assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(null)).data)
+        assertTrue(remote.starCalls.isEmpty())
+    }
+
+    @Test
     fun `locally protected MLS group vetoes a false legacy route before Room or network`() = runTest {
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
         val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)

@@ -56,10 +56,13 @@ internal class MlsApplicationMessagesTest {
         verified && user == alice && chat == conversation
     }
 
-    private fun TestScope.service(): MlsApplicationMessages = MlsApplicationMessages(
+    private fun TestScope.service(
+        hasLocalVault: (suspend (String) -> Boolean)? = null,
+    ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
         owner = owner, applicationScope = backgroundScope, verifiedForSend = checkVerified,
+        hasLocalVault = hasLocalVault,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -89,6 +92,42 @@ internal class MlsApplicationMessagesTest {
             .last().data.messages.map { (it.content as MessageContent.Text).body })
         assertEquals(1, native.completed.size, "Own wire is opened in receive order after the ack")
         assertEquals(remote.rows.single().id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
+    fun localStarWorksOfflineAndGlobalUnstarReloadsFromProtectedHistory() = runTest {
+        val row = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
+        remote.rows += row
+        native.incomingContent[row.id] = text(client, "only in SQLCipher")
+        val service = service()
+        val seen = watch(service)
+        assertFalse(seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single().isStarred)
+        online.value = false
+        runCurrent()
+        assertEquals(AppResult.Success(Unit), service.setStarred(row.id, true))
+        runCurrent()
+        assertTrue(seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single().isStarred)
+        val fromNative = assertIs<AppResult.Success<List<Message>>>(service.starred(null, 30)).data
+        assertEquals(listOf(row.id), fromNative.map { it.id.value })
+        assertEquals("only in SQLCipher", (fromNative.single().content as MessageContent.Text).body)
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            service.setStarred("88888888-8888-8888-8888-888888888888", true))
+        // A new screen/service has no timeline window. A native star page still authorizes its
+        // own unstar, without scanning Room or contacting the legacy set_message_star RPC.
+        val reopened = service()
+        assertIs<AppResult.Success<List<Message>>>(reopened.starred(null, 30))
+        assertEquals(AppResult.Success(Unit), reopened.setStarred(row.id, false))
+        assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(reopened.starred(null, 30)).data)
+    }
+
+    @Test
+    fun absentNativeEnrollmentIsEmptyButAnUnopenableVaultIsNot() = runTest {
+        val absent = service(hasLocalVault = { false })
+        assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(absent.starred(null, 30)).data)
+        val locked = service(hasLocalVault = { error("installed vault cannot open") })
+        assertEquals(AppResult.Failure(MessageError.DecryptionFailed), locked.starred(null, 30))
     }
 
     @Test
