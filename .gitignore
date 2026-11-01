@@ -24,6 +24,8 @@ node_modules/
 **/target/
 # Built separately with scripts/build-android-mls-native.sh; never commit unsigned native binaries.
 core/data/src/androidMain/jniLibs/*/libmetochat_mls*.so
+# Built per host by scripts/build-desktop-mls-native.*, never commit unsigned libraries.
+core/data/src/jvmMain/resources/metochat/mls-native/
 
 # Local Python tool and test bytecode.
 .venv/

@@ -182,10 +182,11 @@ public val dataModule: Module = module {
     }
     // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
     single { MlsRoutingGate(remote = get(), owner = get()) }
-    // New chat creation, Welcome publication and text send must use the SAME native device
-    // database. Android has an owner-bound Keystore/JNI provider; other targets still lack a
-    // provider and fail closed. On Android, first-observed pins never pass independent send
-    // verification, even after onboarding. Missing native/remote state never calls legacy RPCs.
+    // New chat creation, Welcome publication and text send use the SAME native device database.
+    // Android/iOS/Desktop each register an owner-bound OS-vault provider. First-observed pins
+    // never pass independent send verification, even after onboarding; missing native/remote
+    // state never calls legacy RPCs. Desktop needs matching native artifacts at build time and
+    // independently audited/signed artifacts before release.
     single {
         val native = getOrNull<MlsNativeSessionStore>()
         val activation = native?.let { store ->

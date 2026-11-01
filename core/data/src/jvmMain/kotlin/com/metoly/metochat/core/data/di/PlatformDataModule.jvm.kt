@@ -7,6 +7,13 @@ import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.auth.nativesignin.UnsupportedNativeIdTokenSource
 import com.metoly.metochat.core.data.connectivity.JvmNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.DesktopMlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.DesktopMlsSessionBridge
+import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
+import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
+import com.metoly.metochat.core.data.e2ee.NativeMlsSessionAdapter
+import com.metoly.metochat.core.data.local.NativeSessionEraser
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
 import com.metoly.metochat.core.data.media.AudioInspector
@@ -64,7 +71,22 @@ internal actual val platformDataModule: Module = module {
     single<PushMessaging> { UnsupportedPushMessaging }
     // Native desktop notifications + system tray presence (JDK SystemTray/TrayIcon, no extra dep).
     single<DesktopNotificationService> { AwtDesktopNotificationService() }
-    single<DeviceIdentity> { JvmDeviceIdentity(preferences = get()) }
+    single { JvmDeviceIdentity(preferences = get()) }
+    single<DeviceIdentity> { get<JvmDeviceIdentity>() }
+    // The real signed-in Desktop app uses the same owner-bound v1/v2 ABI, KMP adapter and
+    // post-registration onboarding as Android/iOS. Missing OS credentials or native artifacts
+    // make MLS unavailable; the common sender must never fall back to the old plaintext route.
+    single {
+        val identity = get<JvmDeviceIdentity>()
+        DesktopMlsSessionBridge({ identity.deviceInfo().deviceId },
+            rotateInstallation = identity::rotateInstallationId)
+    }
+    single<NativeSessionEraser> { get<DesktopMlsSessionBridge>() }
+    single<MlsNativeSessionStore> { NativeMlsSessionAdapter(bridge = get<DesktopMlsSessionBridge>(), owner = get()) }
+    single { MlsDeviceEnrollment(native = get<MlsNativeSessionStore>(), remote = get(), owner = get()) }
+    single<MlsDeviceOnboarding> {
+        DesktopMlsDeviceOnboarding(bridge = get(), enrollment = get(), owner = get())
+    }
     // No camera scanner on Desktop: the invite-link field and "Copy link" cover it (ADR 0047).
     single<QrCodeScanner> { UnsupportedQrCodeScanner }
     // Desktop has no home-screen widgets, but the publisher still needs a sink in the Koin graph.

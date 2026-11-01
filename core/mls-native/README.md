@@ -52,9 +52,9 @@ file-based stdout/stderr capture passed the **full 501/501 `core:data` suite**, 
 corrected adapter test. The iOS device archive, frameworks and product app remain unverified;
 this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
-tested. Desktop, complete offline/reconnect
-lifecycle and membership Commits, independent identity verification, full-database rollback
-detection and encrypted media remain open. Never ship the incomplete engine or substitute the disposable
+tested. Desktop native builds/product execution, complete offline/reconnect lifecycle and
+membership Commits, independent identity verification, full-database rollback detection and
+encrypted media remain open. Never ship the incomplete engine or substitute the disposable
 `tools/openmls-feasibility` probe (which also supports plaintext storage). `verify_before_send`
 stays in force and both mobile product adapters reject every unverified send; the isolated smoke
 tests use synthetic accounts and never contact Supabase.
@@ -112,6 +112,34 @@ review signatures/ABI/license inventory and package **all** supported ABIs befor
 For an emulator, install the x86_64 Rust target and rerun the script with `x86_64`.
 Report the first Rust/NDK/Gradle/test failure with the entire stacktrace; do not erase a real
 user's MLS database to make a failed open pass. The local test namespace is separate.
+
+## Desktop product host (code written; native build and runtime not verified)
+
+`core:data` now registers one Desktop `NativeMlsSessionAdapter` and a post-authenticated-device
+onboarding hook in the actual JVM application Koin graph. The same v1/v2 Rust SQLCipher handle
+backs local enrollment, first-observed unverified rosters, Welcome and epoch-1 application state.
+On macOS the DB key lives in an app-scoped, unsynchronised login Keychain item (Security.framework
+JNI, not a password on a command line); on Windows it is wrapped by CurrentUser DPAPI and only
+the ciphertext is saved in the private vault; on Linux it lives in the system Secret Service via
+`/usr/bin/secret-tool` (secret on stdin, not argv). Missing/locked OS storage, native libraries,
+changed installation, partial writes and missing keys fail closed. The desktop installation ID
+is no longer read from the backed-up general preferences; sign-out rotates it and invalidates
+OS credentials before deleting only the validated MLS vault. A process-wide file lock prevents
+two Desktop instances from opening the same native identity concurrently.
+
+Build the native pair **on each target host**, before any Desktop package task: macOS/Linux use
+`./scripts/build-desktop-mls-native.sh`; Windows x64 MSVC uses
+`./scripts/build-desktop-mls-native.ps1` in a VS Developer PowerShell. The scripts require Rust
+1.91+, a JDK with JNI headers, and Xcode CLT (`clang`) / Linux `cc` / Windows `cl.exe` as
+appropriate. Linux also requires a running Secret Service and the OS-provided `secret-tool` at
+runtime. The scripts put an ignored Rust cdylib, JNI shim and SHA-256 manifest in
+`core/data/src/jvmMain/resources/metochat/mls-native/<host>`; Desktop packaging refuses a
+missing native pair. The JVM checks both hashes and ABI version before use. No native binaries,
+keys, credentials or generated data are committed to Git. **None of these Desktop native
+builds, OS vaults, installation packages or live-server flows has run in this checkout.** A
+release still needs code signing, transitive license/artifact audit, OS storage review and real
+cross-platform tests. `verify_before_send=false` remains in force: wiring a native provider is
+not permission to send to an independently unverified device or fall back to plaintext.
 
 ## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
 

@@ -2,6 +2,7 @@
 
 import org.gradle.api.tasks.JavaExec
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -24,6 +25,60 @@ dependencies {
 tasks.withType<JavaExec>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
+
+// A distributable must never silently omit the SQLCipher/JNI pair and leave users with a
+// nonfunctional MLS-only chat. Build and audit the matching host artifacts manually first;
+// ordinary :desktopApp:run still starts but missing MLS binaries fail closed at runtime.
+val verifyDesktopMlsNativePackaging = tasks.register("verifyDesktopMlsNativePackaging") {
+    doLast {
+        val os = System.getProperty("os.name").lowercase()
+        val arch = when (System.getProperty("os.arch").lowercase()) {
+            "aarch64", "arm64" -> "arm64"
+            "amd64", "x86_64" -> "x64"
+            else -> error("Unsupported MLS desktop CPU")
+        }
+        val (platform, suffix) = when {
+            os.startsWith("mac") -> "macos-$arch" to ".dylib"
+            os.startsWith("windows") && arch == "x64" -> "windows-$arch" to ".dll"
+            os.startsWith("linux") -> "linux-$arch" to ".so"
+            else -> error("Unsupported MLS desktop OS")
+        }
+        val names = if (platform.startsWith("windows"))
+            listOf("metochat_mls_native$suffix", "metochat_mls_jni$suffix") else
+            listOf("libmetochat_mls_native$suffix", "libmetochat_mls_jni$suffix")
+        val directory = rootProject.file("core/data/src/jvmMain/resources/metochat/mls-native/$platform")
+        val manifest = directory.resolve("sha256.txt")
+        check(manifest.isFile && names.all { directory.resolve(it).isFile }) {
+            "Missing MLS desktop SQLCipher/JNI resources; run scripts/build-desktop-mls-native.sh " +
+                "(or .ps1 on Windows) before packaging. No plaintext fallback is permitted."
+        }
+        val entries = manifest.readLines().filter { it.isNotBlank() }.associate { line ->
+            val parts = line.trim().split(Regex("\\s+"))
+            check(parts.size == 2 && parts[0].matches(Regex("[0-9a-f]{64}")) &&
+                parts[1] in names) { "Invalid MLS desktop artifact manifest" }
+            parts[1] to parts[0]
+        }
+        check(entries.size == 2 && entries.keys == names.toSet()) { "Incomplete MLS native manifest" }
+        names.forEach { name ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            directory.resolve(name).inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == entries[name]) {
+                "MLS desktop native artifact hash mismatch"
+            }
+        }
+    }
+}
+tasks.matching { task ->
+    task.name == "createDistributable" || task.name == "createReleaseDistributable" ||
+        (task.name.startsWith("package") && listOf("Dmg", "Msi", "Deb").any { task.name.endsWith(it) })
+}.configureEach { dependsOn(verifyDesktopMlsNativePackaging) }
 
 compose.desktop {
     application {

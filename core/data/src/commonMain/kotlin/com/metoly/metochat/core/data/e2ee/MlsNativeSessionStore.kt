@@ -5,8 +5,9 @@ package com.metoly.metochat.core.data.e2ee
 /**
  * One owner-bound native database and key lifecycle for *both* initial Welcome and application
  * ratchets. Two independent providers would let the app activate a group it cannot send from,
- * or accept a Welcome without the same trusted device pins. No production implementation is
- * registered yet. Never substitute the unencrypted experimental SQLite store or a fake.
+ * or accept a Welcome without the same trusted device pins. Platform providers are registered
+ * for Android/iOS/Desktop; missing binaries or OS credentials still fail closed. Never substitute
+ * the unencrypted experimental SQLite store or a fake.
  */
 internal interface MlsNativeSessionStore : MlsNativeInitialGroupStore, MlsNativeApplicationStore,
     MlsNativeDraftStore, MlsNativeEnrollmentStore {
