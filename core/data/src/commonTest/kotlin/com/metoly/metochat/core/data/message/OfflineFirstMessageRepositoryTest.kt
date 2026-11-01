@@ -384,12 +384,12 @@ class OfflineFirstMessageRepositoryTest {
     @Test
     fun `MLS search query is never sent to the legacy server search`() = runTest {
         val repository = repository()
-        assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "public term"))
+        assertIs<AppResult.Success<*>>(repository.searchMessages(conversationId, "public term", after = null))
         assertEquals(listOf("public term"), remote.searchedQueries)
 
         mlsRemote.protectedConversations += CONVERSATION
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
-            repository.searchMessages(conversationId, "private message text"))
+            repository.searchMessages(conversationId, "private message text", after = null))
         assertEquals(listOf("public term"), remote.searchedQueries)
     }
 
@@ -399,7 +399,7 @@ class OfflineFirstMessageRepositoryTest {
         val repository = repository()
 
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
-            repository.searchMessages(conversationId, "private term"))
+            repository.searchMessages(conversationId, "private term", after = null))
         assertTrue(remote.searchedQueries.isEmpty())
     }
 
@@ -409,7 +409,7 @@ class OfflineFirstMessageRepositoryTest {
         val repository = repository()
 
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
-            repository.searchMessages(conversationId, "private term"))
+            repository.searchMessages(conversationId, "private term", after = null))
         assertTrue(remote.searchedQueries.isEmpty())
     }
 
