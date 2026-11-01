@@ -24,6 +24,7 @@ import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
+import com.metoly.metochat.core.data.fake.FakeMediaFileDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
@@ -34,6 +35,7 @@ import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
+import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
@@ -41,12 +43,17 @@ import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Compani
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.TARGET
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
 import com.metoly.metochat.core.domain.message.PollBallotContext
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.VideoEdits
@@ -212,6 +219,22 @@ class OfflineFirstMessageRepositoryTest {
             mlsMessages = mlsMessages,
             newClientId = clientIds ?: { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
+        )
+    }
+
+    /** Real sealed-file opener + the actual domain forward action; fakes model only the native
+     * store/relay, not attachment decryption or the repository's MLS routing/verification. */
+    private fun TestScope.mlsForward(repository: OfflineFirstMessageRepository): ForwardMessageUseCase {
+        val mediaFiles = PersistentMediaFileRepository(
+            remote = media, files = files, records = FakeMediaFileDao(),
+            clock = object : Clock {
+                override fun now(): Instant = Instant.fromEpochSeconds(0)
+            },
+            crypto = cryptoPlatform, ioDispatcher = StandardTestDispatcher(testScheduler), owner = owner,
+        )
+        return ForwardMessageUseCase(
+            repository, SendMessageUseCase(repository), DownloadMediaUseCase(mediaFiles),
+            DecryptMessageUseCase(cryptoPlatform, repository),
         )
     }
 
@@ -556,8 +579,9 @@ class OfflineFirstMessageRepositoryTest {
     fun `MLS photo and uploaded sticker use sealed objects and native history without a Room draft`() = runTest {
         mlsRemote.protectedConversations += CONVERSATION
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
-        val relay = FakeMlsApplicationRemote(ME, groupId)
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
             owner, backgroundScope, verifiedForSend = { _, _ -> true },
@@ -575,7 +599,7 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         val firstPath = media.uploadedPaths.single()
-        assertTrue(firstPath.startsWith("mls/$CONVERSATION/$ME/"))
+        assertTrue(firstPath.startsWith("mls/$CONVERSATION/$MLS_OWNER/"))
         assertEquals("0.bin", firstPath.substringAfterLast('/'))
         assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
         assertFalse(media.objects.getValue(firstPath).contentEquals(photo))
@@ -616,8 +640,9 @@ class OfflineFirstMessageRepositoryTest {
     fun `MLS unverified media never makes a plaintext scratch or uploads a byte`() = runTest {
         mlsRemote.protectedConversations += CONVERSATION
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
-        val relay = FakeMlsApplicationRemote(ME, groupId)
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
             owner, backgroundScope, verifiedForSend = { _, _ -> false },
@@ -878,6 +903,53 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `a hidden MLS ID outside the native window cannot reach the legacy forward RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply {
+            groupConversations = setOf(CONVERSATION)
+        }
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        })
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("only native"))
+        runCurrent()
+        val hidden = latest.messages.single().id
+        assertEquals(AppResult.Success(Unit), mls.hideForMe(listOf(hidden.value)))
+        assertNull(mls.loadedMessage(hidden.value))
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(hidden, targetId))
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `a stale Room row in an MLS chat cannot authorize the legacy forward RPC`() = runTest {
+        val stale = remote.storeFromPeer("before this chat became MLS-only")
+        messageDao.upsert(listOf(stale.toDomain().toEntity()))
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply {
+            groupConversations = setOf(CONVERSATION)
+        }
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed),
+            repository.forwardMessage(MessageId(stale.id), targetId))
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
     fun `MLS forward keeps the target send verification gate`() = runTest {
         mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
@@ -904,8 +976,9 @@ class OfflineFirstMessageRepositoryTest {
     fun `MLS media cannot forward its source chat object key or path to another chat`() = runTest {
         mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
-        val relay = FakeMlsApplicationRemote(ME, groupId)
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
             owner, backgroundScope, verifiedForSend = { _, _ -> true },
@@ -927,6 +1000,427 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
         assertEquals(1, relay.sent.size, "Only the original MLS wire should leave the device")
         assertEquals(1, media.uploadedPaths.size, "Forward must not copy or expose the original media key")
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS photo forward downloads authenticated source and seals a fresh target object`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "55555555-5555-5555-5555-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/photo.jpg"] = photo
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", photo.size.toLong(), "image/jpeg")),
+            "Only inside MLS",
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+        val oldImage = assertIs<MessageContent.Image>(source.content).image
+        val oldReference = assertIs<MediaSource.Remote>(oldImage.source)
+        assertFalse(media.objects.getValue(oldReference.path).contentEquals(photo))
+        assertEquals(1, media.uploadedPaths.size)
+
+        assertEquals(AppResult.Success(Unit), mlsForward(repository)(source.id, targetId))
+        runCurrent()
+        assertEquals(2, relay.sent.size, "A new MLS application wire is sent to the target")
+        assertEquals(2, media.uploadedPaths.size)
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch { repository.observeMessages(targetId).collect { targetResults += it } }
+        runCurrent()
+        val forwarded = targetResults.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single()
+        val copy = assertIs<MessageContent.Image>(forwarded.content)
+        val newReference = assertIs<MediaSource.Remote>(copy.image.source)
+        assertEquals("Only inside MLS", copy.caption)
+        assertNotEquals(oldReference.path, newReference.path)
+        assertNotEquals(oldReference.key, newReference.key)
+        assertEquals(TARGET, forwarded.conversationId.value)
+        assertEquals("jpg", newReference.fileExtension)
+        assertFalse(media.objects.getValue(newReference.path).contentEquals(photo),
+            "Storage must receive ciphertext, not the forwarded plaintext")
+        assertFalse(media.objects.getValue(oldReference.path).contentEquals(media.objects.getValue(newReference.path)),
+            "The original ciphertext must never be copied verbatim")
+        val opened = Buffer()
+        EncryptedFiles.open(
+            cryptoPlatform, assertNotNull(newReference.key),
+            Buffer().apply { write(media.objects.getValue(newReference.path)) }, opened,
+            expectedPlaintextBytes = photo.size.toLong(),
+        )
+        assertTrue(opened.readByteArray().contentEquals(photo))
+        assertTrue(remote.forwarded.isEmpty(), "The legacy relay cannot copy MLS media")
+        assertTrue(outboxDao.rows.value.isEmpty(), "No source key, filename or plaintext draft in Room")
+        assertTrue(messageDao.sortKeys(TARGET).isEmpty(), "Target history lives in the native vault")
+    }
+
+    @Test
+    fun `an authenticated peer MLS photo forwards as this owner's fresh ciphertext`() = runTest {
+        owner.userId.value = MLS_OWNER
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "eeeeeeee-eeee-eeee-eeee-${(++nextId).toString().padStart(12, '0')}"
+        })
+        val peerClient = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        val peerId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val peerPath = "mls/$CONVERSATION/$MLS_PEER/$peerClient/0.bin"
+        val key = cryptoPlatform.newFileKey()
+        val photo = ByteArray(160) { it.toByte() }
+        val sealed = Buffer()
+        EncryptedFiles.seal(cryptoPlatform, key, Buffer().apply { write(photo) }, sealed)
+        media.objects[peerPath] = sealed.readByteArray()
+        val row = relay.row(peerId, peerClient, CONVERSATION, MLS_PEER)
+        relay.rows += row
+        native.incomingContent[peerId] = SealedContent.encodeMls(
+            MessageContent.Image(com.metoly.metochat.core.model.message.ImageAttachment(
+                MediaSource.Remote(peerPath, key, photo.size.toLong(), "jpg"),
+                sizeBytes = photo.size.toLong(), mimeType = "image/jpeg",
+            ), "From a peer"),
+            SealedContent.Context(CONVERSATION, peerClient),
+        )
+        observe(repository)
+        val source = latest.messages.single()
+        assertEquals(MLS_PEER, source.senderId.value)
+        assertEquals(peerId, source.id.value)
+
+        assertEquals(AppResult.Success(Unit), mlsForward(repository)(source.id, targetId))
+        runCurrent()
+        assertEquals(1, relay.sent.size)
+        assertEquals(1, media.uploadedPaths.size)
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch { repository.observeMessages(targetId).collect { targetResults += it } }
+        runCurrent()
+        val forwarded = targetResults.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single()
+        val content = assertIs<MessageContent.Image>(forwarded.content)
+        val targetRef = assertIs<MediaSource.Remote>(content.image.source)
+        assertEquals(MLS_OWNER, forwarded.senderId.value)
+        assertEquals("From a peer", content.caption)
+        assertTrue(targetRef.path.startsWith("mls/$TARGET/$MLS_OWNER/"))
+        assertNotEquals(peerPath, targetRef.path)
+        assertNotEquals(key, targetRef.key)
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS album forward rekeys every ordered photo for the destination`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "cccccccc-cccc-cccc-cccc-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val images = (1..2).map { index ->
+            val path = "picked/$index.jpg"
+            files.files[path] = ByteArray(128) { index.toByte() }
+            LocalFile(path, "$index.jpg", 128, "image/jpeg")
+        }
+        repository.sendMessage(conversationId, MessageDraft.Images(images, "Album caption"))
+        runCurrent()
+        val original = latest.messages.single()
+        val source = assertIs<MessageContent.MultiImage>(original.content)
+        val originalRefs = source.images.map { assertIs<MediaSource.Remote>(it.source) }
+        assertEquals(2, media.uploadedPaths.size)
+
+        assertEquals(AppResult.Success(Unit), mlsForward(repository)(original.id, targetId))
+        runCurrent()
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch { repository.observeMessages(targetId).collect { targetResults += it } }
+        runCurrent()
+        val forwarded = assertIs<MessageContent.MultiImage>(targetResults
+            .filterIsInstance<AppResult.Success<MessageTimeline>>().last().data.messages.single().content)
+        val newRefs = forwarded.images.map { assertIs<MediaSource.Remote>(it.source) }
+        assertEquals("Album caption", forwarded.caption)
+        assertEquals(2, newRefs.size)
+        assertEquals(4, media.uploadedPaths.size)
+        assertEquals(2, newRefs.map { it.path }.distinct().size)
+        for (index in newRefs.indices) {
+            assertNotEquals(originalRefs[index].path, newRefs[index].path)
+            assertNotEquals(originalRefs[index].key, newRefs[index].key)
+            val opened = Buffer()
+            EncryptedFiles.open(cryptoPlatform, assertNotNull(newRefs[index].key),
+                Buffer().apply { write(media.objects.getValue(newRefs[index].path)) }, opened, 128L)
+            assertTrue(opened.readByteArray().contentEquals(files.files.getValue(images[index].uri)))
+        }
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS video forward regenerates and rekeys its poster without exposing the old object`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val poster = ByteArray(128) { 42.toByte() }
+        val video = ByteArray(512) { (it % 251).toByte() }
+        val repository = repository(
+            mlsMessages = mls,
+            videoInspector = FakeVideoInspector(VideoDetails(
+                width = 320, height = 240, durationMillis = 2_000, thumbnailJpeg = poster,
+            )),
+            clientIds = { "dddddddd-dddd-dddd-dddd-${(++nextId).toString().padStart(12, '0')}" },
+        )
+        observe(repository)
+        files.files["picked/clip.mp4"] = video
+        repository.sendMessage(conversationId, MessageDraft.Video(
+            LocalFile("picked/clip.mp4", "clip.mp4", video.size.toLong(), "video/mp4"), "A clip",
+        ))
+        runCurrent()
+        val original = latest.messages.single()
+        val old = assertIs<MessageContent.Video>(original.content).video
+        val oldMedia = assertIs<MediaSource.Remote>(old.source)
+        val oldPoster = assertIs<MediaSource.Remote>(old.thumbnail)
+        assertEquals(2, media.uploadedPaths.size)
+
+        assertEquals(AppResult.Success(Unit), mlsForward(repository)(original.id, targetId))
+        runCurrent()
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch { repository.observeMessages(targetId).collect { targetResults += it } }
+        runCurrent()
+        val content = assertIs<MessageContent.Video>(targetResults
+            .filterIsInstance<AppResult.Success<MessageTimeline>>().last().data.messages.single().content)
+        val newMedia = assertIs<MediaSource.Remote>(content.video.source)
+        val newPoster = assertIs<MediaSource.Remote>(content.video.thumbnail)
+        assertEquals("A clip", content.caption)
+        assertEquals("mp4", newMedia.fileExtension)
+        assertEquals("jpg", newPoster.fileExtension)
+        assertEquals(4, media.uploadedPaths.size)
+        assertNotEquals(oldMedia.path, newMedia.path)
+        assertNotEquals(oldMedia.key, newMedia.key)
+        assertNotEquals(oldPoster.path, newPoster.path)
+        assertNotEquals(oldPoster.key, newPoster.key)
+        val openedPoster = Buffer()
+        EncryptedFiles.open(cryptoPlatform, assertNotNull(newPoster.key),
+            Buffer().apply { write(media.objects.getValue(newPoster.path)) }, openedPoster,
+            expectedPlaintextBytes = poster.size.toLong())
+        assertTrue(openedPoster.readByteArray().contentEquals(poster))
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS voice forward copies its downloaded recording without deleting original offline cache`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "88888888-8888-8888-8888-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val voice = ByteArray(1024) { (it % 251).toByte() }
+        val path = "${files.recordingsDirectory()}/original.m4a"
+        files.files[path] = voice
+        repository.sendMessage(conversationId, MessageDraft.VoiceNote(RecordedAudio(
+            LocalFile(path, "original.m4a", voice.size.toLong(), "audio/mp4"),
+            durationMillis = 2_000, waveform = listOf(1, 10, 50),
+        )))
+        runCurrent()
+        val original = latest.messages.single()
+        val oldAudio = assertIs<MessageContent.Audio>(original.content).audio
+        val oldPath = assertIs<MediaSource.Remote>(oldAudio.source).path
+
+        assertEquals(AppResult.Success(Unit), mlsForward(repository)(original.id, targetId))
+        runCurrent()
+        assertEquals(2, media.uploadedPaths.size)
+        assertEquals(2, relay.sent.size)
+        assertTrue(files.files.keys.any { it.startsWith("cache/downloads/mls-cache/") },
+            "Preparing the forward must COPY the opened source, not move its offline copy")
+        val targetResults = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch { repository.observeMessages(targetId).collect { targetResults += it } }
+        runCurrent()
+        val content = assertIs<MessageContent.Audio>(targetResults
+            .filterIsInstance<AppResult.Success<MessageTimeline>>().last().data.messages.single().content)
+        val newAudio = assertIs<MediaSource.Remote>(content.audio.source)
+        assertEquals("m4a", newAudio.fileExtension)
+        assertEquals(oldAudio.durationMillis, content.audio.durationMillis)
+        assertEquals(oldAudio.waveform, content.audio.waveform)
+        assertNotEquals(oldPath, newAudio.path)
+        val opened = Buffer()
+        EncryptedFiles.open(
+            cryptoPlatform, assertNotNull(newAudio.key),
+            Buffer().apply { write(media.objects.getValue(newAudio.path)) }, opened,
+            expectedPlaintextBytes = voice.size.toLong(),
+        )
+        assertTrue(opened.readByteArray().contentEquals(voice))
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS media forward refuses unverified target before downloading source ciphertext`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val allowed: suspend (String, String) -> Boolean = { _, chat -> chat == CONVERSATION }
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner, allowed),
+            owner, backgroundScope, verifiedForSend = allowed,
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "66666666-6666-6666-6666-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        files.files["picked/photo.jpg"] = ByteArray(128) { it.toByte() }
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", 128, "image/jpeg")),
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired), mlsForward(repository)(source.id, targetId))
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, relay.sent.size)
+        assertTrue(files.files.keys.none { it.startsWith("cache/downloads/mls-cache/") },
+            "No source object may be downloaded before target verification")
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS media cannot be forwarded from a stale window when exact native history is locked`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "bbbbbbbb-bbbb-bbbb-bbbb-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        files.files["picked/photo.jpg"] = ByteArray(128) { it.toByte() }
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", 128, "image/jpeg")),
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+        native.authenticatedRecordError = true
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), mlsForward(repository)(source.id, targetId))
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, relay.sent.size)
+        assertTrue(files.files.keys.none { it.startsWith("cache/downloads/mls-cache/") })
+        assertTrue(remote.forwarded.isEmpty())
+    }
+
+    @Test
+    fun `tampered MLS source media fails to open and cannot produce a forward`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "99999999-9999-9999-9999-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        files.files["picked/photo.jpg"] = ByteArray(128) { it.toByte() }
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", 128, "image/jpeg")),
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+        val path = assertIs<MediaSource.Remote>(assertIs<MessageContent.Image>(source.content).image.source).path
+        media.objects.getValue(path)[10] = (media.objects.getValue(path)[10].toInt() xor 1).toByte()
+
+        assertEquals(AppResult.Failure(MessageError.FileUnreadable), mlsForward(repository)(source.id, targetId))
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, relay.sent.size)
+        assertTrue(files.files.keys.none { it.startsWith("cache/downloads/mls-cache/") },
+            "Failed authentication must remove all partial plaintext and sealed cache copies")
+        assertTrue(remote.forwarded.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `MLS media forward aborts an account switch before queueing a plaintext draft`() = runTest {
+        mlsRemote.protectedConversations += setOf(CONVERSATION, TARGET)
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        owner.userId.value = MLS_OWNER // MLS Storage paths require a UUID sender.
+        val native = FakeMlsApplicationStore(MLS_OWNER, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(MLS_OWNER, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        var nextId = 0
+        val repository = repository(mlsMessages = mls, clientIds = {
+            "77777777-7777-7777-7777-${(++nextId).toString().padStart(12, '0')}"
+        })
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/photo.jpg"] = photo
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/photo.jpg", "photo.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
+        val source = latest.messages.single()
+        val result = repository.forwardNativeMlsMedia(source.id, targetId) { content ->
+            assertIs<MessageContent.Image>(content)
+            owner.userId.value = PEER // A download or gallery permission prompt suspended here.
+            AppResult.Success(MessageDraft.Images(listOf(LocalFile(
+                "picked/photo.jpg", "photo.jpg", photo.size.toLong(), "image/jpeg",
+            ))))
+        }
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.SessionExpired), result)
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, relay.sent.size)
         assertTrue(remote.forwarded.isEmpty())
         assertTrue(outboxDao.rows.value.isEmpty())
     }
@@ -2652,6 +3146,8 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     private companion object {
+        const val MLS_OWNER = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+        const val MLS_PEER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
         const val AUDIO_DURATION_MILLIS = 95_000L
     }
 }

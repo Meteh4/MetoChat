@@ -215,6 +215,32 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun forwardReopensExactNativeHistoryAndRefusesLockedOrLocallyHiddenSources() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "native source"))
+        val id = remote.rows.single().id
+        val opened = watch(service).filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.single()
+        assertEquals(opened, service.authenticatedForwardSource(id, alice))
+
+        native.authenticatedRecordError = true // The visible in-memory window is now stale.
+        assertNull(service.authenticatedForwardSource(id, alice))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.forwardInline(
+            id, conversation, "55555555-5555-5555-5555-555555555555", alice,
+        ))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, remote.sent.size)
+
+        native.authenticatedRecordError = false
+        assertEquals(AppResult.Success(Unit), service.hideForMe(listOf(id)))
+        assertNull(service.authenticatedForwardSource(id, alice))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.forwardInline(
+            id, conversation, "66666666-6666-6666-6666-666666666666", alice,
+        ))
+        assertEquals(1, remote.sent.size)
+    }
+
+    @Test
     fun widgetReadsOnlyAuthenticatedNativeMetadataAndNeverSerializesPlaintext() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
         remote.rows += row

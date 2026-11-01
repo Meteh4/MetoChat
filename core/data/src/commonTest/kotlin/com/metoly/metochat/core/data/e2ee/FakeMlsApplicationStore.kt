@@ -29,6 +29,7 @@ internal class FakeMlsApplicationStore(
     /** When set, model an installation with both native MLS and unrelated legacy chats. */
     var groupConversations: Set<String>? = null
     var localGroupError = false
+    var authenticatedRecordError = false
     var failNextStage = false
     var loadError = false
     var prepareCalls = 0
@@ -132,6 +133,7 @@ internal class FakeMlsApplicationStore(
     override suspend fun authenticatedRecord(
         ownerId: String, conversationId: String, messageId: String,
     ): MlsOpenedApplicationMessage? {
+        if (authenticatedRecordError) error("test native exact history unavailable")
         check(ownerId == userId && localGroup)
         return history[messageId]?.takeIf { it.conversationId == conversationId }
     }

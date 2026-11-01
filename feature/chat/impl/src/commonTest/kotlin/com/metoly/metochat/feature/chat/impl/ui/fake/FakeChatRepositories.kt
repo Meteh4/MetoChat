@@ -174,6 +174,24 @@ class FakeMessageRepository : MessageRepository {
         return actionResult
     }
 
+    override suspend fun forwardNativeMlsMedia(
+        sourceMessageId: MessageId,
+        targetConversationId: ConversationId,
+        copyToDraft: suspend (MessageContent) -> AppResult<MessageDraft, MessageError>,
+    ): EmptyResult<MessageError> {
+        forwardGate?.await()
+        forwarded += sourceMessageId to targetConversationId
+        if (actionResult is AppResult.Failure) return actionResult
+        val source = stored[sourceMessageId] ?: return AppResult.Failure(MessageError.MessageNotFound)
+        return when (val copy = copyToDraft(source.content)) {
+            is AppResult.Failure -> AppResult.Failure(copy.error)
+            is AppResult.Success -> {
+                sendMessage(targetConversationId, copy.data)
+                AppResult.Success(Unit)
+            }
+        }
+    }
+
     override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
         sent += draft
         replies += replyTo

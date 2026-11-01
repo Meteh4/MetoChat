@@ -512,8 +512,13 @@ internal class MessagePreparer(
         return path
     }
 
-    /** Moves the recording (it belongs to the app, not to the user's files) into the work directory. */
+    /** Move only a *new* recording owned by the composer. A forwarded voice note is a downloaded
+     * media/cache copy: moving or deleting it would break the original message's offline playback
+     * (and could remove another account's validated cache copy during a sign-out). */
     private suspend fun keepRecording(uri: String, workDirectory: String, name: String): String {
+        if (!uri.startsWith("${files.recordingsDirectory()}/")) {
+            return keepCopy(uri, workDirectory, name)
+        }
         val path = files.child(workDirectory, name)
         files.createDirectory(workDirectory)
         val moved = suspendRunCatching { files.move(uri, path) }

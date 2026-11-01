@@ -47,6 +47,7 @@ import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipa
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
+import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -65,6 +66,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isSealableEndToEnd
 import com.metoly.metochat.core.model.message.withEditedText
 import com.metoly.metochat.core.model.media.FileKey
@@ -531,8 +533,18 @@ internal class OfflineFirstMessageRepository(
             log.w { "Message dropped: nobody is signed in" }
             return
         }
+        enqueueForOwner(userId, conversationId, ClientMessageId(newClientId()), draft, replyTo)
+    }
+
+    /** A media forward has already authenticated its source and captured [userId] before its
+     * download. Never re-read the CURRENT owner to queue that plaintext under another account. */
+    private fun enqueueForOwner(
+        userId: String, conversationId: ConversationId, clientId: ClientMessageId,
+        draft: MessageDraft, replyTo: ReplyPreview?,
+    ): Boolean {
+        if (owner.userId.value != userId) return false
         val store = store(userId, conversationId)
-        val clientId = ClientMessageId(newClientId())
+        if (owner.userId.value != userId) return false
         val plan = preparer.planWithoutFiles(draft)
         val textDraft = draft as? MessageDraft.Text
         val optimisticPreview = textDraft
@@ -560,6 +572,7 @@ internal class OfflineFirstMessageRepository(
         // JSON outbox until the server has *positively* identified this as a legacy chat.
         // MLS messages instead enter a separately encrypted native transactional outbox.
         deliver(store, clientId)
+        return true
     }
 
     /**
@@ -1192,6 +1205,10 @@ internal class OfflineFirstMessageRepository(
             if (mlsMessages?.loadedMessage(sourceMessageId.value) != null) {
                 throw MessagePreparationException(MessageError.ActionNotAllowed)
             }
+            // A native ID outside the current window is still not a legacy row. Require a
+            // locally stored source in an EXPLICIT legacy-routed chat before the old copy RPC.
+            // This also refuses stale Room rows whose chat has since become MLS-only.
+            requireLegacyMessageRows(listOf(sourceMessageId.value))
             if (requiresSealedSend(targetConversationId)) {
                 throw MessagePreparationException(MessageError.ActionNotAllowed)
             }
@@ -1205,6 +1222,80 @@ internal class OfflineFirstMessageRepository(
             val target = owner.userId.value?.let { userId -> stores.value[storeKey(userId, targetConversationId)] }
             if (target != null) transactions.write { target.pager.insert(listOf(forwarded.toEntity())) }
         }
+
+    /** MLS media cannot use the relay's copy RPC or reuse a source key/path. Opening its source
+     * object is delegated to the domain downloader ONLY after native provenance and the target's
+     * verification gate have been checked. The normal MLS send pipeline then makes a fresh client
+     * ID, encrypted file(s) and protected application wire in the target conversation. */
+    override suspend fun forwardNativeMlsMedia(
+        sourceMessageId: MessageId,
+        targetConversationId: ConversationId,
+        copyToDraft: suspend (MessageContent) -> AppResult<MessageDraft, MessageError>,
+    ): EmptyResult<MessageError> = runAction("Forwarding protected media") {
+        val userId = owner.userId.value ?: throw MessagePreparationException(MessageError.SessionExpired)
+        val native = mlsMessages ?: throw MessagePreparationException(MessageError.ActionNotAllowed)
+        if (mlsMode(targetConversationId.value) != MlsRoutingMode.MlsOnly) {
+            throw MessagePreparationException(MessageError.ActionNotAllowed)
+        }
+        val source = native.authenticatedForwardSource(sourceMessageId.value, userId)
+            ?: throw MessagePreparationException(MessageError.ActionNotAllowed)
+        if (mlsMode(source.conversationId.value) != MlsRoutingMode.MlsOnly ||
+            !source.content.isForwardableMlsMedia()
+        ) throw MessagePreparationException(MessageError.ActionNotAllowed)
+        val clientId = ClientMessageId(newClientId())
+        native.preflightMediaUpload(targetConversationId.value, clientId.value)?.let { reason ->
+            throw MessagePreparationException(reason)
+        }
+        if (owner.userId.value != userId) throw MessagePreparationException(MessageError.SessionExpired)
+
+        val copied = when (val result = copyToDraft(source.content)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> throw MessagePreparationException(result.error)
+        }
+        val draft = MessageDraftValidator.normalize(copied)
+        if (!source.content.matchesForwardDraft(draft)) {
+            throw MessagePreparationException(MessageError.ActionNotAllowed)
+        }
+        MessageDraftValidator.validate(draft)?.let { reason -> throw MessagePreparationException(reason) }
+
+        // The download suspended: a sign-out, local hide, route change or revoked trust must not
+        // retarget the plaintext to a different account or an old upload/forward route. Neither
+        // the source key nor its Storage path is included in the new draft's encrypted wire.
+        if (owner.userId.value != userId) throw MessagePreparationException(MessageError.SessionExpired)
+        if (native.authenticatedForwardSource(sourceMessageId.value, userId) != source ||
+            mlsMode(source.conversationId.value) != MlsRoutingMode.MlsOnly ||
+            mlsMode(targetConversationId.value) != MlsRoutingMode.MlsOnly
+        ) throw MessagePreparationException(MessageError.ActionNotAllowed)
+        native.preflightMediaUpload(targetConversationId.value, clientId.value)?.let { reason ->
+            throw MessagePreparationException(reason)
+        }
+        if (!enqueueForOwner(userId, targetConversationId, clientId, draft, null)) {
+            throw MessagePreparationException(MessageError.SessionExpired)
+        }
+        // A queued media send reports upload/commit errors on its outgoing bubble, like any
+        // other file send. No plaintext draft or source reference is persisted in Room.
+    }
+
+    private fun MessageContent.isForwardableMlsMedia(): Boolean = when (this) {
+        is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
+        is MessageContent.Audio, is MessageContent.AudioFile, is MessageContent.Document -> true
+        is MessageContent.Sticker -> art is StickerArt.Uploaded
+        else -> false
+    }
+
+    /** Refuse a callback which silently changes the kind, drops an album item or substitutes
+     * a different public document/audio name before queueing the target's encrypted copy. */
+    private fun MessageContent.matchesForwardDraft(draft: MessageDraft): Boolean = when (this) {
+        is MessageContent.Image -> draft is MessageDraft.Images && draft.files.size == 1
+        is MessageContent.MultiImage -> draft is MessageDraft.Images && draft.files.size == images.size
+        is MessageContent.Video -> draft is MessageDraft.Video
+        is MessageContent.Audio -> draft is MessageDraft.VoiceNote &&
+            draft.recording.durationMillis == audio.durationMillis && draft.recording.waveform == audio.waveform
+        is MessageContent.AudioFile -> draft is MessageDraft.AudioFile && draft.file.name == audio.fileName
+        is MessageContent.Document -> draft is MessageDraft.Document && draft.file.name == document.fileName
+        is MessageContent.Sticker -> art is StickerArt.Uploaded && draft is MessageDraft.UploadedSticker
+        else -> false
+    }
 
     /**
      * Owner-bound attempt for this forward. A retry of the forward that failed last reuses its id,

@@ -299,12 +299,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       MLS group permits the legacy sealed opener only after an explicit legacy routing answer;
       an unknown/MLS-only route or locked vault blanks the preview. Tests for the opener, receiver
       and both repository lists are written but have not been run in this sandbox.
-    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,
-      location or bundled sticker to another MLS chat generates a fresh conversation-bound MLS
-      ciphertext and drops the source quote/mentions. Legacy sources cannot be laundered into MLS,
-      nor can an MLS source be copied by the legacy forward RPC. The target's verification policy
-      still gates the send. Media forwards remain blocked until fresh target-bound object keys and
-      paths can be created without exposing the original chat's attachments.
+    - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
+      text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
+      ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,
+      audio/voice, document and uploaded-sticker forwards now open their authenticated source
+      objects locally and queue a new target-bound native send with fresh per-object keys/paths;
+      they never copy the source object's key or ciphertext through the relay. Source and target
+      routing, a fresh exact native-history/pin lookup, owner and the target verification gate are
+      checked before the download and again before queueing. The same exact lookup now guards
+      file-free forwards against a stale in-memory window. The outgoing bubble reports later
+      upload/commit errors; a successful forward action only means queued, not delivered. The
+      source voice cache is copied rather than moved. Unknown/mixed routes remain blocked, and a
+      hidden native ID or stale Room row from an MLS chat cannot reach the legacy forward RPC.
+      Self/peer photo, album, video/poster, voice, tampered object, locked native history,
+      verification, account-switch, UI and legacy-downgrade regressions were written but not
+      executed here; document/audio-file/sticker forwards and real recipient playback still need
+      acceptance.
     - [x] **Code written (not device-accepted):** photos/albums, video/poster, audio/voice,
       documents and uploaded stickers now enter a separate MLS ciphertext bucket through the
       native protected message outbox. Plaintext captions, original filenames and per-file keys
@@ -326,8 +336,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Storage object names are generated indices with an invariant `.bin` suffix; the playback
       extension is sealed inside MLS and only reconstructed in local cache. Photo/sticker auto-
       rendering accepts known raster MIME/extension pairs, not executable SVG/HTML claims. Immutable ciphertext
-      scratch is reused on retry to prevent AES-GCM nonce reuse. PGlite RLS
-      tests exercise member, pending, removed, malformed-path and legacy-bucket denial.
+      scratch is reused on retry to prevent AES-GCM nonce reuse. MLS media forwards now decrypt
+      a verified source locally and enter this SAME upload path with new target-scoped keys and
+      object names; the forward action must pass the verification gate before any download. The
+      source voice recording's offline cache is no longer moved into the outbox. PGlite RLS tests
+      exercise member, pending, removed, malformed-path and legacy-bucket denial; new Kotlin
+      forwarding regressions are written, not run in this sandbox.
     - **Still open:** no cross-installation/device media acceptance or release review; unconfirmed
       ciphertext orphans need a reviewed retention policy; group photos and protected persistent
       download metadata are not implemented. A malicious client can upload raw bytes declared as

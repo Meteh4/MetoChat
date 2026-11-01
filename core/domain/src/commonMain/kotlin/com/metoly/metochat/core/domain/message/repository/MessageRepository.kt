@@ -153,9 +153,9 @@ public interface MessageRepository {
     /**
      * Copies file-free content into another conversation of the signed-in user (ADR 0005 §8).
      * In a legacy chat, the server copies text, locations, polls (without votes) and bundled
-     * stickers; a retry uses the same client ID. For MLS→MLS, only content opened in this owner's
-     * native history is re-encrypted as a fresh target-bound wire. Media forwards are blocked
-     * until they can re-key and re-upload safely; cross-transport native copies are refused.
+     * stickers; a retry uses the same client ID. For MLS→MLS, only file-free content opened in
+     * this owner's native history is re-encrypted as a fresh target-bound wire. File-bearing MLS
+     * forwards use [forwardNativeMlsMedia] instead; cross-transport copies are refused.
      *
      * Like every action on a stored message this needs the server's answer, so it is online-only
      * (R-OFF-10) and fails with [MessageError.Network] offline. The server refuses a target the
@@ -173,6 +173,23 @@ public interface MessageRepository {
         sourceMessageId: MessageId,
         targetConversationId: ConversationId,
     ): EmptyResult<MessageError>
+
+    /**
+     * Re-send a file-bearing message from authenticated, owner-bound native MLS history. The
+     * repository checks the source and the target's verification gate BEFORE invoking [copyToDraft]
+     * (which downloads and opens the source object's ciphertext locally), then rechecks ownership,
+     * routing and the gate before queueing a new, target-bound encrypted media send. It never
+     * accepts a Room row as the source or sends an MLS media path/key through a legacy RPC.
+     *
+     * Success means the new message was queued, NOT delivered: preparation, fresh-key encryption
+     * and upload continue in the target's outgoing bubble, which reports any later failure.
+     * The default refuses rather than letting an implementation without a native store downgrade.
+     */
+    public suspend fun forwardNativeMlsMedia(
+        sourceMessageId: MessageId,
+        targetConversationId: ConversationId,
+        copyToDraft: suspend (MessageContent) -> AppResult<MessageDraft, MessageError>,
+    ): EmptyResult<MessageError> = AppResult.Failure(MessageError.ActionNotAllowed)
 
     /**
      * One page of the signed-in user's starred messages, newest first. [before] is the exact

@@ -149,7 +149,7 @@ internal class MlsApplicationMessages(
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-        val content = when (val value = loadedMessage(sourceMessageId, userId)?.content) {
+        val content = when (val value = authenticatedForwardSource(sourceMessageId, userId)?.content) {
             is MessageContent.Text, is MessageContent.Location -> value
             is MessageContent.Sticker -> value.takeIf { it.art is StickerArt.Bundled }
             else -> null
@@ -376,6 +376,30 @@ internal class MlsApplicationMessages(
             .filter { it.id.value == messageId }
             .take(2).toList()
         return matches.singleOrNull()?.takeIf { owner.userId.value == userId }
+    }
+
+    /** Forwarding requires BOTH the previously opened UI row and a fresh exact native history
+     * lookup under the current owner/pins. The latter also rejects a row hidden since the UI was
+     * opened. A locked vault or changed binding is not permission to use the legacy forward RPC. */
+    suspend fun authenticatedForwardSource(messageId: String, expectedOwnerId: String): Message? {
+        val cached = loadedMessage(messageId, expectedOwnerId) ?: return null
+        val conversationId = cached.conversationId.value
+        return try {
+            lockFor(expectedOwnerId, conversationId).withLock {
+                if (owner.userId.value != expectedOwnerId ||
+                    !native.hasLocalGroup(expectedOwnerId, conversationId)
+                ) return@withLock null
+                val record = native.authenticatedRecord(expectedOwnerId, conversationId, messageId)
+                    ?.takeUnless { it.isHidden } ?: return@withLock null
+                if (record.messageId != messageId) throw MlsContentRejected()
+                val fresh = record.toMessage(conversationId)
+                fresh.takeIf { it == cached && owner.userId.value == expectedOwnerId }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** A local personal preference, never an MLS event or a legacy star RPC. A chat message
