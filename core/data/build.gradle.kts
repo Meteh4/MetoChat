@@ -21,13 +21,22 @@ kotlin {
     // built manually before linking; no probe or plaintext fallback is linked into the app.
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         val rustTarget = if (target.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
+        val archive = rootProject.file(
+            "core/mls-native/target/$rustTarget/release/libmetochat_mls_native.a",
+        )
         target.compilations.getByName("main").cinterops.create("metochatMls") {
             defFile(project.file("src/nativeInterop/cinterop/metochatMls.def"))
             includeDirs(rootProject.file("core/mls-native/include"))
             linkerOpts(
-                "-L${rootProject.file("core/mls-native/target/$rustTarget/release").absolutePath}",
+                "-L${archive.parentFile.absolutePath}",
                 "-lmetochat_mls_native", "-framework", "Security",
             )
+        }
+        // C interop resolves declarations, but its linkerOpts are not automatically carried
+        // into this module's standalone Kotlin/Native test executable. Link the actual archive
+        // to that binary too; an absent/mismatched simulator archive must fail the build.
+        target.binaries.all {
+            linkerOpts(archive.absolutePath, "-framework", "Security")
         }
     }
 

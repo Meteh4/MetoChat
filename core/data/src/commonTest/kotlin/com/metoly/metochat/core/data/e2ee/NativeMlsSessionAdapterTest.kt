@@ -159,7 +159,7 @@ internal class NativeMlsSessionAdapterTest {
         assertEquals(null, adapter.readDraft(alice, conversation))
         owner.userId.value = bob
         assertFailsWith<IllegalStateException> { adapter.saveDraft(alice, conversation, draft) }
-        Unit // kotlin.test.assertFailsWith returns the exception; Native @Test must return Unit.
+        assertEquals(null, bridge.draft, "A changed owner must not write a protected draft")
     }
 
     @Test

@@ -311,8 +311,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       arguments and three test names containing commas. The seven common-test sources were
       corrected. The next run reached Kotlin/Native's test processor, which rejected an
       expression-bodied test returning the `assertFailsWith` exception rather than Unit; its return
-      was fixed too. A simulator test rerun is pending. Isolated iOS tests have NOT passed; real
-      server and cross-platform proof remain open.
+      was fixed too. The next user run compiled the test sources, then the standalone iOS test
+      executable failed to link all Rust MLS C ABI symbols; `core:data` now explicitly links its
+      target-specific static archive into that binary. A simulator test rerun (with the locally
+      built archive) is pending. Isolated iOS tests have NOT passed; real server and cross-platform
+      proof remain open.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the

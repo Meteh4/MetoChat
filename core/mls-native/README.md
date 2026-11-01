@@ -123,8 +123,11 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug 
 ```
 
 The script builds an uncommitted target-specific `libmetochat_mls_native.a` under
-`core/mls-native/target/<rust-target>/release`. `core:data` imports the header through cinterop;
-`Shared` links the matching Rust static archive for each Apple target, not the Android `.so`.
+`core/mls-native/target/<rust-target>/release`. `core:data` imports the header through cinterop
+and links the matching archive into its standalone iOS test binary. `Shared` links the matching
+Rust static archive for each Apple target, not the Android `.so`. If the archive was not built,
+run the script before either Gradle link task; cinterop compilation alone cannot provide the
+Rust C ABI symbols.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)
