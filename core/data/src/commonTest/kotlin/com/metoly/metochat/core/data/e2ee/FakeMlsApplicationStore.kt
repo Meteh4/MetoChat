@@ -26,6 +26,8 @@ internal class FakeMlsApplicationStore(
     val received = mutableListOf<String>()
     val completed = mutableListOf<String>()
     var localGroup = true
+    /** When set, model an installation with both native MLS and unrelated legacy chats. */
+    var groupConversations: Set<String>? = null
     var localGroupError = false
     var failNextStage = false
     var loadError = false
@@ -33,7 +35,7 @@ internal class FakeMlsApplicationStore(
 
     override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean {
         if (localGroupError) error("test protected store unavailable")
-        return ownerId == userId && localGroup
+        return ownerId == userId && localGroup && (groupConversations?.contains(conversationId) ?: true)
     }
 
     override suspend fun preparedForContent(
@@ -148,10 +150,11 @@ internal class FakeMlsApplicationStore(
         history[messageId] = opened.copy(isStarred = starred)
     }
 
-    override suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage> {
+    override suspend fun starred(ownerId: String, before: MlsHistoryCursor?, limit: Int): List<MlsOpenedApplicationMessage> {
         check(ownerId == userId)
         return history.values.asSequence().filter { it.isStarred && !it.isHidden }
-            .filter { before == null || it.createdAt < before }
+            .filter { before == null || it.createdAt < before.createdAt ||
+                it.createdAt == before.createdAt && it.messageId < before.messageId }
             .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
                 .thenByDescending { it.messageId })
             .take(limit).toList()

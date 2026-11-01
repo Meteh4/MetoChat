@@ -409,9 +409,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       a Rust/Kotlin toolchain in this sandbox. Stars are per installation (no cross-device star
       sync); offline starred pages show only local native stars because the legacy page has no
       protected local index. A never-enrolled owner does not accidentally open a vault, while a
-      damaged/locked existing vault fails closed rather than returning an empty page. The mixed
-      starred screen still uses a timestamp-only cursor inherited from the legacy RPC: equal-time
-      boundary rows may be skipped; composite cursor paging remains open.
+      damaged/locked existing vault fails closed rather than returning an empty page.
+    - [x] **Code written (Rust/Kotlin/device tests not run here):** the mixed starred screen now
+      pages both sources by the exact last-fetched `(created_at, message_id)` key. An additive
+      `get_starred_messages_page` legacy RPC keeps the old timestamp-only RPC intact; the native
+      SQLCipher page and v2 ABI gain a separate `starred_page` operation, leaving `starred` intact.
+      Unstarring the last visible row does not move the ViewModel's fetched cursor. Equal-time
+      native/legacy, Rust/ABI, Kotlin-adapter and UI regressions were added. The isolated PGlite
+      migration suite passed 12/12 including equal-time, owner, hidden, cleared and deleted
+      legacy cases. No migration was deployed; native/Kotlin builds or device flows have not run.
     - [x] **Code written (Rust/Kotlin build and device tests not run here):** the same owner-bound
       SQLCipher store now atomically hides an entire *single-chat* MLS selection only after every ID
       is verified against completed pinned history. No ciphertext row, receive cursor or peer

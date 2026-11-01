@@ -1220,7 +1220,7 @@ internal class OfflineFirstMessageRepository(
         return attempt
     }
 
-    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
+    override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         val protected = when (val result = mlsMessages?.starred(before, STARRED_PAGE_SIZE)) {
             null -> emptyList()
@@ -1236,7 +1236,7 @@ internal class OfflineFirstMessageRepository(
                 else AppResult.Failure(MessageError.Network)
         }
         return suspendRunCatching {
-            val legacy = remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE)
+            val legacy = remote.fetchStarredMessages(before?.toCursorDto(), STARRED_PAGE_SIZE)
                 .map { it.toDomain() }
             for (conversationId in legacy.map { it.conversationId.value }.distinct()) {
                 if (mlsMode(conversationId) != MlsRoutingMode.Legacy) {

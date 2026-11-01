@@ -215,9 +215,12 @@ class FakeMessageRepository : MessageRepository {
 
     var starredMessages: List<Message> = emptyList()
     var starredResult: AppResult<List<Message>, MessageError>? = null
+    val starredRequests = mutableListOf<MessageCursor?>()
 
-    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
-        starredResult ?: AppResult.Success(starredMessages)
+    override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> {
+        starredRequests += before
+        return starredResult ?: AppResult.Success(starredMessages)
+    }
 
     /** What every search asked for, in order. */
     val searches = mutableListOf<Pair<String, MessageCursor?>>()

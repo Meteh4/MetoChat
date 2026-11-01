@@ -91,8 +91,15 @@ history and current pins; the hide masks the message from visible history/search
 removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
 hide preference is sent to Supabase or copied to Room. The existing starred screen merges its
 protected page with the legacy list while online and shows only native stars while offline;
-these personal settings do not synchronize across devices. An absent (never-provisioned) vault
-has no native page; a damaged or locked existing vault fails closed rather than appearing empty.
+these personal settings do not synchronize across devices. The additive
+`20261214120000_starred_message_keyset.sql` migration supplies a legacy-only
+`get_starred_messages_page(created_at,id)` composite keyset; the native session ABI adds a
+separate `starred_page` operation for SQLCipher stars. The old timestamp-only RPC/ABI remain for
+older callers. The screen resumes with the last fetched key (even after unstar), so equal-time
+native and legacy rows can both be paged without skipping. This migration has only passed an
+isolated PGlite test here; it has **not** been applied to the linked project. An absent
+(never-provisioned) vault has no native page; a damaged or locked existing vault fails closed
+rather than appearing empty.
 Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
 suite ran; this is
 **not** a cross-installation product acceptance, security review or approval to send before
@@ -135,7 +142,10 @@ isolated transport rules; it does **not** represent authorization to enable a co
 post-join and clear boundaries, badge counts, and revoked-session failures with opaque fixture
 wires. `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
 active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
-It cannot prove the uploaded bytes really are ciphertext. `mls-opaque-export.test.mjs`
+It cannot prove the uploaded bytes really are ciphertext. `starred-message-keyset.test.mjs`
+checks the additive legacy-star RPC's equal-timestamp pagination and owner/visibility guards;
+this does not run native SQLCipher or exercise live Supabase policies.
+`mls-opaque-export.test.mjs`
 checks the service-role-only RPC, current membership, join/clear/rejoin order and pagination;
 `export-user-data/mls-export.test.mjs` and `export-worker.test.mjs` check the archive allowlist,
 owner authorization, actual ZIP content and failure-before-upload in an isolated Node Edge shim.

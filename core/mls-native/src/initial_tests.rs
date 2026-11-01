@@ -375,6 +375,41 @@ fn local_star_requires_authenticated_completed_history_and_survives_restart() {
 }
 
 #[test]
+fn native_star_keyset_pages_equal_timestamp_ids_without_skipping() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let time = 1_700_000_000_000_010;
+    let first_client = [0x71; 16];
+    let first_id = [0x74; 16];
+    let first = fixture.alice.store.prepare_application(CONVERSATION, first_client,
+        &bound_content(CONVERSATION, first_client, "first"), welcome.group_id, 1, REVISION).unwrap();
+    let first_row = ApplicationDelivery { created_at_us: time,
+        ..delivery(&first, &fixture.alice.member, first_id, 20) };
+    fixture.bob.store.stage_application(&first_row).unwrap();
+    fixture.bob.store.complete_application(&first_row).unwrap();
+    fixture.alice.store.acknowledge_application(first_client, first_id, time).unwrap();
+    let next_client = [0x72; 16];
+    let next_id = [0x73; 16];
+    let next = fixture.alice.store.prepare_application(CONVERSATION, next_client,
+        &bound_content(CONVERSATION, next_client, "second"), welcome.group_id, 1, REVISION).unwrap();
+    let next_row = ApplicationDelivery { created_at_us: time,
+        ..delivery(&next, &fixture.alice.member, next_id, 21) };
+    fixture.bob.store.stage_application(&next_row).unwrap();
+    fixture.bob.store.complete_application(&next_row).unwrap();
+    for id in [first_id, next_id] {
+        fixture.bob.store.set_application_starred(CONVERSATION, id, true).unwrap();
+    }
+    let newest = fixture.bob.store.starred_applications_page(None, 1).unwrap();
+    assert_eq!(newest[0].message_id, first_id);
+    let older = fixture.bob.store.starred_applications_page(Some((time, first_id)), 1).unwrap();
+    assert_eq!(older[0].message_id, next_id);
+    assert!(fixture.bob.reopen().starred_applications_page(Some((time, next_id)), 1).unwrap().is_empty());
+    assert!(fixture.bob.store.starred_applications(Some(time), 10).unwrap().is_empty(),
+        "The older timestamp-only ABI keeps its original exclusive behavior");
+}
+
+#[test]
 fn local_hide_is_atomic_preserves_authenticated_read_boundary_and_does_not_touch_peer() {
     let fixture = Fixture::new();
     let welcome = fixture.prepare().unwrap();
@@ -593,6 +628,20 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
     assert_eq!(starred[0]["is_starred"], true);
     assert_eq!(starred[0]["content"], STANDARD.encode(&content));
     assert_eq!(starred.as_array().unwrap().len(), 1);
+    let (code, page) = execute(&fixture.bob.store, BOB, json!({
+        "operation":"starred_page", "before_created_at_us":1_700_000_000_000_005i64,
+        "before_message_id":crate::format_uuid([0xa3; 16]), "limit":1,
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(page[0]["message_id"], crate::format_uuid([0xa2; 16]));
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({
+        "operation":"starred_page", "before_created_at_us":1_700_000_000_000_005i64,
+        "before_message_id":crate::format_uuid([0xa2; 16]), "limit":1,
+    })), (0, json!([])));
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({
+        "operation":"starred_page", "before_created_at_us":1_700_000_000_000_005i64,
+        "before_message_id":null, "limit":1,
+    })).0, 1);
     let hidden = json!({"operation":"hide_for_me",
         "conversation_id":crate::format_uuid(CONVERSATION),
         "message_ids":[crate::format_uuid([0xa2; 16])],

@@ -53,6 +53,7 @@ import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -379,6 +380,49 @@ class OfflineFirstMessageRepositoryTest {
         assertFalse(latest.messages.single().isStarred)
         assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(null)).data)
         assertTrue(remote.starCalls.isEmpty())
+    }
+
+    @Test
+    fun `mixed starred pages include a legacy row beyond thirty equal time native stars`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply {
+            groupConversations = setOf(CONVERSATION)
+        }
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val nativeIds = (1..30).map { number ->
+            "99999999-9999-9999-9999-${number.toString().padStart(12, '0')}"
+        }
+        nativeIds.forEachIndexed { index, id ->
+            val client = "88888888-8888-8888-8888-${(index + 1).toString().padStart(12, '0')}"
+            relay.rows += relay.row(id, client, CONVERSATION, PEER)
+            native.incomingContent[id] = SealedContent.encodeMls(
+                MessageContent.Text("native $index"), SealedContent.Context(CONVERSATION, client))
+        }
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        runCurrent()
+        assertEquals(30, latest.messages.size)
+        nativeIds.forEach { id -> assertEquals(AppResult.Success(Unit), repository.setStarred(MessageId(id), true)) }
+        val legacy = remote.storeFromPeer("older same-time legacy star").copy(
+            conversationId = TARGET, createdAt = Instant.parse("2026-12-08T12:00:00Z"))
+        remote.stored[remote.stored.lastIndex] = legacy
+        remote.starredIds += legacy.id
+        val page = assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(null)).data
+        assertEquals(nativeIds.reversed(), page.map { it.id.value })
+        val last = page.last()
+        val next = assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(
+            MessageCursor(last.sentAt, last.id))).data
+        assertEquals(listOf(legacy.id), next.map { it.id.value },
+            "A legacy star sharing the boundary timestamp must be available on the next page")
+        assertTrue(assertIs<AppResult.Success<List<Message>>>(repository.loadStarredMessages(
+            MessageCursor(next.single().sentAt, next.single().id))).data.isEmpty())
+        assertTrue(remote.starCalls.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
     }
 
     @Test

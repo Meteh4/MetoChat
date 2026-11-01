@@ -234,7 +234,7 @@ class MessageActionPolicyTest {
             sourceMessageId: MessageId,
             targetConversationId: ConversationId,
         ): EmptyResult<MessageError> = AppResult.Success(Unit)
-        override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
+        override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> =
             error("Unused")
         override suspend fun searchMessages(
             conversationId: ConversationId,

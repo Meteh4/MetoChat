@@ -317,8 +317,12 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId, signature, epoch)
     }
 
-    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> =
-        stored.filter { it.id in starredIds }.take(limit)
+    override suspend fun fetchStarredMessages(before: MessageCursorDto?, limit: Int): List<MessageDto> =
+        stored.asSequence().filter { it.id in starredIds && it.deletedAt == null }
+            .filter { before == null || it.createdAt < before.createdAt ||
+                it.createdAt == before.createdAt && it.id < before.id }
+            .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
+            .take(limit).toList()
 
     val searchedQueries = mutableListOf<String>()
 

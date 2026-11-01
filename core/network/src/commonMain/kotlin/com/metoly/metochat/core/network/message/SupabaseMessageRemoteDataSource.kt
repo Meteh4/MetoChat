@@ -342,12 +342,13 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "forward_message")
     }
 
-    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> =
+    override suspend fun fetchStarredMessages(before: MessageCursorDto?, limit: Int): List<MessageDto> =
         supabase.postgrest
             .rpc(
-                "get_starred_messages",
+                "get_starred_messages_page",
                 buildJsonObject {
-                    put("p_before", beforeCreatedAt)
+                    put("p_before_created_at", before?.createdAt?.toString())
+                    put("p_before_id", before?.id)
                     put("p_limit", limit)
                 },
             )

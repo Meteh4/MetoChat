@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
@@ -187,6 +188,27 @@ class StarredMessagesViewModelTest {
         advanceUntilIdle()
         // Restored because the server call failed.
         assertEquals(1, viewModel.state.value.items.size)
+    }
+
+    @Test
+    fun unstarredLastVisibleRowDoesNotMoveTheFetchedPageCursor() = runTest(dispatcher) {
+        fun starred(id: String) = Message(
+            id = MessageId(id), clientId = ClientMessageId("client-$id"),
+            conversationId = conversationId, senderId = peer.id,
+            content = MessageContent.Text(id), sentAt = now, isStarred = true,
+        )
+        messages.starredMessages = listOf(starred("m-2"), starred("m-1"))
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertEquals(listOf(null), messages.starredRequests)
+        viewModel.onAction(StarredMessagesAction.Unstar("m-1"))
+        advanceUntilIdle()
+        assertEquals(listOf("m-2"), viewModel.state.value.items.map { it.messageId })
+        messages.starredMessages = emptyList()
+        viewModel.onAction(StarredMessagesAction.LoadMore)
+        advanceUntilIdle()
+        assertEquals(MessageCursor(now, MessageId("m-1")), messages.starredRequests.last(),
+            "Paging follows the last fetched row, not the remaining visible row")
     }
 
     @Test

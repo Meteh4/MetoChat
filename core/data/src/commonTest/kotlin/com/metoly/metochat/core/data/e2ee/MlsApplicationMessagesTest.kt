@@ -123,6 +123,28 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun equalTimestampNativeStarsPageByMessageIdWithoutDroppingTheSecondRow() = runTest {
+        val first = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
+        val secondClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val second = remote.row("99999999-9999-9999-9999-999999999994", secondClient,
+            conversation, bob, deliveryOrder = 2)
+        remote.rows += listOf(first, second)
+        native.incomingContent[first.id] = text(client, "first star")
+        native.incomingContent[second.id] = text(secondClient, "second star")
+        val service = service()
+        watch(service)
+        assertEquals(AppResult.Success(Unit), service.setStarred(first.id, true))
+        assertEquals(AppResult.Success(Unit), service.setStarred(second.id, true))
+        val newest = assertIs<AppResult.Success<List<Message>>>(service.starred(null, 1)).data.single()
+        assertEquals(first.id, newest.id.value)
+        val older = assertIs<AppResult.Success<List<Message>>>(service.starred(
+            MessageCursor(newest.sentAt, newest.id), 1)).data.single()
+        assertEquals(second.id, older.id.value)
+        assertEquals(emptyList(), assertIs<AppResult.Success<List<Message>>>(service.starred(
+            MessageCursor(older.sentAt, older.id), 1)).data)
+    }
+
+    @Test
     fun nativeHideIsLocalAndPreservesHiddenReadBoundaryAfterRestart() = runTest {
         val hidden = remote.row("99999999-9999-9999-9999-999999999995", client, conversation, bob)
         val visibleClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"

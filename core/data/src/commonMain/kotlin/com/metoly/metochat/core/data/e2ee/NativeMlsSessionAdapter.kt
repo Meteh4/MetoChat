@@ -352,10 +352,11 @@ internal class NativeMlsSessionAdapter(
         check(result.jsonPrimitive.content == "true") { "Native MLS star update was refused" }
     }
 
-    override suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage> {
+    override suspend fun starred(ownerId: String, before: MlsHistoryCursor?, limit: Int): List<MlsOpenedApplicationMessage> {
         require(limit in 1..100)
-        val rows = request(ownerId, "starred") {
-            put("before_created_at_us", before?.let { JsonPrimitive(it.toEpochMicros()) } ?: JsonNull)
+        val rows = request(ownerId, "starred_page") {
+            put("before_created_at_us", before?.createdAt?.let { JsonPrimitive(it.toEpochMicros()) } ?: JsonNull)
+            put("before_message_id", before?.messageId?.let { JsonPrimitive(it) } ?: JsonNull)
             put("limit", limit)
         }
         return json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)

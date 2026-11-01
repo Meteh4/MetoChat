@@ -633,15 +633,28 @@ impl MlsDeviceStore {
     pub fn starred_applications(
         &self, before_created_at_us: Option<i64>, limit: u32,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
-        if before_created_at_us.is_some_and(|time| time <= 0) || limit == 0 || limit > 100 {
+        // Keep the older v2 ABI timestamp-only operation compatible. A zero byte-array is lower
+        // than every valid UUID, so equal-time rows remain excluded for its legacy caller.
+        self.starred_applications_page(before_created_at_us.map(|time| (time, [0; 16])), limit)
+    }
+
+    /// New keyset page for the mixed native/legacy screen. A time-only cursor would skip IDs
+    /// sharing that timestamp; message UUIDs sort by bytes on both sides of this boundary.
+    pub fn starred_applications_page(
+        &self, before: Option<(i64, [u8; 16])>, limit: u32,
+    ) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        if before.is_some_and(|(time, _)| time <= 0) || limit == 0 || limit > 100 {
             return Err(ApplicationError::InvalidInput);
         }
+        let (before_time, before_id) = before.map_or((None, None), |(time, id)|
+            (Some(time), Some(id.to_vec())));
         let mut stmt = self.connection().prepare(
             "select message_id,conversation_id,created_at_us from mls_message_star
-             where (?1 is null or created_at_us<?1)
-             order by created_at_us desc,message_id desc limit ?2",
+             where (?1 is null or created_at_us<?1 or
+                 (created_at_us=?1 and message_id<?2))
+             order by created_at_us desc,message_id desc limit ?3",
         )?;
-        let rows = stmt.query_map(params![before_created_at_us, i64::from(limit)], |row| {
+        let rows = stmt.query_map(params![before_time, before_id, i64::from(limit)], |row| {
             Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, i64>(2)?))
         })?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter().map(|(message, conversation, time)| {

@@ -96,7 +96,15 @@ internal class NativeMlsSessionAdapterTest {
                 "set_starred" -> JsonPrimitive(true).also {
                     starred = command.getValue("starred").jsonPrimitive.content == "true"
                 }
-                "starred" -> buildJsonArray { if (starred && !hidden) add(opened()) }
+                "starred", "starred_page" -> buildJsonArray {
+                    val cursorTime = command["before_created_at_us"]?.let { if (it == JsonNull) null else it.jsonPrimitive.content.toLong() }
+                    val cursorId = command["before_message_id"]?.let { if (it == JsonNull) null else it.jsonPrimitive.content }
+                    if (starred && !hidden && (cursorTime == null ||
+                            cursorTime > 1_700_000_000_000_000L ||
+                            cursorTime == 1_700_000_000_000_000L &&
+                                (cursorId == null || "55555555-5555-5555-5555-555555555555" < cursorId)
+                        )) add(opened())
+                }
                 "history" -> buildJsonArray { if (!hidden) add(opened()) }
                 "history_record" -> opened()
                 "hide_for_me" -> JsonPrimitive(true).also {
@@ -198,13 +206,29 @@ internal class NativeMlsSessionAdapterTest {
         assertEquals(alice, updated.getValue("owner_id").jsonPrimitive.content)
         assertEquals(message, updated.getValue("message_id").jsonPrimitive.content)
         assertEquals(true, adapter.starred(alice, null, 30).single().isStarred)
-        assertEquals("starred", bridge.requests.last().jsonObject.getValue("operation").jsonPrimitive.content)
+        assertEquals("starred_page", bridge.requests.last().jsonObject.getValue("operation").jsonPrimitive.content)
         adapter.setStarred(alice, conversation, message, false)
         assertTrue(adapter.starred(alice, null, 30).isEmpty())
         owner.userId.value = bob
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.setStarred(alice, conversation, message, true) }
         assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun nativeStarPageBindsBothTimestampAndIdAtAnEqualTimeBoundary() = runBlocking {
+        val bridge = Bridge().apply { starred = true }
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val at = Instant.fromEpochSeconds(1_700_000_000L)
+        assertEquals(1, adapter.starred(alice, MlsHistoryCursor(at,
+            "66666666-6666-6666-6666-666666666666"), 30).size)
+        val request = bridge.requests.last().jsonObject
+        assertEquals("starred_page", request.getValue("operation").jsonPrimitive.content)
+        assertEquals("1700000000000000", request.getValue("before_created_at_us").jsonPrimitive.content)
+        assertEquals("66666666-6666-6666-6666-666666666666",
+            request.getValue("before_message_id").jsonPrimitive.content)
+        assertTrue(adapter.starred(alice, MlsHistoryCursor(at,
+            "44444444-4444-4444-4444-444444444444"), 30).isEmpty())
     }
 
     @Test

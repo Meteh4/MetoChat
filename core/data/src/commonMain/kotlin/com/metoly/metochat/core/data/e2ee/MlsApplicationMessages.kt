@@ -457,14 +457,20 @@ internal class MlsApplicationMessages(
 
     /** Pages from protected, account-bound history. Every row is revalidated through the same
      * sealed-content opener as the chat timeline before it can enter the global starred screen. */
-    suspend fun starred(before: Instant?, limit: Int): AppResult<List<Message>, MessageError> {
+    suspend fun starred(before: MessageCursor?, limit: Int): AppResult<List<Message>, MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (limit !in 1..100) return AppResult.Failure(MessageError.ActionNotAllowed)
         return try {
             val rows = if (hasLocalVault?.invoke(userId) == false) emptyList()
-                else native.starred(userId, before, limit)
+                else native.starred(userId, before?.let { MlsHistoryCursor(it.sentAt, it.messageId.value) }, limit)
             if (rows.size > limit || rows.map { it.messageId }.distinct().size != rows.size ||
-                rows.any { !it.isStarred || it.isHidden || before != null && it.createdAt >= before }
+                rows.any { !it.isStarred || it.isHidden || before != null && (
+                    it.createdAt > before.sentAt || it.createdAt == before.sentAt &&
+                        it.messageId >= before.messageId.value
+                ) } || rows.zipWithNext().any { (newer, older) ->
+                    newer.createdAt < older.createdAt || newer.createdAt == older.createdAt &&
+                        newer.messageId <= older.messageId
+                }
             ) throw MlsContentRejected()
             val opened = rows.map { it.toMessage(it.conversationId) }
             if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)

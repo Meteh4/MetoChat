@@ -143,11 +143,10 @@ public interface MessageRemoteDataSource {
      */
     public suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto
 
-    /**
-     * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`
-     * of the last row of the previous page, or `null` for the first page.
-     */
-    public suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto>
+    /** The signed-in user's *legacy* starred messages, ordered by (createdAt, id) descending.
+     * [before] excludes only rows at/after this exact composite position. MLS stars never enter
+     * the server's message-starring RPC or plaintext message_details view. */
+    public suspend fun fetchStarredMessages(before: MessageCursorDto?, limit: Int): List<MessageDto>
 
     /**
      * Unfurls [url] through the server-side `unfurl-link` Edge Function (ADR 0045). Clients never

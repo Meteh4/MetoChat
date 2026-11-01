@@ -114,6 +114,7 @@ enum SessionOperation {
         before_message_id: Option<String>, limit: u32 },
     SetStarred { conversation_id: String, message_id: String, starred: bool },
     Starred { before_created_at_us: Option<i64>, limit: u32 },
+    StarredPage { before_created_at_us: Option<i64>, before_message_id: Option<String>, limit: u32 },
     HistoryRecord { conversation_id: String, message_id: String },
     HideForMe { conversation_id: String, message_ids: Vec<String> },
     SaveDraft { conversation_id: String, content: String },
@@ -286,6 +287,19 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::Starred { before_created_at_us, limit } =>
             Ok(Value::Array(store.starred_applications(before_created_at_us, limit)
                 .map_err(application_status)?.into_iter().map(opened_value).collect())),
+        SessionOperation::StarredPage { before_created_at_us, before_message_id, limit } => {
+            let before = match (before_created_at_us, before_message_id) {
+                (None, None) => None,
+                (Some(time), Some(id)) => {
+                    let id = uuid(&id)?;
+                    if id == [0; 16] { return Err(INVALID); }
+                    Some((time, id))
+                }
+                _ => return Err(INVALID),
+            };
+            Ok(Value::Array(store.starred_applications_page(before, limit)
+                .map_err(application_status)?.into_iter().map(opened_value).collect()))
+        }
         SessionOperation::HistoryRecord { conversation_id, message_id } =>
             Ok(store.application_record(uuid(&conversation_id)?, uuid(&message_id)?)
                 .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),

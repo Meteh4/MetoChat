@@ -107,8 +107,9 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
      * stays in SQLCipher on this installation: no server star RPC, Room row or MLS wire event. */
     suspend fun setStarred(ownerId: String, conversationId: String, messageId: String, starred: Boolean)
 
-    /** Global personal star page, validated against the current native group and owner. */
-    suspend fun starred(ownerId: String, before: Instant?, limit: Int): List<MlsOpenedApplicationMessage>
+    /** Global personal star page, strictly before the (time, ID) cursor. Each row is validated
+     * against the current native group and owner, including rows sharing the boundary timestamp. */
+    suspend fun starred(ownerId: String, before: MlsHistoryCursor?, limit: Int): List<MlsOpenedApplicationMessage>
 
     /** Committed native attempts awaiting exact server confirmation after an app restart. */
     suspend fun pending(ownerId: String): List<MlsProtectedAttempt>

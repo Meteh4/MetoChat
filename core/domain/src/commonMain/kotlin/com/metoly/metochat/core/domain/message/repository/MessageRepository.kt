@@ -175,10 +175,11 @@ public interface MessageRepository {
     ): EmptyResult<MessageError>
 
     /**
-     * One page of the signed-in user's starred messages, newest first. [before] is the send time of the
-     * last message of the previous page, or `null` for the first page.
+     * One page of the signed-in user's starred messages, newest first. [before] is the exact
+     * (send time, message ID) of the last *fetched* row; timestamps alone can omit ties between
+     * the native MLS and legacy lists. Null requests the first page.
      */
-    public suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError>
+    public suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError>
 
     /**
      * One page of the messages of [conversationId] whose text contains [query], newest first: the
