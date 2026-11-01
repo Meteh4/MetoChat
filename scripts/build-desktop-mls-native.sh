@@ -24,6 +24,15 @@ case "$(uname -s)" in
             arm64:aarch64-apple-darwin|x64:x86_64-apple-darwin) ;;
             *) echo "Active Rust toolchain does not match this macOS CPU: $TARGET" >&2; exit 1 ;;
         esac
+        # xcrun --find returns clang's path, but does NOT select its SDK for a later
+        # direct invocation. An inherited iOS SDKROOT (or an unselected macOS SDK)
+        # makes jni.h fail at its first system include, <stdio.h>.
+        MAC_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+        [[ -f "$MAC_SDK/usr/include/stdio.h" ]] || {
+            echo "macOS SDK is missing stdio.h: $MAC_SDK (check xcode-select/Xcode CLT)." >&2
+            exit 1
+        }
+        export SDKROOT="$MAC_SDK"
         CC_BIN="$(xcrun --sdk macosx --find clang)"
         ;;
     Linux)
@@ -65,6 +74,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
     # dependency must resolve there, not against this developer's Cargo target directory.
     xcrun install_name_tool -id "@rpath/$(basename "$ENGINE")" "$OUTPUT/$(basename "$ENGINE")"
     "$CC_BIN" -std=c11 -O2 -fPIC -Wall -Wextra -Werror -dynamiclib \
+        -isysroot "$MAC_SDK" \
         -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/$JAVA_INCLUDE" \
         -I"$ROOT/core/mls-native/include" \
         "$ROOT/core/mls-native/jni/metochat_mls_jni.c" \

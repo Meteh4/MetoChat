@@ -145,8 +145,11 @@ to an independently unverified device or fall back to plaintext.
 
 On a Mac with an unlocked login Keychain, install a JDK with JNI headers, Xcode Command Line
 Tools and the active rustup Rust 1.91+ toolchain. Gradle also requires this project's usual
-Android SDK for KMP configuration. Run these commands **one at a time**, from the user's existing
-checkout; stop on the first failure and send its complete output/stacktrace:
+Android SDK for KMP configuration. The macOS build script selects the macOS SDK explicitly for
+both Cargo's C dependencies and the direct JNI clang step; `xcrun --find clang` alone does not
+select system headers if the shell inherited another SDK. It stops before building if the macOS
+SDK has no `stdio.h`. Run these commands **one at a time**, from the user's existing checkout;
+stop on the first failure and send its complete output/stacktrace:
 
 ```sh
 cd /Users/bordo/AndroidStudioProjects/MetoChat
@@ -167,7 +170,11 @@ for only those random services and temporary files, including on failure; report
 This is **not** an app login, a Desktop package/run, a server migration, or proof of cross-platform
 interoperability.
 The native Rust lockfile may be generated locally; do not commit generated artifacts without
-review. The smoke has been written but **has not yet run on macOS** in this checkout.
+review. The first Mac run finished Cargo's release Rust build, but JNI clang stopped because
+`jni.h` could not find `stdio.h`; the explicit macOS SDK selection above has not yet been rerun.
+Cargo also warned that rustup's `rust-objcopy` could not load `libLLVM.dylib` while stripping
+symbols: this did **not** fail the Rust build, but its toolchain/artifact implications still need
+review before release. The JVM smoke has **not yet run on macOS**.
 
 ## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
 
