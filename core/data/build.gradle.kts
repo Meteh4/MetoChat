@@ -40,10 +40,12 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
         }
-        androidDeviceTest.dependencies {
-            implementation(libs.androidx.test.runner)
-            implementation(libs.androidx.test.ext.junit)
-            implementation(libs.kotlinx.coroutines.test)
+        val androidDeviceTest by getting {
+            dependencies {
+                implementation(libs.androidx.test.runner)
+                implementation(libs.androidx.test.ext.junit)
+                implementation(libs.kotlinx.coroutines.test)
+            }
         }
         androidMain.dependencies {
             implementation(libs.mlkit.segmentation.selfie)
