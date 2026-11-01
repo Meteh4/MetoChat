@@ -40,8 +40,9 @@ creating an identity. iOS now registers `IosMlsSessionBridge` using Kotlin/Nativ
 this same v1/v2 ABI, a ThisDeviceOnly Keychain SQLCipher key, a no-backup installation ID, and
 owner-switch erasure. A user reported a successful simulator Rust static archive build and a
 linked simulator test binary executing 501 tests (497 passed, four failed). The adapter pinning
-failure has a source fix awaiting rerun; three native iOS smoke exceptions require their test
-XML messages for diagnosis. The iOS device archive, frameworks and app remain unverified;
+failure has a source fix awaiting rerun; the other three failures exposed `-25291` (Keychain
+unavailable) during cleanup in the standalone simulator runner. A signed app-hosted test runner
+has been written but not yet run. The iOS device archive, frameworks and app remain unverified;
 this is NOT a passing iOS smoke test or iOS product validation. Server migrations have **not** been deployed,
 so live onboarding/chat has not worked or been tested. Desktop, complete offline/reconnect
 lifecycle and membership Commits, independent identity verification, full-database rollback
@@ -122,7 +123,10 @@ rustup target add aarch64-apple-ios
 rustup target add aarch64-apple-ios-sim
 ./scripts/build-ios-mls-native.sh all
 ./gradlew :core:data:jvmTest --stacktrace --no-daemon
-./gradlew :core:data:iosSimulatorArm64Test --stacktrace --no-daemon
+./gradlew :core:data:iosSimulatorArm64Test --tests '*NativeMlsSessionAdapterTest' --stacktrace --no-daemon
+./gradlew :core:data:linkDebugTestIosSimulatorArm64 --stacktrace --no-daemon
+./scripts/run-ios-mls-signed-tests.sh smoke
+./scripts/run-ios-mls-signed-tests.sh all
 ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --stacktrace --no-daemon
 ./gradlew :shared:linkReleaseFrameworkIosArm64 --stacktrace --no-daemon
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
@@ -134,6 +138,17 @@ and links the matching archive into its standalone iOS test binary. `Shared` lin
 Rust static archive for each Apple target, not the Android `.so`. If the archive was not built,
 run the script before either Gradle link task; cinterop compilation alone cannot provide the
 Rust C ABI symbols.
+The default Kotlin/Native `iosSimulatorArm64Test` task uses a bare `simctl spawn --standalone`
+process. On the user's Mac, that process reported `-25291` (Keychain unavailable) for all three
+MLS smoke tests; each test's `finally` then failed in `eraseAll`, hiding the original exception.
+The test fixture now preserves the original failure with cleanup errors suppressed, and Keychain
+errors identify their operation. **Do not** disable Keychain protection or silently pass these
+smoke cases. `run-ios-mls-signed-tests.sh` packages the *same* linked test executable in a
+separately signed/installed iOS simulator app, runs the three smoke cases first and optionally
+the whole suite, and fails if they are not all observed to pass. This app-hosted test runner is
+written but has **not yet been executed on a Mac**. If app installation, signing, launch or
+Keychain still fails, send the script output and its log from
+`core/data/build/ios-mls-signed-tests/`; there is no accepted iOS smoke result yet.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)
@@ -166,8 +181,8 @@ print(f'Printed {failures} test failures')
 PY
 ```
 
-Share the failure messages/stacktraces, especially the three `IosMlsNativeSmokeTest` entries;
-the earlier 501-test result's Gradle console alone cannot identify their cause.
+Share any newly failing test messages/stacktraces; Gradle's console alone does not identify
+individual test causes. For the signed test app, share its script console and saved log instead.
 
 The host MUST generate a different high-entropy 32-byte key and installation ID for each
 installation, keep the key in an OS credential vault (never the DB/backup), use an app-private

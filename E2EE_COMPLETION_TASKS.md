@@ -221,8 +221,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       never logged. `scripts/build-ios-mls-native.sh` builds device/simulator static archives and
       the `Shared` framework links the target-specific archive; isolated simulator smoke tests
       are written for SQLCipher, Keychain, exact KeyPackage retry and fail-closed loss. A user
-      built the simulator archive and linked/ran 501 tests (four failed); this is not a passing
-      iOS smoke test, device/framework build, or cross-platform product test.
+      built the simulator archive and linked/ran 501 tests (four failed); the standalone test
+      runner reported Keychain unavailable (`-25291`). A signed app-hosted test runner is now
+      written but unverified on Mac. This is not a passing iOS smoke test, device/framework
+      build, or cross-platform product test.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -311,10 +313,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       `:core:data:iosSimulatorArm64Test`: **501 tests, 497 passed, 4 failed**. The common adapter
       test `missingOrChangedDevicePinStopsBeforeNativePreparation` exposed premature native pinning
       and its code path is now fixed by validating the entire roster first; a rerun is still
-      needed. The three `IosMlsNativeSmokeTest` failures are `IllegalStateException` with messages
-      only in the Mac's test XML, not the pasted Gradle console; diagnose from that report before
-      changing Keychain/SQLCipher behavior. The device Rust archive, device/simulator `Shared`
-      framework, Xcode app, isolated iOS smoke, real server and cross-platform proof remain open.
+      needed. The three `IosMlsNativeSmokeTest` XML failures report `-25291` (Keychain
+      unavailable) in `eraseAll` from the bare Kotlin/Native simulator process, which masked the
+      first error. Test cleanup now preserves the primary failure and reports Keychain operation
+      names. A separate signed app-hosted simulator runner has been written to run the **actual**
+      native Keychain/SQLCipher tests without disabling Keychain; it awaits a Mac run. The device
+      Rust archive, device/simulator `Shared` framework, Xcode app, passing isolated iOS smoke,
+      real server and cross-platform proof remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no

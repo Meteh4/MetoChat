@@ -30,7 +30,7 @@ internal class IosMlsNativeSmokeTest {
 
     @Test
     fun keychainSqlcipherSignerAndExactPackagesSurviveColdReopen(): Unit = runBlocking {
-        try {
+        withTestVault {
             assertNull(bridge.signatureKey(owner, device))
             bridge.provisionForRegisteredDevice(owner, device)
             val signer = assertNotNull(bridge.signatureKey(owner, device))
@@ -69,48 +69,52 @@ internal class IosMlsNativeSmokeTest {
                     assertFailsWith<IllegalStateException> { vault.open(Uuid.random().toString(), device) }
                 } finally { key.fill(0) }
             } finally { reopened.close() }
-        } finally {
-            bridge.close()
-            vault.eraseAll()
         }
     }
 
     @Test
     fun deletedKeychainItemAndPartialReservationNeverRegenerate(): Unit = runBlocking {
-        try {
+        withTestVault {
             bridge.provisionForRegisteredDevice(owner, device)
             bridge.close()
             keychain.erase("$owner.$device")
             assertBlocked { bridge.signatureKey(owner, device) }
             assertBlocked { bridge.provisionForRegisteredDevice(owner, device) }
-        } finally {
-            bridge.close()
-            vault.eraseAll()
         }
 
         val secondOwner = Uuid.random().toString()
         val marker = "$root/$secondOwner/$device.reserved"
-        try {
+        withTestVault {
             IosProtectedLocalStorage.ensureDirectory(root)
             IosProtectedLocalStorage.ensureDirectory("$root/$secondOwner")
             assertTrue(IosProtectedLocalStorage.manager.createFileAtPath(marker, NSData(), null))
             assertBlocked { bridge.signatureKey(secondOwner, device) }
             assertBlocked { bridge.provisionForRegisteredDevice(secondOwner, device) }
-        } finally { vault.eraseAll() }
+        }
     }
 
     @Test
     fun serviceScopedErasureClearsOrphanedKeysAndReservations(): Unit = runBlocking {
-        try {
+        withTestVault {
             bridge.provisionForRegisteredDevice(owner, device)
             bridge.eraseAll()
             assertFalse(keychain.hasAny())
             assertFalse(IosProtectedLocalStorage.manager.fileExistsAtPath(root))
             assertNull(bridge.signatureKey(owner, device))
-        } finally {
-            bridge.close()
-            vault.eraseAll()
         }
+    }
+
+    /** Always clean up the isolated fixture, but report the original failure before cleanup. */
+    private suspend fun withTestVault(block: suspend () -> Unit) {
+        var failure: Throwable? = null
+        try { block() } catch (error: Throwable) { failure = error }
+        try { bridge.close() } catch (error: Throwable) {
+            if (failure == null) failure = error else failure.addSuppressed(error)
+        }
+        try { vault.eraseAll() } catch (error: Throwable) {
+            if (failure == null) failure = error else failure.addSuppressed(error)
+        }
+        failure?.let { throw it }
     }
 
     private suspend fun assertBlocked(block: suspend () -> Unit) {

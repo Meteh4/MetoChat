@@ -62,7 +62,7 @@ internal class IosMlsKeychain(
         out.value = null
         val status = query(account, kSecReturnData to kCFBooleanTrue) { SecItemCopyMatching(it, out.ptr) }
         if (status == errSecItemNotFound) return@memScoped null
-        checkStatus(status)
+        checkStatus("read", status)
         val data = CFBridgingRelease(out.value) as? NSData ?: error("Invalid MLS Keychain item")
         check(data.length.toInt() == 32) { "Invalid MLS Keychain key length" }
         ByteArray(32).also { key -> key.usePinned { memcpy(it.addressOf(0), data.bytes, data.length) } }
@@ -80,7 +80,7 @@ internal class IosMlsKeychain(
                     kSecValueData to retained,
                 ) { SecItemAdd(it, null) }
                 check(status != errSecDuplicateItem) { "MLS Keychain identity already exists" }
-                checkStatus(status)
+                checkStatus("add", status)
             } finally {
                 CFBridgingRelease(retained)
             }
@@ -90,23 +90,23 @@ internal class IosMlsKeychain(
     fun hasAny(): Boolean {
         val status = query(null) { SecItemCopyMatching(it, null) }
         if (status == errSecItemNotFound) return false
-        checkStatus(status)
+        checkStatus("hasAny", status)
         return true
     }
 
     fun erase(account: String) {
         val status = query(account) { SecItemDelete(it) }
-        if (status != errSecItemNotFound) checkStatus(status)
+        if (status != errSecItemNotFound) checkStatus("erase", status)
     }
 
     /** Includes orphaned items left by an interrupted create or a previous app installation. */
     fun eraseAll() {
         val status = query(null) { SecItemDelete(it) }
-        if (status != errSecItemNotFound) checkStatus(status)
+        if (status != errSecItemNotFound) checkStatus("eraseAll", status)
     }
 
-    private fun checkStatus(status: Int) {
-        check(status == errSecSuccess) { "iOS MLS Keychain operation failed ($status)" }
+    private fun checkStatus(operation: String, status: Int) {
+        check(status == errSecSuccess) { "iOS MLS Keychain $operation failed ($status)" }
     }
 
     private inline fun <T> query(
