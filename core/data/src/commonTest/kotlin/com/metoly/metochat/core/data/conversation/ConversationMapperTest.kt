@@ -139,6 +139,29 @@ class ConversationMapperTest {
     }
 
     @Test
+    fun anEncryptedPreviewNeverFallsBackToAnUntrustedBodyInTheServerOrRoomRow() {
+        val dto = ConversationPreviewDto(
+            conversationId = "sealed-chat",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            lastMessageId = "message-id",
+            lastMessageSenderId = "peer-id",
+            lastMessageKind = "text",
+            lastMessageBody = "forged plaintext preview",
+            lastMessageIsEncrypted = true,
+            lastMessageCreatedAt = Instant.parse("2026-10-22T09:00:00Z"),
+            // A missing nonce is not permission to treat the body as authenticated plaintext.
+            lastMessageCiphertext = "unopenable-ciphertext",
+        )
+        val preview = dto.toDomain()
+
+        assertEquals("", preview.lastMessage?.text)
+        assertEquals("", preview.toEntity().lastMessageText)
+        val oldEntity = dto.copy(lastMessageIsEncrypted = false).toDomain().toEntity()
+            .copy(lastMessageIsEncrypted = true, lastMessageText = "stale body from an old client")
+        assertEquals("", oldEntity.toDomain().lastMessage?.text)
+    }
+
+    @Test
     fun groupParticipantsCarryTheirOwnReadCursor() {
         val memberReadAt = Instant.parse("2026-10-11T12:45:00Z")
         val dto = ConversationPreviewDto(

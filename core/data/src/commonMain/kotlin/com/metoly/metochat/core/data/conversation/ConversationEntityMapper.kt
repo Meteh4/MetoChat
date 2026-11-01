@@ -106,7 +106,9 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
         id = MessageId(id),
         senderId = UserId(senderId),
         kind = MessageKind.entries.firstOrNull { it.name == lastMessageKind } ?: MessageKind.Unsupported,
-        text = lastMessageText.orEmpty(),
+        // Old/corrupt rows with an encrypted flag may still have a body column. The widget and
+        // chat list must never fall back to displaying it if ciphertext cannot be opened.
+        text = if (lastMessageIsEncrypted) "" else lastMessageText.orEmpty(),
         sentAt = instantOfEpochMicros(sentMicros),
         attachmentCount = lastMessageAttachmentCount,
         fileName = lastMessageFileName,

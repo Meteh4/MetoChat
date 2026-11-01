@@ -341,8 +341,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar
       loading so a suspended write cannot publish the previous owner's payload after a switch.
-      Widget content itself is still based on legacy Room history; native MLS widget previews
-      require a separate authenticated metadata design.
+      Encrypted chat-list previews discard untrusted body fields from both server DTOs and old Room
+      rows, so a missing ciphertext cannot fall back to widget plaintext. Widget content itself is
+      still based on legacy Room history; native MLS widget previews require a separate
+      authenticated metadata design.
     - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
       Cache hits bind the exact per-object key, nonce prefix and declared plaintext length. Cache

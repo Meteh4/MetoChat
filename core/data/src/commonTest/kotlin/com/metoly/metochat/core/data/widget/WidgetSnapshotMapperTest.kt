@@ -66,6 +66,23 @@ class WidgetSnapshotMapperTest {
     }
 
     @Test
+    fun encryptedChatPreviewsNeverCopyAnUntrustedRoomBodyIntoTheWidget() {
+        val draft = draft(
+            conversations = listOf(directChat().copy(
+                lastMessageIsEncrypted = true,
+                lastMessageText = "stale or injected plaintext",
+                lastMessageCiphertext = "unopenable-ciphertext",
+            )),
+            messages = emptyList(),
+            showPreviews = true,
+        )
+
+        assertNull(draft.snapshot.chats.single().subtitle)
+        assertFalse(WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot)
+            .contains("stale or injected plaintext"))
+    }
+
+    @Test
     fun deletedMessagesAreDroppedFromTheFeed() {
         val deleted = textMessage(
             id = "m2",

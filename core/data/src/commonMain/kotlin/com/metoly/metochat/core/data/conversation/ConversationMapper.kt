@@ -68,7 +68,10 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         id = MessageId(id),
         senderId = UserId(senderId),
         kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
-        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM) "" else lastMessageBody.orEmpty(),
+        // A server cannot make an encrypted preview show an untrusted plaintext body, even if
+        // ciphertext/nonce is missing or it supplies both fields at once.
+        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM || lastMessageIsEncrypted) ""
+            else lastMessageBody.orEmpty(),
         sentAt = sentAt,
         attachmentCount = (lastMessageAttachmentCount ?: 0).coerceAtLeast(0),
         fileName = lastMessageFileName,
