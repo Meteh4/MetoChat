@@ -52,12 +52,13 @@ file-based stdout/stderr capture passed the **full 501/501 `core:data` suite**, 
 corrected adapter test. The iOS device archive, frameworks and product app remain unverified;
 this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
-tested. Desktop native builds/product execution, complete offline/reconnect lifecycle and
-membership Commits, independent identity verification, full-database rollback detection and
-encrypted media remain open. Never ship the incomplete engine or substitute the disposable
-`tools/openmls-feasibility` probe (which also supports plaintext storage). `verify_before_send`
-stays in force and both mobile product adapters reject every unverified send; the isolated smoke
-tests use synthetic accounts and never contact Supabase.
+tested. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
+Desktop product execution, complete offline/reconnect lifecycle and membership Commits,
+independent identity verification, full-database rollback detection and encrypted media remain
+open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
+probe (which also supports plaintext storage). `verify_before_send` stays in force and product
+adapters reject every unverified send; the isolated smoke tests use synthetic accounts and never
+contact Supabase.
 
 ## Manual verification on a Rust-equipped machine
 
@@ -136,9 +137,10 @@ runtime. The scripts put an ignored Rust cdylib, JNI shim and SHA-256 manifest i
 `core/data/src/jvmMain/resources/metochat/mls-native/<host>`; Desktop packaging refuses a
 missing native pair. The JVM checks both hashes and ABI version before use. No native binaries,
 keys, credentials or generated data are committed to Git. The macOS arm64 Rust/JNI native pair
-and manifest **built on the user's Mac**, but its JVM smoke has not passed; Windows/Linux builds,
-OS-vault behavior, installation packages and live-server flows are not verified. A release still
-needs code signing, transitive license/artifact audit, OS storage review and cross-platform tests.
+and manifest **built on the user's Mac**; the filtered, isolated three-case macOS JVM smoke task
+subsequently reported `BUILD SUCCESSFUL`. Windows/Linux builds, product OS-vault behavior,
+installation packages and live-server flows are not verified. A release still needs code signing,
+transitive license/artifact audit, OS storage review and cross-platform tests.
 `verify_before_send=false` remains in force: wiring a native provider is not permission to send
 to an independently unverified device or fall back to plaintext.
 
@@ -176,9 +178,11 @@ JNI shim and manifest. Cargo warned that rustup's `rust-objcopy` could not load 
 while stripping symbols: this did **not** fail the Rust build, but its toolchain/artifact
 implications still need review before release. The first JVM smoke run compiled, then all three
 cases failed **before calling JNI**: the isolated fixture looked up the product FileKit directory,
-which is uninitialized in tests. The fixture now avoids FileKit for test-only service roots; its
-rerun and runtime Keychain/SQLCipher behavior are still pending. An already built native pair
-does not need rebuilding for this Kotlin-only fixture change.
+which is uninitialized in tests. The fixture now avoids FileKit for test-only service roots. On
+the user's Mac (2026-11-01), the filtered `:core:data:jvmTest` rerun reported `BUILD SUCCESSFUL`
+with the three smoke methods selected by `--tests '*DesktopMlsNativeSmokeTest'`. This validates
+the isolated macOS JVM/Keychain/SQLCipher path only; neither the installed Desktop product app
+nor a real account/server has run.
 
 ## Manual iOS simulator/device build and isolated smoke (Mac only; no CI)
 

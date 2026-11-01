@@ -26,8 +26,9 @@ plaintext fallback.
   wired in source; three isolated Keychain/SQLCipher smoke tests and the full 501-test
   `core:data` suite pass in a signed Mac iOS simulator app. The iOS device build and product app
   remain unverified. Desktop now has an OS-vault/JNI provider wired into the actual JVM app graph
-  in source; the macOS arm64 native pair built, but the JVM native smoke, packages and product
-  runtime have not been verified.
+  in source. The macOS arm64 native pair built and the isolated Desktop JVM smoke command
+  succeeded on the user's Mac; installation packages, the product app and live flows remain
+  unverified.
   The MLS server migrations have not been deployed. The new conversation path refuses unprovisioned
   creation and never falls back to legacy messaging. `verify_before_send` remains false on both
   product adapters, so product sends and named MLS groups are not usable yet.
@@ -117,10 +118,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       reservation, one-process file lock, an installation ID independent of backed-up general
       preferences, and sign-out ID rotation plus scoped key/file erasure. The macOS arm64 Rust/JNI
       pair and manifest built on the user's Mac. A three-case, offline macOS JVM native smoke uses
-      only UUID-scoped test Keychain services and temporary vaults; its first run compiled but all
-      three cases failed before JNI when the fixture consulted uninitialized FileKit. The
-      product-only FileKit lookup fix awaits a rerun. Windows/Linux builds, actual per-OS
-      credential availability, multi-installation/recovery and release audit remain open.
+      only UUID-scoped test Keychain services and temporary vaults. After fixing the initial
+      FileKit fixture failure, the filtered JVM smoke task reported `BUILD SUCCESSFUL` on the
+      user's Mac (2026-11-01); it exercises Keychain/JNI/SQLCipher without the product account.
+      Windows/Linux builds, real app credentials, multi-installation/recovery and release audit
+      remain open.
 - [ ] **T05 — Implement independent per-installation enrollment.** Generate and persist the native
       signing identity and one-time KeyPackages; bind the enrolled device to the current
       authenticated installation, register/publish via the existing MLS RPCs, replenish consumed
@@ -152,8 +154,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the native iOS ABI in three Keychain/SQLCipher smoke tests and passed the 501-test `core:data`
       suite. Authenticated live registration, revocation, offline retry and product-app execution
       remain unverified.
-    - [x] **Code written (Desktop; macOS native built, runtime unverified):** JVM DI registers the same owner-bound
-      adapter and post-authenticated-device-session `MlsDeviceEnrollment` path; only a wholly new
+    - [x] **Code written (Desktop; macOS native smoke passed, app runtime unverified):** JVM DI
+      registers the same owner-bound adapter and post-authenticated-device-session
+      `MlsDeviceEnrollment` path; only a wholly new
       vault can create a signer. Pending KeyPackages are replayed without new signer generation.
       The real Desktop app/server flow and missing-OS-store behavior still need validation.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
@@ -245,8 +248,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       passed three Keychain/SQLCipher/reopen/fail-closed smoke cases and the full 501-test
       `core:data` suite on the user's Mac (2026-11-01). The device archive, `Shared` frameworks,
       Xcode product app and real server/cross-platform interoperability are NOT verified.
-    - [x] **Code written (Desktop; macOS native pair built, JVM smoke pending):** the actual JVM app now loads the same Rust
-      SQLCipher ABI through a checked JNI shim, scopes its key to the OS credential store,
+    - [x] **Code written (Desktop; isolated macOS JVM smoke passed):** the actual JVM app now
+      loads the same Rust SQLCipher ABI through a checked JNI shim, scopes its key to the OS
+      credential store,
       serializes native calls under one owner/device handle and refuses mismatched native hashes/
       ABI. Manual macOS/Linux and Windows MSVC scripts build the native pair into ignored KMP
       resources; Desktop package tasks reject missing artifacts. Signing/native dependency audit,
@@ -267,8 +271,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       owner-switch erasure. Android arm64 artifacts passed a synthetic device test; the iOS
       signed simulator passed three isolated smoke tests and the full 501-test `core:data` suite,
       but the Xcode product app remains unverified. Desktop now has an OS-vault/JNI host and native
-      onboarding bound in the real JVM app's DI; the macOS native pair built, but the JVM smoke
-      and product app have not passed.
+      onboarding bound in the real JVM app's DI; the macOS native pair and isolated JVM smoke
+      passed, but the product app/live-server path has not run.
       Server migrations/release artifact review remain open. This does not enable an independently
       unverified send on any platform.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
@@ -358,6 +362,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       `Signed iOS all test verification passed: 501 real simulator tests.` This rerun checks the
       linked full test binary after the adapter pinning fix as well as the three native smoke
       cases; it is not a product-app or live-server test.
+    - [x] **macOS Desktop native smoke passed (user log, 2026-11-01):**
+      `./scripts/build-desktop-mls-native.sh` built and packaged the arm64 Rust SQLCipher engine,
+      JNI/Keychain shim and SHA-256 manifest. After fixing the isolated fixture's FileKit startup
+      bug, `:core:data:jvmTest --tests '*DesktopMlsNativeSmokeTest'` reported `BUILD SUCCESSFUL`.
+      The three selected smoke cases use only random test Keychain services and temporary vaults;
+      they exercise signer/pending-package cold reopen, SQLCipher wrong-key rejection, v2 JNI,
+      lost/partial identity refusal and service-scoped erasure. This is not a packaged Desktop app,
+      a signed/release-artifact audit, a real account/server test or Windows/Linux validation.
+      Rust's `rust-objcopy`/`libLLVM.dylib` warning remains a separate release-review item.
     - [ ] **iOS device/product, remaining Desktop builds/runtime and cross-platform proof still needed:**
       build the iOS device Rust archive and simulator/device `Shared` frameworks, build and run
       the signed Xcode product app, finish Desktop OS-vault/JNI builds on the other supported
