@@ -18,12 +18,14 @@ plaintext fallback.
 - The repository contains MLS SQL/RPC transport, KMP coordination/interfaces, isolated PGlite/Deno
   tests, and an **experimental** Rust/OpenMLS probe. `core/mls-native` now contains a SQLCipher-only
   device identity/KeyPackage store, initial Welcome/group, epoch-1 application state and a v2
-  native session ABI. It is NOT a complete app-connected native session provider or product engine.
-  The probe still has a plaintext-store mode and disposable identities;
-  do not register the probe or this incomplete new crate in app DI.
+  native session ABI. It is wired to Android/iOS product DI but NOT a complete or releasable
+  cross-platform session engine. The probe still has a plaintext-store mode and disposable
+  identities; never register the probe or ship the incomplete new engine.
 - Android has a Keystore/JNI `MlsNativeSessionStore` registered and guarded post-session enrollment;
   its native `.so` files still require manual NDK packaging. An iOS Keychain/C-interop host is now
-  wired in source and awaits a Mac native build/simulator smoke; Desktop still lacks a provider.
+  wired in source; three isolated Keychain/SQLCipher smoke tests now pass in a signed Mac iOS
+  simulator app. The complete iOS suite/device and product app remain unverified; Desktop still
+  lacks a provider.
   The MLS server migrations have not been deployed. The new conversation path refuses unprovisioned
   creation and never falls back to legacy messaging. `verify_before_send` remains false on both
   product adapters, so product sends and named MLS groups are not usable yet.
@@ -202,9 +204,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       operations into KMP's real session interfaces via a serialized host-bridge contract, with
       fake-bridge owner/pin/row/draft tests. Directory rows are now all validated before any
       native first-observed pin is written. The isolated Android arm64 native/JNI/device-test
-      build passed; an iOS simulator test binary linked and ran (four tests still failing).
-      Audited artifacts, host unit tests, iOS device and Desktop linkage, MLS Commits and
-      cross-platform app interoperability remain open.
+      build passed; the iOS signed simulator Keychain/SQLCipher smoke passed (3/3), while the
+      full iOS suite remains to be rerun. Audited artifacts, host unit tests, iOS device and
+      Desktop linkage, MLS Commits and cross-platform app interoperability remain open.
     - [x] **Code written (Android):** a JNI v1/v2 transport that copies and frees Rust-owned
       buffers, checks ABI version/status, a Keystore-bound serialized `AndroidMlsSessionBridge`,
       manual arm64-v8a/x86_64 NDK packaging (with other ABIs selectable), and isolated
@@ -215,20 +217,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       2026-11-01 (six synthetic cases discovered in the previous run). Native artifact/signature
       review, Rust host unit tests, iOS/Desktop and real cross-platform wire interoperability
       remain open.
-    - [x] **Code written (iOS; simulator runtime failures still open):** the same header's v1/v2 ABI
-      is imported via Kotlin/Native C interop, checked for version/status and called under one
+    - [x] **Code written (iOS; signed simulator smoke passed):** the same header's v1/v2 ABI is
+      imported via Kotlin/Native C interop, checked for version/status and called under one
       serialized handle. Rust-owned v1/v2 buffers are copied and freed with the matching API,
-      never logged. `scripts/build-ios-mls-native.sh` builds device/simulator static archives and
-      the `Shared` framework links the target-specific archive; isolated simulator smoke tests
-      are written for SQLCipher, Keychain, exact KeyPackage retry and fail-closed loss. A user
-      built the simulator archive and linked/ran 501 tests (four failed); the standalone test
-      runner reported Keychain unavailable (`-25291`). The first signed app-hosted run executed
-      three tests but its ad-hoc signature lacked Keychain entitlement (`-34018` at `hasAny`).
-      The next attempt signed with an isolated test-only app identifier/Keychain group and
-      installed, but SpringBoard denied its launch before the tests; its reason is not yet known.
-      The runner now reinstalls only the disposable app and captures signed metadata and launch
-      diagnostics for the next Mac attempt. This is not a passing iOS smoke test, device/framework
-      build, or cross-platform product test.
+      never logged. The Rust build script isolates the bundled SQLCipher symbols from Room's
+      SQLite in a separate iOS archive; the linked, test-only signed simulator app passed three
+      Keychain/SQLCipher/reopen/fail-closed smoke cases on the user's Mac (2026-11-01). The
+      full 501-test suite, device archive, `Shared` frameworks, Xcode product app and real server/
+      cross-platform interoperability are NOT verified by that result.
 - [ ] **T11 — Register the real provider and finish onboarding.** Register one
       `MlsNativeSessionStore` in each `platformDataModule`; connect account/device enrollment,
       KeyPackage publication, conversation creation, Welcome inbox/activation, send/receive,
@@ -242,9 +238,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       directory, Welcome, application send/receive/history, pending and drafts into KMP contracts.
       It deliberately returns false for `isVerifiedForSend`; both Android Keystore/JNI and iOS
       Keychain/C-interop hosts are now app-registered with post-device-session onboarding and
-      owner-switch erasure. Android arm64 artifacts passed a synthetic device test; iOS linkage
-      and simulator tests await a Mac, Desktop lacks a host, and server migrations/release artifact
-      review remain open. This does not enable an independently unverified send on any platform.
+      owner-switch erasure. Android arm64 artifacts passed a synthetic device test; the iOS
+      signed simulator passed three isolated smoke tests, but its full suite/product app remain
+      unverified. Desktop lacks a host, and server migrations/release artifact review remain
+      open. This does not enable an independently unverified send on any platform.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read
@@ -312,34 +309,21 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       an SM-S911B (six synthetic cases discovered in the previous run). This proves only the
       isolated Keystore/JNI/SQLCipher/epoch-1 smoke path; Rust host tests, cross-platform/live
       server acceptance, native artifact audit and production PostgreSQL validation remain open.
-    - [ ] **iOS manual proof still needed:** the user successfully built the Apple simulator Rust
-      archive (`rust-objcopy` printed a nonfatal missing-libLLVM warning) and linked/executed
-      `:core:data:iosSimulatorArm64Test`: **501 tests, 497 passed, 4 failed**. The common adapter
-      test `missingOrChangedDevicePinStopsBeforeNativePreparation` exposed premature native pinning
-      and its code path is now fixed by validating the entire roster first; a rerun is still
-      needed. The three `IosMlsNativeSmokeTest` XML failures report `-25291` (Keychain
-      unavailable) in `eraseAll` from the bare Kotlin/Native simulator process, which masked the
-      first error. Test cleanup now preserves the primary failure and reports Keychain operation
-      names. The first app-hosted simulator rerun successfully booted, installed, launched and
-      ran the three native smoke tests, but all failed at `hasAny` with `-34018` (the ad-hoc app
-      signature lacked an application identifier/Keychain entitlement). Subsequent runs with
-      those **test-only** entitlements in the ad-hoc signature installed but SpringBoard denied
-      launch before any tests (`FBProcessExit 64 / RBS 5 / POSIX 163`); the most recent trace also
-      showed unfinished uninstall events, not a proven cause. The runner now links the XML/DER
-      test entitlements into ONLY the simulator debug test Mach-O and ad-hoc signs **without** a
-      code-signature entitlement blob, verifies those sections, avoids unconditional uninstall/
-      reinstall, and captures a broader launch window. The first Mac link attempt with these
-      sections failed before testing: Kotlin/Native sent `-Xlinker` options straight to Apple
-      `ld`; bare `-sectcreate` fixed the link. The next Mac run launched the test app and all
-      three smoke cases without the earlier `-34018`, but every case failed closed at Rust
-      SQLCipher create with native status 5 (`CIPHER_UNAVAILABLE`). The iOS Rust build script now
-      namespaces the bundled SQLCipher `sqlite3*` definitions AND references in a separate
-      archive to prevent resolution against Room/system SQLite; both the test and `Shared` Apple
-      frameworks link that copy. This collision hypothesis and the adapter fix still await a real
-      rerun; no passing iOS test is claimed. The device Rust archive, device/simulator `Shared`
-      framework, Xcode app, passing isolated iOS smoke, real server and cross-platform proof
-      remain open.
-      Individual Mac commands are in `core/mls-native/README.md`.
+    - [x] **iOS signed simulator smoke passed (user log, 2026-11-01):**
+      `./scripts/build-ios-mls-native.sh simulator` derived a namespaced archive (923 SQLCipher
+      symbols); `:core:data:linkDebugTestIosSimulatorArm64` succeeded; and
+      `./scripts/run-ios-mls-signed-tests.sh smoke` passed **3/3 actual Keychain/SQLCipher tests**
+      with a separately installed, test-only signed simulator app. The previous `-34018` and
+      `CIPHER_UNAVAILABLE` failures did not recur. The rust-objcopy/libLLVM warning and the
+      unsupported cinterop `linkerOpts` warning were nonfatal in this build; neither is a
+      release/artifact audit. No plaintext fallback or weakened SQLCipher check was added.
+    - [ ] **iOS full suite and product proof still needed:** the older bare standalone
+      `:core:data:iosSimulatorArm64Test` run found 501 tests (497 passed, four failed): three
+      Keychain cases could not run in that standalone process; the fourth exposed an adapter
+      pinning error fixed in source but not rerun. Run the `all` mode of the signed test app to
+      check the full suite (including the adapter) before claiming an iOS test pass beyond smoke.
+      Device Rust archive, simulator/device `Shared` framework, Xcode app, live server and
+      cross-platform proof remain open. Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;
       restore/validate historical versions or explicitly approve a first-release clean baseline (no
       public release yet) with a reviewed treatment of existing developer-device data. Add the
