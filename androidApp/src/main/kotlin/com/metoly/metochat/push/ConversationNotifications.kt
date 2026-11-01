@@ -42,12 +42,13 @@ internal class ConversationNotifications(private val context: Context) {
     private val summary = NotificationSummary(context)
 
     /** Shows the message; `false` when the user hides this kind of notification. */
-    suspend fun show(payload: PushPayload): Boolean {
+    suspend fun show(payload: PushPayload, mlsOwnerId: String? = null): Boolean {
         val thread = ConversationThread.of(payload) ?: return false
+        if (thread.isMls && (mlsOwnerId == null || payload.mlsRecipientId != mlsOwnerId)) return false
         if (!NotificationChannels.canNotify(context, thread.channelId)) return false
         val senderName = payload.senderName.ifBlank { payload.title }.ifBlank { thread.title.orEmpty() }
         val quickAvatar = media.cachedAvatar(senderName, payload.senderAvatarUrl) ?: media.placeholderAvatar(senderName)
-        post(thread, payload, Parts(senderName, quickAvatar), alert = true)
+        if (!post(thread, payload, Parts(senderName, quickAvatar), alert = true, mlsOwnerId = mlsOwnerId)) return false
 
         val rich = withTimeoutOrNull(ENRICH_TIMEOUT) {
             coroutineScope {
@@ -64,7 +65,7 @@ internal class ConversationNotifications(private val context: Context) {
             log.w { "The avatar and the picture were not fetched within $ENRICH_TIMEOUT; the first post stays." }
             return true
         }
-        post(thread, payload, rich, alert = false)
+        post(thread, payload, rich, alert = false, mlsOwnerId = mlsOwnerId)
         return true
     }
 
@@ -106,7 +107,14 @@ internal class ConversationNotifications(private val context: Context) {
      * must not remove a newer MLS alert; a legacy timestamp read cannot dismiss an MLS thread.
      * The user's own inline reply remains visible until they open the chat themselves.
      */
-    fun dismissIfUnanswered(conversationId: String, isMlsRead: Boolean, readOrder: Long?) = synchronized(threadLock) {
+    fun dismissIfUnanswered(conversationId: String, isMlsRead: Boolean, readOrder: Long?, mlsOwnerId: String? = null) = synchronized(threadLock) {
+        // Record the committed read even when there is no active thread. An older FCM alert may
+        // arrive after this process is killed; the durable boundary then suppresses that alert.
+        if (isMlsRead) {
+            if (mlsOwnerId == null || AndroidPushSession.currentOwnerIdOrNull() != mlsOwnerId ||
+                !MlsPushReadCursors(context).record(mlsOwnerId, conversationId, readOrder)
+            ) return@synchronized
+        }
         val posted = active(conversationId) ?: return@synchronized
         val thread = ConversationThread.from(posted.notification) ?: return@synchronized
         if (!NotificationReadOrder.mayDismiss(
@@ -121,22 +129,28 @@ internal class ConversationNotifications(private val context: Context) {
 
     /** Clears everything of this account (sign-out): the panel, the shortcuts, the cached pictures. */
     fun cancelAll() = synchronized(threadLock) {
+        MlsPushReadCursors(context).clear()
         manager.cancelAll()
         ConversationShortcuts.removeAll(context)
         NotificationImages.clear(context)
     }
 
-    private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean) = synchronized(threadLock) {
+    private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean, mlsOwnerId: String?): Boolean = synchronized(threadLock) {
+        if (thread.isMls && (mlsOwnerId == null || payload.mlsRecipientId != mlsOwnerId ||
+                AndroidPushSession.currentOwnerIdOrNull() != mlsOwnerId ||
+                !MlsPushReadCursors(context).mayShow(mlsOwnerId, thread.conversationId, thread.deliveryOrder)
+            )
+        ) return@synchronized false
         val existing = active(thread.conversationId)?.notification
         val previous = existing?.let(ConversationThread::from)
         // FCM may deliver alerts out of order. Once a known MLS delivery is posted, an older or
         // unnumbered MLS push cannot replace the thread (timestamps are not commit order).
         if (alert && thread.isMls && previous?.isMls == true &&
             !NotificationReadOrder.mayReplaceMls(previous.deliveryOrder, thread.deliveryOrder)
-        ) return@synchronized
+        ) return@synchronized false
         // A read, sign-out or newer message may have removed/replaced the quick post while the
         // avatar was loading. Never resurrect a dismissed thread with a late silent re-post.
-        if (!alert && !mayRepostRich(existing, thread, payload)) return@synchronized
+        if (!alert && !mayRepostRich(existing, thread, payload)) return@synchronized false
         val sender = Person.Builder()
             .setName(parts.senderName)
             .setKey(payload.senderId ?: parts.senderName)
@@ -184,6 +198,7 @@ internal class ConversationNotifications(private val context: Context) {
         )
         notify(thread, notification)
         summary.update(payload.badge)
+        true
     }
 
     private fun mayRepostRich(existing: Notification?, thread: ConversationThread, payload: PushPayload): Boolean {

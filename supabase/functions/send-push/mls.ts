@@ -61,6 +61,12 @@ export function eligibleMlsRecipients(
   ).map((participant) => participant.user_id);
 }
 
+/** Recipient comes from the service-role device lookup, never the untrusted event. A former
+ * account's delayed push must not be applied to the current signed-in installation. */
+export function bindMlsRecipientData(data: Record<string, string>, recipientId: string): Record<string, string> {
+  return data.protocol === "mls" ? { ...data, recipient_id: recipientId } : data;
+}
+
 /** A generic notification is always safe even with previews enabled or no native MLS store. */
 export function mlsNotification(
   message: MlsPushRow,

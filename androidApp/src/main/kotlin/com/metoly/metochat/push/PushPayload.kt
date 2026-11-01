@@ -31,6 +31,8 @@ internal class PushPayload(private val data: Map<String, String>) {
     /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
     val protocol: String? get() = text("protocol")
     val isMls: Boolean get() = protocol == "mls"
+    /** Server-derived target for this installation, used only to scope MLS push state. */
+    val mlsRecipientId: String? get() = if (isMls) text("recipient_id")?.takeIf(MLS_UUID::matches) else null
 
     /**
      * Never render a server-provided MLS title, body, preview, sender, attachment or avatar. A
@@ -53,6 +55,7 @@ internal class PushPayload(private val data: Map<String, String>) {
             safe["deep_link"] = "metochat://chat/$id"
         }
         messageId?.takeIf(MLS_UUID::matches)?.let { safe["message_id"] = it }
+        mlsRecipientId?.let { safe["recipient_id"] = it }
         deliveryOrder?.let { safe["delivery_order"] = it.toString() }
         badge?.takeIf { it in 0..MAX_BADGE }?.let { safe["badge"] = it.toString() }
         text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }?.let { safe["sent_at"] = it.toString() }

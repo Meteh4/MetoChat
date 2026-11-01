@@ -25,6 +25,7 @@ class PushPayloadTest {
             "attachment_path" to "raw-attachment", "sticker_id" to "heart",
             "deep_link" to "https://example.com/open?secret=private", "badge" to "10001",
             "sent_at" to "1712345678000", "delivery_order" to "42",
+            "recipient_id" to conversation,
             "read_delivery_order" to "9999999999999999999999",
         ))
         val safe = original.genericMls("MetoChat", "New encrypted message")
@@ -39,6 +40,7 @@ class PushPayloadTest {
         assertEquals(conversation, safe.conversationId)
         assertEquals(message, safe.messageId)
         assertEquals(42L, safe.deliveryOrder)
+        assertEquals(conversation, safe.mlsRecipientId)
         assertNull(safe.readDeliveryOrder)
         assertTrue(safe.isGroup)
         assertEquals("metochat://chat/$conversation", safe.deepLink)
@@ -69,10 +71,12 @@ class PushPayloadTest {
     @Test
     fun aMalformedMlsRoutingIdCannotBecomeADeepLinkAndLegacyMessagesAreUntouched() {
         val invalid = PushPayload(mapOf("protocol" to "mls", "type" to "friend_request",
-            "conversation_id" to "../../another-chat", "deep_link" to "https://example.com"))
+            "conversation_id" to "../../another-chat", "deep_link" to "https://example.com",
+            "recipient_id" to "not-an-owner"))
         val safe = invalid.genericMls("MetoChat", "New encrypted message")
         assertNull(safe.conversationId)
         assertNull(safe.deepLink)
+        assertNull(safe.mlsRecipientId)
         assertEquals(PushPayload.TYPE_MESSAGE, safe.type)
 
         val legacy = PushPayload(mapOf("type" to "message", "preview" to "legacy text"))

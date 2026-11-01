@@ -40,8 +40,12 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
 - `20261210120000_mls_notifications_and_reads.sql`: MLS read/clear cursors in committed delivery
   order, an account badge that includes unread MLS wires, and an identifier-only `mls_message`
   push event. The Edge Function rechecks current membership, join/read/clear order, mute and
-  preference switches before sending an intentionally generic alert. The old plaintext group
-  invitation trigger is suppressed for MLS-from-birth/protected groups. Android recognizes the
+  preference switches before sending an intentionally generic alert. The provider payload also
+  carries the recipient ID from the service-role device lookup: Android refuses MLS alerts/reads
+  for a different signed-in owner and persists order-only read boundaries to suppress older FCM
+  alerts after restart; iOS checks the signed-in recipient before a silent read dismissal. Older
+  Edge deployments without this recipient field are intentionally rejected by Android. The old
+  plaintext group invitation trigger is suppressed for MLS-from-birth/protected groups. Android recognizes the
   MLS protocol marker and omits legacy inline reply and unauthenticated mark-read actions;
   iOS receives the generic APNs alert. This does **not** make the opaque server wire decryptable or prove APNs
   device delivery. MLS read receipts in the current chat UI still need native-tested treatment.

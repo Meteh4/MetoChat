@@ -26,6 +26,16 @@ class NotificationReadOrderTest {
     }
 
     @Test
+    fun delayedOrUnnumberedAlertAfterDurableReadCannotBeReposted() {
+        assertTrue(NotificationReadOrder.mayShowAfterRead(null, 3))
+        assertTrue(NotificationReadOrder.mayShowAfterRead(null, null))
+        assertFalse(NotificationReadOrder.mayShowAfterRead(8, null))
+        assertFalse(NotificationReadOrder.mayShowAfterRead(8, 7))
+        assertFalse(NotificationReadOrder.mayShowAfterRead(8, 8))
+        assertTrue(NotificationReadOrder.mayShowAfterRead(8, 9))
+    }
+
+    @Test
     fun outOfOrderMlsAlertsCannotOverwriteAKnownNewerDelivery() {
         assertFalse(NotificationReadOrder.mayReplaceMls(10, 9))
         assertFalse(NotificationReadOrder.mayReplaceMls(10, null))

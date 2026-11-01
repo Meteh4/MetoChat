@@ -1,6 +1,7 @@
 // Copyright MetoChat contributors.
 import { deepEqual, equal } from "node:assert/strict";
 import {
+  bindMlsRecipientData,
   eligibleMlsRecipients,
   mlsNotification,
   type MlsParticipantRow,
@@ -120,6 +121,15 @@ Deno.test("MLS push uses only delivery order and current recipient preferences",
     ),
     [],
   );
+});
+
+Deno.test("MLS push carries only its actual recipient ID; legacy payloads are unchanged", () => {
+  const original = mlsNotification(message, false).data;
+  const bound = bindMlsRecipientData(original, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+  equal(bound.recipient_id, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+  equal(bound.protocol, "mls");
+  equal(original.recipient_id, undefined);
+  deepEqual(bindMlsRecipientData({ type: "message" }, "recipient"), { type: "message" });
 });
 
 Deno.test("MLS push provider never receives the wire, roster or guessed plaintext metadata", () => {

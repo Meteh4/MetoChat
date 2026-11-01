@@ -24,14 +24,14 @@ internal object AppNotifications {
      * hides notifications of this kind. The caller logs it, which is what makes a push that arrived
      * but stayed invisible distinguishable from one that never arrived.
      */
-    suspend fun show(context: Context, received: PushPayload): Boolean {
+    suspend fun show(context: Context, received: PushPayload, mlsOwnerId: String? = null): Boolean {
         // The MLS marker is a routing hint, not permission to render sender-supplied fields.
         // Normalize BEFORE choosing a channel or calling the media/shortcut builders.
         val payload = received.genericMls(
             context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
         )
         return when (payload.type) {
-            PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload)
+            PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload, mlsOwnerId)
             PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
             PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
             else -> SocialNotifications(context).showGeneric(payload)
@@ -39,7 +39,7 @@ internal object AppNotifications {
     }
 
     /** A remote read/clear dismisses only a thread of the same protocol at or before its cursor. */
-    fun conversationRead(context: Context, conversationId: String, isMls: Boolean, readOrder: Long?) {
-        ConversationNotifications(context).dismissIfUnanswered(conversationId, isMls, readOrder)
+    fun conversationRead(context: Context, conversationId: String, isMls: Boolean, readOrder: Long?, mlsOwnerId: String? = null) {
+        ConversationNotifications(context).dismissIfUnanswered(conversationId, isMls, readOrder, mlsOwnerId)
     }
 }

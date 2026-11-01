@@ -8,6 +8,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.metoly.metochat.core.data.notification.AndroidPushSession
 import com.metoly.metochat.core.data.notification.AndroidPushTargets
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -53,10 +54,23 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
             log.w { "FCM delivered a message without a type; nothing can be shown." }
             return
         }
+        // A device token may still receive an old account's queued push after sign-out or account
+        // switch. The service-role recipient marker and the published local owner must both match;
+        // an older MLS push without the marker is deliberately dropped, not assigned to this owner.
+        val mlsOwnerId = if (payload.isMls) {
+            payload.mlsRecipientId?.takeIf { recipient ->
+                runBlocking { AndroidPushSession.awaitOwner(3.seconds) } &&
+                    AndroidPushSession.currentOwnerIdOrNull() == recipient
+            }
+        } else null
+        if (payload.isMls && mlsOwnerId == null) {
+            log.w { "Dropped an MLS push without the current account's recipient binding." }
+            return
+        }
         if (type == PushPayload.TYPE_CONVERSATION_READ) {
             if (payload.protocol == null || payload.isMls) {
                 payload.conversationId?.let {
-                    AppNotifications.conversationRead(this, it, payload.isMls, payload.readDeliveryOrder)
+                    AppNotifications.conversationRead(this, it, payload.isMls, payload.readDeliveryOrder, mlsOwnerId)
                 }
                 log.i { "A chat read/clear event was handled using its delivery boundary." }
             }
@@ -80,7 +94,7 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
         // rich re-post carry the same line (ADR 0050). A miss costs at most a few seconds.
         val shown = runBlocking {
             val enriched = PushPreviewEnricher.enrich(payload)
-            AppNotifications.show(this@MetoFirebaseMessagingService, enriched)
+            AppNotifications.show(this@MetoFirebaseMessagingService, enriched, mlsOwnerId)
         }
         if (shown) {
             log.i { "Showed the notification of a pushed $type." }

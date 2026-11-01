@@ -15,6 +15,11 @@ public object NotificationReadOrder {
         else -> false
     }
 
+    /** After a durable read boundary, a delayed/unnumbered MLS alert cannot be resurrected,
+     * including when Android no longer has a posted thread after a process restart. */
+    public fun mayShowAfterRead(readOrder: Long?, incomingOrder: Long?): Boolean =
+        readOrder == null || incomingOrder != null && incomingOrder > readOrder
+
     /** Do not allow an older (or unnumbered) MLS push to replace a known newer thread. */
     public fun mayReplaceMls(previousOrder: Long?, incomingOrder: Long?): Boolean =
         previousOrder == null || incomingOrder != null && incomingOrder >= previousOrder

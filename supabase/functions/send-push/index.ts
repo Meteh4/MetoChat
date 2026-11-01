@@ -34,6 +34,7 @@ import { sendToDevice } from "../_shared/apns.ts";
 import { conversationReadData } from "./read.ts";
 import type { PushNotification, PushResult } from "../_shared/push.ts";
 import {
+  bindMlsRecipientData,
   eligibleMlsRecipients,
   mlsNotification,
   type MlsParticipantRow,
@@ -524,7 +525,11 @@ async function deliver(
 
   const badge = await unreadBadge(rest, userId);
   const results = await Promise.all(targets.map(async (device) => {
-    const payload: PushNotification = { ...notification, badge };
+    // A push can outlive a sign-out or an installation's reassignment to another account. Bind
+    // MLS routing/read cursors to the actual service-role recipient, not to a user ID supplied by
+    // the incoming message event; Android drops MLS pushes for a different local owner.
+    const data = bindMlsRecipientData(notification.data, device.user_id);
+    const payload: PushNotification = { ...notification, data, badge };
     try {
       const result: PushResult = device.platform === "ios"
         ? await sendWithApns(config, device, payload)

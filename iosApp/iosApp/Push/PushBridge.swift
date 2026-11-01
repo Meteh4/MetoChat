@@ -101,7 +101,8 @@ final class PushBridge: NSObject, IosPushBridge {
             type: userInfo["type"] as? String,
             conversationId: userInfo["conversation_id"] as? String,
             messageProtocol: userInfo["protocol"] as? String,
-            readDeliveryOrder: userInfo["read_delivery_order"] as? String
+            readDeliveryOrder: userInfo["read_delivery_order"] as? String,
+            recipientId: userInfo["recipient_id"] as? String
         )
         NSLog(handled ? "Silent push handled" : "Silent push received")
         completionHandler(handled ? .newData : .noData)

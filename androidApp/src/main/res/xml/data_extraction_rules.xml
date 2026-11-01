@@ -6,16 +6,19 @@
     the cable. Both would otherwise carry the E2EE identity key and the decrypted media, which would
     make the password-sealed key backup beside the point. The MLS installation ID and its wrapped
     SQLCipher key are separately stored in noBackupFilesDir, so neither can be copied as a setting.
+    MLS push read cursors are account-scoped routing metadata, not portable backup state.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="." />
         <exclude domain="file" path="." />
         <exclude domain="external" path="." />
+        <exclude domain="sharedpref" path="metochat.mls.push_read.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="." />
         <exclude domain="file" path="." />
         <exclude domain="external" path="." />
+        <exclude domain="sharedpref" path="metochat.mls.push_read.xml" />
     </device-transfer>
 </data-extraction-rules>

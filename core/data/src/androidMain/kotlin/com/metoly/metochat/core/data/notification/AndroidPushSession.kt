@@ -81,6 +81,15 @@ public object AndroidPushSession {
         return signedIn
     }
 
+    /** Only the published owner of this installation may accept account-scoped MLS push routing.
+     * During sign-out, account switch and session restore the answer is null (not the last owner). */
+    public fun currentOwnerIdOrNull(): String? = runCatching {
+        val koin = KoinPlatform.getKoinOrNull() ?: return@runCatching null
+        val ownerId = koin.get<LocalDataOwner>().userId.value ?: return@runCatching null
+        val signedInId = (koin.get<SessionRepository>().authState.value as? AuthState.SignedIn)?.user?.id
+        ownerId.takeIf { it == signedInId }
+    }.getOrNull()
+
     /**
      * `true` while the chat [conversationId] is on screen: the user is reading it, so a notification
      * for it would only repeat what they see. `false` without a running Koin graph.

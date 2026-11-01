@@ -58,7 +58,7 @@ internal object IosNotificationPanel {
      * delayed past a newer delivery: dismiss only MLS alerts whose stored delivery order is at or
      * below that cursor. Legacy timestamp reads must not remove a newer MLS thread either.
      */
-    fun conversationRead(conversationId: String, remoteReadOrder: Long? = null, remoteLegacy: Boolean = false) {
+    fun conversationRead(conversationId: String, remoteReadOrder: Long? = null, remoteLegacy: Boolean = false, remoteRecipientId: String? = null) {
         val key = "conversation:$conversationId"
         val center = UNUserNotificationCenter.currentNotificationCenter()
         center.getDeliveredNotificationsWithCompletionHandler { delivered ->
@@ -70,6 +70,11 @@ internal object IosNotificationPanel {
                     }
                     if (remoteReadOrder == null && !remoteLegacy) return@filter true
                     val data = notification.request.content.userInfo
+                    // getDeliveredNotifications is asynchronous. A different owner may have signed
+                    // in while the result was pending; only the addressed account's alert can go.
+                    if (remoteRecipientId != null && (data["recipient_id"] as? String) != remoteRecipientId) {
+                        return@filter false
+                    }
                     NotificationReadOrder.mayDismiss(
                         postedProtocol = data["protocol"] as? String,
                         postedOrder = (data["delivery_order"] as? String)?.toLongOrNull(),
@@ -85,17 +90,24 @@ internal object IosNotificationPanel {
     }
 }
 
+private val MLS_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
 /**
  * Entry point for a silent push (`content-available`), called by Swift
  * (`PushBridge.didReceiveRemoteNotification`) with the payload's `type` and `conversation_id`.
  * Only `conversation_read` means anything to this version; `true` when it was handled.
  */
-fun handleOrderedSilentPush(type: String?, conversationId: String?, messageProtocol: String?, readDeliveryOrder: String?): Boolean {
+fun handleOrderedSilentPush(type: String?, conversationId: String?, messageProtocol: String?, readDeliveryOrder: String?, recipientId: String?): Boolean {
     if (type != "conversation_read" || conversationId.isNullOrBlank()) return false
     when (messageProtocol) {
         "mls" -> {
+            // Queued APNs events may outlive a sign-out/account switch. Never apply another
+            // account's read cursor to a thread of this installation's new signed-in owner.
+            if (recipientId == null || !MLS_UUID.matches(recipientId) || !MLS_UUID.matches(conversationId)) return false
+            val session = KoinPlatform.getKoinOrNull()?.get<SessionRepository>()?.authState?.value
+            if ((session as? AuthState.SignedIn)?.user?.id != recipientId) return false
             val order = readDeliveryOrder?.toLongOrNull()?.takeIf { it > 0 } ?: return false
-            IosNotificationPanel.conversationRead(conversationId, remoteReadOrder = order)
+            IosNotificationPanel.conversationRead(conversationId, remoteReadOrder = order, remoteRecipientId = recipientId)
         }
         null -> IosNotificationPanel.conversationRead(conversationId, remoteLegacy = true)
         else -> return false
