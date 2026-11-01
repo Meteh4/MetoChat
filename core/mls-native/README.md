@@ -168,9 +168,12 @@ entitlements in its code signature. It requests no production ID, App Group or A
 Signing those same Keychain entitlements into the ad-hoc signature on the user's Mac installed
 but SpringBoard refused to start it; the last trace reported `FBProcessExit 64 / RBS 5 / POSIX 163`
 and ongoing uninstall events, not a proven root cause. The runner now skips an unchanged install
-and never uninstalls every run. On a launch denial it saves verified section/signature details
-and a short `amfid`/`launchd_sim`/`runningboardd`/SpringBoard window as `smoke-signature.log`
-and `smoke-launch-diagnostics.log` beside `smoke.log` under `core/data/build/ios-mls-signed-tests`.
+and never uninstalls every run. Its first Mac link attempt stopped before testing because
+Kotlin/Native forwarded `-Xlinker` directly to Apple `ld`; the test binary now passes bare
+`-sectcreate` linker options instead and still needs a Mac rerun. On a launch denial it saves
+verified section/signature details and a short `amfid`/`launchd_sim`/`runningboardd`/SpringBoard
+window as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log` under
+`core/data/build/ios-mls-signed-tests`.
 **Review diagnostics before sharing**: system logs can mention other simulator apps. If signing,
 linking or launch fails, stop and share the first error and relevant logs; do not change product
 Keychain behavior. The new layout is not Mac-tested and there is no accepted iOS smoke result yet.

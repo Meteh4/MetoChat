@@ -328,9 +328,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       showed unfinished uninstall events, not a proven cause. The runner now links the XML/DER
       test entitlements into ONLY the simulator debug test Mach-O and ad-hoc signs **without** a
       code-signature entitlement blob, verifies those sections, avoids unconditional uninstall/
-      reinstall, and captures a broader launch window. This Xcode-like layout and the adapter
-      fix still await a real Mac rerun; `-34018` is not known to be fixed and no iOS test passes
-      are claimed. The device Rust archive, device/simulator `Shared` framework, Xcode app,
+      reinstall, and captures a broader launch window. The first Mac link attempt with these
+      sections failed before testing: Kotlin/Native sent `-Xlinker` options straight to Apple
+      `ld`; the test linker flags now use bare `-sectcreate` and await a Mac rerun. The adapter
+      fix is likewise unverified; `-34018` is not known to be fixed and no iOS test passes are
+      claimed. The device Rust archive, device/simulator `Shared` framework, Xcode app,
       passing isolated iOS smoke, real server and cross-platform proof remain open.
       Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;

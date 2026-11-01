@@ -63,13 +63,12 @@ kotlin {
         if (target.name == "iosSimulatorArm64") {
             target.binaries.withType<TestExecutable>().configureEach {
                 if (buildType == NativeBuildType.DEBUG) {
-                    // Xcode's simulator signing layout: the XML/DER are linker sections.
-                    // Never place this test-only group in the production framework or device.
+                    // Kotlin/Native sends linkerOpts directly to Apple's ld, not through clang:
+                    // -Xlinker is invalid here. Never add these test-only sections to a product
+                    // framework or device binary.
                     linkerOpts(
-                        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                        "-Xlinker", "__entitlements", "-Xlinker", iosMlsTestEntitlements.absolutePath,
-                        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                        "-Xlinker", "__ents_der", "-Xlinker", iosMlsTestDer.get().asFile.absolutePath,
+                        "-sectcreate", "__TEXT", "__entitlements", iosMlsTestEntitlements.absolutePath,
+                        "-sectcreate", "__TEXT", "__ents_der", iosMlsTestDer.get().asFile.absolutePath,
                     )
                 }
             }
