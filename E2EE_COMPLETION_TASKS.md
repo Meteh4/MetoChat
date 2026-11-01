@@ -290,7 +290,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
       authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. Edits, reactions,
       polls, encrypted group metadata and Commit events are NOT implemented over MLS.
-    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,
+    - [x] **Code written (Kotlin tests not run):** direct/group inbox lists and their search/detail
+      paths now read completed owner-bound native history, open the last MLS message through the
+      same conversation/content validator as the timeline, and show the preview only in memory.
+      Online inbox catch-up uses the timeline's shared receiver, ordered wire cursor and ratchet;
+      offline lists use existing native history. Untrusted DTO/Room body fields cannot replace an
+      MLS preview, and opened content is not written back to Room or widget snapshots. No local
+      MLS group permits the legacy sealed opener only after an explicit legacy routing answer;
+      an unknown/MLS-only route or locked vault blanks the preview. Tests for the opener, receiver
+      and both repository lists are written but have not been run in this sandbox.
+    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,,
       location or bundled sticker to another MLS chat generates a fresh conversation-bound MLS
       ciphertext and drops the source quote/mentions. Legacy sources cannot be laundered into MLS,
       nor can an MLS source be copied by the legacy forward RPC. The target's verification policy

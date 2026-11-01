@@ -441,6 +441,36 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun inboxCatchUpUsesTheTimelineRatchetWithoutCachingPlaintextOrSkippingBadWires() = runTest {
+        val first = remote.row("99999999-9999-9999-9999-999999999996", client, conversation, bob)
+        remote.rows += first
+        native.incomingContent[first.id] = SealedContent.encodeMls(
+            MessageContent.Text("native inbox preview"), SealedContent.Context(conversation, client),
+        )
+        val service = service()
+        service.syncForPreview(conversation)
+        assertEquals(listOf(first.id), native.completed)
+        assertEquals(first.id, native.receiveCursor(alice, conversation)?.messageId)
+        assertNull(service.loadedMessage(first.id), "The inbox must not add every chat to its in-memory timeline")
+
+        val laterClient = "88888888-8888-8888-8888-888888888888"
+        val bad = remote.row("99999999-9999-9999-9999-999999999997", laterClient, conversation, bob,
+            deliveryOrder = 2L)
+        remote.rows += bad
+        native.incomingContent[bad.id] = SealedContent.encodeMls(
+            MessageContent.Text("wrong chat"), SealedContent.Context("foreign-chat", laterClient),
+        )
+        try {
+            service.syncForPreview(conversation)
+            error("An unbound native wire must block an inbox preview")
+        } catch (_: MlsContentRejected) {
+            // The same failing wire will be retried by the chat timeline, never skipped here.
+        }
+        assertEquals(listOf(first.id), native.completed)
+        assertEquals(first.id, native.receiveCursor(alice, conversation)?.messageId)
+    }
+
+    @Test
     fun nativeRefusalKeepsTheCursorForAnExactLaterRetry() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999992", client, conversation, bob)
         remote.rows += row

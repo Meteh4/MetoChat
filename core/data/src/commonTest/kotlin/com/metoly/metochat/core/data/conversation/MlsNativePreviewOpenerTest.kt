@@ -1,0 +1,182 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.fake.FakeConversationDao
+import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+
+/** The native fixture models orchestration only, not OpenMLS cryptographic correctness. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class MlsNativePreviewOpenerTest {
+    private val me = "11111111-1111-1111-1111-111111111111"
+    private val peer = "22222222-2222-2222-2222-222222222222"
+    private val other = "44444444-4444-4444-4444-444444444444"
+    private val chat = "33333333-3333-3333-3333-333333333333"
+    private val client = "55555555-5555-5555-5555-555555555555"
+    private val id = "66666666-6666-6666-6666-666666666666"
+    private val date = Instant.parse("2026-12-08T14:00:00Z")
+    private val owner = FakeLocalDataOwner(me)
+    private val network = FakeNetworkMonitor(isOnline = true)
+    private val native = FakeMlsApplicationStore(me, "my-phone", "group-id")
+    private val remote = FakeMlsApplicationRemote(me, "group-id")
+    private val routingRemote = FakeMlsRoutingRemoteDataSource()
+    private val routing = MlsRoutingGate(routingRemote, owner)
+
+    private fun TestScope.opener(catchUp: (suspend (String) -> Unit)? = null): MlsNativePreviewOpener {
+        val keyStore = E2eeKeyManager(
+            crypto = CryptoPlatform(), deviceKeys = FakeDeviceKeyRemoteDataSource(),
+            conversationOf = FakeConversationDao()::get, metadata = FakeMetadataDao(),
+            owner = owner, applicationScope = backgroundScope,
+        )
+        return MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), keyStore, owner), network, routing, catchUp)
+    }
+
+    private fun preview(
+        kind: ConversationKind = ConversationKind.Direct,
+        peerId: String = peer,
+    ): ConversationPreview = ConversationPreview(
+        id = ConversationId(chat),
+        peer = if (kind == ConversationKind.Direct) UserProfile(UserId(peerId), "peer") else null,
+        kind = kind,
+        title = if (kind == ConversationKind.Group) "My group" else null,
+        lastActivityAt = date,
+        participants = if (kind == ConversationKind.Group) listOf(
+            ConversationParticipant(UserProfile(UserId(me), "me"), ConversationRole.Admin),
+            ConversationParticipant(UserProfile(UserId(peer), "peer"), ConversationRole.Member),
+        ) else emptyList(),
+        lastMessage = LastMessagePreview(MessageId("legacy-id"), UserId(peer), MessageKind.Text,
+            "stale server body", date),
+        unreadCount = 1,
+    )
+
+    private suspend fun completed(content: MessageContent = MessageContent.Text("Opened only locally\nsecond line"),
+                                  sender: String = peer, boundConversation: String = chat) {
+        val row = remote.row(id, client, chat, sender, createdAt = date)
+        native.incomingContent[id] = SealedContent.encodeMls(content,
+            SealedContent.Context(boundConversation, client))
+        native.stage(me, row)
+        native.complete(me, row)
+    }
+
+    @Test
+    fun openedNativeTextOverridesUntrustedLegacyPreviewWithoutTouchingRoom() = runTest {
+        completed()
+        network.isOnline.value = false
+        val opener = opener(catchUp = { error("Offline previews must not query the relay") })
+        val source = preview()
+        val result = opener.open(source)
+        assertEquals(id, result.lastMessage?.id?.value)
+        assertEquals(peer, result.lastMessage?.senderId?.value)
+        assertEquals(MessageKind.Text, result.lastMessage?.kind)
+        assertEquals("Opened only locally second line", result.lastMessage?.text)
+        assertEquals("stale server body", source.lastMessage?.text)
+        assertEquals(date, result.lastMessage?.sentAt)
+    }
+
+    @Test
+    fun aNewWireIsCompletedByTheSharedReceiverBeforeTheInboxPreviewOpens() = runTest {
+        val row = remote.row(id, client, chat, peer, createdAt = date)
+        remote.rows += row
+        native.incomingContent[id] = SealedContent.encodeMls(
+            MessageContent.Text("new incoming"), SealedContent.Context(chat, client))
+        val service = com.metoly.metochat.core.data.e2ee.MlsApplicationMessages(
+            native, remote,
+            com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery(native, remote, owner) { _, _ -> false },
+            owner, backgroundScope, verifiedForSend = { _, _ -> false },
+        )
+        val result = opener(service::syncForPreview).open(preview())
+        assertEquals("new incoming", result.lastMessage?.text)
+        assertEquals(listOf(id), native.completed)
+        assertEquals(id, native.receiveCursor(me, chat)?.messageId)
+        assertTrue(native.pending(me).isEmpty())
+    }
+
+    @Test
+    fun corruptInnerContextAndSpoofedPeerNeverShowServerBodyOrNativeContent() = runTest {
+        completed(boundConversation = "foreign-chat")
+        assertNull(opener().open(preview()).lastMessage)
+        val validNative = FakeMlsApplicationStore(me, "my-phone", "group-id")
+        // A signer from the protected store must match the direct peer shown in the header.
+        val wrongPeer = preview(peerId = other)
+        val row = remote.row(id, client, chat, peer, createdAt = date)
+        validNative.incomingContent[id] = SealedContent.encodeMls(
+            MessageContent.Text("do not relabel"), SealedContent.Context(chat, client))
+        validNative.stage(me, row)
+        validNative.complete(me, row)
+        val e2ee = E2eeKeyManager(CryptoPlatform(), FakeDeviceKeyRemoteDataSource(),
+            FakeConversationDao()::get, FakeMetadataDao(), owner, backgroundScope)
+        val opened = MlsNativePreviewOpener(validNative, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2ee, owner), routing = routing)
+        assertNull(opened.open(wrongPeer).lastMessage)
+    }
+
+    @Test
+    fun groupMemberIsShownButAnUnattributedSignerIsNot() = runTest {
+        completed()
+        val group = preview(kind = ConversationKind.Group)
+        assertEquals("Opened only locally second line", opener().open(group).lastMessage?.text)
+        assertNull(opener().open(group.copy(participants = emptyList())).lastMessage)
+    }
+
+    @Test
+    fun aLockedVaultCannotResurrectAStaleRoomRowButAConfirmedLegacyChatStillCan() = runTest {
+        native.localGroupError = true
+        assertNull(opener().open(preview()).lastMessage)
+        native.localGroupError = false
+        native.localGroup = false
+        assertEquals("stale server body", opener().open(preview()).lastMessage?.text)
+    }
+
+    @Test
+    fun noLocalGroupDoesNotGrantLegacyDisplayToProtectedOrUnreachableChats() = runTest {
+        native.localGroup = false
+        routingRemote.protectedConversations += chat
+        assertNull(opener().open(preview()).lastMessage)
+        // A positive answer stays sticky even if the server later offers a false legacy route.
+        routingRemote.protectedConversations.clear()
+        assertNull(opener().open(preview()).lastMessage)
+
+        val anotherChat = "99999999-9999-9999-9999-999999999999"
+        routingRemote.failure = IllegalStateException("offline")
+        assertNull(opener().open(preview().copy(id = ConversationId(anotherChat))).lastMessage)
+    }
+
+    @Test
+    fun ownerChangeWhileSynchronizingNeverPublishesAnotherAccountsPreview() = runTest {
+        assertFailsWith<CancellationException> {
+            opener(catchUp = { owner.userId.value = other }).open(preview())
+        }
+    }
+}

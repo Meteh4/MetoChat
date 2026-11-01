@@ -89,6 +89,7 @@ internal class OfflineFirstConversationRepository(
     private val clock: Clock,
     private val applicationScope: CoroutineScope,
     private val mlsProvisioner: MlsConversationProvisioner? = null,
+    private val nativePreviews: MlsNativePreviewOpener? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -189,15 +190,14 @@ internal class OfflineFirstConversationRepository(
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
                     .map { event ->
-                        // Written out instead of `toResult`: opening a sealed preview suspends, and
-                        // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
-                        // newest message is cached as ciphertext and opened here, on the device,
-                        // so the list can say what it says.
+                        // Opening legacy sealed or protected native MLS history suspends. The
+                        // pager writes only server-safe rows; plaintext is added to this result
+                        // in memory, never persisted into the Room conversation cache.
                         when (event) {
                             is PagerEvent.Loaded -> AppResult.Success(
                                 PagedList(
                                     items = event.list.items.map { entity ->
-                                        sealedPreviews.open(entity.toDomain())
+                                        openPreview(entity.toDomain())
                                     },
                                     hasMore = event.list.hasMore,
                                     isLoaded = event.list.isLoaded,
@@ -257,8 +257,8 @@ internal class OfflineFirstConversationRepository(
             )
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                // A search result is not stored, so its sealed preview is opened right here.
-                items = page.map { row -> sealedPreviews.open(row.toDomain()) },
+                // Search results are not cached: open MLS/legacy previews only in memory.
+                items = page.map { row -> openPreview(row.toDomain()) },
                 nextCursor = page.lastOrNull()?.let { row ->
                     ConversationCursor(
                         lastActivityAt = row.lastMessageAt ?: row.createdAt,
@@ -314,13 +314,17 @@ internal class OfflineFirstConversationRepository(
         combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
             .collect { (row, isMissing) ->
                 when {
-                    row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
+                    row != null -> send(AppResult.Success(openPreview(row.toDomain())))
                     isMissing -> send(AppResult.Success(null))
                     // Unknown yet: nothing stored and not fetched.
                     else -> Unit
                 }
             }
     }.distinctUntilChanged()
+
+    /** Only the in-memory result is opened; the Room row is always the original server DTO. */
+    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview =
+        nativePreviews?.open(preview) ?: sealedPreviews.open(preview)
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)

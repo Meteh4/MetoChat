@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
+import com.metoly.metochat.core.data.conversation.MlsNativePreviewOpener
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
@@ -21,6 +22,7 @@ import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsApplicationRuntime
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
@@ -260,6 +262,14 @@ public val dataModule: Module = module {
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
     single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get(), groupSession = get()) }
+    // Read only completed native history; the opened last-message preview is never put in Room.
+    single {
+        MlsNativePreviewOpener(
+            native = getOrNull<MlsNativeSessionStore>(), owner = get(), sealed = get(),
+            network = get(), routing = get(),
+            catchUp = get<MlsApplicationRuntime>().messages?.let { receiver -> receiver::syncForPreview },
+        )
+    }
 
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
@@ -336,6 +346,7 @@ public val dataModule: Module = module {
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             mlsProvisioner = get(),
+            nativePreviews = get(),
         )
     }
     single<GroupRepository> {
@@ -357,6 +368,7 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             mlsRouting = get(),
             nativeGroups = getOrNull<MlsNativeSessionStore>(),
+            nativePreviews = get(),
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in
@@ -435,6 +447,22 @@ public val dataModule: Module = module {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
     single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    // A single receiver/lock/cursor serves both the open chat and inbox preview catch-up. Never
+    // create a second ratchet for list rows; a missing native vault remains unavailable.
+    single {
+        val native = getOrNull<MlsNativeSessionStore>()
+        MlsApplicationRuntime(native?.let { store ->
+            val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
+            MlsApplicationMessages(
+                native = store,
+                remote = remote,
+                delivery = MlsApplicationDelivery(store, remote, get(), store::isVerifiedForSend),
+                owner = get(),
+                applicationScope = get(named(APPLICATION_SCOPE)),
+                verifiedForSend = store::isVerifiedForSend,
+            )
+        })
+    }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {
         OfflineFirstMessageRepository(
@@ -456,19 +484,8 @@ public val dataModule: Module = module {
             groupSession = get(),
             groupGate = get(),
             mlsRouting = get(),
-            // Only a real platform SQLCipher/OpenMLS binding may register this native store.
-            // Absent on an unprepared platform: MLS-only messages fail closed, not via Room.
-            mlsMessages = getOrNull<MlsNativeSessionStore>()?.let { native ->
-                val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
-                MlsApplicationMessages(
-                    native = native,
-                    remote = remote,
-                    delivery = MlsApplicationDelivery(native, remote, get(), native::isVerifiedForSend),
-                    owner = get(),
-                    applicationScope = get(named(APPLICATION_SCOPE)),
-                    verifiedForSend = native::isVerifiedForSend,
-                )
-            },
+            // The inbox uses exactly this native receiver; no parallel MLS ratchet or Room send.
+            mlsMessages = get<MlsApplicationRuntime>().messages,
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

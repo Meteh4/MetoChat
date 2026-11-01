@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.MlsNativePreviewOpener
 import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toCursorDto
@@ -23,10 +24,10 @@ import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
+import com.metoly.metochat.core.data.paging.PagerEvent
 import com.metoly.metochat.core.data.paging.PagerConfig
 import com.metoly.metochat.core.data.paging.StoredKey
 import com.metoly.metochat.core.data.paging.TimeKey
-import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
@@ -84,6 +85,7 @@ internal class OfflineFirstGroupRepository(
     private val applicationScope: CoroutineScope,
     private val mlsRouting: MlsRoutingGate,
     private val nativeGroups: MlsNativeApplicationStore? = null,
+    private val nativePreviews: MlsNativePreviewOpener? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -133,7 +135,14 @@ internal class OfflineFirstGroupRepository(
                         isFatal = ::isFatal,
                     )
                     .map { event ->
-                        event.toResult(Throwable::toGroupError, ConversationEntity::toDomain)
+                        when (event) {
+                            is PagerEvent.Loaded -> AppResult.Success(PagedList(
+                                items = event.list.items.map { openPreview(it.toDomain()) },
+                                hasMore = event.list.hasMore,
+                                isLoaded = event.list.isLoaded,
+                            ))
+                            is PagerEvent.RefreshFailed -> AppResult.Failure(event.error.toGroupError())
+                        }
                     }
             }
         }
@@ -156,7 +165,7 @@ internal class OfflineFirstGroupRepository(
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
         return suspendRunCatching {
             val rows = remote.searchMyGroups(term, after?.toCursorDto(), PAGE_SIZE + 1)
-            val page = rows.take(PAGE_SIZE).map { it.toDomain() }
+            val page = rows.take(PAGE_SIZE).map { openPreview(it.toDomain()) }
             SearchPage(
                 items = page,
                 nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },
@@ -170,6 +179,10 @@ internal class OfflineFirstGroupRepository(
             },
         )
     }
+
+    /** Only the result is opened; group paging/search never persists decrypted MLS bytes. */
+    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview =
+        nativePreviews?.open(preview) ?: preview
 
     override suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError> {
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)

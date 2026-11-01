@@ -8,12 +8,16 @@ import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
+import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeMessageRepository
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.FakePendingReadDao
@@ -26,7 +30,12 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationList
+import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,7 +105,10 @@ class OfflineFirstConversationRepositoryTest {
         override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
     }
 
-    private fun TestScope.repository(e2ee: E2eeKeyManager = e2eeManager()): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
+    private fun TestScope.repository(
+        e2ee: E2eeKeyManager = e2eeManager(),
+        nativePreviews: MlsNativePreviewOpener? = null,
+    ): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
         messageRepository = readAuth,
         e2ee = e2ee,
@@ -118,7 +130,40 @@ class OfflineFirstConversationRepositoryTest {
         clock = clock,
         // The repository's own background loops live as long as the app, not as long as a test.
         applicationScope = backgroundScope,
+        nativePreviews = nativePreviews,
     )
+
+    @Test
+    fun directListUsesAuthenticatedNativeHistoryWithoutPersistingTheOpenedPreview() = runTest {
+        isOnline.isOnline.value = false
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 1)
+        val original = conversations.get(CHAT)!!
+        conversations.upsert(listOf(original.copy(
+            lastMessageId = "old-id", lastMessageSenderId = "peer-$CHAT",
+            lastMessageKind = "Text", lastMessageText = "untrusted Room body",
+            lastMessageSentMicros = 1_000,
+        )))
+        val native = FakeMlsApplicationStore(USER_ID, "device", "test-group")
+        val row = FakeMlsApplicationRemote(USER_ID, "test-group").row(
+            "native-message", "native-client", CHAT, "peer-$CHAT",
+        )
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Text("opened locally"), SealedContent.Context(CHAT, row.clientId),
+        )
+        native.stage(USER_ID, row)
+        native.complete(USER_ID, row)
+        val opened = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2eeManager(), owner), isOnline,
+            MlsRoutingGate(FakeMlsRoutingRemoteDataSource(), owner))
+        val list = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repository(nativePreviews = opened).observeConversations(ConversationList.Chats)
+                .first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertEquals("opened locally", list.items.single().lastMessage?.text)
+        assertEquals("native-message", list.items.single().lastMessage?.id?.value)
+        assertEquals("untrusted Room body", conversations.get(CHAT)?.lastMessageText)
+        assertEquals("old-id", conversations.get(CHAT)?.lastMessageId)
+    }
 
     /** No native MLS store may ever create a legacy direct chat, even as an intermediate ID. */
     @Test

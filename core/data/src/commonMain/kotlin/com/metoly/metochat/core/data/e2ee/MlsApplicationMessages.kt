@@ -9,7 +9,6 @@ import com.metoly.metochat.core.domain.message.MessageSearchText
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -52,7 +51,6 @@ internal sealed interface MlsTextSendOutcome {
     @Serializable data class Failed(val reason: MessageError) : MlsTextSendOutcome
 }
 
-private class MlsContentRejected : Exception("MLS content could not be authenticated")
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
 /**
@@ -177,7 +175,7 @@ internal class MlsApplicationMessages(
                 MessageContent.Text(text)
             }
             is MessageContent.Location -> if (plaintext.point.isValid &&
-                (plaintext.label == null || plaintext.label.isNotBlank() && plaintext.label.length <= MAX_LOCATION_LABEL)
+                (plaintext.label == null || plaintext.label.isNotBlank() && plaintext.label.length <= MAX_MLS_LOCATION_LABEL)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.Sticker -> when {
                 !media && plaintext.art is StickerArt.Bundled && StickerIds.isValid(plaintext.art.id) -> plaintext
@@ -293,6 +291,20 @@ internal class MlsApplicationMessages(
             }
         } finally {
             content.fill(0)
+        }
+    }
+
+    /** The inbox/list may receive a new wire while the chat screen is closed. Catch up the SAME
+     * native receiver and contiguous cursor used by the timeline before opening an in-memory
+     * preview. A bad row blocks later wires; no Room plaintext, skip or legacy fallback. */
+    suspend fun syncForPreview(conversationId: String) {
+        val userId = owner.userId.value ?: throw MlsContentRejected()
+        lockFor(userId, conversationId).withLock {
+            if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                throw MlsContentRejected()
+            }
+            synchronize(userId, conversationId)
+            if (owner.userId.value != userId) throw MlsContentRejected()
         }
     }
 
@@ -581,38 +593,6 @@ internal class MlsApplicationMessages(
         )) }
     }
 
-    private fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: String): Message {
-        if (messageId.isBlank() || conversationId != expectedConversationId || clientId.isBlank() ||
-            senderId.isBlank() || senderDeviceId.isBlank() || groupId.isBlank() || epoch <= 0
-        ) throw MlsContentRejected()
-        val opened = SealedContent.openMls(content, SealedContent.Context(conversationId, clientId))
-            as? SealedContent.Opened.Content ?: throw MlsContentRejected()
-        val checked = when (val value = opened.content) {
-            is MessageContent.Text -> value.takeIf { MessageValidator.validate(value.body) == null &&
-                MessageValidator.normalize(value.body) == value.body }
-            is MessageContent.Location -> value.takeIf { it.point.isValid &&
-                (it.label == null || it.label.isNotBlank() && it.label.length <= MAX_LOCATION_LABEL) }
-            is MessageContent.Sticker -> value.takeIf {
-                it.art is StickerArt.Bundled && StickerIds.isValid(it.art.id) ||
-                    MlsMediaContent.valid(it, conversationId, senderId, clientId)
-            }
-            is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
-            is MessageContent.Audio, is MessageContent.AudioFile, is MessageContent.Document ->
-                value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
-            else -> null // Forged system event, unimplemented poll ballot or unknown content.
-        } ?: throw MlsContentRejected()
-        if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
-            opened.mentions.distinct().size != opened.mentions.size ||
-            checked !is MessageContent.Text && opened.mentions.isNotEmpty()
-        ) throw MlsContentRejected()
-        return Message(
-            id = MessageId(messageId), clientId = ClientMessageId(clientId),
-            conversationId = ConversationId(conversationId), senderId = UserId(senderId),
-            content = checked, sentAt = createdAt, replyTo = opened.replyTo,
-            mentions = opened.mentions,
-        )
-    }
-
     private fun validate(opened: MlsOpenedApplicationMessage, row: MlsApplicationMessageDto, conversationId: String) {
         if (opened.messageId != row.id || opened.conversationId != conversationId ||
             opened.clientId != row.clientId || opened.senderId != row.senderId ||
@@ -645,6 +625,5 @@ internal class MlsApplicationMessages(
         const val MAX_WINDOW = 500
         const val SEARCH_PAGE_SIZE = 30
         const val MAX_SEARCH_SCAN = 500
-        const val MAX_LOCATION_LABEL = 200
     }
 }
