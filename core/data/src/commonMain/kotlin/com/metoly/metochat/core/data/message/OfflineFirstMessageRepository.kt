@@ -910,6 +910,7 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
         runAction("Deleting a message for everyone") {
+            requireLegacyMessageRows(listOf(messageId.value))
             val paths = remote.deleteMessageForEveryone(messageId.value)
             messages.get(messageId.value)?.let { row ->
                 val deleted = row.toDomain().copy(
@@ -932,7 +933,11 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> =
         runAction("Deleting messages for me") {
-            val ids = messageIds.map { it.value }
+            val ids = messageIds.map { it.value }.distinct()
+            if (ids.isEmpty()) return@runAction
+            // Preflight the *entire* batch before the first network chunk. A mixed MLS/legacy
+            // selection must not partially delete old rows or send MLS IDs to a legacy RPC.
+            requireLegacyMessageRows(ids)
             for (chunk in ids.chunked(MAX_IDS_PER_DELETE)) remote.deleteMessagesForMe(chunk)
             transactions.write { for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk) }
         }
@@ -997,9 +1002,27 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
         runAction("Starring a message") {
+            requireLegacyMessageRows(listOf(messageId.value))
             remote.setStar(messageId.value, starred)
             transactions.write { messages.setStarred(messageId.value, starred) }
         }
+
+    /** No MLS message is in Room. A bare server ID does not authorize any old delete/star RPC;
+     * the correct protected message might exist only in the native vault. Even on legacy chats,
+     * do not let a stale Room row override known MLS routing. */
+    private suspend fun requireLegacyMessageRows(ids: List<String>) {
+        if (ids.isEmpty()) {
+            throw MessagePreparationException(MessageError.ActionNotAllowed)
+        }
+        val rows = ids.map { id ->
+            messages.get(id) ?: throw MessagePreparationException(MessageError.ActionNotAllowed)
+        }
+        for (conversationId in rows.map { it.conversationId }.distinct()) {
+            if (mlsMode(conversationId) != MlsRoutingMode.Legacy) {
+                throw MessagePreparationException(MessageError.ActionNotAllowed)
+            }
+        }
+    }
 
     /**
      * Plaintext polls show an optimistic vote and restore it on failure. Encrypted polls send a
@@ -1173,10 +1196,18 @@ internal class OfflineFirstMessageRepository(
     }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
-        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         return suspendRunCatching {
-            remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE).map { it.toDomain() }
+            val page = remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE)
+                .map { it.toDomain() }
+            for (conversationId in page.map { it.conversationId.value }.distinct()) {
+                if (mlsMode(conversationId) != MlsRoutingMode.Legacy) {
+                    throw MessagePreparationException(MessageError.ActionNotAllowed)
+                }
+            }
+            if (owner.userId.value != userId) throw MessagePreparationException(MessageError.SessionExpired)
+            page
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { error ->

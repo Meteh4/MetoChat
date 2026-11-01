@@ -299,7 +299,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       MLS group permits the legacy sealed opener only after an explicit legacy routing answer;
       an unknown/MLS-only route or locked vault blanks the preview. Tests for the opener, receiver
       and both repository lists are written but have not been run in this sandbox.
-    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,,
+    - [x] **Code written (Kotlin tests not run):** forwarding a native-authenticated MLS text,
       location or bundled sticker to another MLS chat generates a fresh conversation-bound MLS
       ciphertext and drops the source quote/mentions. Legacy sources cannot be laundered into MLS,
       nor can an MLS source be copied by the legacy forward RPC. The target's verification policy
@@ -383,6 +383,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       inspect actual client uploads in end-to-end tests. Supabase can still see documented routing
       metadata; do not claim metadata secrecy.
     - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
+    - [x] **Code written (Kotlin tests not run):** legacy delete-for-everyone, delete-for-me and
+      star RPCs now require every ID to be a locally stored message in an explicitly legacy-routed
+      chat; a native MLS ID, stale row in an MLS-routed chat or mixed batch cannot reach the old
+      RPC. The starred-list loader refuses rows attributed to an MLS/unknown route and rechecks
+      the owner before display. Protected MLS delete/star events and native-local star state still
+      need an implementation; this is a fail-closed bypass fix, not those product features.
 - [ ] **T17 — Finish generic notification/read delivery.** Verify join/read/clear cursors,
       mute/preferences, and no preview/inline reply downgrade for MLS on Android, iOS, and Desktop.
       Complete **F01** with signed real-device APNs delivery and negative/privacy tests; existing

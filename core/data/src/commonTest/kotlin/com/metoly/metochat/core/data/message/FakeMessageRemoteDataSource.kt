@@ -252,7 +252,10 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         }
     }
 
+    val deletionCalls = mutableListOf<String>()
+
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
+        deletionCalls += messageId
         actionError?.let { throw it }
         val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
         update(messageId) {
@@ -274,8 +277,10 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     }
 
     val starredIds = mutableSetOf<String>()
+    val starCalls = mutableListOf<Pair<String, Boolean>>()
 
     override suspend fun setStar(messageId: String, starred: Boolean) {
+        starCalls += messageId to starred
         actionError?.let { throw it }
         if (starred) starredIds += messageId else starredIds -= messageId
     }
@@ -312,7 +317,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId, signature, epoch)
     }
 
-    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> =
+        stored.filter { it.id in starredIds }.take(limit)
 
     val searchedQueries = mutableListOf<String>()
 

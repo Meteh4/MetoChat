@@ -228,6 +228,47 @@ class OfflineFirstMessageRepositoryTest {
     private fun MessageTimeline.texts(): List<String> = messages.map { (it.content as MessageContent.Text).body }
 
     @Test
+    fun unknownNativeIdsAndMlsRoutedRowsNeverReachLegacyStarOrDeleteRpcs() = runTest {
+        val oldRow = remote.storeFromPeer("old chat")
+        val repo = repository()
+        observe(repo) // Populate only the legacy Room row, never a native MLS message.
+        val nativeId = MessageId("88888888-8888-8888-8888-888888888888")
+        val legacyId = MessageId(oldRow.id)
+        val refused = AppResult.Failure(MessageError.ActionNotAllowed)
+        assertEquals(refused, repo.setStarred(nativeId, true))
+        assertEquals(refused, repo.deleteMessageForEveryone(nativeId))
+        assertEquals(refused, repo.deleteMessagesForMe(listOf(legacyId, nativeId)))
+        assertEquals(emptyList(), remote.starCalls)
+        assertEquals(emptyList(), remote.deletionCalls)
+        assertEquals(emptyList(), remote.hiddenIds)
+        assertEquals(oldRow.id, messageDao.get(oldRow.id)?.id)
+
+        mlsRemote.protectedConversations += CONVERSATION
+        assertEquals(refused, repo.setStarred(legacyId, true))
+        assertEquals(refused, repo.deleteMessageForEveryone(legacyId))
+        assertEquals(refused, repo.deleteMessagesForMe(listOf(legacyId)))
+        remote.starredIds += legacyId.value // A stale/hostile server must not display this row.
+        assertEquals(refused, repo.loadStarredMessages(null))
+        assertEquals(emptyList(), remote.starCalls)
+        assertEquals(emptyList(), remote.deletionCalls)
+        assertEquals(emptyList(), remote.hiddenIds)
+    }
+
+    @Test
+    fun knownLegacyRowsStillSupportStarAndDeleteWithoutMlsFallback() = runTest {
+        val oldRow = remote.storeFromPeer("old chat")
+        val repo = repository()
+        observe(repo)
+        val id = MessageId(oldRow.id)
+        assertEquals(AppResult.Success(Unit), repo.setStarred(id, true))
+        assertEquals(listOf(id.value to true), remote.starCalls)
+        assertEquals(AppResult.Success(Unit), repo.deleteMessageForEveryone(id))
+        assertEquals(listOf(id.value), remote.deletionCalls)
+        assertEquals(AppResult.Success(Unit), repo.deleteMessagesForMe(listOf(id)))
+        assertEquals(listOf(id.value), remote.hiddenIds)
+    }
+
+    @Test
     fun initialLoadShowsTheNewestMessages() = runTest {
         remote.storeFromPeer("Hi")
         val repository = repository()
