@@ -92,9 +92,9 @@ its name or using a legacy RPC; old group mutation and unencrypted group-photo u
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
 `core/mls-native` now provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
-protected draft/outbox/history and native application send/receive. Additive v2/v3→v4 local
-schema upgrades store per-installation personal stars and hide flags in SQLCipher only after
-checking the owner, device and signer. A native star or single-chat hide revalidates completed
+protected draft/outbox/history and native application send/receive. Additive v2/v3→v5 and
+v4→v5 local schema upgrades store per-installation personal stars, hide flags and the retained
+ciphertext index in SQLCipher only after checking the owner, device and signer. A native star or single-chat hide revalidates completed
 history and current pins; the hide masks the message from visible history/search/preview/widgets,
 removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
 hide preference is sent to Supabase or copied to Room. The existing starred screen merges its
@@ -121,11 +121,15 @@ only sealed paths, keys, file extensions and authenticated plaintext lengths. Ev
 object has a generated `.bin` name; the encrypted extension is restored only for local playback.
 The shared media reader routes the
 `mls/` prefix to the separate bucket and rejects missing keys/lengths. Decrypted cache entries
-are keyed by a digest of key, nonce prefix and length, not only by the Storage path. Manual MLS
-media downloads remain **cache-only**: original filenames and MIME types are not written to
-Room; the cache may be evicted by the OS, so downloaded/offline indicators and retention still
-need a protected native index. Account erasure clears the cache and MLS scratch before a new
-owner can be published. A crash before native send may leave an undecryptable encrypted object
+are keyed by a digest of key, nonce prefix and length, not only by the Storage path. A subsequent
+native/KMP change (not compiled or device tested here) adds an additive SQLCipher v5 index for
+confirmed, exact-ID attachments. Explicit MLS downloads now retain only authenticated Storage
+**ciphertext** in the persistent media directory, with opaque hashed owner/path names; originals,
+MIME types and keys stay in authenticated SQLCipher history, never Room. The plaintext cache may
+be evicted by the OS and rehydrated by reopening the retained GCM file and verifying its length,
+without a network request. The global storage view/pages and gallery-save flag derive from this
+owner-bound native index. Account erasure clears the ciphertext, cache and MLS scratch before a
+new owner can be published. A crash before native send may leave an undecryptable encrypted object
 orphan; client deletion is disabled to avoid deleting an object a native pending wire may still
 reference. This new media path has not been built or tested on Android/iOS/Desktop. Do not feed
 Welcome bytes, plaintext media keys or MLS drafts to Room's JSON outbox.
@@ -165,8 +169,9 @@ repository tests have been added but could not be compiled in this sandbox (no J
 
 Still missing before release: independent device-identity verification, a resolved native
 lockfile/artifact review, authenticated membership Commits, group-title/photo metadata, protected
-persistent media metadata and orphan retention, durable offline unsent user drafts, verified
-cross-installation encrypted-media transfer, and real device and PostgreSQL concurrency tests. The old RPC
+media-orphan lifecycle policy and protected metadata device audit, durable offline unsent user
+drafts, verified cross-installation encrypted-media transfer, and real device and PostgreSQL
+concurrency tests. The old RPC
 *definitions* remain for historical compatibility, but `20261209120000` removes their client
 EXECUTE privileges **only if applied**. This is not a working universal E2EE cutover: a
 missing native provider refuses new chats; a group cannot yet be created with a name. The

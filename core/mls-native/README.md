@@ -5,9 +5,10 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 2 are checked on restart.
-An older/unknown native file fails closed rather than being silently migrated or replaced; a
-reviewed forward migration is required before carrying real users across an engine update. No
+signer, database owner, installation ID and pre-release schema format 5 are checked on restart.
+Known v2/v3/v4 files get only additive personal-index migrations after owner/key/signer checks;
+unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
+migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided.
 
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
@@ -18,7 +19,13 @@ history in one SQLCipher transaction. It authenticates the receiving member and 
 stages the receive ratchet/history before exposing content, completes a strictly increasing (not
 numerically consecutive) server cursor, handles exact own-device echoes and maintains protected
 local drafts. Confirmed sends appear in protected history before the own echo arrives. A pending
-send blocks a *new* sender generation for that group. Unsupported epoch/Commit/version stops.
+send blocks a *new* sender generation for that group. A SQLCipher-only global MLS media index
+now records confirmed native message IDs, opaque Storage paths and local retention/save times.
+It checks each new reference against the exact source inside native-authenticated content and
+reopens current group/pins on each index page. The KMP media repository keeps the persistent
+object as GCM ciphertext, not a named plaintext file or Room row, and restores an OS-evictable
+plaintext cache copy offline. These new Rust/KMP changes have not been compiled or device tested
+in this sandbox. Unsupported epoch/Commit/version stops.
 
 The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the
 **same** owner-bound handle as v1 enrollment (see the header for its exact wire/ownership contract).

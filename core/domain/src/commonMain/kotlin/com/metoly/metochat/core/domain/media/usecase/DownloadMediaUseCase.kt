@@ -12,7 +12,8 @@ import com.metoly.metochat.core.model.media.MlsMediaPath
 /**
  * The file on this device that a player, a viewer or another app needs: the copy this device
  * already holds, or a download into the app's private file space when it holds none. MLS copies
- * are cache-only and may be evicted; legacy manual downloads remain in persistent media storage.
+ * are opened only in OS-evictable cache; confirmed downloads retain the sealed Storage bytes in
+ * persistent media storage, while legacy manual downloads remain persistent plaintext copies.
  *
  * Downloading before playing avoids a streaming URL that stops when the network does.
  * [GetPlayableUrlUseCase] prefers a copy that is already here when it is safely bound to its key.

@@ -529,6 +529,19 @@ public class CryptoPlatform(
     }
 
     /**
+     * Domain-separated opaque file-system label for an MLS retention owner or Storage path.
+     * Those paths contain random IDs but must not expose the conversation or sender in an app
+     * backup's directory listing. This is NOT a secret MAC or an authorization decision: native
+     * history and GCM still authenticate the media. Never hash an original user filename here.
+     */
+    public fun mlsRetentionTag(reference: String): String {
+        require(reference.length in 1..256)
+        return Bytes.hex(CryptoPrimitives.sha256(
+            "MetoChat MLS retained path v1|$reference".encodeToByteArray(),
+        ))
+    }
+
+    /**
      * Seals one chunk of a file: AES-256-GCM under [fileKey], with the chunk's index bound both in
      * the nonce and as associated data — so a server that reorders, drops or duplicates chunks
      * cannot make the file open as anything but a failure.

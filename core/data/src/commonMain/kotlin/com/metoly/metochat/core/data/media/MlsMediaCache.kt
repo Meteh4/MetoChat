@@ -7,8 +7,9 @@ import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MlsMediaPath
 
 /**
- * Cache-only, per-key copies of MLS media. The original filename and MIME type stay in the native
- * MLS history; they are never added to Room's `media_files` table or an app backup. A cache hit
+ * Cache-only, per-key PLAINTEXT copies of MLS media. Explicitly retained files are ciphertext in
+ * the persistent media directory. The original filename and MIME type stay in native MLS history;
+ * they are never added to Room's `media_files` table or a plaintext app backup. A cache hit
  * is tied to the exact key/nonce/declared length, so a different encrypted reference cannot
  * launder a previous copy into an otherwise invalid attachment.
  */

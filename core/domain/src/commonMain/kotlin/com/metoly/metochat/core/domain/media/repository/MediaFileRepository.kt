@@ -28,10 +28,11 @@ public interface MediaFileRepository {
     public suspend fun localFileFor(path: String): String?
 
     /**
-     * Read-only, offline check for an MLS cache copy. Unlike [localFileFor], a path is NOT enough:
-     * the native-authenticated key, nonce, declared plaintext length and playback extension must
-     * identify the same copy. Never download, expose a signed URL or store this reference in Room.
-     * A missing/evicted copy is `null`. Other implementations may have no MLS cache at all.
+     * Offline check for an MLS copy. Unlike [localFileFor], a path is NOT enough: the native-
+     * authenticated key, nonce, declared plaintext length and playback extension must identify the
+     * same copy. A retained GCM ciphertext may be opened back into the OS-evictable plaintext cache
+     * after eviction; no network, signed URL or Room reference is used. `null` if neither copy is
+     * available. Other implementations may have no MLS cache at all.
      */
     public suspend fun cachedMlsCopy(source: MediaSource.Remote): String? = null
 

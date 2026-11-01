@@ -31,6 +31,7 @@ import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
 import com.metoly.metochat.core.data.e2ee.MlsInitialWelcomeReceiver
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
+import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
@@ -444,6 +445,7 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             owner = get(),
             mlsLocks = get(),
+            protectedMedia = getOrNull<MlsNativeSessionStore>() as? MlsProtectedMediaIndex,
         )
     }
     single<LocationRepository> {

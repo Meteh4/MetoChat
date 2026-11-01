@@ -33,8 +33,8 @@ import kotlinx.coroutines.withContext
  * Files of the private `chat-media` bucket. Stored files never change, so signed URLs are reused
  * while valid, and the small images it reads for rendering are kept in the cache directory (the OS
  * may clear it). Legacy files downloaded on purpose live in [PersistentMediaFileRepository]
- * instead. MLS files stay cache-only there too: persisting them with original metadata in Room
- * would expose that metadata outside the protected native store.
+ * instead. That repository retains explicitly downloaded MLS objects ONLY as ciphertext; their
+ * original metadata/index remains in native SQLCipher, never in Room or a plaintext backup.
  */
 internal class SupabaseMediaRepository(
     private val remote: MediaRemoteDataSource,
@@ -185,6 +185,16 @@ internal class SupabaseMediaRepository(
                 val partial = "$target$PARTIAL_SUFFIX"
                 val sealedCopy = "$partial$SEALED_SUFFIX"
                 try {
+                    if (path.startsWith(MlsMediaPath.PREFIX) && key != null && expectedPlaintextBytes != null) {
+                        val retained = MlsRetainedCiphertext.target(files, crypto, userId, path, key, expectedPlaintextBytes)
+                        if (MlsRetainedCiphertext.restore(files, crypto, retained, target, key, expectedPlaintextBytes)) {
+                            if (owner.userId.value != userId) {
+                                files.delete(target)
+                                throw OwnerChanged()
+                            }
+                            return@withLock AppResult.Success(target)
+                        }
+                    }
                     if (key == null) {
                         remote.download(path, files.create(partial))
                     } else {

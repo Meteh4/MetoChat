@@ -393,10 +393,23 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       short copies no longer count as downloaded. MLS cache paths are owner-namespaced and the two
       cache writers/deleters share a lock; session changes clear volatile UI states and invalidate
       late download completions. No private
-      names, keys or MLS download rows are added to Room. This restores only media currently opened
-      in a chat: cache-only files can still be evicted, with no protected persistent download index
-      or saved-to-gallery flags for the global storage list. Backup/Desktop cache inspection and
-      device acceptance remain open.
+      names, keys or MLS download rows are added to Room. This initially restored only files
+      currently opened in a chat from OS-evictable cache. The subsequent protected ciphertext/
+      index implementation below adds durable offline rehydration and a global storage list;
+      backup/Desktop cache inspection and device acceptance remain open.
+    - [x] **Code written (Rust/Kotlin builds and devices not run here):** Native schema v5 adds an
+      owner-bound SQLCipher-only MLS media index, with additive v2/v3/v4 migration after owner,
+      installation, signer and existing-table checks. The v2 dispatcher resolves a Storage path's
+      client ID only from completed/confirmed native history, compares an exact full key/nonce/
+      length/extension source in authenticated content before indexing, and reopens the current
+      pins/group for every global index row. The KMP repository independently parses strict v2
+      native content, verifies every reference, persists **only authenticated ciphertext** in the
+      app media directory and leaves playable plaintext in OS-evictable cache; after eviction it
+      reopens GCM and verifies the declared length offline. The gallery-save flag and global storage
+      list live in/derive from SQLCipher, not Room; delete, delete-all and owner switch remove the
+      sealed directory. Common fake-index tests and native source/schema tests are written, not
+      compiled here. This is not proof of actual SQLCipher/GCM behavior on any platform, and
+      independently verified sending, native Commits and device backup inspection remain open.
     - [x] **Code written (isolated SQL/Edge tests passed):** DSAR export now includes paginated
       opaque MLS application wires in `mls_messages.json`, never server-decrypted content.
       A service-role-only SQL RPC rechecks CURRENT participation and post-join/clear delivery

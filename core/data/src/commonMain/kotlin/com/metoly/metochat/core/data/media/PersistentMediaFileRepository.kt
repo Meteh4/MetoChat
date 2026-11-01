@@ -6,6 +6,10 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.MlsMediaReferences
+import com.metoly.metochat.core.data.e2ee.MlsOpenedApplicationMessage
+import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
+import com.metoly.metochat.core.data.e2ee.MlsRetainedMediaRow
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.database.dao.MediaFileDao
@@ -24,8 +28,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,13 +39,11 @@ import kotlinx.io.Buffer
 import kotlinx.io.RawSink
 
 /**
- * [MediaFileRepository] on the device's file system with the `media_files` table as its index.
- *
- * Copies live in the app's private media directory, which the OS does not clear, one directory per
- * Storage path so files of different messages never collide over a name. The table makes the
- * storage list cheap to read; the file system stays the truth — a record whose file is gone is
- * forgotten, and a copy that was never recorded (an interrupted earlier run) is adopted rather
- * than downloaded twice.
+ * [MediaFileRepository] on the device's file system. Legacy copies use Room's `media_files` index;
+ * confirmed MLS attachments use a separate, owner-bound SQLCipher index and retain ONLY the
+ * authenticated Storage ciphertext in the persistent directory. Playable MLS plaintext lives
+ * exclusively in OS-evictable cache and is restored by opening the retained GCM file offline.
+ * A directory entry by itself cannot supply the attachment's private name, key or MIME type.
  */
 internal class PersistentMediaFileRepository(
     private val remote: MediaRemoteDataSource,
@@ -51,11 +54,13 @@ internal class PersistentMediaFileRepository(
     private val ioDispatcher: CoroutineDispatcher,
     private val owner: LocalDataOwner,
     private val mlsLocks: MlsMediaLocks,
+    private val protectedMedia: MlsProtectedMediaIndex? = null,
 ) : MediaFileRepository {
 
     private class OwnerChanged : Exception("Media owner changed during download")
     private val log = Logger.withTag("MediaFileRepository")
     private val locks = MutableStateFlow<Map<String, Mutex>>(emptyMap())
+    private val retainedChanges = MutableStateFlow(0L)
 
     override suspend fun localFileFor(path: String): String? = withContext(ioDispatcher) {
         if (owner.userId.value == null) return@withContext null
@@ -74,21 +79,97 @@ internal class PersistentMediaFileRepository(
         val key = source.key ?: return@withContext null
         val size = source.sizeBytes ?: return@withContext null
         val extension = source.fileExtension ?: return@withContext null
-        if (size < 0 || MlsMediaPath.objectNameOrNull(source.path) == null ||
+        if (size <= 0 || MlsMediaPath.objectNameOrNull(source.path) == null ||
             !MlsMediaCache.safeExtension(extension)
         ) return@withContext null
-        // The same target derivation as an actual download, but no network request and no Room
-        // lookup. A file with an altered/truncated local length is not an offline-ready copy.
         val target = runCatching { MlsMediaCache.target(files, crypto, userId, source.path, key, size, extension) }
             .getOrNull() ?: return@withContext null
-        val present = runCatching { files.exists(target) && files.size(target) == size }.getOrDefault(false)
-        target.takeIf { present && owner.userId.value == userId }
+        mlsLocks.forPath(source.path).withLock {
+            if (owner.userId.value != userId) return@withLock null
+            if (runCatching { files.exists(target) && files.size(target) == size }.getOrDefault(false)) {
+                return@withLock target
+            }
+            // A plaintext OS cache miss can be restored offline from the deliberately retained
+            // ciphertext. Recheck the complete reference against native history first; a path or
+            // a directory entry alone never authorizes decryption for another owner/message.
+            val opened = suspendRunCatching { authenticatedMedia(userId, source) }.getOrNull()
+                ?: return@withLock null
+            if (opened.isHidden) return@withLock null
+            val sealed = MlsRetainedCiphertext.target(files, crypto, userId, source.path, key, size)
+            if (!MlsRetainedCiphertext.hasCompleteCopy(files, crypto, sealed, key, size)) return@withLock null
+            val restored = MlsRetainedCiphertext.restore(files, crypto, sealed, target, key, size)
+            if (owner.userId.value != userId) {
+                files.delete(target)
+                return@withLock null
+            }
+            target.takeIf { restored }
+        }
     }
 
-    override fun storedFiles(): Flow<List<StoredMediaFile>> = records
-        .observeAll()
-        .map { rows -> rows.filter { files.exists(it.localPath) }.map { it.toStoredFile() } }
-        .flowOn(ioDispatcher)
+    override fun storedFiles(): Flow<List<StoredMediaFile>> =
+        combine(owner.userId, records.observeAll(), retainedChanges) { userId, rows, _ ->
+            if (userId == null) emptyList() else {
+                // Never reintroduce a historical MLS Room row as a path-only download.
+                val legacy = rows.filterNot { it.path.startsWith(MlsMediaPath.PREFIX) }
+                    .filter { files.exists(it.localPath) }.map { it.toStoredFile() }
+                val mls = if (protectedMedia == null) emptyList() else suspendRunCatching {
+                    retainedFiles(userId)
+                }.onFailure { log.w(it) { "Reading the protected media index failed" } }.getOrDefault(emptyList())
+                if (owner.userId.value == userId) legacy + mls else emptyList()
+            }
+        }.flowOn(ioDispatcher)
+
+    private suspend fun retainedFiles(userId: String): List<StoredMediaFile> {
+        val index = protectedMedia ?: return emptyList()
+        val result = mutableListOf<StoredMediaFile>()
+        var before: MlsRetainedMediaRow? = null
+        // Bound a corrupt/untrusted index or a cyclic bridge response. A full page advances by
+        // (timestamp,path); it never skips equal-time rows.
+        repeat(100) {
+            val page = index.page(userId, before, 100)
+            val previous = before
+            if (page.size > 100 || (previous != null && page.firstOrNull()?.let { row ->
+                    row.downloadedAtMicros > previous.downloadedAtMicros ||
+                        row.downloadedAtMicros == previous.downloadedAtMicros && row.path >= previous.path
+                } == true)) error("Protected media page did not advance")
+            for (row in page) {
+                val opened = index.authenticatedRecord(userId, row.conversationId, row.messageId)
+                    ?: error("Protected media history is missing")
+                if (opened.messageId != row.messageId || opened.conversationId != row.conversationId) {
+                    error("Protected media index points to another message")
+                }
+                val media = MlsMediaReferences.forPath(opened, row.path)
+                    ?: error("Protected media reference changed")
+                val source = media.source
+                val key = source.key ?: error("Unsealed MLS media entry")
+                val size = source.sizeBytes ?: error("Missing MLS media length")
+                val extension = source.fileExtension ?: error("Missing MLS media extension")
+                val sealed = MlsRetainedCiphertext.target(files, crypto, userId, row.path, key, size)
+                if (!MlsRetainedCiphertext.hasCompleteCopy(files, crypto, sealed, key, size)) continue
+                result += StoredMediaFile(
+                    path = row.path,
+                    localPath = MlsMediaCache.target(files, crypto, userId, row.path, key, size, extension),
+                    fileName = media.fileName, kind = media.kind, mimeType = media.mimeType,
+                    // The actual persistent disk usage is ciphertext plus AES-GCM tags.
+                    sizeBytes = files.size(sealed), downloadedAtMicros = row.downloadedAtMicros,
+                    savedToDevice = row.savedToDevice,
+                )
+            }
+            if (page.size < 100) return result
+            before = page.last()
+        }
+        error("Protected media index exceeds the bounded storage view")
+    }
+
+    private suspend fun authenticatedMedia(userId: String, source: MediaSource.Remote): MlsOpenedApplicationMessage? {
+        val index = protectedMedia ?: return null
+        val parts = MlsMediaPath.objectNameOrNull(source.path)?.split('/') ?: return null
+        val opened = index.mediaForClient(userId, parts[0], parts[2]) ?: return null
+        require(!opened.isHidden && MlsMediaReferences.forSource(opened, source) != null) {
+            "MLS attachment is not the exact native-authenticated reference"
+        }
+        return opened
+    }
 
     override suspend fun ensureDownloaded(
         path: String,
@@ -103,7 +184,7 @@ internal class PersistentMediaFileRepository(
         // Never adopt an older plaintext cache entry or download an MLS object without the
         // key AND the authenticated length that detects a chunk-boundary truncation.
         if (path.startsWith(MlsMediaPath.PREFIX) &&
-            (key == null || sizeBytes == null || sizeBytes < 0 ||
+            (key == null || sizeBytes == null || sizeBytes <= 0 ||
                 !MlsMediaCache.safeOwnerId(userId) || MlsMediaPath.objectNameOrNull(path) == null)
         ) {
             return@withContext AppResult.Failure(MediaError.Unknown)
@@ -126,16 +207,26 @@ internal class PersistentMediaFileRepository(
     override suspend fun delete(path: String) {
         withContext(ioDispatcher) {
             lockFor(path).withLock {
-                // The file's whole directory: its copy and any partial download of it.
-                val directory = if (path.startsWith(MlsMediaPath.PREFIX)) {
+                if (path.startsWith(MlsMediaPath.PREFIX)) {
                     val userId = owner.userId.value ?: return@withLock
-                    // A stale screen cannot delete another owner's cache directory.
-                    runCatching { MlsMediaCache.directory(files, userId, path) }.getOrNull()
+                    // A stale screen cannot delete another owner's sealed copy or plaintext cache.
+                    val cache = runCatching { MlsMediaCache.directory(files, userId, path) }.getOrNull()
                         ?: return@withLock
-                } else directoryFor(path)
-                suspendRunCatching { files.delete(directory) }
-                    .onFailure { log.w(it) { "Deleting a media copy failed" } }
-                if (!path.startsWith(MlsMediaPath.PREFIX)) forget(path)
+                    val sealed = MlsRetainedCiphertext.directory(files, crypto, userId, path)
+                    val deleted = suspendRunCatching {
+                        files.delete(cache)
+                        files.delete(sealed)
+                    }.onFailure { log.w(it) { "Deleting an MLS media copy failed" } }.isSuccess
+                    if (deleted && owner.userId.value == userId) {
+                        suspendRunCatching { protectedMedia?.forget(userId, path) }
+                            .onFailure { log.w(it) { "Forgetting protected MLS media failed" } }
+                        retainedChanges.update { it + 1 }
+                    }
+                } else {
+                    suspendRunCatching { files.delete(directoryFor(path)) }
+                        .onFailure { log.w(it) { "Deleting a media copy failed" } }
+                    forget(path)
+                }
             }
         }
     }
@@ -150,24 +241,30 @@ internal class PersistentMediaFileRepository(
                 .onFailure { log.w(it) { "Deleting the exports directory failed" } }
             suspendRunCatching { records.deleteAll() }
                 .onFailure { log.w(it) { "Forgetting every downloaded file failed" } }
+            val userId = owner.userId.value
+            if (userId != null) suspendRunCatching { protectedMedia?.forgetAll(userId) }
+                .onFailure { log.w(it) { "Forgetting protected MLS media failed" } }
+            retainedChanges.update { it + 1 }
         }
     }
 
     override suspend fun markSavedToDevice(path: String) {
-        if (path.startsWith(MlsMediaPath.PREFIX)) return // No plaintext MLS metadata in Room.
+        if (path.startsWith(MlsMediaPath.PREFIX)) {
+            val userId = owner.userId.value ?: return
+            withContext(ioDispatcher) {
+                suspendRunCatching { protectedMedia?.markSaved(userId, path) }
+                    .onFailure { log.w(it) { "Recording a protected gallery save failed" } }
+                retainedChanges.update { it + 1 }
+            }
+            return
+        }
         withContext(ioDispatcher) {
             suspendRunCatching { records.markSavedToDevice(path) }
                 .onFailure { log.w(it) { "Recording a gallery save of $path failed" } }
         }
     }
 
-    /**
-     * Streams the file into a partial copy, then publishes it as the copy of [path].
-     *
-     * A sealed object ([key], ADR 0048 §2.6) arrives as ciphertext and is opened while it is
-     * written, so the ciphertext copy is thrown away and only the plain file is kept — that is the
-     * whole point: what this device stores is readable, what the server stores is not.
-     */
+    /** Legacy media keeps its existing, deliberately separate Room-backed download path. */
     private suspend fun download(
         path: String,
         fileName: String,
@@ -178,23 +275,15 @@ internal class PersistentMediaFileRepository(
         onProgress: (Float?) -> Unit,
         userId: String,
     ): AppResult<String, MediaError> {
-        val mls = path.startsWith(MlsMediaPath.PREFIX)
-        val target = if (mls) MlsMediaCache.target(
-            files, crypto, userId, path, requireNotNull(key), requireNotNull(sizeBytes),
-            MimeTypes.safeExtension(fileName, fallback = "bin"),
-        ) else files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
+        if (path.startsWith(MlsMediaPath.PREFIX)) {
+            return downloadMls(path, fileName, requireNotNull(sizeBytes), requireNotNull(key), onProgress, userId)
+        }
+        val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
         if (files.exists(target)) {
             if (owner.userId.value != userId) return AppResult.Failure(MediaError.SessionExpired)
-            if (!mls || runCatching { files.size(target) == sizeBytes }.getOrDefault(false)) {
-                // MLS copies are cache-only and keyed to the encrypted reference. Never write the
-                // original name, type or storage path into a Room media_files row.
-                if (!mls) record(path, target, fileName, kind, mimeType)
-                onProgress(1f)
-                return AppResult.Success(target)
-            }
-            // An evicted/shortened cache file cannot count as a completed download. Do not
-            // report it ready; a fresh ciphertext download must pass GCM and the length check.
-            if (suspendRunCatching { files.delete(target) }.isFailure) return AppResult.Failure(MediaError.Unknown)
+            record(path, target, fileName, kind, mimeType)
+            onProgress(1f)
+            return AppResult.Success(target)
         }
         val partial = "$target$PARTIAL_SUFFIX"
         val sealedCopy = "$partial$SEALED_SUFFIX"
@@ -203,14 +292,10 @@ internal class PersistentMediaFileRepository(
             if (key == null) {
                 remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
             } else {
-                // Progress follows the ciphertext (what actually crosses the network), which is the
-                // plaintext size plus one tag per chunk; the plain copy that is kept is the file.
-                val sealedSize = sizeBytes?.let { plain -> crypto.sealedFileSize(plain, key) }
+                val sealedSize = sizeBytes?.let { crypto.sealedFileSize(it, key) }
                 remote.download(path, CountingSink(files.create(sealedCopy), sealedSize, onProgress))
                 files.open(sealedCopy).use { source ->
                     files.create(partial).use { sink ->
-                        // The size inside the sealed message is what proves the tail arrived: a
-                        // stream cut on a chunk boundary opens cleanly but short (ADR 0048 §2.6).
                         EncryptedFiles.open(crypto, key, source, sink, expectedPlaintextBytes = sizeBytes)
                     }
                 }
@@ -221,18 +306,115 @@ internal class PersistentMediaFileRepository(
                 files.delete(target)
                 throw OwnerChanged()
             }
-            if (!mls) record(path, target, fileName, kind, mimeType)
+            record(path, target, fileName, kind, mimeType)
             onProgress(1f)
             AppResult.Success(target)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { files.delete(partial) }
             throw cancelled
         } catch (error: Exception) {
-            log.w(error) { "Downloading $path failed" }
+            log.w(error) { "Downloading legacy media failed" }
             withContext(NonCancellable) { files.delete(partial) }
             AppResult.Failure(if (error is OwnerChanged) MediaError.SessionExpired else error.toMediaError())
         } finally {
             if (key != null) withContext(NonCancellable) { files.delete(sealedCopy) }
+        }
+    }
+
+    /**
+     * Only a completed/confirmed, exact native attachment gains a persistent *ciphertext* copy
+     * and SQLCipher index row. A pending attempt may still have a transient, cache-only preview;
+     * it must not appear in the global storage list or turn into a plaintext backup.
+     */
+    private suspend fun downloadMls(
+        path: String, fileName: String, size: Long, key: FileKey,
+        onProgress: (Float?) -> Unit, userId: String,
+    ): AppResult<String, MediaError> {
+        val extension = MimeTypes.safeExtension(fileName, fallback = "bin")
+        val source = MediaSource.Remote(path, key, size, extension)
+        val opened = try {
+            authenticatedMedia(userId, source)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Checking the protected attachment failed" }
+            return AppResult.Failure(MediaError.Unknown)
+        }
+        val target = MlsMediaCache.target(files, crypto, userId, path, key, size, extension)
+        val sealed = opened?.let { MlsRetainedCiphertext.target(files, crypto, userId, path, key, size) }
+        val index = protectedMedia
+        val cacheReady = runCatching { files.exists(target) && files.size(target) == size }.getOrDefault(false)
+        val retained = sealed != null && MlsRetainedCiphertext.hasCompleteCopy(files, crypto, sealed, key, size)
+        val partial = "$target$PARTIAL_SUFFIX"
+        val sealedScratch = "$partial$SEALED_SUFFIX"
+        try {
+            if (owner.userId.value != userId) throw OwnerChanged()
+            if (cacheReady && (opened == null || retained)) {
+                if (opened != null) {
+                    requireNotNull(index).retain(userId, opened, source, clock.now().toEpochMicros())
+                    retainedChanges.update { it + 1 }
+                }
+                if (owner.userId.value != userId) throw OwnerChanged()
+                onProgress(1f)
+                return AppResult.Success(target)
+            }
+            if (retained && sealed != null && !cacheReady &&
+                MlsRetainedCiphertext.restore(files, crypto, sealed, target, key, size)
+            ) {
+                if (owner.userId.value != userId) throw OwnerChanged()
+                requireNotNull(index).retain(userId, requireNotNull(opened), source, clock.now().toEpochMicros())
+                retainedChanges.update { it + 1 }
+                if (owner.userId.value != userId) throw OwnerChanged()
+                onProgress(1f)
+                return AppResult.Success(target)
+            }
+            onProgress(0f)
+            // Network bytes go to the cache first. They become persistent ONLY after the GCM
+            // opener has authenticated every chunk AND the final declared plaintext length.
+            remote.download(path, CountingSink(files.create(sealedScratch), crypto.sealedFileSize(size, key), onProgress))
+            files.open(sealedScratch).use { input ->
+                files.create(partial).use { output ->
+                    EncryptedFiles.open(crypto, key, input, output, expectedPlaintextBytes = size)
+                }
+            }
+            if (owner.userId.value != userId) throw OwnerChanged()
+            if (sealed != null) {
+                if (files.exists(sealed)) files.delete(sealed) // replace a short/corrupt retained copy
+                files.move(sealedScratch, sealed)
+            }
+            if (files.exists(target)) files.delete(target) // old short/evicted cache copy
+            files.move(partial, target)
+            if (owner.userId.value != userId) throw OwnerChanged()
+            if (opened != null) {
+                requireNotNull(index).retain(userId, opened, source, clock.now().toEpochMicros())
+                retainedChanges.update { it + 1 }
+            }
+            if (owner.userId.value != userId) throw OwnerChanged()
+            onProgress(1f)
+            return AppResult.Success(target)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                files.delete(partial)
+                files.delete(sealedScratch)
+                if (owner.userId.value != userId) {
+                    files.delete(target)
+                    if (sealed != null) files.delete(sealed)
+                }
+            }
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Downloading MLS media failed" }
+            withContext(NonCancellable) {
+                files.delete(partial)
+                files.delete(sealedScratch)
+                if (owner.userId.value != userId) {
+                    files.delete(target)
+                    if (sealed != null) files.delete(sealed)
+                }
+            }
+            return AppResult.Failure(if (error is OwnerChanged) MediaError.SessionExpired else error.toMediaError())
+        } finally {
+            withContext(NonCancellable) { files.delete(sealedScratch) }
         }
     }
 

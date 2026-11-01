@@ -116,6 +116,13 @@ enum SessionOperation {
     Starred { before_created_at_us: Option<i64>, limit: u32 },
     StarredPage { before_created_at_us: Option<i64>, before_message_id: Option<String>, limit: u32 },
     HistoryRecord { conversation_id: String, message_id: String },
+    MediaForClient { conversation_id: String, client_id: String },
+    RetainMedia { conversation_id: String, message_id: String, path: String,
+        source: Value, downloaded_at_us: i64 },
+    RetainedMediaPage { before_downloaded_at_us: Option<i64>, before_path: Option<String>, limit: u32 },
+    ForgetRetainedMedia { path: String },
+    ForgetAllRetainedMedia,
+    MarkRetainedMediaSaved { path: String },
     HideForMe { conversation_id: String, message_ids: Vec<String> },
     SaveDraft { conversation_id: String, content: String },
     ReadDraft { conversation_id: String },
@@ -303,6 +310,39 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::HistoryRecord { conversation_id, message_id } =>
             Ok(store.application_record(uuid(&conversation_id)?, uuid(&message_id)?)
                 .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),
+        SessionOperation::MediaForClient { conversation_id, client_id } =>
+            Ok(store.media_message_for_client(uuid(&conversation_id)?, uuid(&client_id)?)
+                .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),
+        SessionOperation::RetainMedia { conversation_id, message_id, path, source, downloaded_at_us } => {
+            store.retain_media(uuid(&conversation_id)?, uuid(&message_id)?, &path, &source, downloaded_at_us)
+                .map_err(application_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::RetainedMediaPage { before_downloaded_at_us, before_path, limit } => {
+            let before = match (before_downloaded_at_us, before_path.as_deref()) {
+                (None, None) => None,
+                (Some(time), Some(path)) => Some((time, path)),
+                _ => return Err(INVALID),
+            };
+            Ok(Value::Array(store.retained_media_page(before, limit).map_err(application_status)?
+                .into_iter().map(|row| json!({
+                    "path":row.path, "conversation_id":format_uuid(row.conversation_id),
+                    "message_id":format_uuid(row.message_id),
+                    "downloaded_at_us":row.downloaded_at_us,"saved_to_device":row.saved_to_device,
+                })).collect()))
+        }
+        SessionOperation::ForgetRetainedMedia { path } => {
+            store.forget_retained_media(&path).map_err(application_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::ForgetAllRetainedMedia => {
+            store.forget_all_retained_media().map_err(application_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::MarkRetainedMediaSaved { path } => {
+            store.mark_retained_media_saved(&path).map_err(application_status)?;
+            Ok(json!(true))
+        }
         SessionOperation::HideForMe { conversation_id, message_ids } => {
             if message_ids.is_empty() || message_ids.len() > 100 { return Err(INVALID); }
             let ids = message_ids.iter().map(|id| uuid(id)).collect::<Result<Vec<_>, _>>()?;

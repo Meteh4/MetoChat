@@ -17,8 +17,9 @@ import com.metoly.metochat.core.model.message.isVisual
 
 /**
  * Saves a photo or video of a chat to the device's gallery as [fileName], downloading it into the
- * app's media store first when this device does not hold it. MLS copies are cache-only and may
- * be evicted, so a later offline save is not guaranteed; legacy downloads remain persistent.
+ * app's media store first when this device does not hold it. Confirmed MLS downloads retain
+ * ciphertext for offline cache rehydration; unconfirmed previews remain cache-only. Legacy
+ * downloads remain persistent plaintext copies.
  *
  * A save that succeeded is remembered next to the file: the app knows it already put this photo in
  * the gallery, instead of offering the same save as if it were new.

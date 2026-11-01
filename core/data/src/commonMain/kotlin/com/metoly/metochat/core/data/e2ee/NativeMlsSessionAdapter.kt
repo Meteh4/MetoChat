@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.instantOfEpochMicros
 import com.metoly.metochat.core.data.local.toEpochMicros
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
@@ -86,6 +87,19 @@ private data class NativeCursor(
     @kotlinx.serialization.SerialName("message_id") val messageId: String,
 )
 
+@Serializable
+private data class NativeRetainedMedia(
+    val path: String,
+    @kotlinx.serialization.SerialName("conversation_id") val conversationId: String,
+    @kotlinx.serialization.SerialName("message_id") val messageId: String,
+    @kotlinx.serialization.SerialName("downloaded_at_us") val downloadedAtMicros: Long,
+    @kotlinx.serialization.SerialName("saved_to_device") val savedToDevice: Boolean,
+) {
+    fun toRow(): MlsRetainedMediaRow = MlsRetainedMediaRow(
+        path, conversationId, messageId, downloadedAtMicros, savedToDevice,
+    )
+}
+
 /**
  * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
  * writes native content to Room, treats a server directory as independently verified, or falls
@@ -95,7 +109,7 @@ private data class NativeCursor(
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,
     private val owner: LocalDataOwner,
-) : MlsNativeSessionStore {
+) : MlsNativeSessionStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
@@ -332,6 +346,59 @@ internal class NativeMlsSessionAdapter(
         json.decodeFromJsonElement(NativeOpened.serializer(), it).toApplication().also { opened ->
             require(opened.conversationId == conversationId && opened.messageId == messageId)
         }
+    }
+
+    override suspend fun mediaForClient(
+        ownerId: String, conversationId: String, clientId: String,
+    ): MlsOpenedApplicationMessage? = request(ownerId, "media_for_client") {
+        put("conversation_id", conversationId)
+        put("client_id", clientId)
+    }.takeUnless { it == JsonNull }?.let {
+        json.decodeFromJsonElement(NativeOpened.serializer(), it).toApplication().also { opened ->
+            require(opened.conversationId == conversationId && opened.clientId == clientId)
+        }
+    }
+
+    override suspend fun retain(
+        ownerId: String, message: MlsOpenedApplicationMessage, source: MediaSource.Remote, timeMicros: Long,
+    ) {
+        require(timeMicros > 0 && MlsMediaReferences.forSource(message, source) != null)
+        val result = request(ownerId, "retain_media") {
+            put("conversation_id", message.conversationId)
+            put("message_id", message.messageId)
+            put("path", source.path)
+            put("source", json.encodeToJsonElement(MediaSource.serializer(), source))
+            put("downloaded_at_us", timeMicros)
+        }
+        check(result.jsonPrimitive.content == "true") { "Native MLS media retention was refused" }
+    }
+
+    override suspend fun page(ownerId: String, before: MlsRetainedMediaRow?, limit: Int): List<MlsRetainedMediaRow> {
+        require(limit in 1..100)
+        val result = request(ownerId, "retained_media_page") {
+            put("before_downloaded_at_us", before?.downloadedAtMicros?.let(::JsonPrimitive) ?: JsonNull)
+            put("before_path", before?.path?.let(::JsonPrimitive) ?: JsonNull)
+            put("limit", limit)
+        }
+        return json.decodeFromJsonElement(ListSerializer(NativeRetainedMedia.serializer()), result)
+            .map { it.toRow().also { row ->
+                require(row.path.startsWith("mls/") && row.downloadedAtMicros > 0 &&
+                    canonical(row.conversationId) && canonical(row.messageId))
+            } }
+    }
+
+    override suspend fun forget(ownerId: String, path: String) {
+        check(request(ownerId, "forget_retained_media") { put("path", path) }
+            .jsonPrimitive.content == "true")
+    }
+
+    override suspend fun forgetAll(ownerId: String) {
+        check(request(ownerId, "forget_all_retained_media") {}.jsonPrimitive.content == "true")
+    }
+
+    override suspend fun markSaved(ownerId: String, path: String) {
+        check(request(ownerId, "mark_retained_media_saved") { put("path", path) }
+            .jsonPrimitive.content == "true")
     }
 
     override suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>) {
