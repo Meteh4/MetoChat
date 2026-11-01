@@ -174,12 +174,21 @@ Signing those same Keychain entitlements into an ad-hoc signature previously ins
 SpringBoard refused to start the app; bare `-sectcreate` linker options embed them instead.
 The runner skips an unchanged install and never uninstalls every run. After the namespaced
 SQLCipher archive was linked, the user ran all three signed simulator smoke tests successfully
-(3/3). This validates that isolated test path, NOT the whole iOS suite or product app. On a launch
-denial the runner saves section/signature details and a short simulator process window as
-`smoke-signature.log` and `smoke-launch-diagnostics.log` beside `smoke.log` under
-`core/data/build/ios-mls-signed-tests`. **Review diagnostics before sharing**: system logs can
-mention other simulator apps. If signing, linking or tests fail, stop and share the first error
-and relevant logs; do not change product Keychain behavior.
+(3/3). This validates that isolated test path, NOT the whole iOS suite or product app. The first
+signed `all` run then stalled while the app printed an expected Throwable: a Mac process sample
+placed the test's main thread in Kermit's console `write`, not the retry backoff or SQLCipher.
+The runner now redirects stdout/stderr directly to files in the simulator's own TMPDIR, copies
+complete output into `smoke.log` or `all.log`, and prints short progress to the terminal. It does
+**not** mute the production logger or skip any test. If a test stops advancing for two minutes,
+it samples and terminates **only** the disposable test app; the local sample is named
+`all-hang-<pid>-sample.txt`. This transport change has passed mocked Python runner tests but has
+NOT been validated on the user's Mac. The existing linked binary can be reused for an `all`
+rerun after pulling these scripts; no native archive rebuild or Gradle relink is needed for a
+script-only change. On a launch denial the runner saves section/signature details and a short
+simulator process window as `smoke-signature.log` and `smoke-launch-diagnostics.log` beside
+`smoke.log` under `core/data/build/ios-mls-signed-tests`. **Review diagnostics before sharing**:
+system logs and process samples can mention other simulator apps. If signing, linking or tests
+fail, stop and share the first error and relevant logs; do not change product Keychain behavior.
 The simulator tests use fresh random owner IDs, a private test directory and a separate
 Keychain service; they never open or delete a logged-in user's database. They cover a stable
 signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintext SQLite)

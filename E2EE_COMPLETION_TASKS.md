@@ -317,11 +317,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       `CIPHER_UNAVAILABLE` failures did not recur. The rust-objcopy/libLLVM warning and the
       unsupported cinterop `linkerOpts` warning were nonfatal in this build; neither is a
       release/artifact audit. No plaintext fallback or weakened SQLCipher check was added.
+    - [x] **Signed test output capture coded (Mac rerun pending):** the first signed `all` run
+      stalled in Kermit's `Throwable` console `write` during an expected retry test (confirmed by
+      the user's process sample). The runner now redirects both simulator app streams into files
+      in the simulator's own TMPDIR instead of piping `simctl --console` through `tee`; it keeps
+      complete error logs and fails closed if progress stalls. Mocked runner, failure, noisy
+      output and watchdog tests pass locally; the new transport has NOT run on the user's Mac.
     - [ ] **iOS full suite and product proof still needed:** the older bare standalone
       `:core:data:iosSimulatorArm64Test` run found 501 tests (497 passed, four failed): three
       Keychain cases could not run in that standalone process; the fourth exposed an adapter
-      pinning error fixed in source but not rerun. Run the `all` mode of the signed test app to
-      check the full suite (including the adapter) before claiming an iOS test pass beyond smoke.
+      pinning error fixed in source but not rerun. Rerun the `all` mode of the signed test app
+      with the file-based capture to check the full suite (including the adapter) before claiming
+      an iOS test pass beyond smoke.
       Device Rust archive, simulator/device `Shared` framework, Xcode app, live server and
       cross-platform proof remain open. Individual Mac commands are in `core/mls-native/README.md`.
 - [ ] **T19 — Resolve Room schema gate (F05).** Export genuine compiler-generated schema JSON;

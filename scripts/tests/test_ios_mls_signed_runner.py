@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mock the Mac-only CLI to check signed iOS runner install/launch decisions."""
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from test_ios_mls_simulator_entitlements import ios, mock_macho
 
@@ -29,7 +31,7 @@ class SignedRunnerTest(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir()
         for name in ("run-ios-mls-signed-tests.sh", "ios-mls-signed-tests.entitlements",
-                     "ios_mls_simulator_entitlements.py"):
+                     "ios_mls_simulator_entitlements.py", "run_ios_mls_app_tests.py"):
             shutil.copyfile(REPO / "scripts" / name, scripts / name)
         self.der = self.root / "core/data/build/ios-mls-signed-tests/MetoChatMlsTests.entitlements.der"
         xml = (scripts / "ios-mls-signed-tests.entitlements").read_bytes()
@@ -60,14 +62,55 @@ case "$1 $2" in
         cp -R "$4" "$STUB_INSTALLED"
         ;;
     'simctl uninstall') exit 22 ;;
+    'simctl getenv')
+        [[ "${STUB_NO_TMP:-}" == 1 ]] || echo "$STUB_SIM_TMP"
+        ;;
+    'simctl terminate') ;;
     'simctl launch')
         if [[ "${STUB_LAUNCH_FAIL:-}" == 1 ]]; then echo 'SpringBoard denied' >&2; exit 1; fi
+        out=''; err=''; filter=''
+        for arg in "$@"; do
+            case "$arg" in
+                --stdout=*) out="${arg#--stdout=}" ;;
+                --stderr=*) err="${arg#--stderr=}" ;;
+                --ktest_filter=*) filter="$arg" ;;
+                --console*) echo 'console pipes are forbidden' >&2; exit 24 ;;
+            esac
+        done
+        [[ -n "$out" && -n "$err" ]] || exit 25
+        if [[ "${STUB_NO_OUTPUT:-}" == 1 ]]; then
+            echo 'com.metoly.metochat.mls.signedtests: 999999999'
+            exit 0
+        fi
+        if [[ "${STUB_STALL:-}" == 1 ]]; then
+            echo '[ RUN ] neverCompletes' > "$out"
+            echo "com.metoly.metochat.mls.signedtests: $STUB_LAUNCH_PID"
+            exit 0
+        fi
         for name in keychainSqlcipherSignerAndExactPackagesSurviveColdReopen \\
                     deletedKeychainItemAndPartialReservationNeverRegenerate \\
                     serviceScopedErasureClearsOrphanedKeysAndReservations; do
-            echo "[ RUN ] $name"; echo "[ OK ] $name"
+            echo "[ RUN ] $name" >> "$out"; echo "[ OK ] $name" >> "$out"
         done
-        echo '[ PASSED ] 3 tests.'
+        count=3
+        if [[ -z "$filter" ]]; then
+            for ((i=0; i<498; i++)); do
+                echo "[ RUN ] extraTest$i" >> "$out"
+                echo "[ OK ] extraTest$i" >> "$out"
+            done
+            count=501
+        fi
+        if [[ "${STUB_NOISY:-}" == 1 ]]; then
+            head -c 262144 /dev/zero | tr '\\0' x >> "$out"
+            echo >> "$out"
+        fi
+        if [[ "${STUB_INVALID:-}" == 1 ]]; then
+            echo '[ FAILED ] one test failed' >> "$out"
+        else
+            echo "[ PASSED ] $count tests." >> "$out"
+        fi
+        echo 'simulator stderr warning' > "$err"
+        echo 'com.metoly.metochat.mls.signedtests: 999999999'
         ;;
     'simctl spawn') echo 'amfid: representative launch diagnostic' ;;
     *) exit 23 ;;
@@ -77,13 +120,25 @@ esac
             stub.chmod(0o755)
         self.events = self.root / "events.log"
         self.installed = self.root / "installed/MetoChatMlsTests.app"
+        self.sim_tmp = self.root / "simulator-tmp"
+        self.sim_tmp.mkdir()
         self.env = {**os.environ, "PATH": f"{self.stub_bin}:{os.environ['PATH']}",
-                    "STUB_EVENTS": str(self.events), "STUB_INSTALLED": str(self.installed)}
+                    "STUB_EVENTS": str(self.events), "STUB_INSTALLED": str(self.installed),
+                    "STUB_SIM_TMP": str(self.sim_tmp)}
+
+    def run_tests(self, mode: str = "smoke", *, fail_launch: bool = False,
+                  noisy: bool = False, invalid: bool = False,
+                  missing_tmp: bool = False, no_output: bool = False) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", str(self.root / "scripts/run-ios-mls-signed-tests.sh"), mode],
+                              env={**self.env, "STUB_LAUNCH_FAIL": str(int(fail_launch)),
+                                   "STUB_NOISY": str(int(noisy)),
+                                   "STUB_INVALID": str(int(invalid)),
+                                   "STUB_NO_TMP": str(int(missing_tmp)),
+                                   "STUB_NO_OUTPUT": str(int(no_output))},
+                              capture_output=True, text=True, check=False)
 
     def run_smoke(self, *, fail_launch: bool = False) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["bash", str(self.root / "scripts/run-ios-mls-signed-tests.sh"), "smoke"],
-                              env={**self.env, "STUB_LAUNCH_FAIL": "1" if fail_launch else "0"},
-                              capture_output=True, text=True, check=False)
+        return self.run_tests(fail_launch=fail_launch)
 
     def test_first_install_then_reuse_without_uninstall_or_entitlement_signature(self) -> None:
         first = self.run_smoke()
@@ -121,6 +176,55 @@ esac
         if self.events.exists():
             self.assertNotIn("codesign", self.events.read_text())
             self.assertNotIn("simctl install", self.events.read_text())
+
+    def test_all_reads_large_output_from_device_files_without_console_pipe(self) -> None:
+        result = self.run_tests("all", noisy=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("verification passed: 501 real simulator tests", result.stdout)
+        log = self.der.parent / "all.log"
+        self.assertGreater(log.stat().st_size, 262144)
+        self.assertIn("[simulator stderr]\nsimulator stderr warning", log.read_text())
+        self.assertIn("--stdout=", self.events.read_text())
+        self.assertIn("--stderr=", self.events.read_text())
+        self.assertNotIn("--console", self.events.read_text())
+        self.assertFalse(list(self.sim_tmp.iterdir()), "simulator capture files must be cleaned")
+
+    def test_all_never_accepts_a_failed_result_even_with_501_started_tests(self) -> None:
+        result = self.run_tests("all", invalid=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("verification passed", result.stdout)
+        self.assertIn("verification failed", result.stderr)
+
+    def test_missing_simulator_tmpdir_fails_closed_before_launch(self) -> None:
+        result = self.run_tests(missing_tmp=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("TMPDIR is unavailable", result.stderr)
+        self.assertNotIn("simctl launch", self.events.read_text())
+        self.assertNotIn("verification passed", result.stdout)
+
+    def test_empty_device_output_never_counts_as_a_pass(self) -> None:
+        result = self.run_tests(no_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("verification failed", result.stderr)
+        self.assertNotIn("verification passed", result.stdout)
+
+    def test_stalled_test_app_is_sampled_and_terminated_without_passing(self) -> None:
+        spec = importlib.util.spec_from_file_location("ios_mls_app_tests", REPO / "scripts/run_ios_mls_app_tests.py")
+        assert spec is not None and spec.loader is not None
+        capture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(capture)
+        log = self.der.parent / "stalled.log"
+        with patch.dict(os.environ, {**self.env, "STUB_STALL": "1",
+                                         "STUB_LAUNCH_PID": str(os.getpid())}):
+            with patch.object(capture, "MAX_TEST_STALL_SECONDS", 0.2), \
+                 patch.object(capture, "sample_stalled_app") as sample:
+                status = capture.run("SIM-123", "smoke", log)
+        self.assertEqual(status, 65)
+        sample.assert_called_once()
+        self.assertIn("[ RUN ] neverCompletes", log.read_text())
+        self.assertNotIn("[ PASSED ]", log.read_text())
+        self.assertIn("xcrun simctl terminate SIM-123", self.events.read_text())
+        self.assertFalse(list(self.sim_tmp.iterdir()))
 
 
 if __name__ == "__main__":

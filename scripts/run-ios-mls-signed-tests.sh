@@ -106,23 +106,27 @@ else
 fi
 log="$log_dir/$mode.log"
 echo "Running $mode tests in signed app $bundle_id on $device; log: $log"
-# simctl launch attaches to this app's console. Unlike Gradle's bare simctl spawn, launch
-# supplies an installed app identity and Keychain context. Do not suppress test exit codes.
-launch=(--terminate-running-process --console "$device" "$bundle_id")
-if [[ "$mode" == smoke ]]; then
-    launch+=('--ktest_filter=*IosMlsNativeSmokeTest*')
-fi
-if ! xcrun simctl launch "${launch[@]}" 2>&1 | tee "$log"; then
-    # The important amfid/launchd_sim/runningboardd record may omit the bundle ID. Capture a
-    # short launch window for these processes too, not just messages naming the test app.
-    # This diagnostic can contain unrelated simulator app metadata: review before sharing.
-    diagnostic="$log_dir/$mode-launch-diagnostics.log"
-    xcrun simctl spawn "$device" log show --last 45s --info --debug --style compact \
-        --predicate '(process == "SpringBoard" OR process == "runningboardd" OR process == "launchd_sim" OR process == "amfid" OR process == "CoreSimulatorBridge" OR process == "installd" OR process == "lsd" OR process == "securityd" OR process == "kernel" OR eventMessage CONTAINS[c] "com.metoly.metochat.mls.signedtests" OR eventMessage CONTAINS[c] "MetoChatMlsTests")' \
-        > "$diagnostic" 2>&1 || true
-    echo "Simulator rejected the test app. Signature/sections: $signature"
-    echo "Simulator launch diagnostics (review before sharing): $diagnostic"
-    tail -n 45 "$diagnostic" || true
+# Keep the signed app identity and Keychain context, but never bridge its stdout through
+# simctl --console | tee: a real simulator run blocked inside Kermit's println -> write.
+# The helper redirects both streams into the simulator's TMPDIR, captures the results in
+# build/, and samples/terminates only this disposable test app if progress stalls.
+if python3 "$ROOT/scripts/run_ios_mls_app_tests.py" "$device" "$mode" "$log"; then
+    :
+else
+    capture_status=$?
+    if [[ "$capture_status" -eq 64 ]]; then
+        # amfid/launchd_sim/runningboardd may omit the bundle ID on a denied launch.
+        # This diagnostic can contain unrelated simulator app metadata: review before sharing.
+        diagnostic="$log_dir/$mode-launch-diagnostics.log"
+        xcrun simctl spawn "$device" log show --last 45s --info --debug --style compact \
+            --predicate '(process == "SpringBoard" OR process == "runningboardd" OR process == "launchd_sim" OR process == "amfid" OR process == "CoreSimulatorBridge" OR process == "installd" OR process == "lsd" OR process == "securityd" OR process == "kernel" OR eventMessage CONTAINS[c] "com.metoly.metochat.mls.signedtests" OR eventMessage CONTAINS[c] "MetoChatMlsTests")' \
+            > "$diagnostic" 2>&1 || true
+        echo "Simulator launch failed. Signature/sections: $signature"
+        echo "Simulator launch diagnostics (review before sharing): $diagnostic"
+        tail -n 45 "$diagnostic" || true
+    else
+        echo "Signed test app did not finish normally; inspect $log and the helper's diagnostics." >&2
+    fi
     exit 1
 fi
 
