@@ -2,9 +2,13 @@
 
 package com.metoly.metochat.core.network.e2ee
 
+import com.metoly.metochat.core.network.SupabaseJson
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 /**
@@ -14,6 +18,9 @@ import kotlinx.serialization.json.put
  */
 public interface MlsRoutingRemoteDataSource {
     public suspend fun requiresMls(conversationId: String): Boolean
+
+    /** Exactly one participant-scoped answer for each ID. A missing key is NOT false. */
+    public suspend fun requiresMlsFor(conversationIds: List<String>): Map<String, Boolean>
 }
 
 internal class SupabaseMlsRoutingRemoteDataSource(
@@ -23,4 +30,11 @@ internal class SupabaseMlsRoutingRemoteDataSource(
         supabase.postgrest.rpc("get_conversation_mls_requirement", buildJsonObject {
             put("p_conversation_id", conversationId)
         }).decodeAs<Boolean>()
+
+    override suspend fun requiresMlsFor(conversationIds: List<String>): Map<String, Boolean> =
+        supabase.postgrest.rpc("get_conversation_mls_requirements", buildJsonObject {
+            put("p_conversation_ids", SupabaseJson.encodeToJsonElement(
+                ListSerializer(String.serializer()), conversationIds,
+            ))
+        }).decodeAs<Map<String, Boolean>>()
 }

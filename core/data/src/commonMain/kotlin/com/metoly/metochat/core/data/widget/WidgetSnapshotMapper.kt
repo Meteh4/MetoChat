@@ -46,9 +46,16 @@ internal fun buildWidgetDraft(
     nativeHistories: List<MlsWidgetHistory> = emptyList(),
 ): WidgetDraft {
     val refs = LinkedHashSet<WidgetAvatarRef>()
-    val previews = conversations.map { it.toDomain() }
-    val byId = previews.associateBy { it.id.value }
     val nativeById = nativeHistories.associateBy { it.conversationId }
+    val previews = conversations.map { entity ->
+        val preview = entity.toDomain()
+        // A protected/unknown route cannot reuse an old Room group title or avatar path,
+        // including when this installation has not joined a Welcome or its vault is locked.
+        if (preview.kind == ConversationKind.Group && preview.id.value in nativeById) {
+            preview.copy(title = null, groupPhotoPath = null, lastMessage = null, participants = emptyList())
+        } else preview
+    }
+    val byId = previews.associateBy { it.id.value }
 
     val visible = previews
         .filterNot { it.isArchived }

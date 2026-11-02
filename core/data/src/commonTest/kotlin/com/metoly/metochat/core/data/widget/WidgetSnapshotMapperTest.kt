@@ -103,6 +103,28 @@ class WidgetSnapshotMapperTest {
     }
 
     @Test
+    fun protectedGroupWithoutLocalWelcomeCannotLeakCachedTitlePhotoOrRoomMessage() {
+        val group = directChat().copy(
+            kind = "group", title = "Old cleartext group name",
+            groupPhotoPath = "groups/secret-old-photo.jpg", lastMessageText = "old group body",
+        )
+        val draft = draft(
+            conversations = listOf(group),
+            messages = listOf(textMessage("legacy", "old group body")),
+            showPreviews = true,
+            nativeHistories = listOf(MlsWidgetHistory("c1", newest = null, incoming = emptyList())),
+        )
+        val json = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot)
+        assertEquals("Group", draft.snapshot.chats.single().title)
+        assertNull(draft.snapshot.chats.single().avatarFileName)
+        assertTrue(draft.snapshot.messages.isEmpty())
+        assertTrue(draft.avatarRefs.isEmpty())
+        assertFalse("Old cleartext group name" in json)
+        assertFalse("old group body" in json)
+        assertFalse("secret-old-photo" in json)
+    }
+
+    @Test
     fun temporarilyLockedNativeVaultNeverFallsBackToStaleRoomContent() {
         val draft = draft(
             conversations = listOf(directChat().copy(lastMessageText = "do not resurrect")),

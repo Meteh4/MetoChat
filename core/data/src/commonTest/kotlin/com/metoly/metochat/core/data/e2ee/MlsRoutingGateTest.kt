@@ -33,6 +33,36 @@ class MlsRoutingGateTest {
     }
 
     @Test
+    fun `batch only accepts a complete answer and retains sticky MLS across stale negatives`() = runTest {
+        remote.protectedConversations += "mls"
+        assertEquals(mapOf("mls" to MlsRoutingMode.MlsOnly, "legacy" to MlsRoutingMode.Legacy),
+            gate.modes(listOf("mls", "legacy", "mls")))
+        assertEquals(listOf(listOf("mls", "legacy")), remote.batchRequests)
+        remote.protectedConversations.clear()
+        assertEquals(mapOf("mls" to MlsRoutingMode.MlsOnly, "legacy" to MlsRoutingMode.Legacy),
+            gate.modes(listOf("mls", "legacy")))
+        assertEquals(listOf("legacy"), remote.batchRequests.last())
+        remote.incompleteBatch = true
+        assertEquals(MlsRoutingMode.Unavailable, gate.modes(listOf("legacy", "another"))["legacy"])
+        assertEquals(MlsRoutingMode.Unavailable, gate.modes(listOf("legacy", "another"))["another"])
+        remote.incompleteBatch = false
+        remote.failure = IllegalStateException("offline")
+        assertEquals(MlsRoutingMode.Unavailable, gate.modes(listOf("legacy"))["legacy"])
+        assertEquals(MlsRoutingMode.MlsOnly, gate.mode("mls"))
+    }
+
+    @Test
+    fun `batch cannot borrow another account's positive lookup`() = runTest {
+        remote.protectedConversations += "mls"
+        assertEquals(MlsRoutingMode.MlsOnly, gate.modes(listOf("mls"))["mls"])
+        owner.userId.value = "bob"
+        remote.protectedConversations.clear()
+        assertEquals(MlsRoutingMode.Legacy, gate.modes(listOf("mls"))["mls"])
+        owner.userId.value = null
+        assertEquals(MlsRoutingMode.Unavailable, gate.modes(listOf("mls"))["mls"])
+    }
+
+    @Test
     fun `an owner change cannot reuse the previous account's routing answer`() = runTest {
         remote.protectedConversations += "chat"
         assertEquals(MlsRoutingMode.MlsOnly, gate.mode("chat"))

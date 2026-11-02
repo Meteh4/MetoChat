@@ -585,6 +585,17 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       visible unread badge comes from the batched MLS count RPC; richer locally decrypted previews
       are deliberately not copied into an unprotected widget file. Device/backup and account-switch
       widget acceptance is still open.
+    - [x] **Code written (isolated SQL suite 18/18; Kotlin tests NOT run):** even without a
+      local Welcome/native group, the widget now uses one bounded, participant-scoped routing
+      batch for its cached rows. Only an explicit, complete legacy answer permits the old Room
+      preview/message; offline, missing, failed, partial, switched-account and MLS-only answers
+      suppress that fallback. For protected/unknown groups it also discards cached title, photo
+      and participant names, showing only generic native-authenticated IDs when available. A
+      failed native metadata source hides all candidate Room content rather than resurrecting it.
+      Reconnection triggers a fresh widget snapshot without waiting for a Room mutation. The
+      SQL function and authorization regressions passed in the isolated suite, but the migration
+      is NOT deployed, Kotlin/Room widget tests are NOT run, and device widget/privacy inspection
+      remains open; this does not complete T14 or encrypted MLS group metadata.
     - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
       Cache hits bind the exact per-object key, nonce prefix and declared plaintext length. Cache

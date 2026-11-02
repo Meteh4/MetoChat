@@ -61,6 +61,15 @@ assert.deepEqual((await db.query(
   "select user_id,role from conversation_participants where conversation_id=$1 order by user_id", [group],
 )).rows, [{ user_id: alice, role: "admin" }, { user_id: bob, role: "member" }]);
 assert.equal((await db.query("select count(*)::int as n from messages where conversation_id=$1", [group])).rows[0].n, 0);
+const routingBatch = (ids) => db.query("select get_conversation_mls_requirements($1::uuid[]) as modes", [ids]);
+assert.deepEqual((await routingBatch([direct, group])).rows[0].modes,
+  { [direct]: true, [group]: true }, "an unjoined MLS-from-birth chat still requires MLS");
+await fails(routingBatch([direct, oldConversation]), "ML006", "all IDs must belong to the same member");
+await fails(routingBatch([direct, direct]), "ML028", "duplicates are not a partial snapshot");
+await fails(routingBatch([direct, null]), "ML028", "null is not an unknown legacy route");
+await fails(routingBatch([]), "ML028");
+await fails(db.query(`select get_conversation_mls_requirements(
+  array(select gen_random_uuid() from generate_series(1,201)))`), "ML028", "batches are bounded");
 await fails(db.query("insert into messages(id,conversation_id,kind,body) values($1,$2,'system','member added')",
   [messageId, group]), "ML012");
 await as(bob, bobSession);
@@ -69,6 +78,7 @@ await as(alice, aliceSession);
 await db.exec("set role authenticated");
 await fails(db.query("select is_mls_conversation_protected($1)", [group]), "42501");
 assert.equal((await db.query("select get_conversation_mls_requirement($1) as required", [group])).rows[0].required, true);
+assert.deepEqual((await routingBatch([direct, group])).rows[0].modes, { [direct]: true, [group]: true });
 await fails(db.query("select get_conversation_mls_requirement($1)", [oldConversation]), "ML006");
 await fails(db.query("select get_conversation_mls_requirement(null)"), "ML006");
 await fails(db.query("insert into storage.objects(bucket_id,name) values('chat-media',$1)",
@@ -77,11 +87,13 @@ assert.equal((await createDirect(bob)).rows[0].id, direct);
 await db.exec("reset role");
 await db.exec("set role service_role");
 await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "42501");
+await fails(routingBatch([direct]), "42501");
 assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [direct])).rows[0].protected, true);
 assert.equal((await db.query("select is_mls_conversation_protected($1) as protected", [group])).rows[0].protected, true);
 await db.exec("reset role");
 await db.exec("set role anon");
 await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "42501");
+await fails(routingBatch([direct]), "42501");
 await fails(createDirect(bob), "42501");
 await fails(createGroup([bob]), "42501");
 await db.exec("reset role");
@@ -95,10 +107,14 @@ await db.query("insert into conversation_participants(conversation_id,user_id) v
   [oldConversation, alice]);
 await db.exec("set role authenticated");
 assert.equal((await db.query("select get_conversation_mls_requirement($1) as required", [oldConversation])).rows[0].required, false);
+assert.deepEqual((await routingBatch([oldConversation, direct, group])).rows[0].modes,
+  { [oldConversation]: false, [direct]: true, [group]: true });
 await as(bob, bobSession);
+await fails(routingBatch([direct, oldConversation]), "ML006", "one missing membership rejects the whole batch");
 await fails(db.query("select get_conversation_mls_requirement($1)", [oldConversation]), "ML006");
 await as(alice, bobSession);
 await fails(db.query("select get_conversation_mls_requirement($1)", [direct]), "MC028");
+await fails(routingBatch([direct]), "MC028", "a borrowed session cannot classify local widget history");
 await as(alice, aliceSession);
 await db.exec("reset role");
 await fails(createDirect(carol), "ML024");

@@ -6,6 +6,9 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -19,6 +22,7 @@ import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetContract
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
 import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,6 +76,8 @@ internal class WidgetSnapshotPublisher(
     private val clock: Clock,
     applicationScope: CoroutineScope,
     private val mlsMetadata: MlsWidgetMetadataSource? = null,
+    private val mlsRouting: MlsRoutingGate? = null,
+    private val network: NetworkMonitor? = null,
 ) {
 
     private val log = Logger.withTag("WidgetSnapshotPublisher")
@@ -127,7 +133,28 @@ internal class WidgetSnapshotPublisher(
                     // it is beyond the first page. The Room feed is capped at 160 candidates.
                     val ids = (listed.take(WidgetContract.MAX_MESSAGES).map { it.id } +
                         input.messages.map { it.conversationId }.filter { it in listedIds }).distinct()
-                    val native = mlsMetadata?.recent(input.viewerId, ids, WidgetContract.PER_CHAT_CAP).orEmpty()
+                    // An unjoined MLS conversation has no local group to inspect. Only a fresh,
+                    // complete batch answer may allow the old Room body/title for that ID. On an
+                    // offline/failed/missing result hide it without ever sending a plaintext
+                    // preview to the widget process. Native history may still supply generic IDs.
+                    val modes = if (!input.online) emptyMap() else mlsRouting?.modes(ids)
+                    val protectedIds = if (mlsRouting == null) emptySet() else ids.filterTo(mutableSetOf()) {
+                        modes?.get(it) != MlsRoutingMode.Legacy
+                    }
+                    val native = try {
+                        mlsMetadata?.recent(input.viewerId, ids, WidgetContract.PER_CHAT_CAP)
+                            .orEmpty().filter { it.conversationId in ids }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A whole-source vault failure is not evidence of legacy for any row,
+                        // even if the routing RPC returned false for a cached conversation.
+                        ids.map { MlsWidgetHistory(it, newest = null, incoming = emptyList()) }
+                    }
+                    val byNativeId = native.associateBy { it.conversationId }
+                    val protectedHistories = protectedIds.map { id ->
+                        byNativeId[id] ?: MlsWidgetHistory(id, newest = null, incoming = emptyList())
+                    } + native.filterNot { it.conversationId in protectedIds }
                     if (!isCurrent(input)) return@withContext null
                     buildWidgetDraft(
                         viewerId = input.viewerId,
@@ -136,7 +163,7 @@ internal class WidgetSnapshotPublisher(
                         showPreviews = input.showPreviews,
                         darkTheme = input.darkTheme,
                         nowEpochMillis = clock.now().toEpochMilliseconds(),
-                        nativeHistories = native,
+                        nativeHistories = protectedHistories,
                     )
                 } ?: return
                 // An owner can change while a widget draft or an avatar is being read.
@@ -158,7 +185,8 @@ internal class WidgetSnapshotPublisher(
         WidgetInput.SignedOut -> state is AuthState.SignedOut ||
             state is AuthState.SignedIn && ownerId != state.user.id
         is WidgetInput.Data -> state is AuthState.SignedIn &&
-            state.user.id == input.viewerId && ownerId == input.viewerId
+            state.user.id == input.viewerId && ownerId == input.viewerId &&
+            input.online == (network?.isOnline?.value ?: true)
     }
 
     /**
@@ -192,13 +220,17 @@ internal class WidgetSnapshotPublisher(
         // soon as the repository is ready (and it is a StateFlow, so that happens immediately).
         preferenceFlow(),
         themePreferences.themePreference.map { it.toWidgetDarkTheme() },
-    ) { chats, recent, showPreviews, darkTheme ->
+        // A returning connection must reclassify rows hidden while offline even if Room has
+        // not changed. A lost connection must promptly replace any earlier plaintext draft.
+        network?.isOnline ?: flowOf(true),
+    ) { chats, recent, showPreviews, darkTheme, online ->
         WidgetInput.Data(
             viewerId = viewerId,
             conversations = chats,
             messages = recent,
             showPreviews = showPreviews,
             darkTheme = darkTheme,
+            online = online,
         )
     }
 
@@ -222,6 +254,7 @@ internal class WidgetSnapshotPublisher(
             val messages: List<MessageEntity>,
             val showPreviews: Boolean,
             val darkTheme: Boolean?,
+            val online: Boolean,
         ) : WidgetInput
     }
 

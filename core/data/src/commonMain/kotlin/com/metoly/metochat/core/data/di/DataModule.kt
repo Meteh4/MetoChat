@@ -613,6 +613,8 @@ public val dataModule: Module = module {
             mlsMetadata = getOrNull<MlsNativeSessionStore>()?.let { store ->
                 NativeMlsWidgetMetadataSource(store, get<LocalDataOwner>())
             },
+            mlsRouting = get<MlsRoutingGate>(),
+            network = get<NetworkMonitor>(),
         )
     }
 }

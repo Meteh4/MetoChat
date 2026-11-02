@@ -3,6 +3,11 @@
 package com.metoly.metochat.core.data.widget
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -277,6 +282,78 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
+    fun missingLocalGroupIsNotPermissionToUseCachedMlsTitleOrPreview() = runTest {
+        val sink = FakeSink()
+        val remote = FakeMlsRoutingRemoteDataSource().apply { protectedConversations += "c1" }
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = cachedWidgetChats(),
+            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")),
+            network = FakeNetworkMonitor(true))
+        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
+        val protected = snapshot.chats.first { it.conversationId == "c1" }
+        assertEquals("Group", protected.title)
+        assertNull(protected.subtitle)
+        assertNull(protected.avatarFileName)
+        assertEquals("allowed legacy text", snapshot.chats.first { it.conversationId == "c2" }.subtitle)
+        assertFalse("old group title" in sink.publishes.single())
+        assertFalse("stale group body" in sink.publishes.single())
+        assertFalse("old-group-photo" in sink.publishes.single())
+        assertEquals(listOf(listOf("c1", "c2")), remote.batchRequests)
+    }
+
+    @Test
+    fun failedNativeMetadataSourceCannotRestoreOldRoomMessagesEvenWithLegacyRouting() = runTest {
+        val sink = FakeSink()
+        val remote = FakeMlsRoutingRemoteDataSource()
+        val brokenVault = object : MlsWidgetMetadataSource {
+            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> =
+                error("native vault unavailable")
+        }
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = cachedWidgetChats(), mlsMetadata = brokenVault,
+            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = FakeNetworkMonitor(true))
+        assertEquals(1, sink.publishes.size)
+        assertEquals("Group", WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(),
+            sink.publishes.single()).chats.first().title)
+        assertFalse("stale group body" in sink.publishes.single())
+        assertFalse("allowed legacy text" in sink.publishes.single())
+    }
+
+    @Test
+    fun offlineAndFailedBatchHideOldContentUntilConnectionReturnsWithAFullAnswer() = runTest {
+        val sink = FakeSink()
+        val remote = FakeMlsRoutingRemoteDataSource().apply { failure = IllegalStateException("offline") }
+        val network = FakeNetworkMonitor(false)
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = cachedWidgetChats(),
+            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = network)
+        assertTrue(remote.batchRequests.isEmpty(), "offline widget must not start an RPC")
+        assertFalse("stale group body" in sink.publishes.last())
+        assertFalse("allowed legacy text" in sink.publishes.last())
+
+        network.isOnline.value = true
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(1, remote.batchRequests.size)
+        assertFalse("stale group body" in sink.publishes.last(), "a failed RPC is not a legacy answer")
+
+        remote.failure = null
+        network.isOnline.value = false
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        network.isOnline.value = true
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(2, remote.batchRequests.size)
+        assertTrue("allowed legacy text" in sink.publishes.last())
+        assertTrue("stale group body" in sink.publishes.last(),
+            "only an explicit legacy answer may preserve an actual legacy Room snapshot")
+    }
+
+    @Test
     fun aFailedWriteIsRetriedAndTheWidgetsOnlyReloadAfterSuccess() = runTest {
         val sink = FakeSink(failures = 1)
         val reloader = FakeReloader()
@@ -303,6 +380,8 @@ class WidgetSnapshotPublisherTest {
         avatars: FakeAvatars = FakeAvatars(),
         dataSources: WidgetDataSources = EmptyDataSources,
         mlsMetadata: MlsWidgetMetadataSource? = null,
+        mlsRouting: MlsRoutingGate? = null,
+        network: NetworkMonitor? = null,
     ) {
         WidgetSnapshotPublisher(
             dataSources = dataSources,
@@ -317,6 +396,8 @@ class WidgetSnapshotPublisherTest {
             clock = Clock.System,
             applicationScope = backgroundScope,
             mlsMetadata = mlsMetadata,
+            mlsRouting = mlsRouting,
+            network = network,
         )
         // backgroundScope work is intentionally skipped by advanceUntilIdle. Drive the publisher's
         // debounce and the first retry explicitly so every assertion observes a completed write.
@@ -325,6 +406,28 @@ class WidgetSnapshotPublisherTest {
         runCurrent()
         advanceTimeBy(500)
         runCurrent()
+    }
+
+    private fun cachedWidgetChats(): WidgetDataSources {
+        val group = ConversationEntity(
+            id = "c1", lastActivityMicros = 1_700_000_000_000_000,
+            peerId = null, peerUsername = null, peerDisplayName = null, peerAvatarUrl = null,
+            peerLastReadMicros = null, unreadCount = 1,
+            lastMessageId = "m1", lastMessageSenderId = "peer", lastMessageKind = "text",
+            lastMessageText = "stale group body", lastMessageSentMicros = 1_700_000_000_000_000,
+            lastMessageAttachmentCount = 0, lastMessageFileName = null, lastMessageDurationMillis = null,
+            kind = "group", title = "old group title", groupPhotoPath = "groups/old-group-photo.jpg",
+        )
+        val legacy = group.copy(
+            id = "c2", kind = "direct", title = null, groupPhotoPath = null,
+            peerId = "peer", peerUsername = "peer", peerDisplayName = "Peer",
+            lastMessageText = "allowed legacy text",
+        )
+        return object : WidgetDataSources {
+            override fun conversations(): Flow<List<ConversationEntity>> = flowOf(listOf(group, legacy))
+            override fun recentMessages(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
+                flowOf(emptyList())
+        }
     }
 
     private object EmptyDataSources : WidgetDataSources {
