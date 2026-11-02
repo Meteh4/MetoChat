@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use openmls::prelude::{tls_codec::{Deserialize as _, Serialize as _}, *};
+use openmls::prelude::{tls_codec::Deserialize as _, *};
 use rusqlite::{params, OptionalExtension};
 
 use crate::{application::ApplicationError, epoch::EpochError,
@@ -56,7 +56,8 @@ impl From<ApplicationError> for MembershipError {
             ApplicationError::WrongSigner => Self::WrongSigner,
             ApplicationError::Storage => Self::Storage,
             ApplicationError::StaleEpoch => Self::StaleEpoch,
-            ApplicationError::PendingApplication => Self::PendingApplication,
+            // PendingAttempt can also mean a staged Commit, not only an unsent application.
+            ApplicationError::PendingAttempt => Self::Conflict,
             _ => Self::CorruptState,
         }
     }
@@ -233,8 +234,9 @@ impl MlsDeviceStore {
                  left join mls_membership_outbox o on o.commit_id=i.commit_id
                  where o.commit_id is null or o.activation_confirmed=0
                  order by i.conversation_id,i.from_epoch")?;
-            stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
-                .collect::<Result<Vec<_>, _>>()?
+            let collected = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
         };
         let mut seen = BTreeSet::new();
         ids.into_iter().map(|bytes| {
@@ -586,8 +588,9 @@ impl MlsDeviceStore {
                     let mut stmt = self.connection().prepare(
                         "select device_id,signature_key from observed_device_identity
                             where user_id=?1 and assurance=0 order by device_id")?;
-                    stmt.query_map(params![user.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?
-                        .collect::<Result<Vec<_>, _>>()?
+                    let collected = stmt.query_map(params![user.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    collected
                 };
                 if persisted.len() != members.len() || members.iter().any(|member|
                     !persisted.iter().any(|(id, key)| id == &member.device_id &&
@@ -618,10 +621,11 @@ impl MlsDeviceStore {
                 "select conversation_id,commit_id,group_id,from_epoch,to_revision,to_roster,
                     delivery_order from mls_membership_inbox where receipt_acked=0
                     order by rowid")?;
-            stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
+            let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?)))?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
         };
         ids.into_iter().map(|(conversation, commit, group, from_epoch, revision, roster, order)| {
             let conversation: [u8; 16] = conversation.try_into().map_err(|_| MembershipError::CorruptState)?;

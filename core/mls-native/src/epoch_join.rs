@@ -260,10 +260,11 @@ impl MlsDeviceStore {
                 "select conversation_id,commit_id,group_id,to_epoch,to_roster,own_package_ref,
                     delivery_order from mls_epoch_welcome_inbox where receipt_acked=0
                     order by rowid")?;
-            stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
+            let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, Vec<u8>>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?)))?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
         };
         rows.into_iter().map(|(conversation, commit, group, epoch, roster, reference, order)| {
             let conversation: [u8; 16] = conversation.try_into().map_err(|_| EpochJoinError::CorruptState)?;

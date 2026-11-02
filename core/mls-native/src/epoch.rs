@@ -173,8 +173,9 @@ impl MlsDeviceStore {
             let mut stmt = self.connection().prepare(
                 "select o.commit_id from mls_rotation_outbox o where o.activation_confirmed=0
                     order by o.rowid")?;
-            stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
-                .collect::<Result<Vec<_>, _>>()?
+            let collected = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
         };
         ids.into_iter().map(|id| self.load_rotation(
             id.try_into().map_err(|_| EpochError::CorruptState)?)?
@@ -347,11 +348,12 @@ impl MlsDeviceStore {
                 "select conversation_id,commit_id,group_id,from_epoch,membership_revision,
                     roster,delivery_order,sender_credential,sender_key,wire
                  from mls_rotation_inbox where receipt_acked=0 order by rowid")?;
-            stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
+            let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?, r.get::<_, Vec<u8>>(7)?,
                 r.get::<_, Vec<u8>>(8)?, r.get::<_, Vec<u8>>(9)?)))?
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
         };
         rows.into_iter().map(|(conversation, id, group, from, revision, roster, order,
             credential, key, wire)| {
