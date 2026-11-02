@@ -320,6 +320,43 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
+    fun stalledRoutingBatchPublishesGenericRowsInsteadOfKeepingOldWidgetSnapshot() = runTest {
+        val sink = FakeSink()
+        val remote = FakeMlsRoutingRemoteDataSource().apply { batchGate = CompletableDeferred<Unit>() }
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = cachedWidgetChats(),
+            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = FakeNetworkMonitor(true))
+        assertTrue(sink.publishes.isEmpty())
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, sink.publishes.size)
+        assertFalse("stale group body" in sink.publishes.single())
+        assertFalse("allowed legacy text" in sink.publishes.single())
+    }
+
+    @Test
+    fun stalledNativeSourcePublishesGenericRowsAfterTimeout() = runTest {
+        val sink = FakeSink()
+        val block = CompletableDeferred<Unit>()
+        val stalledVault = object : MlsWidgetMetadataSource {
+            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
+                block.await()
+                return emptyList()
+            }
+        }
+        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
+            dataSources = cachedWidgetChats(), mlsMetadata = stalledVault,
+            mlsRouting = MlsRoutingGate(FakeMlsRoutingRemoteDataSource(), FakeLocalDataOwner("me")),
+            network = FakeNetworkMonitor(true))
+        assertTrue(sink.publishes.isEmpty())
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, sink.publishes.size)
+        assertFalse("stale group body" in sink.publishes.single())
+        assertFalse("allowed legacy text" in sink.publishes.single())
+    }
+
+    @Test
     fun offlineAndFailedBatchHideOldContentUntilConnectionReturnsWithAFullAnswer() = runTest {
         val sink = FakeSink()
         val remote = FakeMlsRoutingRemoteDataSource().apply { failure = IllegalStateException("offline") }

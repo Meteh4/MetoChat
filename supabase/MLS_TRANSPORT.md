@@ -114,8 +114,9 @@ independent native `isVerifiedForSend` check while the verify-before-send policy
 The group repository refuses a new group with a plaintext title instead of silently dropping
 its name or using a legacy RPC. An admin removal or single-friend addition now reserves a native
 Commit intent before the role-checked, no-plaintext mutation RPC and uses the common feed/ACK/
-activation retry. Multi-selection, leaves, roles, old group mutation, unencrypted group-photo
-upload and metadata writes remain blocked. This is **not a usable first-public-release group
+activation retry. A separate admin-authorized role-only path changes no MLS tree or content.
+Multi-selection, self-leave, plaintext group-title/photo upload and protected group metadata
+writes remain blocked. This is **not a usable first-public-release group
 experience**; the native verification gate still blocks sends.
 
 - `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
@@ -149,6 +150,11 @@ experience**; the native verification gate still blocks sends.
   opaque bytes are a signed OpenMLS Commit or attest the local reservation/real human identity.
   The Kotlin group UI allows exactly one friend via that reservation; it has NOT been compiled
   or exercised on a device. This migration has NOT been deployed.
+- `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
+  participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
+  the entire answer; missing/failed/offline answers in the app never permit a legacy Room
+  fallback. The PGlite authorization/MLS-from-birth tests passed in the isolated 18-case suite;
+  this migration has NOT been deployed and Kotlin/device widget tests have NOT run.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
@@ -181,7 +187,8 @@ Commit intent survives partial claims, and changed-roster native sender/receiver
 historical messages bound to their OWN signed epoch roster. The common product feed and retry
 coordinator are wired, but server group mutation UI, independent identity verification,
 concurrent Commit resolution and cross-platform build/device tests remain missing. Admin
-removal alone now has a protected product trigger; group add/leave/title/photo still fail closed.
+removal, one-account addition and role-only changes have protected product triggers; self-leave,
+independent verification and encrypted group title/photo still fail closed.
 `verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.

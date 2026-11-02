@@ -592,9 +592,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       suppress that fallback. For protected/unknown groups it also discards cached title, photo
       and participant names, showing only generic native-authenticated IDs when available. A
       failed native metadata source hides all candidate Room content rather than resurrecting it.
-      Reconnection triggers a fresh widget snapshot without waiting for a Room mutation. The
-      SQL function and authorization regressions passed in the isolated suite, but the migration
-      is NOT deployed, Kotlin/Room widget tests are NOT run, and device widget/privacy inspection
+      Reconnection triggers a fresh widget snapshot without waiting for a Room mutation. A
+      stalled routing/native source also has a bounded timeout before publishing generic rows,
+      rather than leaving an older widget snapshot indefinitely; timeout regressions are written
+      but NOT run. The SQL function and authorization regressions passed in the isolated suite,
+      but the migration is NOT deployed, Kotlin/Room widget tests are NOT run, and device widget/privacy inspection
       remains open; this does not complete T14 or encrypted MLS group metadata.
     - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.

@@ -137,13 +137,17 @@ internal class WidgetSnapshotPublisher(
                     // complete batch answer may allow the old Room body/title for that ID. On an
                     // offline/failed/missing result hide it without ever sending a plaintext
                     // preview to the widget process. Native history may still supply generic IDs.
-                    val modes = if (!input.online) emptyMap() else mlsRouting?.modes(ids)
+                    val modes = if (!input.online) emptyMap() else withTimeoutOrNull(SOURCE_TIMEOUT_MILLIS) {
+                        mlsRouting?.modes(ids)
+                    }
                     val protectedIds = if (mlsRouting == null) emptySet() else ids.filterTo(mutableSetOf()) {
                         modes?.get(it) != MlsRoutingMode.Legacy
                     }
                     val native = try {
-                        mlsMetadata?.recent(input.viewerId, ids, WidgetContract.PER_CHAT_CAP)
-                            .orEmpty().filter { it.conversationId in ids }
+                        withTimeoutOrNull(SOURCE_TIMEOUT_MILLIS) {
+                            mlsMetadata?.recent(input.viewerId, ids, WidgetContract.PER_CHAT_CAP)
+                                .orEmpty().filter { it.conversationId in ids }
+                        } ?: ids.map { MlsWidgetHistory(it, newest = null, incoming = emptyList()) }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -260,6 +264,7 @@ internal class WidgetSnapshotPublisher(
 
     private companion object {
         const val WRITE_DEBOUNCE_MILLIS: Long = 250
+        const val SOURCE_TIMEOUT_MILLIS: Long = 5_000
         const val MAX_ATTEMPTS: Int = 3
         const val RETRY_BACKOFF_MILLIS: Long = 500
     }
