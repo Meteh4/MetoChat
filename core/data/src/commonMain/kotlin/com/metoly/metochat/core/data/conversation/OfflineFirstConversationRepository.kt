@@ -127,7 +127,7 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    private fun pager(list: ConversationList): KeysetPager<ConversationEntity, ConversationKey> =
+    private fun pager(list: ConversationList, expectedOwnerId: String): KeysetPager<ConversationEntity, ConversationKey> =
         KeysetPager(
             listKey = list.pagingKey,
             config = PagerConfig(
@@ -146,8 +146,10 @@ internal class OfflineFirstConversationRepository(
             keySerializer = ConversationKey.serializer(),
             applicationScope = applicationScope,
         ) { after, limit ->
-            remote.fetchMyConversations(after?.toConversationCursorDto(), limit, list == ConversationList.Archive)
-                .map { it.toDomain().toEntity() }
+            val rows = remote.fetchMyConversations(after?.toConversationCursorDto(), limit,
+                list == ConversationList.Archive)
+            if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
+            rows.map { toSafeCachedConversation(it.toDomain(), expectedOwnerId) }
         }
 
     /** The two lists of the Chats tab, each with its own paging state. */
@@ -169,8 +171,9 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    private val pagers = PerUser { _ ->
-        Pagers(chatList = pager(ConversationList.Chats), archive = pager(ConversationList.Archive))
+    private val pagers = PerUser { userId ->
+        Pagers(chatList = pager(ConversationList.Chats, userId),
+            archive = pager(ConversationList.Archive, userId))
     }
 
     init {
@@ -332,8 +335,13 @@ internal class OfflineFirstConversationRepository(
                         while (true) {
                             val error = suspendRunCatching {
                                 val fresh = remote.fetchConversation(id.value) ?: groupRemote.fetchGroup(id.value)
+                                if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
                                 if (fresh == null) clearCachedConversation(id.value)
-                                else conversations.upsert(listOf(fresh.toDomain().toEntity()))
+                                else {
+                                    val safe = toSafeCachedConversation(fresh.toDomain(), userId)
+                                    if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
+                                    conversations.upsert(listOf(safe))
+                                }
                                 missing.value = fresh == null
                             }.exceptionOrNull() ?: break
                             log.w(error) { "Refreshing a conversation failed" }
@@ -355,9 +363,32 @@ internal class OfflineFirstConversationRepository(
             }
     }.distinctUntilChanged()
 
-    /** Only the in-memory result is opened; the Room row is always the original server DTO. */
-    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview =
-        nativePreviews?.open(preview) ?: sealedPreviews.open(preview)
+    /** A server DTO is not native-authenticated message content. Unknown routing is not
+     * permission to keep its body, filename or ciphertext in the Room preview cache. */
+    private suspend fun toSafeCachedConversation(
+        preview: ConversationPreview, expectedOwnerId: String,
+    ): ConversationEntity {
+        if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
+        val mode = messageRepository.isNativeMlsConversation(preview.id)
+        if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
+        return (if (mode == false) preview else preview.withoutServerContent()).toEntity()
+    }
+
+    private fun ConversationPreview.withoutServerContent(): ConversationPreview = copy(
+        lastMessage = null,
+        title = if (kind == ConversationKind.Group) null else title,
+        groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
+    )
+
+    /** Open only in memory. A missing native opener cannot fall back to a legacy body for an
+     * MLS/unknown route; the protected history stays unavailable rather than leaking a DTO. */
+    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview {
+        nativePreviews?.let { return it.open(preview) }
+        val userId = owner.userId.value ?: throw CancellationException("Inbox owner unavailable")
+        val mode = messageRepository.isNativeMlsConversation(preview.id)
+        if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
+        return if (mode == false) sealedPreviews.open(preview) else preview.withoutServerContent()
+    }
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)

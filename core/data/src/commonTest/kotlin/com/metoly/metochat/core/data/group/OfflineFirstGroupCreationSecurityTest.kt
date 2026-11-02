@@ -209,6 +209,62 @@ internal class OfflineFirstGroupCreationSecurityTest {
     }
 
     @Test
+    fun missingPreviewHostCannotDisplayOrSearchServerSuppliedMlsGroupMetadata() = runTest {
+        val id = groupId(0)
+        routingRemote.protectedConversations += id
+        val untrusted = groupRow(0, "Private server title").copy(
+            lastMessageId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            lastMessageSenderId = userId, lastMessageKind = "Text",
+            lastMessageBody = "Untrusted server body", lastMessageCreatedAt = Instant.fromEpochSeconds(1_800_000_001L),
+            groupPhotoPath = "group/private-server-photo.jpg",
+        )
+        val repo = repository(groupRemote = GroupPages(listOf(untrusted)))
+        val page = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repo.observeGroups().first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertNull(page.items.single().title)
+        assertNull(page.items.single().groupPhotoPath)
+        assertNull(page.items.single().lastMessage)
+        assertNull(cached.get(id)?.title, "an MLS title must not enter Room even briefly")
+        assertNull(cached.get(id)?.groupPhotoPath)
+        assertNull(cached.get(id)?.lastMessageText)
+        assertNull(cached.get(id)?.lastMessageId)
+        val search = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private server", null),
+        ).data
+        assertEquals(emptyList(), search.items)
+    }
+
+    @Test
+    fun anExplicitLegacyGroupWithoutALocalMlsTreeStillKeepsItsHistoricalTitle() = runTest {
+        val id = groupId(1)
+        val repo = repository(groupRemote = GroupPages(listOf(groupRow(1, "Historical legacy name"))))
+        val page = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repo.observeGroups().first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertEquals("Historical legacy name", page.items.single().title)
+        assertEquals("Historical legacy name", cached.get(id)?.title)
+    }
+
+    @Test
+    fun localMlsGroupStillHidesMetadataWhenServerFalselyReportsLegacyAndPreviewHostIsMissing() = runTest {
+        val id = groupId(0)
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        native.groupConversations = setOf(id)
+        val repo = repository(nativeGroups = native,
+            groupRemote = GroupPages(listOf(groupRow(0, "Untrusted server title"))))
+        val page = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repo.observeGroups().first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertNull(page.items.single().title)
+        assertNull(cached.get(id)?.title, "a locally protected group outranks false legacy routing")
+        native.localGroupError = true
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("untrusted", null),
+        ).data.items)
+    }
+
+    @Test
     fun searchNeverMatchesAServerSuppliedTitleForAMlsGroup() = runTest {
         val remote = GroupPages(listOf(
             groupRow(0, "Private server-supplied MLS name"),

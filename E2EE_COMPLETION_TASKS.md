@@ -484,8 +484,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       changes cancel results, and Turkish case folding agrees with the displayed chat list. The
       list/header opener blanks server-supplied MLS group titles and photos (including locked/
       unjoined MLS chats) rather than trusting relay metadata. Legacy groups retain their explicit
-      legacy-route titles. Encrypted MLS group metadata is NOT implemented yet, so an MLS group
-      still has no searchable title or photo; Kotlin/device tests have not run here.
+      legacy-route titles. If the optional native preview opener is absent, the group repository
+      now also blanks MLS/unknown-route titles, photos and message previews, and a local native
+      group (including an inaccessible vault) overrides a false legacy server route. Group
+      list and post-mutation detail refreshes now strip server title, photo and legacy message
+      fields BEFORE writing protected/unknown-route rows to Room; opened native content remains
+      in memory only. Historical explicit-legacy group titles remain cached. Kotlin regressions
+      were written but NOT run. The direct-chat/Archive pager and single-chat refresh also
+      clear a relay-only message/filename/ciphertext before Room persistence on MLS or unknown
+      routing, and a missing native opener cannot fall through to the legacy renderer. Native
+      opened bytes are still in-memory only; Kotlin regressions were written but NOT run.
+      Encrypted MLS group metadata is NOT implemented yet, so an MLS group still has no
+      searchable title or photo; device tests have not run here.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,

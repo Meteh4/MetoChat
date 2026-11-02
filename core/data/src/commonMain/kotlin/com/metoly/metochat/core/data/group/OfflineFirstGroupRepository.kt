@@ -80,7 +80,7 @@ internal class OfflineFirstGroupRepository(
 
     private val log = Logger.withTag("GroupRepository")
 
-    private val pagers = PerUser { _ ->
+    private val pagers = PerUser { userId ->
         val localList = object : PagedLocalSource<ConversationEntity, TimeKey> {
             override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> =
                 conversations.observeFirst(ConversationKind.Group.value, limit)
@@ -109,7 +109,9 @@ internal class OfflineFirstGroupRepository(
             keySerializer = TimeKey.serializer(),
             applicationScope = applicationScope,
         ) { after, limit ->
-            remote.fetchMyGroups(after?.toConversationCursor(), limit).map { it.toDomain().toEntity() }
+            val rows = remote.fetchMyGroups(after?.toConversationCursor(), limit)
+            if (owner.userId.value != userId) throw CancellationException("Group list owner changed")
+            rows.map { toSafeCachedGroup(it.toDomain(), userId) }
         }
     }
 
@@ -202,9 +204,46 @@ internal class OfflineFirstGroupRepository(
         )
     }
 
-    /** Only the result is opened; group paging/search never persists decrypted MLS bytes. */
-    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview =
-        nativePreviews?.open(preview) ?: preview
+    /** The Room row is server metadata only. Neither native-opened content nor a relay-supplied
+     * MLS title/photo/body is allowed into persistent list, search or group-detail caches. */
+    private suspend fun toSafeCachedGroup(preview: ConversationPreview, userId: String): ConversationEntity {
+        check(preview.kind == ConversationKind.Group) { "Non-group row in group list" }
+        return (if (stripServerGroupMetadata(preview.id.value, userId)) preview.withoutServerContent()
+            else preview).toEntity()
+    }
+
+    private fun ConversationPreview.withoutServerContent(): ConversationPreview = copy(
+        lastMessage = null, title = null, groupPhotoPath = null,
+    )
+
+    /** Require BOTH an explicit legacy route and no local MLS group before keeping a server
+     * group title. A locked local vault or a missing routing answer is not proof of legacy. */
+    private suspend fun stripServerGroupMetadata(conversationId: String, userId: String): Boolean {
+        if (owner.userId.value != userId) throw CancellationException("Group metadata owner changed")
+        val mode = mlsRouting.mode(conversationId)
+        if (owner.userId.value != userId) throw CancellationException("Group metadata owner changed")
+        if (mode != MlsRoutingMode.Legacy) return true
+        val native = nativeGroups ?: return false
+        val hasGroup = try {
+            native.hasLocalGroup(userId, conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            true // A locked vault cannot authorize legacy metadata.
+        }
+        if (owner.userId.value != userId) throw CancellationException("Group metadata owner changed")
+        return hasGroup
+    }
+
+    /** Only the result is opened; group paging/search never persists decrypted MLS bytes.
+     * Missing native preview DI is NOT permission to display a server-authored MLS title,
+     * photo or body. A local group also outranks a false legacy routing claim. */
+    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview {
+        nativePreviews?.let { return it.open(preview) }
+        val userId = owner.userId.value ?: throw CancellationException("Group preview owner unavailable")
+        return if (stripServerGroupMetadata(preview.id.value, userId)) preview.withoutServerContent()
+            else preview
+    }
 
     override suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError> {
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
@@ -389,7 +428,10 @@ internal class OfflineFirstGroupRepository(
             // previous account's group row into the next account's Room database.
             if (owner.userId.value != expectedOwnerId) return@suspendRunCatching
             if (fresh == null) conversations.delete(listOf(conversationId))
-            else conversations.upsert(listOf(fresh.toDomain().toEntity()))
+            else {
+                val sanitized = toSafeCachedGroup(fresh.toDomain(), expectedOwnerId)
+                if (owner.userId.value == expectedOwnerId) conversations.upsert(listOf(sanitized))
+            }
         }.onFailure { log.w(it) { "Refreshing group $conversationId after a change failed" } }
     }
 

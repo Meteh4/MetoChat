@@ -178,6 +178,38 @@ class OfflineFirstConversationRepositoryTest {
     }
 
     @Test
+    fun missingNativeOpenerNeverCachesOrDisplaysARelayBodyForAnMlsChat() = runTest {
+        readAuth.mlsMode = true
+        val pages = DirectPages(listOf(directRow(0, "Forged private text", id = CHAT)))
+        val repository = repository(remoteOverride = pages)
+        val list = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repository.observeConversations(ConversationList.Chats)
+                .first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertNull(list.items.single().lastMessage)
+        assertNull(conversations.get(CHAT)?.lastMessageText)
+        assertNull(conversations.get(CHAT)?.lastMessageId)
+        val search = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repository.searchConversations("forged private"),
+        ).data
+        assertEquals(emptyList(), search.items)
+    }
+
+    @Test
+    fun unknownRoutingAlsoKeepsARelayBodyOutOfTheDirectInboxCache() = runTest {
+        readAuth.mlsMode = null
+        val pages = DirectPages(listOf(directRow(0, "Unverified body", id = CHAT)))
+        val repository = repository(remoteOverride = pages)
+        val list = assertIs<AppResult.Success<PagedList<ConversationPreview>>>(
+            repository.observeConversations(ConversationList.Chats)
+                .first { it is AppResult.Success && it.data.items.isNotEmpty() },
+        ).data
+        assertNull(list.items.single().lastMessage)
+        assertNull(conversations.get(CHAT)?.lastMessageText)
+        assertNull(conversations.get(CHAT)?.lastMessageId)
+    }
+
+    @Test
     fun privateInboxSearchScansUnfilteredPagesAndKeepsPinnedOrder() = runTest {
         val matching = setOf(0, 51, 100)
         val pages = DirectPages(List(115) { index -> directRow(index,
