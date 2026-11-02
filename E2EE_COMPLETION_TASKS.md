@@ -335,6 +335,17 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       New native/adapter/coordinator regressions cover restart, capacity, multi-chat retry and
       account switches. This does NOT open the independent send gate, prove device joins or
       complete T07's live multi-device acceptance.
+    - [x] **Code written (new Kotlin/Room tests NOT compiled or run):** a direct MLS birth now
+      reserves only the initiating account/device's peer UUID in bounded, owner-marked Room
+      routing metadata BEFORE its idempotent MLS-only creation RPC. If that RPC commits but its
+      response is lost before any Welcome/bootstrap ID exists, the foreground app retries that
+      exact peer via the same direct RPC and native Welcome coordinator after restart. Independent
+      pending peers progress despite another peer's failure. The reservation is removed only after
+      native Welcome activation AND exact Room bootstrap cleanup; a changed account, lost owner
+      marker, locked/missing native vault or malformed record cannot create a new chat or enable
+      legacy sending. No title, message, signer, KeyPackage or Welcome is put in Room. This is
+      recovery for newly reserved births, not backfill of old orphaned conversations or live
+      cross-device acceptance; independent send verification stays closed and T07 remains open.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same

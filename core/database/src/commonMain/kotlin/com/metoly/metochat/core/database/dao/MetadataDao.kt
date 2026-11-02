@@ -13,7 +13,8 @@ public interface MetadataDao {
     @Query("SELECT value FROM metadata WHERE name = :name")
     public suspend fun get(name: String): String?
 
-    /** Bounded to the database owner's public MLS bootstrap retry IDs; never protocol secrets. */
+    /** Owner-scoped MLS bootstrap IDs and direct-peer birth reservations are routing metadata,
+     * never native protocol secrets. Callers enforce their own pending-list bounds. */
     @Query("SELECT name, value FROM metadata WHERE name LIKE :prefix || '%' ORDER BY name")
     public suspend fun listByPrefix(prefix: String): List<MetadataEntity>
 

@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
+import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
@@ -55,13 +56,14 @@ internal class MlsWelcomeLifecycleTest {
         pendingMessages: MlsApplicationMessages? = null,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         intentStore: MlsBootstrapIntentStore = intents,
+        directChats: MlsConversationProvisioner? = null,
     ) = MlsWelcomeLifecycle(
         native = store,
         receiver = MlsInitialWelcomeReceiver(remote, store, owner),
         activation = MlsInitialActivation(remote, application, store, owner),
         intents = intentStore, owner = owner, identity = identity, network = network,
         liveUpdates = foreground, ioDispatcher = dispatcher,
-        pendingMessages = pendingMessages,
+        pendingMessages = pendingMessages, directChats = directChats,
     )
 
     @Test
@@ -122,6 +124,59 @@ internal class MlsWelcomeLifecycleTest {
         assertEquals(true, completed)
         assertEquals(listOf(fixture.aliceDevice), remote.activated)
         assertEquals(emptyList(), remote.claims) // A bad intent cannot start a NEW KeyPackage claim.
+    }
+
+    @Test
+    fun foregroundRecoversDirectBirthWhoseRpcReplyWasLostBeforeRoomBootstrap() = runTest {
+        owner.userId.value = fixture.alice
+        val store = native
+        val births = object : MlsDirectBirthIntentStore {
+            var peer: String? = null
+            override suspend fun reserve(ownerId: String, senderDeviceId: String, peerId: String): Boolean {
+                if (ownerId != fixture.alice || senderDeviceId != fixture.aliceDevice) return false
+                peer = peerId
+                return true
+            }
+            override suspend fun pending(ownerId: String, senderDeviceId: String): List<String> =
+                if (ownerId == fixture.alice && senderDeviceId == fixture.aliceDevice) listOfNotNull(peer)
+                else emptyList()
+            override suspend fun complete(ownerId: String, senderDeviceId: String, peerId: String): Boolean {
+                if (ownerId != fixture.alice || senderDeviceId != fixture.aliceDevice || peer != peerId) {
+                    return false
+                }
+                peer = null
+                return true
+            }
+        }
+        var requests = 0
+        val creation = object : MlsConversationCreationRemoteDataSource {
+            override suspend fun createDirect(friendId: String): String {
+                assertEquals(fixture.bob, friendId)
+                requests++
+                if (requests == 1) error("Server committed, reply lost")
+                return fixture.conversation
+            }
+            override suspend fun createGroup(memberIds: List<String>): String = error("not legacy")
+            override suspend fun createNamedGroup(conversationId: String, memberIds: List<String>): String =
+                error("not named")
+        }
+        val provisioner = MlsConversationProvisioner(creation, store,
+            MlsInitialGroupCreator(FakeMlsDirectory(), remote, store, intents, owner),
+            MlsInitialActivation(remote, application, store, owner), intents, owner, identity,
+            Dispatchers.Default, births)
+        assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner.createDirect(fixture.bob))
+        assertEquals(fixture.bob, births.peer)
+        assertEquals(null, intents.saved)
+        remote.onPublish = { remote.confirmed = remote.row(requireNotNull(initial.existing).prepared) }
+        remote.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+        }
+        assertEquals(true, lifecycle(store, directChats = provisioner).synchronizeOnce())
+        assertEquals(2, requests)
+        assertEquals(null, births.peer)
+        assertEquals(null, intents.saved)
+        assertEquals(1, initial.prepareCalls)
     }
 
     @Test

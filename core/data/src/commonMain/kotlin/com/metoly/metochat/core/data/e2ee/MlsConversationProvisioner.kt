@@ -8,8 +8,11 @@ import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -25,16 +28,12 @@ internal sealed interface MlsCreationOutcome {
     @Serializable data object SessionChanged : MlsCreationOutcome
 }
 
-/**
- * The app's *new chat* boundary. Never call the legacy create_direct_conversation RPC and
- * then attach an MLS group to it: that RPC can create a plaintext-capable conversation. Only a
- * born-MLS-only ID from [creation] may enter [creator]. Return before the RPC if the native
- * owner/device store is absent; don't create an empty orphan merely to show a new chat.
- *
- * A published Welcome is pending until the other installations independently join, ACK and
- * [activation] confirms an enabled session. The caller may show a waiting conversation but
- * MUST NOT interpret WaitingForOtherDevices as permission to send legacy or MLS content.
- */
+internal enum class MlsDirectBirthReplay { Complete, Incomplete, SessionChanged }
+
+/** A direct birth must survive a lost reply even BEFORE a Welcome or Room bootstrap reservation
+ * exists. Only an owner/device-bound peer UUID is reserved in Room before the idempotent MLS-only
+ * RPC. The native store remains mandatory for all MLS claims, ratchets, Welcome and send history.
+ * Activation, not the RPC, makes the chat ready; neither grants independent send verification. */
 internal class MlsConversationProvisioner(
     private val creation: MlsConversationCreationRemoteDataSource,
     private val native: MlsNativeSessionStore?,
@@ -44,29 +43,99 @@ internal class MlsConversationProvisioner(
     private val owner: LocalDataOwner,
     private val identity: DeviceIdentity,
     private val ioDispatcher: CoroutineDispatcher,
+    private val directBirths: MlsDirectBirthIntentStore? = null,
 ) {
-    suspend fun createDirect(friendId: String): MlsCreationOutcome {
-        val userId = owner.userId.value ?: return MlsCreationOutcome.SessionChanged
-        val store = native ?: return MlsCreationOutcome.Unavailable
-        val bootstrap = creator ?: return MlsCreationOutcome.Unavailable
-        val activate = activation ?: return MlsCreationOutcome.Unavailable
+    private val mutex = Mutex()
+
+    suspend fun createDirect(friendId: String): MlsCreationOutcome = mutex.withLock {
+        val userId = owner.userId.value ?: return@withLock MlsCreationOutcome.SessionChanged
+        if (!canonical(friendId) || friendId == userId) return@withLock MlsCreationOutcome.Unavailable
+        val store = native ?: return@withLock MlsCreationOutcome.Unavailable
+        val bootstrap = creator ?: return@withLock MlsCreationOutcome.Unavailable
+        val activate = activation ?: return@withLock MlsCreationOutcome.Unavailable
+        val births = directBirths ?: return@withLock MlsCreationOutcome.Unavailable
+        val deviceId = enrolledDevice(userId, store)
+            ?: return@withLock if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                else MlsCreationOutcome.Unavailable
+        val reserved = try {
+            births.reserve(userId, deviceId, friendId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
+        if (!reserved) return@withLock MlsCreationOutcome.Unavailable
+        continueDirect(userId, deviceId, friendId, bootstrap, activate, births)
+    }
+
+    /** Foreground/reconnect replay of all initiator-owned requests, including one whose RPC
+     * committed just before its response vanished. A failed/blocked peer does not strand a
+     * different direct chat; no new request is invented from a server directory response. */
+    suspend fun resumeAllPending(): MlsDirectBirthReplay = mutex.withLock {
+        val userId = owner.userId.value ?: return@withLock MlsDirectBirthReplay.SessionChanged
+        val store = native ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val bootstrap = creator ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val activate = activation ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val births = directBirths ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val deviceId = enrolledDevice(userId, store)
+            ?: return@withLock if (owner.userId.value != userId) MlsDirectBirthReplay.SessionChanged
+                else MlsDirectBirthReplay.Incomplete
+        val pending = try {
+            births.pending(userId, deviceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock MlsDirectBirthReplay.Incomplete
+        }
+        if (owner.userId.value != userId) return@withLock MlsDirectBirthReplay.SessionChanged
+        var complete = true
+        for (peerId in pending) {
+            if (owner.userId.value != userId) return@withLock MlsDirectBirthReplay.SessionChanged
+            if (!canonical(peerId) || peerId == userId) {
+                complete = false
+                continue
+            }
+            val outcome = try {
+                continueDirect(userId, deviceId, peerId, bootstrap, activate, births)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MlsCreationOutcome.Unavailable
+            }
+            if (owner.userId.value != userId || outcome == MlsCreationOutcome.SessionChanged) {
+                return@withLock MlsDirectBirthReplay.SessionChanged
+            }
+            if (outcome !is MlsCreationOutcome.Ready) complete = false
+        }
+        if (complete) MlsDirectBirthReplay.Complete else MlsDirectBirthReplay.Incomplete
+    }
+
+    private suspend fun enrolledDevice(userId: String, store: MlsNativeSessionStore): String? {
         val deviceId = try {
             withContext(ioDispatcher) { identity.deviceInfo().deviceId }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            return MlsCreationOutcome.Unavailable
+            return null
         }
-        if (deviceId.isBlank()) return MlsCreationOutcome.Unavailable
+        if (deviceId.isBlank() || owner.userId.value != userId) return null
         val enrolled = try {
             store.isEnrolled(userId, deviceId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            return MlsCreationOutcome.Unavailable
+            false
         }
+        return deviceId.takeIf { enrolled && owner.userId.value == userId }
+    }
+
+    private suspend fun continueDirect(
+        userId: String, deviceId: String, friendId: String,
+        bootstrap: MlsInitialGroupCreator, activate: MlsInitialActivation,
+        births: MlsDirectBirthIntentStore,
+    ): MlsCreationOutcome {
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
-        if (!enrolled) return MlsCreationOutcome.Unavailable
         val conversationId = try {
             creation.createDirect(friendId)
         } catch (cancelled: CancellationException) {
@@ -78,12 +147,11 @@ internal class MlsConversationProvisioner(
                     else -> MlsCreationOutcome.Unavailable
                 }
                 RemoteFailure.SessionExpired -> MlsCreationOutcome.SessionChanged
-                RemoteFailure.Network -> MlsCreationOutcome.RemoteUnavailable
-                RemoteFailure.Unknown -> MlsCreationOutcome.RemoteUnavailable
+                RemoteFailure.Network, RemoteFailure.Unknown -> MlsCreationOutcome.RemoteUnavailable
             }
         }
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
-        if (conversationId.isBlank()) return MlsCreationOutcome.Unavailable
+        if (!canonical(conversationId)) return MlsCreationOutcome.Unavailable
         return when (val started = bootstrap.start(conversationId, deviceId, setOf(friendId))) {
             is MlsInitialGroupOutcome.Published -> when (activate.activate(conversationId, deviceId)) {
                 is MlsInitialActivationOutcome.Enabled -> {
@@ -96,14 +164,25 @@ internal class MlsConversationProvisioner(
                         } catch (_: Exception) {
                             false
                         }
-                        if (completed && owner.userId.value == userId) MlsCreationOutcome.Ready(conversationId)
-                        else MlsCreationOutcome.Unavailable
+                        if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                        else if (!completed) MlsCreationOutcome.Unavailable
+                        else {
+                            val cleared = try {
+                                births.complete(userId, deviceId, friendId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                            else if (cleared) MlsCreationOutcome.Ready(conversationId)
+                            else MlsCreationOutcome.Unavailable
+                        }
                     }
                 }
                 MlsInitialActivationOutcome.SessionChanged -> MlsCreationOutcome.SessionChanged
                 MlsInitialActivationOutcome.UntrustedDirectory -> MlsCreationOutcome.UntrustedDirectory
-                // Publication is not activation. Another device may be offline; preserve the
-                // exact Welcome and retry activation rather than re-encrypting or downgrading.
+                // Publication is not activation. Preserve the exact Welcome for the next pass.
                 else -> MlsCreationOutcome.WaitingForOtherDevices(conversationId)
             }
             MlsInitialGroupOutcome.SessionChanged -> MlsCreationOutcome.SessionChanged
@@ -114,4 +193,7 @@ internal class MlsConversationProvisioner(
             MlsInitialGroupOutcome.NativeStoreUnavailable -> MlsCreationOutcome.Unavailable
         }
     }
+
+    private fun canonical(value: String): Boolean =
+        runCatching { Uuid.parse(value).toString() == value }.getOrDefault(false)
 }

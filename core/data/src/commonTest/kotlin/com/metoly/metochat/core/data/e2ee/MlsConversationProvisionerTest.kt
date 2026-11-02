@@ -28,6 +28,7 @@ internal class MlsConversationProvisionerTest {
         FakeMlsApplicationStore(fixture.alice, fixture.aliceDevice, fixture.groupId))
     private val application = FakeActivationState()
     private val intents = FakeMlsBootstrapIntentStore()
+    private val births = FakeDirectBirths()
     private val identity = object : DeviceIdentity {
         override fun deviceInfo(): LocalDeviceInfo = LocalDeviceInfo(
             fixture.aliceDevice, "Test phone", DevicePlatform.ANDROID,
@@ -47,7 +48,7 @@ internal class MlsConversationProvisionerTest {
             welcome, application, store, owner,
         ) else null,
         intents = intents, owner = owner, identity = identity,
-        ioDispatcher = kotlinx.coroutines.Dispatchers.Default,
+        ioDispatcher = kotlinx.coroutines.Dispatchers.Default, directBirths = births,
     )
 
     @Test
@@ -94,6 +95,56 @@ internal class MlsConversationProvisionerTest {
     }
 
     @Test
+    fun lostBirthReplyBeforeAnyBootstrapSurvivesRestartAndRecoversTheSameDirectChat() = runTest {
+        creation.loseReply = true
+        assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner().createDirect(fixture.bob))
+        assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(null, intents.saved)
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.claims)
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        welcome.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+        }
+        assertEquals(MlsDirectBirthReplay.Complete, provisioner().resumeAllPending())
+        assertEquals(listOf(fixture.bob, fixture.bob), creation.requests)
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(null, intents.saved)
+        assertEquals(1, initial.prepareCalls)
+        assertEquals(1, intents.reservations)
+    }
+
+    @Test
+    fun failedFirstDirectBirthDoesNotStrandTheSecondAndNeverUsesAnotherOwner() = runTest {
+        val charlie = "55555555-5555-5555-5555-555555555555"
+        creation.loseReply = true
+        assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner().createDirect(fixture.bob))
+        creation.loseReply = true
+        assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner().createDirect(charlie))
+        creation.failPeer = fixture.bob
+        directory.rows = listOf(fixture.row(fixture.alice, fixture.aliceDevice, 2),
+            fixture.row(fixture.alice, fixture.tablet, 2), fixture.row(charlie, "charlie-phone-01", 1))
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        welcome.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+        }
+        assertEquals(MlsDirectBirthReplay.Incomplete, provisioner().resumeAllPending())
+        assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(listOf(fixture.bob, charlie, fixture.bob, charlie), creation.requests)
+        creation.failPeer = null
+        owner.userId.value = fixture.bob
+        val calls = creation.requests.size
+        assertEquals(MlsDirectBirthReplay.Incomplete, provisioner().resumeAllPending())
+        assertEquals(calls, creation.requests.size)
+        owner.userId.value = fixture.alice
+        directory.rows = fixture.rows
+        assertEquals(MlsDirectBirthReplay.Complete, provisioner().resumeAllPending())
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
+    }
+
+    @Test
     fun directWelcomeCannotIncludeAnUnrequestedThirdPerson() = runTest {
         val third = "55555555-5555-5555-5555-555555555555"
         directory.rows = fixture.rows + fixture.row(third, "third-phone-01", 1)
@@ -122,15 +173,53 @@ internal class MlsConversationProvisionerTest {
         assertEquals(emptyList(), creation.requests)
     }
 
+    @Test
+    fun ownerSwitchAfterDirectBirthRpcNeverPublishesItsWelcome() = runTest {
+        creation.onRequest = { owner.userId.value = fixture.bob }
+        assertEquals(MlsCreationOutcome.SessionChanged, provisioner().createDirect(fixture.bob))
+        assertEquals(listOf(fixture.bob), creation.requests)
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(null, intents.saved)
+        assertEquals(emptyList(), welcome.claims)
+        assertEquals(MlsDirectBirthReplay.Incomplete, provisioner().resumeAllPending())
+        assertEquals(listOf(fixture.bob), creation.requests)
+    }
+
     private inner class FakeCreation : MlsConversationCreationRemoteDataSource {
         val requests = mutableListOf<String>()
+        var loseReply = false
+        var failPeer: String? = null
+        var onRequest: () -> Unit = {}
         override suspend fun createDirect(friendId: String): String {
             requests += friendId
-            return fixture.conversation
+            onRequest()
+            if (friendId == failPeer) error("Direct birth temporarily unavailable")
+            if (loseReply) {
+                loseReply = false
+                error("Server committed the direct birth but its reply was lost")
+            }
+            return if (friendId == fixture.bob) fixture.conversation
+                else "22222222-2222-2222-2222-222222222222"
         }
         override suspend fun createGroup(memberIds: List<String>): String = error("Not used by direct creation")
         override suspend fun createNamedGroup(conversationId: String, memberIds: List<String>): String =
             error("Not used by direct creation")
+    }
+
+    private inner class FakeDirectBirths : MlsDirectBirthIntentStore {
+        private val peers = linkedSetOf<String>()
+        override suspend fun reserve(ownerId: String, senderDeviceId: String, peerId: String): Boolean {
+            if (ownerId != fixture.alice || senderDeviceId != fixture.aliceDevice) return false
+            peers += peerId
+            return true
+        }
+        override suspend fun pending(ownerId: String, senderDeviceId: String): List<String> =
+            if (ownerId == fixture.alice && senderDeviceId == fixture.aliceDevice) peers.toList()
+            else emptyList()
+        override suspend fun complete(ownerId: String, senderDeviceId: String, peerId: String): Boolean {
+            if (ownerId != fixture.alice || senderDeviceId != fixture.aliceDevice) return false
+            return peers.remove(peerId)
+        }
     }
 
     private class FakeActivationState : MlsApplicationRemoteDataSource {

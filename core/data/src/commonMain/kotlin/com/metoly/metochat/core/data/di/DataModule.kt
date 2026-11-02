@@ -25,6 +25,7 @@ import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsApplicationRuntime
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
+import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.MlsInitialActivation
 import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
@@ -41,6 +42,7 @@ import com.metoly.metochat.core.data.e2ee.MlsSendPolicy
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
+import com.metoly.metochat.core.data.e2ee.RoomMlsDirectBirthIntentStore
 import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
 import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
@@ -192,9 +194,16 @@ public val dataModule: Module = module {
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
     single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
-    // Only the public retry ID lives in Room. No native MLS key, ratchet or Welcome is stored here.
+    // Only public bootstrap retry IDs and direct-peer routing UUIDs live in Room. No native
+    // MLS key, ratchet, title, message or Welcome is stored in these reservations.
     single<MlsBootstrapIntentStore> {
         RoomMlsBootstrapIntentStore(metadata = get(), transactions = get(), owner = get())
+    }
+    // A direct MLS birth can commit before its reply supplies a conversation ID. Persist ONLY
+    // its routing peer UUID so the same installation can resume it after a restart; MLS secrets
+    // and the prepared Welcome still belong exclusively in the native owner-bound vault.
+    single<MlsDirectBirthIntentStore> {
+        RoomMlsDirectBirthIntentStore(metadata = get(), transactions = get(), owner = get())
     }
     // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
     single { MlsRoutingGate(remote = get(), owner = get()) }
@@ -232,7 +241,7 @@ public val dataModule: Module = module {
     }
     // New chat creation, Welcome publication and text send use the SAME native device database.
     // Start the foreground/reconnect retry loop at app startup: it must not depend on opening
-    // the new-chat screen after a crash with a reserved group title or pending Welcome.
+    // the new-chat screen after a crash with a pending direct birth, group title or Welcome.
     // Android/iOS/Desktop each register an owner-bound OS-vault provider. First-observed pins
     // never pass independent send verification, even after onboarding; missing native/remote
     // state never calls legacy RPCs. Desktop needs matching native artifacts at build time and
@@ -251,7 +260,7 @@ public val dataModule: Module = module {
             },
             activation = activation,
             intents = get(), owner = get(), identity = get(),
-            ioDispatcher = get(named(IO_DISPATCHER)),
+            ioDispatcher = get(named(IO_DISPATCHER)), directBirths = get(),
         )
         if (native != null && activation != null) {
             // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
@@ -263,7 +272,7 @@ public val dataModule: Module = module {
                 receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
-                namedGroups = get<MlsNamedGroupCreation>(),
+                namedGroups = get<MlsNamedGroupCreation>(), directChats = provisioner,
                 pendingMessages = pendingMessages,
                 pendingCommits = pendingMessages?.let { receiver ->
                     MlsPendingEpochCommitReceiver(remote = get(), messages = receiver, owner = get())

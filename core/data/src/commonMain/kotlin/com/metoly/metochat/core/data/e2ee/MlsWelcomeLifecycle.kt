@@ -24,8 +24,9 @@ import kotlinx.coroutines.withContext
  * Cold-start, foreground and reconnect work for a real native MLS installation. The recipient
  * independently opens and ACKs every pending Welcome; retained installations process
  * closed-chat Commit hints through the existing native-authenticated ordered feed. The original
- * sender retries only its durable bootstrap/Commit IDs until server activation and native state
- * agree. Neither a server hint nor a retry independently verifies a signer.
+ * sender retries its previously reserved direct-peer, bootstrap, title and Commit intents until
+ * server activation and native state agree. Neither a server hint nor a retry independently
+ * verifies a signer.
  *
  * The server inbox is keyset paginated; failed native joins remain unacknowledged for the next
  * pass while other chats can progress now. The periodic foreground pass is a fallback for
@@ -44,6 +45,7 @@ internal class MlsWelcomeLifecycle(
     private val ioDispatcher: CoroutineDispatcher,
     private val epochReceiver: MlsEpochWelcomeReceiver? = null,
     private val namedGroups: MlsNamedGroupCreation? = null,
+    private val directChats: MlsConversationProvisioner? = null,
     private val pendingCommits: MlsPendingEpochCommitReceiver? = null,
     private val pendingMessages: MlsApplicationMessages? = null,
 ) {
@@ -161,6 +163,20 @@ internal class MlsWelcomeLifecycle(
             return false
         }
 
+        // The direct-birth RPC may have committed and lost its reply BEFORE a Room bootstrap
+        // ID or native Welcome existed. Only this installation's previously reserved peer IDs
+        // are retried; one unavailable peer must not strand another direct chat.
+        val directResult = try {
+            directChats?.resumeAllPending() ?: MlsDirectBirthReplay.Complete
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsDirectBirthReplay.Incomplete
+        }
+        if (owner.userId.value != userId || directResult == MlsDirectBirthReplay.SessionChanged) {
+            return false
+        }
+
         // A bad inbound envelope must not prevent *other* conversations' sender activation.
         val pending = try {
             intents.pending(userId, deviceId)
@@ -225,7 +241,8 @@ internal class MlsWelcomeLifecycle(
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or verification must not look like a titled group.
         return inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
-            namedResult == MlsNamedGroupReplay.Complete && bootstrapHealthy &&
+            namedResult == MlsNamedGroupReplay.Complete &&
+            directResult == MlsDirectBirthReplay.Complete && bootstrapHealthy &&
             owner.userId.value == userId
     }
 }
