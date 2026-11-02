@@ -38,6 +38,7 @@ internal class MlsConversationProvisionerTest {
     private fun provisioner(
         store: MlsNativeSessionStore? = native,
         withCoordinators: Boolean = true,
+        setup: MlsRegisteredDeviceSetup? = null,
     ) = MlsConversationProvisioner(
         creation = creation,
         native = store,
@@ -49,6 +50,7 @@ internal class MlsConversationProvisionerTest {
         ) else null,
         intents = intents, owner = owner, identity = identity,
         ioDispatcher = kotlinx.coroutines.Dispatchers.Default, directBirths = births,
+        registeredDevice = setup,
     )
 
     @Test
@@ -59,6 +61,47 @@ internal class MlsConversationProvisionerTest {
         native.enrolled = true
         assertEquals(MlsCreationOutcome.Unavailable,
             provisioner(withCoordinators = false).createDirect(fixture.bob))
+        assertEquals(emptyList(), creation.requests)
+        assertEquals(emptyList(), welcome.claims)
+    }
+
+    @Test
+    fun immediateChatCreationWaitsForRegisteredOnboardingBeforeBirth() = runTest {
+        native.enrolled = false
+        val calls = mutableListOf<Pair<String, String>>()
+        val setup = object : MlsRegisteredDeviceSetup {
+            override suspend fun ensureForChat(ownerId: String, deviceId: String): MlsEnrollmentOutcome {
+                calls += ownerId to deviceId
+                assertEquals(emptyList(), creation.requests)
+                native.enrolled = true
+                return MlsEnrollmentOutcome.Available(25)
+            }
+        }
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        welcome.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+        }
+
+        assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
+            provisioner(setup = setup).createDirect(fixture.bob))
+        assertEquals(listOf(fixture.alice to fixture.aliceDevice), calls)
+        assertEquals(listOf(fixture.bob), creation.requests)
+    }
+
+    @Test
+    fun uncertainOrIncompleteOnboardingNeverStartsRemoteBirth() = runTest {
+        native.enrolled = false
+        val setup = object : MlsRegisteredDeviceSetup {
+            var outcome: MlsEnrollmentOutcome = MlsEnrollmentOutcome.RemoteUnavailable
+            override suspend fun ensureForChat(ownerId: String, deviceId: String): MlsEnrollmentOutcome = outcome
+        }
+        val provisioner = provisioner(setup = setup)
+        assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner.createDirect(fixture.bob))
+        setup.outcome = MlsEnrollmentOutcome.Available(25)
+        assertEquals(MlsCreationOutcome.Unavailable, provisioner.createDirect(fixture.bob))
+        setup.outcome = MlsEnrollmentOutcome.SessionChanged
+        assertEquals(MlsCreationOutcome.SessionChanged, provisioner.createDirect(fixture.bob))
         assertEquals(emptyList(), creation.requests)
         assertEquals(emptyList(), welcome.claims)
     }

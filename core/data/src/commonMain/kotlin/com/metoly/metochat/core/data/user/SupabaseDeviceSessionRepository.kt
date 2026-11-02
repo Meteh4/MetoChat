@@ -9,6 +9,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.MlsEnrollmentOutcome
+import com.metoly.metochat.core.data.e2ee.MlsRegisteredDeviceSetup
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -20,6 +21,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -70,11 +72,12 @@ internal class SupabaseDeviceSessionRepository(
      * is to inject that answer.
      */
     private val mapError: (Throwable) -> DeviceSessionError = { it.toDeviceSessionError() },
-) : DeviceSessionRepository {
+) : DeviceSessionRepository, MlsRegisteredDeviceSetup {
 
     private val log = Logger.withTag("DeviceSessionRepository")
     private val _sessions = MutableStateFlow<List<DeviceSession>?>(null)
     private val touchLock = Mutex()
+    private val registrationLock = Mutex()
     private var lastTouchAt: Instant? = null
 
     override val sessions: StateFlow<List<DeviceSession>?> = _sessions.asStateFlow()
@@ -160,43 +163,73 @@ internal class SupabaseDeviceSessionRepository(
     }
 
     private suspend fun registerCurrentDevice(userId: String) {
-        val info = withContext(ioDispatcher) { identity.deviceInfo() }
-        suspendRunCatching {
-            remote.registerDeviceSession(
-                deviceId = info.deviceId,
-                deviceName = info.deviceName,
-                platform = info.platform.wireName,
-                osVersion = info.osVersion,
-                appVersion = info.appVersion,
-            )
-        }.fold(
-            onSuccess = {
-                lastTouchAt = clock.now()
-                val refreshed = refreshForOwner(userId, quiet = true)
-                // Never initialize the native identity before the *authenticated* installation
-                // registration and a successful current-session refresh. A missing/torn vault
-                // stays unavailable, not an invitation to recreate the signer or use legacy RPCs.
-                if (refreshed is AppResult.Success && owner.userId.value == userId &&
-                    _sessions.value?.any(DeviceSession::isCurrent) == true
-                ) {
-                    val outcome = suspendRunCatching {
-                        mlsOnboarding?.afterRegisteredDeviceSession(userId, info.deviceId, clock.now())
-                    }.onFailure { log.w { "MLS device onboarding failed closed" } }.getOrNull()
-                    if (mlsOnboarding != null && outcome !is MlsEnrollmentOutcome.Available &&
-                        owner.userId.value == userId
-                    ) log.w { "MLS device enrollment is not ready; encrypted send remains blocked" }
-                }
-            },
-            onFailure = { error ->
-                if (mapError(error) == DeviceSessionError.SessionEnded) {
-                    endLocalSession()
-                } else {
-                    // Registration is best effort: the screen's refresh reports what matters.
-                    log.w(error) { "Registering this device session failed" }
-                }
-            },
-        )
+        registerAndEnroll(userId, expectedDeviceId = null)
     }
+
+    override suspend fun ensureForChat(ownerId: String, deviceId: String): MlsEnrollmentOutcome =
+        registerAndEnroll(ownerId, expectedDeviceId = deviceId)
+
+    /** Serialize startup and explicit chat creation. Neither a stale session list nor a previous
+     * account's vault can authorize provisioning: register THIS installation, refresh the current
+     * authenticated session, then call the identical native/package outbox onboarding path. */
+    private suspend fun registerAndEnroll(userId: String, expectedDeviceId: String?): MlsEnrollmentOutcome =
+        registrationLock.withLock {
+            if (owner.userId.value != userId) return@withLock MlsEnrollmentOutcome.SessionChanged
+            val info = try {
+                withContext(ioDispatcher) { identity.deviceInfo() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                log.w { "MLS setup: local installation identity unavailable" }
+                return@withLock MlsEnrollmentOutcome.NativeUnavailable
+            }
+            if (owner.userId.value != userId ||
+                expectedDeviceId != null && expectedDeviceId != info.deviceId
+            ) return@withLock MlsEnrollmentOutcome.SessionChanged
+            val registered = suspendRunCatching {
+                remote.registerDeviceSession(
+                    deviceId = info.deviceId,
+                    deviceName = info.deviceName,
+                    platform = info.platform.wireName,
+                    osVersion = info.osVersion,
+                    appVersion = info.appVersion,
+                )
+            }
+            if (registered.isFailure) {
+                val mapped = mapError(requireNotNull(registered.exceptionOrNull()))
+                if (mapped == DeviceSessionError.SessionEnded) endLocalSession()
+                else log.w { "MLS setup: authenticated device-session registration unavailable" }
+                return@withLock if (owner.userId.value != userId ||
+                    mapped == DeviceSessionError.SessionEnded || mapped == DeviceSessionError.SessionExpired
+                ) MlsEnrollmentOutcome.SessionChanged else MlsEnrollmentOutcome.RemoteUnavailable
+            }
+            if (owner.userId.value != userId) return@withLock MlsEnrollmentOutcome.SessionChanged
+            lastTouchAt = clock.now()
+            val refreshed = refreshForOwner(userId, quiet = true)
+            if (owner.userId.value != userId) return@withLock MlsEnrollmentOutcome.SessionChanged
+            if (refreshed !is AppResult.Success ||
+                _sessions.value?.any(DeviceSession::isCurrent) != true
+            ) {
+                log.w { "MLS setup: current authenticated device session not confirmed" }
+                return@withLock if (refreshed is AppResult.Failure &&
+                    (refreshed.error == DeviceSessionError.SessionEnded ||
+                        refreshed.error == DeviceSessionError.SessionExpired)
+                ) MlsEnrollmentOutcome.SessionChanged else MlsEnrollmentOutcome.RemoteUnavailable
+            }
+            val onboarding = mlsOnboarding ?: return@withLock MlsEnrollmentOutcome.NativeUnavailable
+            val outcome = suspendRunCatching {
+                onboarding.afterRegisteredDeviceSession(userId, info.deviceId, clock.now())
+            }.onFailure { log.w { "MLS setup: native onboarding failed closed" } }
+                .getOrElse { MlsEnrollmentOutcome.NativeUnavailable }
+            if (owner.userId.value != userId) return@withLock MlsEnrollmentOutcome.SessionChanged
+            when (outcome) {
+                is MlsEnrollmentOutcome.Available, MlsEnrollmentOutcome.SessionChanged -> Unit
+                MlsEnrollmentOutcome.NativeUnavailable -> log.w { "MLS setup: native identity unavailable" }
+                MlsEnrollmentOutcome.RemoteUnavailable -> log.w { "MLS setup: key directory unavailable" }
+                MlsEnrollmentOutcome.RetryExactPackages -> log.w { "MLS setup: exact KeyPackage retry required" }
+            }
+            outcome
+        }
 
     /**
      * Reports in when the app returns to the foreground, then — while it stays there — every

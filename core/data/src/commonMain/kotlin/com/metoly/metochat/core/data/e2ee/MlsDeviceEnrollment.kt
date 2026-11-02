@@ -44,6 +44,13 @@ internal interface MlsExistingDevicePackageSupply {
     suspend fun refreshExisting(ownerId: String, deviceId: String, now: Instant): MlsEnrollmentOutcome
 }
 
+/** An explicit chat-creation retry must register and refresh THIS authenticated device session
+ * before calling the same post-registration onboarding used at startup. It cannot create a
+ * signer just because the server listed an unverified or different installation. */
+internal interface MlsRegisteredDeviceSetup {
+    suspend fun ensureForChat(ownerId: String, deviceId: String): MlsEnrollmentOutcome
+}
+
 internal sealed interface MlsEnrollmentOutcome {
     /** Supply is an advisory server count, NOT a proof of recipient trust or a send permit. */
     data class Available(val packageCount: Int) : MlsEnrollmentOutcome

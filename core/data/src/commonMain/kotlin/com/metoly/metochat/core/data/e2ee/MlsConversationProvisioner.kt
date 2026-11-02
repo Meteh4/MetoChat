@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
@@ -44,29 +45,73 @@ internal class MlsConversationProvisioner(
     private val identity: DeviceIdentity,
     private val ioDispatcher: CoroutineDispatcher,
     private val directBirths: MlsDirectBirthIntentStore? = null,
+    private val registeredDevice: MlsRegisteredDeviceSetup? = null,
 ) {
     private val mutex = Mutex()
+    private val log = Logger.withTag("MlsDirectSetup")
 
     suspend fun createDirect(friendId: String): MlsCreationOutcome = mutex.withLock {
         val userId = owner.userId.value ?: return@withLock MlsCreationOutcome.SessionChanged
         if (!canonical(friendId) || friendId == userId) return@withLock MlsCreationOutcome.Unavailable
-        val store = native ?: return@withLock MlsCreationOutcome.Unavailable
+        val store = native ?: run {
+            log.w { "MLS direct setup: native provider not initialized" }
+            return@withLock MlsCreationOutcome.Unavailable
+        }
         val bootstrap = creator ?: return@withLock MlsCreationOutcome.Unavailable
         val activate = activation ?: return@withLock MlsCreationOutcome.Unavailable
         val births = directBirths ?: return@withLock MlsCreationOutcome.Unavailable
-        val deviceId = enrolledDevice(userId, store)
-            ?: return@withLock if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
-                else MlsCreationOutcome.Unavailable
+        var deviceId = enrolledDevice(userId, store)
+        if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
+        if (deviceId == null) {
+            // Startup registration may still be running (or a first attempt may have failed).
+            // An explicit retry uses the SAME registered-session/onboarding path; it must never
+            // provision a signer from a directory reply or before the server confirms this session.
+            val setup = registeredDevice ?: return@withLock MlsCreationOutcome.Unavailable
+            val requestedId = try {
+                withContext(ioDispatcher) { identity.deviceInfo().deviceId }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                log.w { "MLS direct setup: installation identity unavailable" }
+                return@withLock MlsCreationOutcome.Unavailable
+            }
+            if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
+            val outcome = try {
+                setup.ensureForChat(userId, requestedId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                log.w { "MLS direct setup: registered onboarding failed closed" }
+                return@withLock MlsCreationOutcome.Unavailable
+            }
+            if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
+            when (outcome) {
+                is MlsEnrollmentOutcome.Available -> Unit
+                MlsEnrollmentOutcome.SessionChanged -> return@withLock MlsCreationOutcome.SessionChanged
+                MlsEnrollmentOutcome.NativeUnavailable -> return@withLock MlsCreationOutcome.Unavailable
+                MlsEnrollmentOutcome.RemoteUnavailable, MlsEnrollmentOutcome.RetryExactPackages ->
+                    return@withLock MlsCreationOutcome.RemoteUnavailable
+            }
+            deviceId = enrolledDevice(userId, store)
+            if (deviceId == null && owner.userId.value == userId) {
+                log.w { "MLS direct setup: native identity absent after onboarding" }
+            }
+        }
+        if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
+        val readyDeviceId = deviceId ?: return@withLock MlsCreationOutcome.Unavailable
         val reserved = try {
-            births.reserve(userId, deviceId, friendId)
+            births.reserve(userId, readyDeviceId, friendId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             false
         }
         if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
-        if (!reserved) return@withLock MlsCreationOutcome.Unavailable
-        continueDirect(userId, deviceId, friendId, bootstrap, activate, births)
+        if (!reserved) {
+            log.w { "MLS direct setup: local birth reservation unavailable" }
+            return@withLock MlsCreationOutcome.Unavailable
+        }
+        continueDirect(userId, readyDeviceId, friendId, bootstrap, activate, births)
     }
 
     /** Foreground/reconnect replay of all initiator-owned requests, including one whose RPC
@@ -144,7 +189,14 @@ internal class MlsConversationProvisioner(
             return when (val failure = error.toRemoteFailure()) {
                 is RemoteFailure.Domain -> when (failure.code) {
                     RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND -> MlsCreationOutcome.PeerUnavailable
-                    else -> MlsCreationOutcome.Unavailable
+                    "ML024" -> {
+                        log.w { "MLS direct setup: existing legacy conversation cannot become MLS-from-birth" }
+                        MlsCreationOutcome.Unavailable
+                    }
+                    else -> {
+                        log.w { "MLS direct setup: conversation RPC refused" }
+                        MlsCreationOutcome.Unavailable
+                    }
                 }
                 RemoteFailure.SessionExpired -> MlsCreationOutcome.SessionChanged
                 RemoteFailure.Network, RemoteFailure.Unknown -> MlsCreationOutcome.RemoteUnavailable
@@ -186,11 +238,24 @@ internal class MlsConversationProvisioner(
                 else -> MlsCreationOutcome.WaitingForOtherDevices(conversationId)
             }
             MlsInitialGroupOutcome.SessionChanged -> MlsCreationOutcome.SessionChanged
-            MlsInitialGroupOutcome.UntrustedDirectory -> MlsCreationOutcome.UntrustedDirectory
+            MlsInitialGroupOutcome.UntrustedDirectory -> {
+                log.w { "MLS direct setup: device directory differs from first-observed pins" }
+                MlsCreationOutcome.UntrustedDirectory
+            }
             MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable ->
                 MlsCreationOutcome.RemoteUnavailable
-            MlsInitialGroupOutcome.PublicationConflict, MlsInitialGroupOutcome.IncompleteRoster,
-            MlsInitialGroupOutcome.NativeStoreUnavailable -> MlsCreationOutcome.Unavailable
+            MlsInitialGroupOutcome.PublicationConflict -> {
+                log.w { "MLS direct setup: prepared Welcome conflicts with the relay" }
+                MlsCreationOutcome.Unavailable
+            }
+            MlsInitialGroupOutcome.IncompleteRoster -> {
+                log.w { "MLS direct setup: device directory incomplete" }
+                MlsCreationOutcome.Unavailable
+            }
+            MlsInitialGroupOutcome.NativeStoreUnavailable -> {
+                log.w { "MLS direct setup: native Welcome store unavailable" }
+                MlsCreationOutcome.Unavailable
+            }
         }
     }
 

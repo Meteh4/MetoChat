@@ -28,6 +28,7 @@ import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsRegisteredDeviceSetup
 import com.metoly.metochat.core.data.e2ee.MlsInitialActivation
 import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
 import com.metoly.metochat.core.data.e2ee.MlsInitialWelcomeReceiver
@@ -262,6 +263,7 @@ public val dataModule: Module = module {
             activation = activation,
             intents = get(), owner = get(), identity = get(),
             ioDispatcher = get(named(IO_DISPATCHER)), directBirths = get(),
+            registeredDevice = getOrNull<MlsRegisteredDeviceSetup>(),
         )
         if (native != null && activation != null) {
             // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
@@ -382,7 +384,7 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             mlsOnboarding = getOrNull<MlsDeviceOnboarding>(),
         )
-    }
+    } binds arrayOf(MlsRegisteredDeviceSetup::class)
     // The Profile tab's blocked-accounts sheet (ADR 0029 §3): a management list read on demand.
     single<BlockedUsersRepository> { BlockedUsersRepositoryImpl(remote = get()) }
     single<FriendRepository> {

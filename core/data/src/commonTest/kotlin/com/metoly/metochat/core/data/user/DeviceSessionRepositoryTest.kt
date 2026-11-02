@@ -105,6 +105,43 @@ class DeviceSessionRepositoryTest {
     }
 
     @Test
+    fun `explicit MLS chat setup registers and refreshes the same installation first`() = runTest {
+        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
+        val onboarding = FakeMlsOnboarding()
+        val repository = repository(remote = remote, mlsOnboarding = onboarding)
+
+        assertEquals(MlsEnrollmentOutcome.SessionChanged,
+            repository.ensureForChat("user-1", "a-different-installation"))
+        assertEquals(0, remote.registerCalls)
+        assertTrue(onboarding.calls.isEmpty())
+
+        // Do not run the launch-time job: an immediate user tap must complete the same
+        // authenticated registration and session refresh before provisioning any signer.
+        assertEquals(MlsEnrollmentOutcome.Available(1),
+            repository.ensureForChat("user-1", "installation-1"))
+        assertEquals(1, remote.registerCalls)
+        assertEquals(listOf("user-1" to "installation-1"), onboarding.calls)
+        assertTrue(repository.sessions.value?.any { it.isCurrent } == true)
+    }
+
+    @Test
+    fun `explicit MLS setup cannot provision after a failed registration or current-session check`() = runTest {
+        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(otherDto) }
+        val onboarding = FakeMlsOnboarding()
+        val repository = repository(remote = remote, mlsOnboarding = onboarding)
+
+        assertEquals(MlsEnrollmentOutcome.RemoteUnavailable,
+            repository.ensureForChat("user-1", "installation-1"))
+        assertTrue(onboarding.calls.isEmpty())
+
+        remote.listResult = listOf(currentDto)
+        remote.registerFailure = IllegalStateException("offline")
+        assertEquals(MlsEnrollmentOutcome.RemoteUnavailable,
+            repository.ensureForChat("user-1", "installation-1"))
+        assertTrue(onboarding.calls.isEmpty())
+    }
+
+    @Test
     fun `realtime signal refreshes the list`() = runTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val repository = repository(remote = remote)

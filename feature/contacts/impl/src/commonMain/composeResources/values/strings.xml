@@ -84,7 +84,7 @@
     <string name="create_chat_no_results_message">No friends match “%1$s”.</string>
     <string name="create_chat_no_results_hint">Try a different name or username.</string>
     <string name="create_chat_error_not_friends">You can only start chats with your friends</string>
-    <string name="create_chat_error_encryption_unavailable">Secure chat setup isn't available on this device yet. No unencrypted chat was created.</string>
+    <string name="create_chat_error_encryption_unavailable">Secure chat couldn't be created safely. No unencrypted chat was created.</string>
     <string name="create_chat_error_encryption_pending">Waiting for the other devices to join securely. Please try again shortly.</string>
 
     <!-- Errors -->
