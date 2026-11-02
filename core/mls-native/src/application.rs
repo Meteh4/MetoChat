@@ -171,7 +171,14 @@ impl MlsDeviceStore {
             "select exists(select 1 from mls_send_outbox where group_id=?1 and message_id is null)",
             params![group_id.as_slice()], |row| row.get(0),
         )?;
-        if pending != 0 { return Err(ApplicationError::PendingAttempt); }
+        let membership: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_membership_intent i
+                left join mls_membership_outbox o on o.commit_id=i.commit_id
+                where i.conversation_id=?1 and
+                (o.commit_id is null or o.activation_confirmed=0))",
+            params![conversation.as_slice()], |r| r.get(0),
+        )?;
+        if pending != 0 || membership != 0 { return Err(ApplicationError::PendingAttempt); }
         let snapshot = self.current_epoch_snapshot(conversation, group_id)?;
         if snapshot.revision != revision || snapshot.epoch != epoch {
             return Err(ApplicationError::StaleEpoch);
@@ -328,6 +335,8 @@ impl MlsDeviceStore {
                     exists(select 1 from mls_rotation_inbox where commit_id=?1
                     and conversation_id=?2 and delivery_order=?3) +
                     exists(select 1 from mls_epoch_welcome_inbox where commit_id=?1
+                    and conversation_id=?2 and delivery_order=?3) +
+                    exists(select 1 from mls_membership_inbox where commit_id=?1
                     and conversation_id=?2 and delivery_order=?3)",
                 params![id, conversation.as_slice(), delivery_order], |row| row.get(0),
             )?;
@@ -572,7 +581,6 @@ impl MlsDeviceStore {
             let client = fixed::<16>(&client)?;
             if saved_conversation.as_slice() != conversation.as_slice() ||
                 saved_group.as_slice() != group.as_slice() ||
-                revision != i64::from(snapshot.revision) || roster != snapshot.encoded ||
                 epoch < 1 || epoch > snapshot.epoch as i64 || time <= 0 ||
                 star_time.is_some() != star_conversation.is_some() ||
                 star_time.is_some_and(|saved| saved != time) ||
@@ -582,7 +590,11 @@ impl MlsDeviceStore {
                 hide_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
                 hide_time.is_some() && star_time.is_some()
             { return Err(ApplicationError::CorruptState); }
-            let sender = snapshot.members.iter().find(|member|
+            let historical = self.epoch_snapshot(conversation, group, epoch as u64)?;
+            if revision != i64::from(historical.revision) || roster != historical.encoded {
+                return Err(ApplicationError::CorruptState);
+            }
+            let sender = historical.members.iter().find(|member|
                 member.credential() == credential && member.signature_key.as_slice() == key.as_slice()
             ).ok_or(ApplicationError::CorruptState)?;
             validate_content(&content, conversation, client)
@@ -755,49 +767,92 @@ impl MlsDeviceStore {
         }
         let members: Vec<Member> = serde_json::from_slice(encoded)
             .map_err(|_| ApplicationError::CorruptState)?;
-        if self.check_roster(&members)? != *encoded { return Err(ApplicationError::CorruptState); }
+        let mut ordered = members.clone();
+        ordered.sort_by_key(Member::credential);
+        if ordered != members || serde_json::to_vec(&ordered).ok().as_deref() != Some(encoded.as_slice()) {
+            return Err(ApplicationError::CorruptState);
+        }
         self.own_member(&members)?;
         Ok(Snapshot { members, encoded: encoded.clone(), revision, epoch })
     }
 
-    /// Same-roster rotations append one authenticated, durable ledger row per epoch. A gap or
-    /// altered historical roster cannot make an older message look like a current-epoch wire.
+    /// Both signed membership changes and same-roster rotations form ONE contiguous epoch chain.
+    /// Historical rosters live in SQLCipher, not the current directory: revoked/removed device
+    /// pins must not be reintroduced to authenticate old messages. The CURRENT snapshot, however,
+    /// must still equal every first-observed pin before any send/receive or history access.
     pub(crate) fn epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32], epoch: u64)
         -> Result<Snapshot, ApplicationError> {
         if epoch == 0 || epoch >= i64::MAX as u64 { return Err(ApplicationError::StaleEpoch); }
         let mut snapshot = self.base_snapshot(conversation, group)?;
-        if epoch < snapshot.epoch { return Err(ApplicationError::StaleEpoch); }
-        if epoch > snapshot.epoch {
-            let (total, matching): (i64, i64) = self.connection().query_row(
-                "select count(*), coalesce(sum(case when group_id=?2 and
-                    membership_revision=?3 and roster=?4 then 1 else 0 end),0)
-                 from mls_rotation_inbox where conversation_id=?1 and
-                    from_epoch>=?5 and from_epoch<?6",
-                params![conversation.as_slice(), group.as_slice(), i64::from(snapshot.revision),
-                    &snapshot.encoded, snapshot.epoch as i64, epoch as i64],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            if total != (epoch - snapshot.epoch) as i64 || matching != total {
-                return Err(ApplicationError::CorruptState);
-            }
+        let latest = self.latest_epoch(conversation, snapshot.epoch)?;
+        if epoch < snapshot.epoch || epoch > latest { return Err(ApplicationError::StaleEpoch); }
+        let total: i64 = self.connection().query_row(
+            "select (select count(*) from mls_rotation_inbox where conversation_id=?1 and
+                 from_epoch>=?2 and from_epoch<?3) +
+                (select count(*) from mls_membership_inbox where conversation_id=?1 and
+                 from_epoch>=?2 and from_epoch<?3)",
+            params![conversation.as_slice(), snapshot.epoch as i64, epoch as i64], |r| r.get(0),
+        )?;
+        if total != (epoch - snapshot.epoch) as i64 { return Err(ApplicationError::CorruptState); }
+        while snapshot.epoch < epoch {
+            let mut stmt = self.connection().prepare(
+                "select group_id,membership_revision,roster,membership_revision,roster,
+                    sender_credential,sender_key from mls_rotation_inbox
+                    where conversation_id=?1 and from_epoch=?2
+                 union all
+                 select group_id,from_revision,from_roster,to_revision,to_roster,
+                    sender_credential,sender_key from mls_membership_inbox
+                    where conversation_id=?1 and from_epoch=?2")?;
+            let steps = stmt.query_map(params![conversation.as_slice(), snapshot.epoch as i64], |r|
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?, r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, i64>(3)?, r.get::<_, Vec<u8>>(4)?, r.get::<_, Vec<u8>>(5)?,
+                    r.get::<_, Vec<u8>>(6)?)))?.collect::<Result<Vec<_>, _>>()?;
+            let [(saved_group, from_revision, from_roster, to_revision, to_roster,
+                sender_credential, sender_key)] = steps.as_slice()
+            else { return Err(ApplicationError::CorruptState); };
+            if saved_group.as_slice() != group.as_slice() ||
+                *from_revision != i64::from(snapshot.revision) || from_roster != &snapshot.encoded ||
+                *to_revision <= 0 || *to_revision > i32::MAX as i64 ||
+                !snapshot.members.iter().any(|member| member.credential().as_slice() == sender_credential.as_slice() &&
+                    member.signature_key.as_slice() == sender_key.as_slice())
+            { return Err(ApplicationError::CorruptState); }
+            let members: Vec<Member> = serde_json::from_slice(to_roster)
+                .map_err(|_| ApplicationError::CorruptState)?;
+            let mut ordered = members.clone();
+            ordered.sort_by_key(Member::credential);
+            if !(2..=256).contains(&members.len()) || members != ordered ||
+                serde_json::to_vec(&members).ok().as_deref() != Some(to_roster.as_slice())
+            { return Err(ApplicationError::CorruptState); }
+            snapshot.members = members;
+            snapshot.encoded = to_roster.clone();
+            snapshot.revision = *to_revision as u32;
+            snapshot.epoch += 1;
         }
-        snapshot.epoch = epoch;
+        if epoch == latest && self.check_roster(&snapshot.members)? != snapshot.encoded {
+            return Err(ApplicationError::CorruptState);
+        }
         Ok(snapshot)
+    }
+
+    fn latest_epoch(&self, conversation: [u8; 16], base: u64) -> Result<u64, ApplicationError> {
+        let last: Option<i64> = self.connection().query_row(
+            "select max(from_epoch) from (
+                select from_epoch from mls_rotation_inbox where conversation_id=?1
+                union all
+                select from_epoch from mls_membership_inbox where conversation_id=?1)",
+            params![conversation.as_slice()], |r| r.get(0),
+        )?;
+        match last {
+            Some(from) if from >= base as i64 && from < i64::MAX - 1 => Ok(from as u64 + 1),
+            None => Ok(base),
+            _ => Err(ApplicationError::CorruptState),
+        }
     }
 
     pub(crate) fn current_epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
         -> Result<Snapshot, ApplicationError> {
         let base = self.base_snapshot(conversation, group)?;
-        let last: Option<i64> = self.connection().query_row(
-            "select max(from_epoch) from mls_rotation_inbox where conversation_id=?1",
-            params![conversation.as_slice()], |r| r.get(0),
-        )?;
-        let epoch = match last {
-            Some(from) if from >= base.epoch as i64 && from < i64::MAX - 1 => from as u64 + 1,
-            None => base.epoch,
-            _ => return Err(ApplicationError::CorruptState),
-        };
-        self.epoch_snapshot(conversation, group, epoch)
+        self.epoch_snapshot(conversation, group, self.latest_epoch(conversation, base.epoch)?)
     }
 
     pub(crate) fn open_current_group(&self, group: [u8; 32], snapshot: &Snapshot)

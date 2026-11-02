@@ -19,6 +19,10 @@ public data class MlsPreparedEpochCommitDto(
     @SerialName("group_id") val groupId: String,
     @SerialName("membership_revision") val membershipRevision: Int,
     val roster: List<MlsWireRecipientDto>,
+    /** Old state is included for local retry comparison. The relay independently freezes its
+     * own previous state and will reject any mismatch; these fields are not sent as authority. */
+    @SerialName("from_membership_revision") val fromMembershipRevision: Int = membershipRevision,
+    @SerialName("from_roster") val fromRoster: List<MlsWireRecipientDto> = roster,
     @SerialName("commit_wire") val commitWire: String,
     @SerialName("welcome_recipients") val welcomeRecipients: List<MlsWelcomeRecipientDto> = emptyList(),
     @SerialName("welcome_wire") val welcomeWire: String? = null,

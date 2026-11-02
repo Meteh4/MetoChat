@@ -5,9 +5,9 @@ package com.metoly.metochat.core.network.e2ee
 import kotlin.time.Instant
 
 /** Per-installation, opaque Commit/Welcome relay, not an MLS validator or a send permit.
- * A future native product coordinator must check previous epoch, all frozen signer pins,
- * exact KeyPackage references and durable merge/join before calling either ACK. SQL receipts
- * cannot attest those native transitions; verify-before-send remains independent. */
+ * The native product coordinator checks the previous epoch, frozen signer pins, claimed package
+ * references and durable merge/join before calling either ACK. This source never verifies those
+ * checks; SQL receipts cannot attest native transitions or satisfy verify-before-send. */
 public interface MlsEpochCommitRemoteDataSource {
     /** Claim exactly one new member's package, bound to this conversation, Commit ID and sender
      * installation. Retry the exact claim, never substitute a consumed package. */

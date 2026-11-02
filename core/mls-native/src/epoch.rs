@@ -96,7 +96,14 @@ impl MlsDeviceStore {
         if group.epoch().as_u64() != from_epoch { return Err(EpochError::StaleEpoch); }
         if group.pending_commit().is_some() || group.pending_proposals().next().is_some() ||
             self.rotation_outbox(conversation, from_epoch)?.is_some() ||
-            self.unfinished_application(conversation)?
+            self.unfinished_application(conversation)? ||
+            self.connection().query_row(
+                "select exists(select 1 from mls_membership_intent i
+                    left join mls_membership_outbox o on o.commit_id=i.commit_id
+                    where i.conversation_id=?1 and
+                    (o.commit_id is null or o.activation_confirmed=0))",
+                params![conversation.as_slice()], |r| r.get::<_, i64>(0),
+            )? != 0
         { return Err(EpochError::PendingApplication); }
         let signer = self.signer()?;
         let bundle = group.commit_builder().consume_proposal_store(false)
@@ -220,6 +227,17 @@ impl MlsDeviceStore {
             cursor.delivery_order >= row.delivery_order)
         { return Err(EpochError::OutOfOrder); }
         if self.unfinished_application(row.conversation_id)? { return Err(EpochError::PendingApplication); }
+        let competing: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_membership_inbox where conversation_id=?1 and
+                (from_epoch=?2 or delivery_order=?3 or commit_id=?4)) +
+                exists(select 1 from mls_membership_intent i
+                left join mls_membership_outbox o on o.commit_id=i.commit_id
+                where i.conversation_id=?1 and
+                    (o.commit_id is null or o.activation_confirmed=0))",
+            params![row.conversation_id.as_slice(), row.from_epoch as i64,
+                row.delivery_order, row.commit_id.as_slice()], |r| r.get(0),
+        )?;
+        if competing != 0 { return Err(EpochError::Conflict); }
         let mut group = self.open_current_group(row.group_id, &snapshot)?;
         if group.epoch().as_u64() != row.from_epoch { return Err(EpochError::StaleEpoch); }
         let local_attempt = self.rotation_outbox(row.conversation_id, row.from_epoch)?;

@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationError,
     OpenedApplication, PreparedApplication}, epoch::{EpochError, PreparedRotation, RotationDelivery,
     RotationOutcome}, epoch_join::{EpochJoinError, EpochWelcomeDelivery},
-    ffi::MlsPublicBuffer, format_uuid,
+    membership::{MembershipDelivery, MembershipError, MembershipIntent, MembershipOutcome,
+        PreparedMembership}, ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
     valid_device_id, MlsDeviceStore};
 
@@ -114,6 +115,16 @@ enum SessionOperation {
     UnackedRotations,
     MarkRotationAcknowledged { conversation_id: String, commit_id: String },
     MarkRotationActivated { conversation_id: String, commit_id: String },
+    ReserveMembership { conversation_id: String, commit_id: String, enabled: bool,
+        group_id: String, from_epoch: u64, from_membership_revision: u32,
+        to_membership_revision: u32, to_roster: Vec<WireMember> },
+    PendingMemberships,
+    PrepareMembership { conversation_id: String, claimed: Vec<ClaimedWire> },
+    LoadPreparedMembership { conversation_id: String },
+    ApplyMembership { row: WireRotation },
+    UnackedMemberships,
+    MarkMembershipAcknowledged { conversation_id: String, commit_id: String },
+    MarkMembershipActivated { conversation_id: String, commit_id: String },
     PrepareContent { conversation_id: String, client_id: String, content: String,
         enabled: bool, group_id: String, epoch: u64, membership_revision: u32 },
     PreparedForContent { conversation_id: String, client_id: String, content: String },
@@ -219,6 +230,17 @@ struct ParsedRotation {
 }
 
 impl ParsedRotation {
+    fn borrow_membership(&self) -> MembershipDelivery<'_> {
+        MembershipDelivery {
+            conversation_id: self.conversation_id, commit_id: self.commit_id,
+            sender_id: self.sender_id, sender_device_id: &self.sender_device_id,
+            group_id: self.group_id, from_epoch: self.from_epoch, to_epoch: self.to_epoch,
+            from_revision: self.from_revision, to_revision: self.to_revision,
+            from_roster: &self.from_roster, to_roster: &self.to_roster,
+            commit_wire: &self.wire, wire_version: self.version, delivery_order: self.order,
+        }
+    }
+
     fn borrow(&self) -> RotationDelivery<'_> {
         RotationDelivery {
             conversation_id: self.conversation_id, commit_id: self.commit_id,
@@ -356,6 +378,61 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::MarkRotationActivated { conversation_id, commit_id } => {
             store.mark_rotation_activated(uuid(&conversation_id)?, uuid(&commit_id)?)
                 .map_err(epoch_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::ReserveMembership { conversation_id, commit_id, enabled, group_id,
+            from_epoch, from_membership_revision, to_membership_revision, to_roster } => {
+            if !enabled { return Err(STALE); }
+            let intent = MembershipIntent {
+                conversation_id: uuid(&conversation_id)?, commit_id: uuid(&commit_id)?,
+                group_id: b64_fixed(&group_id)?, from_epoch,
+                from_revision: from_membership_revision, to_revision: to_membership_revision,
+                to_roster: parse_roster(to_roster)?,
+            };
+            Ok(membership_intent_value(store, &store.reserve_membership(&intent)
+                .map_err(membership_status)?))
+        }
+        SessionOperation::PendingMemberships => Ok(Value::Array(store.pending_memberships()
+            .map_err(membership_status)?.iter().map(|item| membership_intent_value(store, item))
+            .collect())),
+        SessionOperation::PrepareMembership { conversation_id, claimed } => {
+            let conversation = uuid(&conversation_id)?;
+            let intent = store.pending_memberships().map_err(membership_status)?
+                .into_iter().find(|item| item.conversation_id == conversation)
+                .ok_or(CONFLICT)?;
+            let snapshot = store.current_epoch_snapshot(conversation, intent.group_id)
+                .map_err(application_status)?;
+            if snapshot.epoch != intent.from_epoch { return Err(STALE); }
+            let added: Vec<_> = intent.to_roster.iter().filter(|member|
+                !snapshot.members.iter().any(|old| old.user_id == member.user_id &&
+                    old.device_id == member.device_id)).cloned().collect();
+            let packages = parse_claimed(store, &added, claimed)?;
+            Ok(membership_value(store, &store.prepare_membership(conversation, &packages)
+                .map_err(membership_status)?))
+        }
+        SessionOperation::LoadPreparedMembership { conversation_id } => {
+            Ok(store.load_prepared_membership(uuid(&conversation_id)?)
+                .map_err(membership_status)?.as_ref()
+                .map(|item| membership_value(store, item)).unwrap_or(Value::Null))
+        }
+        SessionOperation::ApplyMembership { row } => {
+            let parsed = parse_rotation(row)?;
+            let applied = store.accept_membership_commit(&parsed.borrow_membership())
+                .map_err(membership_status)?;
+            Ok(json!({"applied":true,"already_stored":applied == MembershipOutcome::AlreadyStored}))
+        }
+        SessionOperation::UnackedMemberships => Ok(Value::Array(store.unacknowledged_memberships()
+            .map_err(membership_status)?.iter().map(|(conversation, id)| json!({
+                "conversation_id":format_uuid(*conversation), "commit_id":format_uuid(*id)
+            })).collect())),
+        SessionOperation::MarkMembershipAcknowledged { conversation_id, commit_id } => {
+            store.mark_membership_acknowledged(uuid(&conversation_id)?, uuid(&commit_id)?)
+                .map_err(membership_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::MarkMembershipActivated { conversation_id, commit_id } => {
+            store.mark_membership_activated(uuid(&conversation_id)?, uuid(&commit_id)?)
+                .map_err(membership_status)?;
             Ok(json!(true))
         }
         SessionOperation::PrepareContent { conversation_id, client_id, content,
@@ -586,6 +663,37 @@ fn rotation_value(store: &MlsDeviceStore, item: &PreparedRotation) -> Value {
     })
 }
 
+fn membership_intent_value(store: &MlsDeviceStore, item: &MembershipIntent) -> Value {
+    json!({"ownerId": format_uuid(store.owner()), "intent": {
+        "conversation_id": format_uuid(item.conversation_id),
+        "commit_id": format_uuid(item.commit_id), "group_id": STANDARD.encode(item.group_id),
+        "from_epoch": item.from_epoch, "from_membership_revision": item.from_revision,
+        "to_membership_revision": item.to_revision, "to_roster": roster_value(&item.to_roster),
+    }})
+}
+
+fn membership_value(store: &MlsDeviceStore, item: &PreparedMembership) -> Value {
+    json!({"ownerId": format_uuid(store.owner()), "prepared": {
+        "conversation_id": format_uuid(item.intent.conversation_id),
+        "commit_id": format_uuid(item.intent.commit_id),
+        "sender_device_id": store.device_id(),
+        "from_epoch": item.intent.from_epoch,
+        "group_id": STANDARD.encode(item.intent.group_id),
+        "from_membership_revision": item.intent.from_revision,
+        "from_roster": roster_value(&item.from_roster),
+        "membership_revision": item.intent.to_revision,
+        "roster": roster_value(&item.intent.to_roster),
+        "commit_wire": STANDARD.encode(&item.commit_wire),
+        "welcome_recipients": item.recipients.iter().map(|item| json!({
+            "user_id": format_uuid(item.member.user_id),
+            "device_id": &item.member.device_id,
+            "package_ref": STANDARD.encode(item.package_ref),
+        })).collect::<Vec<_>>(),
+        "welcome_wire": item.welcome_wire.as_ref().map(|wire| STANDARD.encode(wire)),
+        "wire_version": 1,
+    }})
+}
+
 fn application_value(store: &MlsDeviceStore, item: &PreparedApplication) -> Value {
     json!({
         "ownerId": format_uuid(store.owner()),
@@ -684,6 +792,21 @@ fn epoch_status(error: EpochError) -> i32 {
         EpochError::InvalidCommit | EpochError::Protocol => REJECTED,
         EpochError::CorruptState => LOCKED,
         EpochError::Storage => INTERNAL,
+    }
+}
+
+fn membership_status(error: MembershipError) -> i32 {
+    match error {
+        MembershipError::InvalidInput => INVALID,
+        MembershipError::IncompleteRoster | MembershipError::UntrustedRoster => UNTRUSTED,
+        MembershipError::WrongSigner => WRONG_OWNER,
+        MembershipError::InvalidKeyPackage | MembershipError::InvalidCommit |
+            MembershipError::Protocol => REJECTED,
+        MembershipError::Conflict | MembershipError::PendingApplication => CONFLICT,
+        MembershipError::OutOfOrder => ORDER,
+        MembershipError::StaleEpoch => STALE,
+        MembershipError::CorruptState => LOCKED,
+        MembershipError::Storage => INTERNAL,
     }
 }
 

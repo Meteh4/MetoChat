@@ -5,8 +5,8 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 7 are checked on restart.
-Known v2–v6 files get only additive personal-index/epoch-ledger/join migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 8 are checked on restart.
+Known v2–v7 files get only additive personal-index/epoch-ledger/join/membership migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided.
@@ -36,11 +36,21 @@ rotations. Separately, `epoch_join.rs` allows a NEW installation to validate and
 KeyPackage-backed successor Welcome at epoch N: the signed tree, own private package, exact
 sender/group/epoch, first-observed (still unverified) pins and application cursor are committed in
 one SQLCipher transaction before a target-specific ACK. It cannot access pre-join ciphertext.
-The product's foreground/reconnect Welcome inbox retries native joins and lost ACKs. **Existing
-members' changed-roster Commits, sender additions/removals and independent verification remain
-unimplemented and fail closed**; this receiver alone cannot make the server publish such a Commit.
-These new rotation/successor-join tests are written but **not compiled or run** in this sandbox; earlier
-smoke runs do not validate this change.
+The product's foreground/reconnect Welcome inbox retries native joins and lost ACKs. The
+`membership.rs` slice now stores a durable changed-roster Commit intent **before any remote
+KeyPackage claim**. The author validates every new package and stages a signed removal/addition
+Commit, immutable outbox and optional Welcome before publishing; retained members authenticate
+the sender and entire successor MLS tree before changing first-observed pins and the common
+cursor. A chain of SQLCipher membership and same-roster rows preserves old-epoch message history
+without pinning removed/new devices as though they belonged to that earlier epoch. Kotlin's
+single product feed dispatches both Commit kinds, retries local ACKs and resumed sender intents,
+and compares the activated server state with the exact native attempt. A group admin's
+**remove-member** UI action now reserves the native intent before the participant-removal RPC;
+add, leave and metadata UI remain blocked. The server cannot prove that reservation or native
+Commit signature, and first-observed pins still do not count as independent identity verification. No existing sender/receiver may send under an
+unverified device: `isVerifiedForSend` remains `false`. Rust/Kotlin membership and existing
+rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier
+smoke runs do not validate these changes.
 
 The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the
 **same** owner-bound handle as v1 enrollment (see the header for its exact wire/ownership contract).
@@ -75,8 +85,8 @@ corrected adapter test. The iOS device archive, frameworks and product app remai
 this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
 tested. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
-Desktop product execution, complete offline/reconnect lifecycle and membership Commits,
-independent identity verification, full-database rollback detection and cross-installation
+Desktop product execution, complete offline/reconnect lifecycle and membership Commit builds,
+member-edit UI integration, independent identity verification, full-database rollback detection and cross-installation
 validation of the newly written MLS ciphertext-media app path remain open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
 probe (which also supports plaintext storage). `verify_before_send` stays in force and product
 adapters reject every unverified send; the isolated smoke tests use synthetic accounts and never

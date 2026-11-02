@@ -26,6 +26,11 @@ import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.time.Instant
@@ -91,6 +96,9 @@ internal class MlsApplicationMessages(
     private val epochRemote: MlsEpochCommitRemoteDataSource? = null,
     private val installationId: (() -> String)? = null,
     private val epochNative: MlsNativeEpochStore? = null,
+    private val membershipNative: MlsNativeMembershipStore? = null,
+    private val directoryRemote: MlsKeyPackageRemoteDataSource? = null,
+    private val groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -776,6 +784,284 @@ internal class MlsApplicationMessages(
         row.commitWire == prepared.commitWire && row.welcomeWire == null &&
         row.welcomeRecipients.isEmpty() && row.wireVersion == 1 && row.deliveryOrder > 0
 
+    /** Group admin removal only. Bind the exact target account and predecessor epoch in the
+     * owner-bound native store BEFORE changing server participants. A failed/unknown RPC leaves
+     * this immutable intent for foreground/reconnect retry; never call the plaintext group RPC. */
+    suspend fun removeGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome {
+        val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
+        val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
+        if (groupRemovalRemote == null || directoryRemote == null || epochRemote == null ||
+            targetUserId.isBlank() || targetUserId == userId || conversationId.isBlank()
+        ) return MlsEpochRotationOutcome.Unavailable
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsEpochRotationOutcome.Unavailable
+        val reserved = lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                synchronize(userId, conversationId)
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (!state.enabled || state.roster.size < 3 || state.epoch <= 0 ||
+                    state.membershipRevision <= 0 || state.membershipRevision == Int.MAX_VALUE
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val desired = state.roster.filterNot { it.userId == targetUserId }
+                if (desired.size !in 2..255 || desired.size == state.roster.size ||
+                    desired.none { it.userId == userId && it.deviceId == device }
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val pending = membership.pendingMemberships(userId)
+                    .filter { it.intent.conversationId == conversationId }
+                if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                if (pending.isNotEmpty()) {
+                    val intent = pending.single().intent
+                    if (intent.groupId != state.groupId || intent.fromEpoch != state.epoch ||
+                        intent.fromMembershipRevision != state.membershipRevision ||
+                        intent.toMembershipRevision != state.membershipRevision + 1 ||
+                        intent.toRoster != desired
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                } else {
+                    val live = completeMembershipRoster(directoryRemote.fetchDirectory(conversationId), userId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    if (live.first != state.roster || live.second != state.membershipRevision) {
+                        return@withLock MlsEpochRotationOutcome.Conflict
+                    }
+                    membership.reserveMembership(userId, conversationId, Uuid.random().toString(),
+                        state, state.membershipRevision + 1, desired)
+                }
+                MlsEpochRotationOutcome.RetryExactCommit
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MlsEpochRotationOutcome.RetryExactCommit
+            }
+        }
+        if (reserved != MlsEpochRotationOutcome.RetryExactCommit) return reserved
+        // Re-enter on the same per-conversation lock AFTER releasing it. The coordinator
+        // performs the idempotent server mutation, then publishes ONLY native-staged bytes.
+        return reconcileMembership(conversationId, onlyPending = true)
+    }
+
+    /** Explicitly reconcile a user-authorized roster change. Never interpret a server directory
+     * update or a successful ACK as independent identity verification. The native Commit intent
+     * is stored BEFORE any server KeyPackage claim; interrupted partial claims resume by the same
+     * Commit ID. Only an already reserved exact admin-removal intent can run the separate
+     * server member-removal RPC. Device updates, additions and leaves are NOT auto-authorized;
+     * none of these receipts weakens verify-before-send. */
+    suspend fun reconcileMembership(conversationId: String): MlsEpochRotationOutcome =
+        reconcileMembership(conversationId, onlyPending = false)
+
+    private suspend fun reconcileMembership(
+        conversationId: String, onlyPending: Boolean,
+    ): MlsEpochRotationOutcome {
+        val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
+        val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
+        val transport = epochRemote ?: return MlsEpochRotationOutcome.Unavailable
+        val directory = directoryRemote ?: return MlsEpochRotationOutcome.Unavailable
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsEpochRotationOutcome.Unavailable
+        if (conversationId.isBlank()) return MlsEpochRotationOutcome.Unavailable
+        return lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                // Native catch-up must precede a new epoch, but a previously reserved intent is
+                // still used after a crash. No automatic *new* roster change on reconnect.
+                synchronize(userId, conversationId)
+                val pending = membership.pendingMemberships(userId)
+                    .filter { it.intent.conversationId == conversationId }
+                if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE ||
+                    state.membershipRevision <= 0 || state.roster.size !in 2..256
+                ) return@withLock MlsEpochRotationOutcome.Unavailable
+                val resumed = pending.singleOrNull()?.intent
+                if (resumed != null && state.epoch == resumed.fromEpoch + 1) {
+                    // Crash after server activation but before marking the native outbox: the
+                    // relay already moved on. Confirm EXACT old/new bytes and local cursor,
+                    // never claim another package or publish again at the successor epoch.
+                    val prepared = membership.loadPreparedMembership(userId, conversationId)?.prepared
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    val published = transport.confirm(conversationId, resumed.commitId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    if (prepared.commitId != resumed.commitId ||
+                        !matchesMembership(userId, prepared, published) ||
+                        published.activatedAt == null || state.groupId != prepared.groupId ||
+                        state.membershipRevision != prepared.membershipRevision ||
+                        state.roster != prepared.roster ||
+                        native.receiveCursor(userId, conversationId).let {
+                            it == null || it.deliveryOrder < published.deliveryOrder
+                        } || MlsRotationReceipt(conversationId, resumed.commitId) in
+                            membership.unacknowledgedMemberships(userId)
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                    membership.markMembershipActivated(userId,
+                        MlsRotationReceipt(conversationId, resumed.commitId))
+                    return@withLock MlsEpochRotationOutcome.Activated(state.epoch)
+                }
+                val intent = resumed ?: run {
+                    if (onlyPending) return@withLock MlsEpochRotationOutcome.Unavailable
+                    val directoryRows = directory.fetchDirectory(conversationId)
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    val target = completeMembershipRoster(directoryRows, userId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    if (target.first == state.roster && target.second == state.membershipRevision) {
+                        return@withLock MlsEpochRotationOutcome.Unavailable
+                    }
+                    membership.reserveMembership(userId, conversationId, Uuid.random().toString(),
+                        state, target.second, target.first).intent
+                }
+                if (intent.conversationId != conversationId || intent.groupId != state.groupId ||
+                    intent.fromEpoch != state.epoch ||
+                    intent.fromMembershipRevision != state.membershipRevision ||
+                    intent.toMembershipRevision < intent.fromMembershipRevision ||
+                    intent.toRoster.count { it.userId == userId && it.deviceId == device } != 1
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                // A group-account removal is a distinct, admin-authorized server transaction.
+                // Infer it ONLY from an already durable native intent and the frozen predecessor
+                // roster. The RPC is idempotent across an unknown result or an app restart.
+                val removedAccounts = state.roster.map { it.userId }.toSet() -
+                    intent.toRoster.map { it.userId }.toSet()
+                if (removedAccounts.size == 1 && intent.toMembershipRevision == state.membershipRevision + 1 &&
+                    state.roster.filterNot { it.userId == removedAccounts.single() } == intent.toRoster
+                ) {
+                    val mutation = groupRemovalRemote ?: return@withLock MlsEpochRotationOutcome.Unavailable
+                    if (!mutation.removeMember(device, conversationId, intent.commitId,
+                            intent.fromEpoch, intent.fromMembershipRevision,
+                            removedAccounts.single(), intent.toRoster)
+                    ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                val existing = membership.loadPreparedMembership(userId, conversationId)
+                val prepared = existing?.prepared ?: run {
+                    val rows = directory.fetchDirectory(conversationId)
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    val target = completeMembershipRoster(rows, userId, device)
+                    if (target == null || target.first != intent.toRoster ||
+                        target.second != intent.toMembershipRevision
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                    val claimed = mutableListOf<MlsClaimedKeyPackageDto>()
+                    for (added in intent.toRoster) {
+                        if (state.roster.any { it.userId == added.userId && it.deviceId == added.deviceId }) continue
+                        val packageRow = transport.claimPackage(device, conversationId,
+                            intent.commitId, intent.fromEpoch, added.userId,
+                            added.deviceId ?: return@withLock MlsEpochRotationOutcome.Conflict,
+                            added.revision,
+                            added.signatureKey ?: return@withLock MlsEpochRotationOutcome.Conflict)
+                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                        if (packageRow.revision != added.revision ||
+                            packageRow.signatureKey != added.signatureKey ||
+                            packageRow.credentialIdentity != added.credentialIdentity ||
+                            packageRow.keyPackage.isBlank() || packageRow.packageRef.isBlank()
+                        ) return@withLock MlsEpochRotationOutcome.Conflict
+                        claimed += packageRow
+                    }
+                    membership.prepareMembership(userId, conversationId, claimed).prepared
+                }
+                if (owner.userId.value != userId || prepared.conversationId != conversationId ||
+                    prepared.commitId != intent.commitId || prepared.senderDeviceId != device ||
+                    prepared.groupId != intent.groupId || prepared.fromEpoch != intent.fromEpoch ||
+                    prepared.fromMembershipRevision != intent.fromMembershipRevision ||
+                    prepared.membershipRevision != intent.toMembershipRevision ||
+                    prepared.roster != intent.toRoster || prepared.fromRoster != state.roster ||
+                    prepared.wireVersion != 1 || prepared.commitWire.isBlank() ||
+                    (prepared.welcomeWire == null) != prepared.welcomeRecipients.isEmpty()
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val confirmed = transport.confirm(conversationId, prepared.commitId, device)
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                val published = if (confirmed != null) confirmed else try {
+                    transport.publish(prepared)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    transport.confirm(conversationId, prepared.commitId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                }
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                if (!matchesMembership(userId, prepared, published)) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                // Process the *same* server order as every recipient. A relay receipt alone
+                // cannot merge the pending native Commit or authorize a message.
+                synchronize(userId, conversationId)
+                val receipt = MlsRotationReceipt(conversationId, prepared.commitId)
+                if (owner.userId.value != userId ||
+                    native.receiveCursor(userId, conversationId).let {
+                        it == null || it.deliveryOrder < published.deliveryOrder
+                    } || receipt in membership.unacknowledgedMemberships(userId)
+                ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                try {
+                    transport.activate(conversationId, prepared.commitId, device)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Other members' ACKs may still be outstanding. Keep the exact native outbox.
+                }
+                val activated = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (activated.enabled && activated.groupId == prepared.groupId &&
+                    activated.epoch == published.toEpoch &&
+                    activated.membershipRevision == prepared.membershipRevision &&
+                    activated.roster == prepared.roster &&
+                    transport.confirm(conversationId, prepared.commitId, device)
+                        ?.takeIf { matchesMembership(userId, prepared, it) }?.activatedAt != null
+                ) {
+                    membership.markMembershipActivated(userId, receipt)
+                    return@withLock MlsEpochRotationOutcome.Activated(activated.epoch)
+                }
+                MlsEpochRotationOutcome.AwaitingReceipts
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Never abandon the native reservation, claimed packages or committed wire.
+                MlsEpochRotationOutcome.RetryExactCommit
+            }
+        }
+    }
+
+    private fun matchesMembership(
+        ownerId: String, prepared: MlsPreparedEpochCommitDto, row: MlsEpochCommitDto,
+    ): Boolean = row.conversationId == prepared.conversationId &&
+        row.commitId == prepared.commitId && row.senderId == ownerId &&
+        row.senderDeviceId == prepared.senderDeviceId && row.groupId == prepared.groupId &&
+        prepared.fromEpoch > 0 && prepared.fromEpoch < Long.MAX_VALUE &&
+        row.fromEpoch == prepared.fromEpoch && row.toEpoch == prepared.fromEpoch + 1 &&
+        row.fromMembershipRevision == prepared.fromMembershipRevision &&
+        row.toMembershipRevision == prepared.membershipRevision &&
+        row.fromRoster == prepared.fromRoster && row.toRoster == prepared.roster &&
+        row.commitWire == prepared.commitWire && row.welcomeWire == prepared.welcomeWire &&
+        row.welcomeRecipients == prepared.welcomeRecipients &&
+        row.wireVersion == 1 && row.deliveryOrder > 0
+
+    private fun completeMembershipRoster(
+        rows: List<MlsDeviceDirectoryRowDto>, ownerId: String, device: String,
+    ): Pair<List<MlsWireRecipientDto>, Int>? {
+        if (rows.size !in 2..256) return null
+        val revision = rows.first().membershipRevision
+        if (revision <= 0 || rows.any { it.membershipRevision != revision }) return null
+        val ids = mutableSetOf<Pair<String, String>>()
+        val keys = mutableSetOf<String>()
+        val roster = rows.map { row ->
+            val id = row.deviceId ?: return null
+            val key = row.signatureKey ?: return null
+            val credential = row.credentialIdentity ?: return null
+            if (row.revision <= 0 || key.isBlank() ||
+                credential != "metochat:mls:v1:${row.userId}:$id" ||
+                !ids.add(row.userId to id) || !keys.add(key)
+            ) return null
+            MlsWireRecipientDto(row.userId, row.revision, id, key, credential)
+        }.sortedWith(compareBy(MlsWireRecipientDto::userId, MlsWireRecipientDto::deviceId))
+        if (roster.count { it.userId == ownerId && it.deviceId == device } != 1) return null
+        return roster to revision
+    }
+
     /** Resume native committed attempts, never a Room draft. A failure leaves the exact wire in
      * SQLCipher for another retry; it does not synthesize a new application message. */
     suspend fun resumePending() {
@@ -797,10 +1083,18 @@ internal class MlsApplicationMessages(
             if (owner.userId.value != userId || attempt.ownerId != userId) return
             rotateEpoch(attempt.prepared.conversationId, onlyPending = true)
         }
+        // A reservation can survive partial server claims, a staged outbox or lost activation.
+        // Only a previously reserved ID is retried here; no new directory-driven change.
+        for (attempt in membershipNative?.pendingMemberships(userId).orEmpty()) {
+            if (owner.userId.value != userId || attempt.ownerId != userId) return
+            reconcileMembership(attempt.intent.conversationId, onlyPending = true)
+        }
         // Recipients may have persisted a Commit before losing the ACK response, even when
         // there is no sender outbox. Restore those receipts on reconnect without touching ratchets.
-        for (conversationId in epochNative?.unacknowledgedRotations(userId).orEmpty()
-            .map(MlsRotationReceipt::conversationId).distinct()) {
+        val pendingReceipts = (epochNative?.unacknowledgedRotations(userId).orEmpty() +
+            membershipNative?.unacknowledgedMemberships(userId).orEmpty())
+            .map(MlsRotationReceipt::conversationId).distinct()
+        for (conversationId in pendingReceipts) {
             if (owner.userId.value != userId) return
             lockFor(userId, conversationId).withLock {
                 if (native.hasLocalGroup(userId, conversationId)) synchronize(userId, conversationId)
@@ -816,7 +1110,10 @@ internal class MlsApplicationMessages(
         val device = if (epochRemote != null) {
             installationId?.invoke()?.takeIf { it.isNotBlank() } ?: throw MlsServerOrderRejected()
         } else null
-        if (device != null) retryRotationReceipts(userId, conversationId, device)
+        if (device != null) {
+            retryRotationReceipts(userId, conversationId, device)
+            retryMembershipReceipts(userId, conversationId, device)
+        }
         while (owner.userId.value == userId) {
             val batch = if (epochRemote != null) {
                 epochRemote.eventsAfter(conversationId, device ?: throw MlsServerOrderRejected(),
@@ -843,10 +1140,15 @@ internal class MlsApplicationMessages(
                     ) throw MlsServerOrderRejected()
                     // SQL has no MLS signing key or ratchet. Only the native transition can
                     // authenticate this previous-epoch Commit and commit its shared cursor.
-                    val epoch = epochNative ?: throw MlsContentRejected()
                     val recipient = device ?: throw MlsContentRejected()
+                    val changed = row.fromRoster != row.toRoster ||
+                        row.fromMembershipRevision != row.toMembershipRevision
                     val applied = try {
-                        epoch.applyRotation(userId, row)
+                        if (changed) {
+                            membershipNative?.applyMembership(userId, row) ?: false
+                        } else {
+                            epochNative?.applyRotation(userId, row) ?: false
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -856,8 +1158,9 @@ internal class MlsApplicationMessages(
                         throw MlsContentRejected()
                     }
                     cursor = next
-                    retryRotationReceipts(userId, conversationId, recipient,
-                        MlsRotationReceipt(conversationId, row.commitId))
+                    val receipt = MlsRotationReceipt(conversationId, row.commitId)
+                    if (changed) retryMembershipReceipts(userId, conversationId, recipient, receipt)
+                    else retryRotationReceipts(userId, conversationId, recipient, receipt)
                     continue
                 }
                 if (event.eventType != "application") throw MlsContentRejected()
@@ -914,6 +1217,25 @@ internal class MlsApplicationMessages(
             }
             if (owner.userId.value != userId) throw MlsContentRejected()
             epoch.markRotationAcknowledged(userId, receipt)
+        }
+    }
+
+    private suspend fun retryMembershipReceipts(
+        userId: String, conversationId: String, deviceId: String,
+        required: MlsRotationReceipt? = null,
+    ) {
+        val membership = membershipNative ?: if (required == null) return else throw MlsContentRejected()
+        val transport = epochRemote ?: throw MlsContentRejected()
+        val pending = membership.unacknowledgedMemberships(userId)
+        if (required != null && required !in pending) throw MlsContentRejected()
+        for (receipt in pending) {
+            if (receipt.conversationId != conversationId) continue
+            if (owner.userId.value != userId || receipt.commitId.isBlank()) throw MlsContentRejected()
+            if (!transport.acknowledgeCommit(conversationId, receipt.commitId, deviceId)) {
+                throw MlsContentRejected()
+            }
+            if (owner.userId.value != userId) throw MlsContentRejected()
+            membership.markMembershipAcknowledged(userId, receipt)
         }
     }
 

@@ -373,6 +373,7 @@ public val dataModule: Module = module {
             mlsRouting = get(),
             nativeGroups = getOrNull<MlsNativeSessionStore>(),
             nativePreviews = get(),
+            mlsMessages = get<MlsApplicationRuntime>().messages,
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in
@@ -474,6 +475,9 @@ public val dataModule: Module = module {
                 epochRemote = get<com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource>(),
                 installationId = { identity.deviceInfo().deviceId },
                 epochNative = store as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochStore,
+                membershipNative = store as? com.metoly.metochat.core.data.e2ee.MlsNativeMembershipStore,
+                directoryRemote = get<com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource>(),
+                groupRemovalRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource>(),
             )
         })
     }

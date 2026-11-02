@@ -3,7 +3,7 @@
 These migrations are **not deployed to the linked Supabase project**. They are not a messaging
 security approval, a release switch, or a replacement for `verify_before_send`. Do not apply
 or enable them in production until native Android, iOS and Desktop implementations, native
-membership-Commit processing and recovery, independently verified encrypted-media handling,
+membership-Commit processing and recovery verified on supported devices, independently verified encrypted-media handling,
 authenticated per-device identity, and full end-to-end tests exist. In particular, a database
 cannot prove an opaque MLS Welcome or Commit is valid.
 
@@ -93,13 +93,14 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   Commit or message position; changed or revoked installations cannot use the app feed or
   private-media policy to fetch later wires. RPC grants and private tables require the exact
   active installation. Neither the SQL receipt nor the opaque wire is proof that OpenMLS
-  performed a transition. The product now consumes **unchanged-roster** signed Commits on the
-  unified feed, merging the ratchet and cursor before an ACK; a fresh installation can validate
-  and ACK its own KeyPackage-backed successor Welcome. Existing installations still reject
-  changed-roster Commits; no product sender can yet prepare a membership-changing Commit or its
-  Welcome. Server state alone must never justify an ACK or activation. PGlite tests cover the
-  relay and role stubs; live PostgreSQL concurrency, changed-roster native processing, Kotlin
-  builds and device acceptance remain open. This migration has NOT been deployed.
+  performed a transition. The product now routes same-roster and changed-roster Commits through
+  their distinct native processors on one ordered feed, merging the ratchet and cursor before an
+  ACK; a fresh installation can validate and ACK its own KeyPackage-backed successor Welcome.
+  The native sender stages optional Welcome/Commit bytes after a durable pre-claim intent.
+  These new Rust/Kotlin changes have NOT been compiled or device-tested. Server state alone must
+  never justify an ACK or activation. PGlite tests cover the relay and role stubs; live PostgreSQL
+  concurrency, group add/leave/title/photo UI and cross-platform acceptance remain open.
+  NOT deployed.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -111,14 +112,31 @@ loop joins and ACKs recipient Welcomes and retries durable sender activation whe
 is installed. MLS text send, including replay of a previously committed wire, requires an
 independent native `isVerifiedForSend` check while the verify-before-send policy remains in force.
 The group repository refuses a new group with a plaintext title instead of silently dropping
-its name or using a legacy RPC; old group mutation and unencrypted group-photo upload are also
-blocked before sending content. This is **not a usable first-public-release group experience**.
+its name or using a legacy RPC. An admin removal (only) now reserves a native Commit intent
+before the role-checked, no-plaintext removal RPC and uses the common feed/ACK/activation retry.
+Adds, leaves, roles, old group mutation, unencrypted group-photo upload and metadata writes
+remain blocked. This is **not a usable first-public-release group experience**.
+
+- `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
+  participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
+  directory must not be mistaken for the existing MLS epoch. The target and signer are still
+  validated in the local OpenMLS tree; a server reply is not identity assurance. Its isolated
+  state/authorization regression and the 16-case PGlite suite pass. NOT deployed.
+- `20261220120000_mls_group_removal.sql`: an authenticated group admin can remove a non-admin
+  account (with at least two remaining MLS devices) without storing a legacy member-removed
+  message. The exact Commit ID, author, previous epoch and old/new rosters are durably bound
+  to the participant revision bump; a lost RPC response retries without deleting twice. The
+  server refuses direct participant edits and a competing publisher for that mutation, but it
+  **cannot** attest that the author actually reserved a native intent or signed the Commit.
+  The Kotlin caller stores the intent FIRST, retries it on reconnect, and sends no unverified
+  application content. Isolated authorization, guard, replay, no-plaintext and ACK/activation
+  regression passed. Adds/leaves are still blocked; live migration and native builds NOT run.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
-send/receive. Additive v2–v6→v7 local schema upgrades store per-installation personal stars, hide
-flags, the rotation ledger, successor-join inbox and retained
-ciphertext index in SQLCipher only after checking the owner, device and signer. A native star or single-chat hide revalidates completed
+send/receive. Additive v2–v7→v8 local schema upgrades store per-installation personal stars, hide
+flags, both rotation and signed-membership ledgers, successor-join inbox and retained ciphertext
+index in SQLCipher only after checking the owner, device and signer. A native star or single-chat hide revalidates completed
 history and current pins; the hide masks the message from visible history/search/preview/widgets,
 removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
 hide preference is sent to Supabase or copied to Room. The existing starred screen merges its
@@ -140,9 +158,13 @@ now stages an MLS self-update and exact SQLCipher outbox, processes each signed 
 Commit (or matching own pending Commit), and commits the successor ratchet with the shared feed
 cursor. Product KMP retries lost recipient ACKs and sender activation without creating a new
 Commit. A fresh installation's successor Welcome can now be opened on the same native store,
-with rollback-safe first-observed pins, a shared cursor and retryable target ACK. Existing-group
-changed-device Commits, sender additions/removals, concurrent Commit recovery, independent
-identity verification and cross-platform build/device tests remain missing. `verify_before_send`
+with rollback-safe first-observed pins, a shared cursor and retryable target ACK. A v8 local
+Commit intent survives partial claims, and changed-roster native sender/receiver code keeps
+historical messages bound to their OWN signed epoch roster. The common product feed and retry
+coordinator are wired, but server group mutation UI, independent identity verification,
+concurrent Commit resolution and cross-platform build/device tests remain missing. Admin
+removal alone now has a protected product trigger; group add/leave/title/photo still fail closed.
+`verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.
 
@@ -199,12 +221,14 @@ owner authorization, actual ZIP content and failure-before-upload in an isolated
 Neither is a live DSAR or native recovery test. The Edge Function's pure
 recipient/payload tests run via
 `deno test supabase/functions/send-push/mls_test.ts`. They do not call real FCM/APNs.
-Native same-roster Commit and KMP receipt-order tests have been written, but Rust and Kotlin
+Native same-roster and changed-roster Commit, successor Welcome and KMP receipt-order tests
+have been written, but Rust and Kotlin
 could not be compiled or executed in this sandbox (no Cargo/JDK/Gradle). The PGlite fixtures
 above contain placeholder wires and do not validate OpenMLS signatures or epoch transitions.
 
 Still missing before release: independent device-identity verification, a resolved native
-lockfile/artifact review, authenticated membership Commits, group-title/photo metadata, protected
+lockfile/artifact review, built/tested membership Commits and group add/leave UI,
+group-title/photo metadata, protected
 media-orphan lifecycle policy and protected metadata device audit, durable offline unsent user
 drafts, verified cross-installation encrypted-media transfer, and real device and PostgreSQL
 concurrency tests. The old RPC

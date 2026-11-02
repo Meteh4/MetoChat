@@ -14,6 +14,8 @@ import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -72,6 +74,7 @@ internal class OfflineFirstGroupRepository(
     private val mlsRouting: MlsRoutingGate,
     private val nativeGroups: MlsNativeApplicationStore? = null,
     private val nativePreviews: MlsNativePreviewOpener? = null,
+    private val mlsMessages: MlsApplicationMessages? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -257,13 +260,40 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
-    // No membership change or leave is safe without a native Commit and ordered epoch
-    // transport. Never call a server-only roster RPC, even if the relay claims a legacy group.
+    // New account additions still need verified per-device identity and a recipient Welcome.
+    // Never call the plaintext group RPC or treat a roster mutation as an MLS proof.
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> =
         AppResult.Failure(GroupError.EncryptionUnavailable)
 
-    override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> =
-        AppResult.Failure(GroupError.EncryptionUnavailable)
+    override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        val coordinator = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        if (memberId.value == userId || mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        val role = try {
+            remote.fetchGroup(conversationId.value)?.currentUserRole
+                ?: return AppResult.Failure(GroupError.NotFound)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return AppResult.Failure(error.toGroupError())
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        if (role != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
+        return when (coordinator.removeGroupMember(conversationId.value, memberId.value)) {
+            is MlsEpochRotationOutcome.Activated -> {
+                refreshCachedGroup(conversationId.value)
+                AppResult.Success(Unit)
+            }
+            MlsEpochRotationOutcome.AwaitingReceipts,
+            MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
+            MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
+            MlsEpochRotationOutcome.Conflict,
+            MlsEpochRotationOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+    }
 
     override suspend fun updateMemberRole(
         conversationId: ConversationId, memberId: UserId, role: ConversationRole,

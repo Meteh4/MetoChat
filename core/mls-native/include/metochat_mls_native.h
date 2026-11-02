@@ -1,10 +1,9 @@
-/* MetoChat native MLS ABI: v1 enrollment, v2 session/unchanged-roster epoch operations and
- * fresh-installation successor Welcome. Android Keystore/JNI, iOS Keychain/C interop and Desktop
- * OS-vault/JNI hosts are wired in source. Earlier Android/iOS smoke ran before the epoch changes
- * below. Desktop artifacts, product execution and existing-group membership Commits remain
- * unverified/unimplemented. Never ship this incomplete engine. Every operation is
- * single-threaded per handle; do not use an unguarded
- * handle concurrently.
+/* MetoChat native MLS ABI: v1 enrollment, v2 session, epoch rotation, successor Welcome and
+ * existing-group membership Commit operations. Android Keystore/JNI, iOS Keychain/C interop and
+ * Desktop OS-vault/JNI hosts are wired in source. The membership path has NOT been compiled or
+ * run on a platform; independent identity verification, group UI writes and product execution
+ * remain incomplete. Never ship this incomplete engine. Serialize every operation per handle;
+ * do not use an unguarded handle concurrently.
  */
 #ifndef METOCHAT_MLS_NATIVE_H
 #define METOCHAT_MLS_NATIVE_H
@@ -147,6 +146,23 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     the SAME SQLCipher transaction. The relay's ACK is never cryptographic evidence.
  *   mark_rotation_acknowledged / mark_rotation_activated: conversation_id,commit_id.
  *     Only after exact native-merge / exact server state respectively; neither grants send trust.
+ *   reserve_membership: conversation_id,commit_id,enabled,group_id,from_epoch,
+ *     from_membership_revision,to_membership_revision,to_roster. Persist before claiming ANY
+ *     new device package. Returns {ownerId,intent:{conversation_id,commit_id,group_id,
+ *     from_epoch,from_membership_revision,to_membership_revision,to_roster}}.
+ *   pending_memberships: no other fields; lists reserved and staged-but-not-activated intents.
+ *   prepare_membership: conversation_id,claimed[]. Claimed rows are ordered by NEW member
+ *     credential, not the complete target roster; no new device means an empty array. Validates
+ *     package signatures, signer credentials, full old/new MLS trees and stores one immutable
+ *     pending Commit plus optional Welcome in SQLCipher BEFORE returning bytes for publication.
+ *   load_prepared_membership: conversation_id; returns the exact pending native attempt or null.
+ *   apply_membership: row, with fields of MlsEpochCommitEventDto (including created_at).
+ *     Existing members validate a signed Commit against their previous tree or merge their own
+ *     exact staged wire. Pins, historical roster ledger and shared delivery cursor commit as
+ *     one SQLCipher transaction. No server-provided key earns independent identity assurance.
+ *   unacked_memberships: no other fields; returns [{conversation_id,commit_id}].
+ *   mark_membership_acknowledged / mark_membership_activated: conversation_id,commit_id.
+ *     Mark only after authenticated native processing + matching server ACK/activation.
  *   prepare_content: conversation_id,client_id,content (Base64 bound-v2 plaintext),
  *     enabled,group_id,epoch,membership_revision. The host MUST independently check live
  *     server state and verify-before-send; `enabled` is not cryptographic evidence.

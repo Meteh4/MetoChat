@@ -113,7 +113,8 @@ private data class NativeRetainedMedia(
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,
     private val owner: LocalDataOwner,
-) : MlsNativeSessionStore, MlsNativeEpochStore, MlsNativeEpochWelcomeStore, MlsProtectedMediaIndex {
+) : MlsNativeSessionStore, MlsNativeEpochStore, MlsNativeEpochWelcomeStore,
+    MlsNativeMembershipStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
@@ -315,6 +316,93 @@ internal class NativeMlsSessionAdapter(
 
     override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) {
         check(request(ownerId, "mark_rotation_activated") {
+            put("conversation_id", receipt.conversationId)
+            put("commit_id", receipt.commitId)
+        }.jsonPrimitive.content == "true")
+    }
+
+    override suspend fun reserveMembership(
+        ownerId: String, conversationId: String, commitId: String,
+        state: MlsConversationStateDto, toRevision: Int, toRoster: List<MlsWireRecipientDto>,
+    ): MlsReservedMembership {
+        ensureOwner(ownerId)
+        require(canonical(conversationId) && canonical(commitId) && state.enabled &&
+            state.epoch in 1 until Long.MAX_VALUE && state.membershipRevision > 0 &&
+            toRevision >= state.membershipRevision && toRoster.size in 2..256 &&
+            toRoster == toRoster.sortedWith(compareBy(MlsWireRecipientDto::userId,
+                MlsWireRecipientDto::deviceId)))
+        val result = request(ownerId, "reserve_membership") {
+            put("conversation_id", conversationId)
+            put("commit_id", commitId)
+            put("enabled", state.enabled)
+            put("group_id", state.groupId)
+            put("from_epoch", state.epoch)
+            put("from_membership_revision", state.membershipRevision)
+            put("to_membership_revision", toRevision)
+            put("to_roster", json.encodeToJsonElement(
+                ListSerializer(MlsWireRecipientDto.serializer()), toRoster))
+        }
+        return json.decodeFromJsonElement(MlsReservedMembership.serializer(), result).also {
+            require(it.ownerId == ownerId && it.intent.conversationId == conversationId &&
+                it.intent.commitId == commitId && it.intent.groupId == state.groupId &&
+                it.intent.fromEpoch == state.epoch &&
+                it.intent.fromMembershipRevision == state.membershipRevision &&
+                it.intent.toMembershipRevision == toRevision && it.intent.toRoster == toRoster)
+        }
+    }
+
+    override suspend fun pendingMemberships(ownerId: String): List<MlsReservedMembership> =
+        json.decodeFromJsonElement(ListSerializer(MlsReservedMembership.serializer()),
+            request(ownerId, "pending_memberships") {}).also { rows ->
+            require(rows.all { it.ownerId == ownerId && canonical(it.intent.conversationId) &&
+                canonical(it.intent.commitId) })
+        }
+
+    override suspend fun prepareMembership(
+        ownerId: String, conversationId: String, claimed: List<MlsClaimedKeyPackageDto>,
+    ): MlsProtectedMembership {
+        val result = request(ownerId, "prepare_membership") {
+            put("conversation_id", conversationId)
+            put("claimed", json.encodeToJsonElement(
+                ListSerializer(MlsClaimedKeyPackageDto.serializer()), claimed))
+        }
+        return json.decodeFromJsonElement(MlsProtectedMembership.serializer(), result).also {
+            require(it.ownerId == ownerId && it.prepared.conversationId == conversationId &&
+                it.prepared.fromEpoch > 0 && it.prepared.fromRoster.isNotEmpty() &&
+                it.prepared.roster.isNotEmpty() && it.prepared.wireVersion == 1)
+        }
+    }
+
+    override suspend fun loadPreparedMembership(
+        ownerId: String, conversationId: String,
+    ): MlsProtectedMembership? = request(ownerId, "load_prepared_membership") {
+        put("conversation_id", conversationId)
+    }.takeUnless { it == JsonNull }
+        ?.let { json.decodeFromJsonElement(MlsProtectedMembership.serializer(), it) }
+        ?.also { require(it.ownerId == ownerId && it.prepared.conversationId == conversationId) }
+
+    override suspend fun applyMembership(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
+        ensureOwner(ownerId)
+        return request(ownerId, "apply_membership") {
+            put("row", json.encodeToJsonElement(MlsEpochCommitEventDto.serializer(), row))
+        }.jsonObject["applied"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun unacknowledgedMemberships(ownerId: String): List<MlsRotationReceipt> =
+        json.decodeFromJsonElement(ListSerializer(MlsRotationReceipt.serializer()),
+            request(ownerId, "unacked_memberships") {}).also { rows ->
+            require(rows.all { canonical(it.conversationId) && canonical(it.commitId) })
+        }
+
+    override suspend fun markMembershipAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+        check(request(ownerId, "mark_membership_acknowledged") {
+            put("conversation_id", receipt.conversationId)
+            put("commit_id", receipt.commitId)
+        }.jsonPrimitive.content == "true")
+    }
+
+    override suspend fun markMembershipActivated(ownerId: String, receipt: MlsRotationReceipt) {
+        check(request(ownerId, "mark_membership_activated") {
             put("conversation_id", receipt.conversationId)
             put("commit_id", receipt.commitId)
         }.jsonPrimitive.content == "true")

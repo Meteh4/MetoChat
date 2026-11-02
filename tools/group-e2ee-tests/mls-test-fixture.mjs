@@ -5,11 +5,12 @@ import { readFile } from "node:fs/promises";
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
-  withCommits = false,
+  withCommits = false, withGroupRemovals = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
-  const includeActivation = withActivation || includeNotifications || withCommits;
+  const includeCommits = withCommits || withGroupRemovals;
+  const includeActivation = withActivation || includeNotifications || includeCommits;
   await db.exec(`
 create role anon;
 create role authenticated;
@@ -123,6 +124,16 @@ create trigger conversation_participants_after_insert_notify
     for each row execute function public.handle_group_membership_notification();
     `);
   }
+  if (withGroupRemovals) {
+    await db.exec("alter table public.conversation_participants add column group_key_membership_token uuid not null default gen_random_uuid()");
+    // Reuse the REAL earlier membership-version trigger. The isolated fixture omits the older
+    // sender-key delivery tables, so it cannot apply that entire legacy migration verbatim.
+    const versionSql = await readFile(new URL("../../supabase/migrations/20261121120000_group_key_delivery.sql", import.meta.url), "utf8");
+    const start = versionSql.indexOf("create function public.bump_group_key_epoch_on_membership_change()");
+    const end = versionSql.indexOf("-- A changed recipient identity", start);
+    if (start < 0 || end <= start) throw new Error("production membership version trigger not found");
+    await db.exec(versionSql.slice(start, end));
+  }
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
     "20261203120000_mls_application_transport.sql",
@@ -137,9 +148,13 @@ create trigger conversation_participants_after_insert_notify
     ] : []),
     ...(includeNotifications ? ["20261210120000_mls_notifications_and_reads.sql"] : []),
     "20261211120000_mls_key_package_availability.sql",
-    ...(withCommits ? ["20261212120000_mls_encrypted_media.sql"] : []),
+    ...(includeCommits ? ["20261212120000_mls_encrypted_media.sql"] : []),
     ...(withExport ? ["20261213120000_mls_opaque_export.sql"] : []),
-    ...(withCommits ? ["20261218120000_mls_epoch_commit_transport.sql"] : []),
+    ...(includeCommits ? [
+      "20261218120000_mls_epoch_commit_transport.sql",
+      "20261219120000_mls_membership_state_roster.sql",
+    ] : []),
+    ...(withGroupRemovals ? ["20261220120000_mls_group_removal.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

@@ -14,6 +14,8 @@ import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupRemovalRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
@@ -83,6 +85,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseMlsConversationCreationRemoteDataSource) { bind<MlsConversationCreationRemoteDataSource>() }
     singleOf(::SupabaseMlsInitialWelcomeRemoteDataSource) { bind<MlsInitialWelcomeRemoteDataSource>() }
     singleOf(::SupabaseMlsEpochCommitRemoteDataSource) { bind<MlsEpochCommitRemoteDataSource>() }
+    singleOf(::SupabaseMlsGroupRemovalRemoteDataSource) { bind<MlsGroupRemovalRemoteDataSource>() }
     singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
     singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
 

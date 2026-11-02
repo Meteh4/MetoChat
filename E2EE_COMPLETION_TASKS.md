@@ -218,7 +218,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       application-feed, Welcome and private media access; joins/rejoins record the Commit order.
       The old application-only receive RPC is disabled after publication even with a cursor
       beyond the Commit. The KMP RPC transport and
-      product application reader fetches the unified event feed. The isolated suite is **15/15**
+      product application reader fetches the unified event feed. The isolated suite is **16/16**
       including additions, removals, account joins/rejoins, replay, stale writers, roles and targets.
       PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
       these migrations are not deployed. Never treat SQL receipts as native verification or lift
@@ -231,16 +231,43 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Kotlin now consumes a Commit in the real product feed, ACKs only after native persistence,
       retries lost ACKs and sender activation from the same durable attempt, and validates the
       exact relay state. An explicit same-roster sender entry point is available internally; group
-      edit UI and membership actions are not wired. Epoch-2 application send/receive/history and three-device tamper, restart,
+      edit UI was not wired in that v7 pass. Epoch-2 application send/receive/history and three-device tamper, restart,
       replay, interrupted-transaction and second-rotation tests are written. The Rust/Kotlin tests
       have **not run** in this sandbox. A new **v7 fresh-installation successor-join** path also
       validates the private KeyPackage, signed MLS Welcome sender/tree/group/epoch, full new roster
       and first-observed (unverified) pins atomically before a durable cursor/target ACK. Kotlin's
       foreground/reconnect inbox retries an exact native join and lost Welcome ACK; new devices
       cannot access pre-join history. Native and Kotlin tests for this path are written but not run.
-      This is NOT complete membership support: existing members' changed-roster Commits, sender
-      KeyPackage claims/additions/removals, authorized pin updates, independent trust decisions,
-      concurrent Commit resolution and live multi-installation validation remain open.
+      This is NOT complete membership support: group addition/leave UI, independent trust
+      decisions, concurrent Commit resolution and live multi-installation validation remain open.
+    - [x] **Code written (SQL 16/16; new Rust/Kotlin tests NOT compiled or run):** the v8 native
+      SQLCipher ledger now reserves a durable per-epoch Commit ID and exact target roster BEFORE
+      any remote KeyPackage claim. A changed-roster author validates each claimed package/ref,
+      stages an OpenMLS add/remove Commit plus optional successor Welcome and immutable outbox,
+      and resumes interrupted partial claims or uncertain publication with the SAME ID/wire.
+      Existing members process the signed predecessor-tree Commit, compare the complete
+      successor roster, update only first-observed (still UNVERIFIED) pins and persist the common
+      delivery cursor/ACK in one transaction. Historical application messages resolve their own
+      epoch's roster across both rotation and membership ledger rows; a new installation still
+      starts only at its Welcome epoch. The product feed dispatches both Commit kinds and retries
+      native ACK and author activation. The participant-scoped SQL state RPC now returns the
+      frozen predecessor roster; its isolated SQL regression and full 16-case suite passed.
+      Native tamper/rollback/restart/old-history/addition/removal tests and Kotlin feed/ACK tests
+      are written, NOT run. Identity approval is not implemented and `isVerifiedForSend` stays
+      false. Do not mark T09 accepted.
+    - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
+      `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
+      without a plaintext system event. The production participant-version trigger advances the
+      revision once; the RPC binds the exact author, Commit ID, frozen old roster and remaining
+      devices to an idempotent retry. Direct group participant INSERT/DELETE/identity rewrites in
+      enabled MLS groups are rejected; an unauthorized Commit ID cannot hijack the reserved
+      removal. SQL regression checks roles, retries, protected writes, ACK/activation and empty
+      plaintext messages. The Kotlin group repository now routes **removeMember** through the
+      native reservation BEFORE this RPC and the common Commit/feed/ACK/reconnect coordinator;
+      no activation is claimed from an RPC reply alone. If the native host, group role, directory
+      or transport is missing, it fails closed. Group add/leave, role and encrypted metadata
+      editing remain disabled; this code has not been compiled or run on a product device and
+      the migration has NOT been deployed.
 
 ## 3. Connect the engine to the actual apps — blocking
 
@@ -460,13 +487,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       proof of cryptographic validity.
     - **Acceptance:** PostgreSQL concurrency and RLS tests reject stale writers, unauthorized
       package/Welcome/message access, replay, and improperly advanced epochs.
-    - [x] **Code written (SQL 15/15; native/Kotlin builds not run):** the opaque ordered relay and
+    - [x] **Code written (SQL 16/16; native/Kotlin builds not run):** the opaque ordered relay and
       device-targeted Welcome transport are in place; see T09. This pass connects unchanged-roster
       native epoch rotations to the product's unified feed and receipt/activation retries, and
       adds a fresh-installation successor Welcome join/target ACK (native test code not run).
-      The server cannot authenticate the MLS Commit. Sender additions/removals, existing-member
-      changed-roster merges, live PostgreSQL concurrency/RLS, independent identity verification
-      and cross-platform product tests remain open; T15 acceptance is not complete.
+      The server cannot authenticate the MLS Commit. The added v8 changed-roster author/receiver
+      and recipient-scoped frozen state RPC are written but native/Kotlin builds remain unrun;
+      server group removal is now role-checked, exact-intent-bound and exercised in isolated SQL;
+      group add/leave and encrypted metadata, live PostgreSQL concurrency/RLS, independent
+      identity verification and cross-platform product tests remain open. T15 acceptance is
+      not complete.
 - [ ] **T16 — Close *all* plaintext and old-client bypasses.** Audit and test direct/group creation,
       edits, media/upload references, group metadata, system rows, URL unfurl, Storage policies,
       privileged services, and remaining legacy RPC `EXECUTE` grants. Enforce a minimum client

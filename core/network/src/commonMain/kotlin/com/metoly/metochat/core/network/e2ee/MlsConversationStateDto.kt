@@ -12,4 +12,7 @@ public data class MlsConversationStateDto(
     @SerialName("group_id") val groupId: String,
     val epoch: Long,
     @SerialName("membership_revision") val membershipRevision: Int,
+    /** Frozen server epoch roster. A missing value (old relay) blocks membership publication;
+     * native SQLCipher pins and signed MLS tree remain the actual membership validators. */
+    val roster: List<MlsWireRecipientDto> = emptyList(),
 )

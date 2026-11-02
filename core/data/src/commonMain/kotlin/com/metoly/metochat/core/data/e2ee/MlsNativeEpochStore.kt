@@ -8,10 +8,10 @@ import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Same owner-bound SQLCipher/OpenMLS handle as application sends and initial Welcome. These
- * operations authorize ONLY same-roster rotations. New-installation successor Welcome receive is
- * a separate interface; changed-roster Commit publication/merge remains unsupported. A server
- * receipt must never satisfy independent verification. */
+/** Same owner-bound SQLCipher/OpenMLS handle as application sends and initial Welcome. This
+ * narrow interface accepts ONLY same-roster rotations; [MlsNativeMembershipStore] handles
+ * changed rosters and [MlsNativeEpochWelcomeStore] handles a new installation's successor join.
+ * A server receipt must never satisfy independent verification. */
 internal interface MlsNativeEpochStore {
     /** Native commits the pending MLS state and immutable retry wire before any publication. */
     suspend fun prepareRotation(ownerId: String, conversationId: String, commitId: String,

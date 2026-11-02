@@ -107,6 +107,10 @@ try {
   await as(alice, aliceSession);
   assert.equal((await db.query("select activate_mls_initial_conversation($1,$2,$3) as active",
     [aliceDevice, group, bootstrap])).rows[0].active, true);
+  assert.deepEqual((await state()).roster, initialRoster);
+  await as(outsider, outsiderSession);
+  await fails(state(), "ML006"); // The frozen predecessor is participant-scoped.
+  await as(alice, aliceSession);
 
   const app1 = (await send("00000000-0000-0000-0000-000000000001", 1, initialRoster, 12)).rows[0];
   await fails(post(epochTwo, 3, initialRoster, 14), "ML015");
@@ -223,6 +227,7 @@ try {
   await ack(epochThree, aliceDevice);
   await activate(epochThree);
   assert.equal((await state()).epoch, 3);
+  assert.deepEqual((await state()).roster, addedRoster);
   const app3 = (await send("00000000-0000-0000-0000-000000000007", 3, addedRoster, 26)).rows[0];
   await as(bob, bobTabletSession);
   assert.deepEqual((await events(bobTablet, added.delivery_order)).rows.map((row) => row.application_message.id), [app3.id]);
@@ -250,6 +255,7 @@ try {
   await as(alice, aliceSession);
   await ack(epochFour, aliceDevice);
   await activate(epochFour);
+  assert.deepEqual((await state()).roster, removedRoster);
   const app4 = (await send("00000000-0000-0000-0000-000000000008", 4, removedRoster, 29)).rows[0];
   assert.ok(app4.delivery_order > removed.delivery_order);
   await db.query("insert into auth.sessions(id,user_id) values($1,$2)", [bobSession, bob]);

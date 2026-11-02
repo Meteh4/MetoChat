@@ -28,6 +28,11 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
+import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.test.Test
@@ -67,12 +72,18 @@ internal class MlsApplicationMessagesTest {
         hasLocalVault: (suspend (String) -> Boolean)? = null,
         epochRemote: MlsEpochCommitRemoteDataSource? = null,
         epochNative: MlsNativeEpochStore? = null,
+        membershipNative: MlsNativeMembershipStore? = null,
+        directoryRemote: MlsKeyPackageRemoteDataSource? = null,
+        groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
         owner = owner, applicationScope = backgroundScope, verifiedForSend = checkVerified,
         hasLocalVault = hasLocalVault, epochRemote = epochRemote,
         installationId = { device }, epochNative = epochNative,
+        membershipNative = membershipNative,
+        directoryRemote = directoryRemote,
+        groupRemovalRemote = groupRemovalRemote,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -711,6 +722,104 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun changedRosterRequiresNativeMembershipAndLostAckRetriesBeforeSuccessorMessage() = runTest {
+        val oldRoster = listOf(
+            com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto(
+                alice, 1, device, "first-observed-alice", "metochat:mls:v1:$alice:$device"),
+            com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto(
+                bob, 1, "peer-phone-01", "first-observed-bob", "metochat:mls:v1:$bob:peer-phone-01"),
+        )
+        val first = remote.row("99999999-9999-9999-9999-999999999986", client,
+            conversation, bob).copy(roster = oldRoster)
+        val nextClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa86"
+        val next = remote.row("99999999-9999-9999-9999-999999999987", nextClient,
+            conversation, bob, deliveryOrder = 3).copy(epoch = 2, roster = oldRoster)
+        native.incomingContent[first.id] = text(client, "before membership")
+        native.incomingContent[next.id] = text(nextClient, "after membership")
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb86"
+        val updated = oldRoster.map { if (it.userId == bob) it.copy(revision = 2) else it } +
+            com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto(
+                bob, 2, "bob-tablet-02", "new-first-observed-key",
+                "metochat:mls:v1:$bob:bob-tablet-02")
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "peer-phone-01", groupId,
+            1, 2, 1, 2, first.roster, updated, "signed-opaque-commit", 1, 2, first.createdAt)
+        val feed = FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("application", 1, applicationMessage = first),
+            MlsEpochEventDto("commit", 2, epochCommit = commit),
+            MlsEpochEventDto("application", 3, applicationMessage = next),
+        ))
+        // No membership store must STOP rather than accidentally using the rotation path.
+        val missing = service(epochRemote = feed, epochNative = FakeMlsRotationStore(native, alice))
+        assertTrue(runCatching { missing.syncForPreview(conversation) }.isFailure)
+        assertEquals(1, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        val membership = FakeMlsMembershipStore(native, alice)
+        feed.failNextAcknowledge = true
+        feed.onAcknowledge = { check(native.receiveCursor(alice, conversation) == MlsReceiveCursor(2, id)) }
+        val service = service(epochRemote = feed, membershipNative = membership)
+        val results = watch(service)
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertEquals(listOf(id), membership.applied)
+        assertEquals(2, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(listOf(first.id), native.completed)
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(id), feed.acknowledged)
+        assertEquals(listOf(id), membership.applied, "An ACK retry must not merge a Commit again")
+        assertEquals(listOf(first.id, next.id), native.completed)
+        assertEquals(3, native.receiveCursor(alice, conversation)?.deliveryOrder)
+    }
+
+    @Test
+    fun groupRemovalReservesBeforeServerMutationAndRetriesTheSameCommitAfterLostReply() = runTest {
+        val tablet = "alice-tablet-02"
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(alice, 1, tablet, "key-two", "metochat:mls:v1:$alice:$tablet"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-three", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val directory = FakeMlsDirectory().apply {
+            rows = roster.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val calls = mutableListOf<String>()
+        val mutation = object : MlsGroupRemovalRemoteDataSource {
+            override suspend fun removeMember(
+                senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+                fromRevision: Int, targetUserId: String, toRoster: List<MlsWireRecipientDto>,
+            ): Boolean {
+                assertEquals(membership.reserved?.intent?.commitId, commitId,
+                    "the local native reservation MUST exist before any server mutation")
+                assertEquals(bob, targetUserId)
+                assertEquals(roster.filterNot { it.userId == bob }, toRoster)
+                assertEquals(1L, fromEpoch)
+                assertEquals(1, fromRevision)
+                calls += commitId
+                if (calls.size == 1) {
+                    directory.rows = toRoster.map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                        it.deviceId, it.signatureKey, it.credentialIdentity, 2) }
+                    error("simulated lost result AFTER server removed the account")
+                }
+                return true
+            }
+        }
+        val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory,
+            groupRemovalRemote = mutation)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.removeGroupMember(conversation, bob))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(1, calls.size)
+        // The fake cannot construct a real OpenMLS Commit; production native tests cover that
+        // stage. The retry reaches this stage using the SAME server mutation and Commit ID.
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.removeGroupMember(conversation, bob))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(listOf(calls.first(), calls.first()), calls)
+    }
+
+    @Test
     fun ownerChangeDuringFetchDoesNotCommitAnotherAccountsWire() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999993", client, conversation, bob)
         remote.rows += row
@@ -748,6 +857,54 @@ private class FakeMlsRotationStore(
         check(ownerId == owner && awaiting.remove(receipt))
     }
     override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) =
+        error("Unused")
+}
+
+/** Only the product ordering/ACK seam is faked; Rust tests cover OpenMLS signatures. */
+private class FakeMlsMembershipStore(
+    private val application: FakeMlsApplicationStore, private val owner: String,
+) : MlsNativeMembershipStore {
+    val applied = mutableListOf<String>()
+    private val awaiting = mutableListOf<MlsRotationReceipt>()
+    var reserved: MlsReservedMembership? = null
+        private set
+    var reservationCalls = 0
+        private set
+
+    override suspend fun reserveMembership(ownerId: String, conversationId: String, commitId: String,
+        state: MlsConversationStateDto,
+        toRevision: Int, toRoster: List<MlsWireRecipientDto>,
+    ): MlsReservedMembership {
+        check(ownerId == owner && reserved == null)
+        reservationCalls++
+        return MlsReservedMembership(ownerId, MlsMembershipIntent(conversationId, commitId,
+            state.groupId, state.epoch, state.membershipRevision, toRevision, toRoster)).also {
+            reserved = it
+        }
+    }
+    override suspend fun pendingMemberships(ownerId: String): List<MlsReservedMembership> {
+        check(ownerId == owner)
+        return listOfNotNull(reserved)
+    }
+    override suspend fun prepareMembership(ownerId: String, conversationId: String,
+        claimed: List<MlsClaimedKeyPackageDto>): MlsProtectedMembership = error("Unused")
+    override suspend fun loadPreparedMembership(ownerId: String,
+        conversationId: String): MlsProtectedMembership? = null
+    override suspend fun applyMembership(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
+        check(ownerId == owner && row.commitId !in applied)
+        application.advanceRotationForTest(row.conversationId, row.commitId, row.deliveryOrder)
+        applied += row.commitId
+        awaiting += MlsRotationReceipt(row.conversationId, row.commitId)
+        return true
+    }
+    override suspend fun unacknowledgedMemberships(ownerId: String): List<MlsRotationReceipt> {
+        check(ownerId == owner)
+        return awaiting.toList()
+    }
+    override suspend fun markMembershipAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+        check(ownerId == owner && awaiting.remove(receipt))
+    }
+    override suspend fun markMembershipActivated(ownerId: String, receipt: MlsRotationReceipt) =
         error("Unused")
 }
 

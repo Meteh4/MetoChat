@@ -1,0 +1,222 @@
+use super::*;
+use crate::{application::ApplicationError,
+    epoch_join::EpochWelcomeDelivery,
+    membership::{MembershipDelivery, MembershipError, MembershipIntent, MembershipOutcome}};
+
+const REMOVE: [u8; 16] = [0xa1; 16];
+const ADD: [u8; 16] = [0xa2; 16];
+
+fn initial_group(fixture: &Fixture) -> PreparedWelcome {
+    let welcome = fixture.prepare().unwrap();
+    assert_eq!(fixture.accept(&fixture.bob, &welcome), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.accept(&fixture.tablet, &welcome), Ok(JoinOutcome::Applied));
+    welcome
+}
+
+fn remove_intent(fixture: &Fixture, group: [u8; 32]) -> MembershipIntent {
+    MembershipIntent { conversation_id: CONVERSATION, commit_id: REMOVE, group_id: group,
+        from_epoch: 1, from_revision: REVISION, to_revision: REVISION,
+        to_roster: fixture.members[..2].to_vec() }
+}
+
+fn removal<'a>(fixture: &'a Fixture, group: [u8; 32], commit: &'a [u8],
+    target: &'a [Member]) -> MembershipDelivery<'a> {
+    MembershipDelivery { conversation_id: CONVERSATION, commit_id: REMOVE, group_id: group,
+        sender_id: ALICE, sender_device_id: &fixture.alice.member.device_id,
+        from_epoch: 1, to_epoch: 2, from_revision: REVISION, to_revision: REVISION,
+        from_roster: &fixture.members, to_roster: target, commit_wire: commit,
+        wire_version: 1, delivery_order: 15 }
+}
+
+#[test]
+fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let intent = remove_intent(&fixture, group);
+    assert_eq!(fixture.alice.store.reserve_membership(&intent), Ok(intent.clone()));
+    // A crash before any package claim cannot produce a different Commit ID.
+    let reopened = fixture.alice.reopen();
+    assert_eq!(reopened.pending_memberships(), Ok(vec![intent.clone()]));
+    let mut different = intent.clone();
+    different.commit_id = [0xb1; 16];
+    assert_eq!(reopened.reserve_membership(&different), Err(MembershipError::Conflict));
+    assert_eq!(reopened.reserve_membership(&intent), Ok(intent.clone()));
+    let prepared = reopened.prepare_membership(CONVERSATION, &[]).unwrap();
+    assert_eq!(prepared.intent, intent);
+    assert!(prepared.recipients.is_empty());
+    assert!(prepared.welcome_wire.is_none());
+    assert_eq!(reopened.load_prepared_membership(CONVERSATION).unwrap(), Some(prepared.clone()));
+    assert_eq!(reopened.prepare_membership(CONVERSATION, &[]), Ok(prepared.clone()));
+
+    let row = removal(&fixture, group, &prepared.commit_wire, &intent.to_roster);
+    let mut tampered = prepared.commit_wire.clone();
+    *tampered.last_mut().unwrap() ^= 1;
+    let bad = removal(&fixture, group, &tampered, &intent.to_roster);
+    assert_eq!(fixture.bob.store.accept_membership_commit(&bad),
+        Err(MembershipError::InvalidCommit));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
+    assert_eq!(fixture.bob.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
+    assert_eq!(fixture.bob.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    assert_eq!(reopened.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    assert_eq!(reopened.accept_membership_commit(&row), Ok(MembershipOutcome::AlreadyStored));
+    assert_eq!(fixture.bob.store.unacknowledged_memberships(), Ok(vec![(CONVERSATION, REMOVE)]));
+    assert_eq!(reopened.unacknowledged_memberships(), Ok(vec![(CONVERSATION, REMOVE)]));
+    assert_eq!(fixture.bob.store.mark_membership_acknowledged(CONVERSATION, REMOVE), Ok(()));
+    assert_eq!(reopened.mark_membership_acknowledged(CONVERSATION, REMOVE), Ok(()));
+    assert_eq!(reopened.mark_membership_activated(CONVERSATION, REMOVE), Ok(()));
+    assert_eq!(reopened.pending_memberships(), Ok(vec![]));
+    assert_eq!(reopened.mark_membership_activated(CONVERSATION, REMOVE), Ok(()));
+    assert_eq!(reopened.epoch_snapshot(CONVERSATION, group, 1).unwrap().members.len(), 3);
+    assert_eq!(reopened.epoch_snapshot(CONVERSATION, group, 2).unwrap().members.len(), 2);
+    assert_eq!(reopened.application_cursor(CONVERSATION).unwrap().unwrap().message_id, REMOVE);
+    // A removed member retains only the old epoch group and never receives successor secrets.
+    assert_eq!(fixture.tablet.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
+}
+
+#[test]
+fn failed_inbox_insert_rolls_back_mls_merge_pins_and_cursor() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let intent = remove_intent(&fixture, group);
+    fixture.alice.store.reserve_membership(&intent).unwrap();
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    let row = removal(&fixture, group, &prepared.commit_wire, &intent.to_roster);
+    fixture.bob.store.connection().execute_batch("create trigger fail_membership
+        before insert on mls_membership_inbox
+        begin select raise(abort, 'simulated interrupted membership'); end;").unwrap();
+    assert_eq!(fixture.bob.store.accept_membership_commit(&row), Err(MembershipError::Storage));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
+    assert_eq!(fixture.bob.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
+    assert_eq!(fixture.bob.store.check_roster(&fixture.members).unwrap(),
+        serde_json::to_vec(&fixture.members).unwrap());
+    fixture.bob.store.connection().execute_batch("drop trigger fail_membership").unwrap();
+    assert_eq!(fixture.bob.reopen().accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+}
+
+#[test]
+fn second_epoch_transition_adds_new_device_and_welcome_cannot_import_old_keys() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let first = remove_intent(&fixture, group);
+    fixture.alice.store.reserve_membership(&first).unwrap();
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    let row = removal(&fixture, group, &prepared.commit_wire, &first.to_roster);
+    assert_eq!(fixture.bob.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    assert_eq!(fixture.alice.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    fixture.alice.store.mark_membership_activated(CONVERSATION, REMOVE).unwrap();
+
+    let new_device = Device::new(fixture._directory.path(), "bob-desktop", BOB,
+        0x94, "bob-desktop-03", 8);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let package = new_device.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+    let mut target = first.to_roster.clone();
+    target[1].directory_revision = 8;
+    target.push(new_device.member.clone());
+    let intent = MembershipIntent { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, from_epoch: 2, from_revision: REVISION, to_revision: REVISION,
+        to_roster: target.clone() };
+    assert_eq!(fixture.alice.store.reserve_membership(&intent), Ok(intent.clone()));
+    let claimed = ClaimedPackage { target: PackageTarget {
+        member: new_device.member.clone(), package_ref: package.reference,
+    }, wire: package.wire.clone() };
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[claimed]).unwrap();
+    assert_eq!(prepared.recipients.len(), 1);
+    assert!(prepared.welcome_wire.is_some());
+    let commit = MembershipDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, sender_id: ALICE, sender_device_id: &fixture.alice.member.device_id,
+        from_epoch: 2, to_epoch: 3, from_revision: REVISION, to_revision: REVISION,
+        from_roster: &first.to_roster, to_roster: &target,
+        commit_wire: &prepared.commit_wire, wire_version: 1, delivery_order: 16 };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&commit), Ok(MembershipOutcome::Applied));
+    assert_eq!(fixture.alice.store.accept_membership_commit(&commit), Ok(MembershipOutcome::Applied));
+    let welcome = EpochWelcomeDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id,
+        from_epoch: 2, to_epoch: 3, from_revision: REVISION, to_revision: REVISION,
+        from_roster: &first.to_roster, to_roster: &target,
+        own_package_ref: package.reference,
+        welcome_wire: prepared.welcome_wire.as_ref().unwrap(),
+        wire_version: 1, delivery_order: 16 };
+    assert_eq!(new_device.store.accept_epoch_welcome(&welcome), Ok(JoinOutcome::Applied));
+    assert_eq!(new_device.store.epoch_snapshot(CONVERSATION, group, 2).err(),
+        Some(ApplicationError::StaleEpoch));
+    assert_eq!(fixture.alice.store.epoch_snapshot(CONVERSATION, group, 1).unwrap().members.len(), 3);
+    assert_eq!(fixture.alice.store.epoch_snapshot(CONVERSATION, group, 2).unwrap().members.len(), 2);
+    assert_eq!(fixture.alice.store.epoch_snapshot(CONVERSATION, group, 3).unwrap().members.len(), 3);
+    assert_eq!(fixture.alice.store.pending_memberships(), Ok(vec![intent]));
+    fixture.alice.store.mark_membership_activated(CONVERSATION, ADD).unwrap();
+    assert!(fixture.alice.store.pending_memberships().unwrap().is_empty());
+}
+
+#[test]
+fn historical_ciphertext_remains_bound_to_old_signed_roster_after_device_removal() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let old_client = [0xc1; 16];
+    let old_content = bound_content(CONVERSATION, old_client, "old member era");
+    let old = fixture.alice.store.prepare_application(CONVERSATION, old_client,
+        &old_content, group, 1, REVISION).unwrap();
+    let old_row = delivery(&old, &fixture.alice.member, [0xc2; 16], 1);
+    fixture.alice.store.acknowledge_application(old_client, old_row.message_id,
+        old_row.created_at_us).unwrap();
+    for device in [&fixture.alice, &fixture.bob] {
+        device.store.stage_application(&old_row).unwrap();
+        device.store.complete_application(&old_row).unwrap();
+    }
+    let intent = remove_intent(&fixture, group);
+    fixture.alice.store.reserve_membership(&intent).unwrap();
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    let row = removal(&fixture, group, &prepared.commit_wire, &intent.to_roster);
+    let row = MembershipDelivery { delivery_order: 2, ..row };
+    fixture.bob.store.accept_membership_commit(&row).unwrap();
+    fixture.alice.store.accept_membership_commit(&row).unwrap();
+    fixture.alice.store.mark_membership_activated(CONVERSATION, REMOVE).unwrap();
+    for device in [&fixture.alice, &fixture.bob] {
+        let history = device.store.application_history(CONVERSATION, None, 10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].content, old_content);
+        assert_eq!(history[0].epoch, 1);
+    }
+    let new_client = [0xc3; 16];
+    let new_content = bound_content(CONVERSATION, new_client, "removed member has no key");
+    let new = fixture.alice.store.prepare_application(CONVERSATION, new_client,
+        &new_content, group, 2, REVISION).unwrap();
+    let fresh = delivery(&new, &fixture.alice.member, [0xc4; 16], 3);
+    fixture.alice.store.acknowledge_application(new_client, fresh.message_id,
+        fresh.created_at_us).unwrap();
+    for device in [&fixture.alice, &fixture.bob] {
+        device.store.stage_application(&fresh).unwrap();
+        device.store.complete_application(&fresh).unwrap();
+        let history = device.store.application_history(CONVERSATION, None, 10).unwrap();
+        assert_eq!(history.iter().map(|item| item.epoch).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(history[1].content, old_content);
+    }
+    assert_eq!(fixture.tablet.store.epoch_snapshot(CONVERSATION, group, 2).err(),
+        Some(ApplicationError::StaleEpoch));
+}
+
+#[test]
+fn changed_sender_key_or_delivery_order_cannot_replay_the_signed_transition() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let intent = remove_intent(&fixture, group);
+    fixture.alice.store.reserve_membership(&intent).unwrap();
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    let row = removal(&fixture, group, &prepared.commit_wire, &intent.to_roster);
+    let mut swapped = intent.to_roster.clone();
+    swapped[1].signature_key = [0x52; 32];
+    assert_eq!(fixture.bob.store.accept_membership_commit(&removal(&fixture, group,
+        &prepared.commit_wire, &swapped)), Err(MembershipError::UntrustedRoster));
+    let wrong_sender = MembershipDelivery {
+        sender_id: BOB, sender_device_id: &fixture.bob.member.device_id, ..row
+    };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&wrong_sender),
+        Err(MembershipError::WrongSigner));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
+    assert_eq!(fixture.bob.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    let reordered = MembershipDelivery { delivery_order: 16, ..row };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&reordered),
+        Err(MembershipError::Conflict));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap().unwrap().message_id,
+        REMOVE);
+}

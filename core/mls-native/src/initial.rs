@@ -484,7 +484,7 @@ impl MlsDeviceStore {
         self.check_ref("mls_accepted_refs", reference, conversation_id)
     }
 
-    fn check_claimed_ref(&self, reference: [u8; 32], conversation_id: [u8; 16])
+    pub(crate) fn check_claimed_ref(&self, reference: [u8; 32], conversation_id: [u8; 16])
         -> Result<(), BootstrapError> {
         self.check_ref("mls_claimed_refs", reference, conversation_id)
     }

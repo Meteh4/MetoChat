@@ -900,3 +900,8 @@ fn session_abi_roundtrips_same_roster_commit_and_native_receipt_without_trust_up
 mod epoch_join_tests {
     include!("epoch_join_tests.rs");
 }
+
+// Reuse the identical three-owner-bound-device fixture for signed membership transitions.
+// These are native tests, not a substitute for Android/iOS/Desktop integration.
+#[path = "membership_tests.rs"]
+mod membership_tests;
