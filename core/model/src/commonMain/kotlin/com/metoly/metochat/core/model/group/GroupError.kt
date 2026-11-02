@@ -47,6 +47,11 @@ public sealed interface GroupError {
     @Serializable
     public data object AwaitingEncryption : GroupError
 
+    /** A new member's installation has no fresh KeyPackage. A native reservation may already
+     * exist, so the same selection/Commit must be retried after that device replenishes. */
+    @Serializable
+    public data object RecipientPackagesUnavailable : GroupError
+
     /** The native wire was committed; its relay outcome is ambiguous. Never assume it failed. */
     @Serializable
     public data object ConfirmationUnknown : GroupError

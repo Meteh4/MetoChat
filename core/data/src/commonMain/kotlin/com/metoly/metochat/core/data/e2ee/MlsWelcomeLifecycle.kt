@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Cold-start, foreground and reconnect work for a real native MLS installation. The recipient
@@ -74,8 +75,13 @@ internal class MlsWelcomeLifecycle(
                 now >= previous.at &&
                 now - previous.at < (if (previous.healthy) 15.minutes else 1.minutes)
             ) return@withLock previous.healthy
+            // An unresponsive enrollment RPC must not hold every other chat's Welcome/Commit
+            // inbox indefinitely. Cancellation preserves the native exact-package outbox; it
+            // will be confirmed/replayed on a later foreground pass, never regenerated here.
             val outcome = try {
-                supply.refreshExisting(ownerId, deviceId, now)
+                withTimeoutOrNull(PACKAGE_REFRESH_TIMEOUT_MILLIS) {
+                    supply.refreshExisting(ownerId, deviceId, now)
+                } ?: MlsEnrollmentOutcome.RemoteUnavailable
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -91,12 +97,22 @@ internal class MlsWelcomeLifecycle(
         }
     }
 
+    private companion object {
+        const val PACKAGE_REFRESH_TIMEOUT_MILLIS = 45_000L
+    }
+
     fun start(scope: CoroutineScope) {
         scope.launch {
             combine(owner.userId, network.isOnline, liveUpdates.isAppInForeground) { userId, online, foreground ->
-                userId != null && online && foreground
-            }.collectLatest { active ->
-                if (active) {
+                if (online && foreground) userId else null
+            }.collectLatest { activeOwner ->
+                // Keep the owner ID in the emission: a direct account A -> B change must cancel
+                // A's in-flight RPC and restart immediately, even while both remain online.
+                if (activeOwner == null) {
+                    // Packages may have been claimed while backgrounded or offline. Re-entry
+                    // must check immediately, not reuse an earlier healthy 15-minute result.
+                    supplyLock.withLock { lastSupplyAttempt = null }
+                } else {
                     while (currentCoroutineContext().isActive) {
                         try {
                             synchronizeOnce()

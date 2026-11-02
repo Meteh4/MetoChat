@@ -10,6 +10,7 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_encryption_unavailable
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_awaiting_encryption
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_recipient_packages_unavailable
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_verification_required
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_confirmation_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_network
@@ -39,6 +40,12 @@ class GroupErrorMessagesTest {
         assertEquals(Res.string.groups_error_awaiting_encryption,
             GroupError.AwaitingEncryption.message())
         assertEquals(Res.string.groups_error_network, GroupError.Network.message())
+    }
+
+    @Test
+    fun `a missing recipient package is not presented as an already confirmed group change`() {
+        assertEquals(Res.string.groups_error_recipient_packages_unavailable,
+            GroupError.RecipientPackagesUnavailable.message())
     }
 
     @Test

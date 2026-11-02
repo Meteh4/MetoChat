@@ -3,6 +3,9 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.common.RemoteErrorCodes
+import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageMentions
@@ -86,6 +89,9 @@ internal sealed interface MlsEpochRotationOutcome {
     /** Only an explicit device-only request may report an unchanged complete roster. */
     data object AlreadyCurrent : MlsEpochRotationOutcome
     data object AwaitingReceipts : MlsEpochRotationOutcome
+    /** A target cannot provide a fresh one-time package. A native reservation MAY exist:
+     * the owner must retry the same selection/Commit, never silently abandon it. */
+    data object RecipientPackagesUnavailable : MlsEpochRotationOutcome
     data object RetryExactCommit : MlsEpochRotationOutcome
     data object Conflict : MlsEpochRotationOutcome
     data object Unavailable : MlsEpochRotationOutcome
@@ -135,6 +141,9 @@ internal class MlsApplicationMessages(
     private val groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
     private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
     private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
+    private val remoteCodeOf: (Throwable) -> String? = {
+        (it.toRemoteFailure() as? RemoteFailure.Domain)?.code
+    },
 ) {
     @Serializable
     private data class Window(
@@ -1617,8 +1626,20 @@ internal class MlsApplicationMessages(
                     if (live.first != state.roster || live.second != state.membershipRevision) {
                         return@withLock MlsEpochRotationOutcome.Conflict
                     }
-                    val planned = if (targets.size == 1) addition.plan(device, conversationId, targets.single())
+                    val planned = try {
+                        if (targets.size == 1) addition.plan(device, conversationId, targets.single())
                         else addition.planBatch(device, conversationId, targets)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                        if (remoteCodeOf(error) == RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE) {
+                            // No reservation exists. Do not invent a pending Commit just because
+                            // this target must replenish its public one-time packages.
+                            return@withLock MlsEpochRotationOutcome.RecipientPackagesUnavailable
+                        }
+                        throw error
+                    }
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                     val next = planned.toRoster
                     val newMembers = next.filter { it.userId in selected }
@@ -1792,11 +1813,23 @@ internal class MlsApplicationMessages(
                 ) {
                     val mutation = groupAdditionRemote ?: return@withLock MlsEpochRotationOutcome.Unavailable
                     val targets = addedAccounts.sorted()
-                    val applied = if (targets.size == 1) mutation.addMember(device, conversationId,
-                        intent.commitId, intent.fromEpoch, intent.fromMembershipRevision,
-                        targets.single(), intent.toRoster)
-                    else mutation.addMembers(device, conversationId, intent.commitId,
-                        intent.fromEpoch, intent.fromMembershipRevision, targets, intent.toRoster)
+                    val applied = try {
+                        if (targets.size == 1) mutation.addMember(device, conversationId,
+                            intent.commitId, intent.fromEpoch, intent.fromMembershipRevision,
+                            targets.single(), intent.toRoster)
+                        else mutation.addMembers(device, conversationId, intent.commitId,
+                            intent.fromEpoch, intent.fromMembershipRevision, targets, intent.toRoster)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                        if (remoteCodeOf(error) == RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE) {
+                            // A package disappeared after planning. Keep the EXACT native ID;
+                            // a later retry must not mutate another selection or forge success.
+                            return@withLock MlsEpochRotationOutcome.RecipientPackagesUnavailable
+                        }
+                        throw error
+                    }
                     if (!applied) return@withLock MlsEpochRotationOutcome.RetryExactCommit
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 }
@@ -1811,11 +1844,23 @@ internal class MlsApplicationMessages(
                     val claimed = mutableListOf<MlsClaimedKeyPackageDto>()
                     for (added in intent.toRoster) {
                         if (state.roster.any { it.userId == added.userId && it.deviceId == added.deviceId }) continue
-                        val packageRow = transport.claimPackage(device, conversationId,
-                            intent.commitId, intent.fromEpoch, added.userId,
-                            added.deviceId ?: return@withLock MlsEpochRotationOutcome.Conflict,
-                            added.revision,
-                            added.signatureKey ?: return@withLock MlsEpochRotationOutcome.Conflict)
+                        val packageRow = try {
+                            transport.claimPackage(device, conversationId,
+                                intent.commitId, intent.fromEpoch, added.userId,
+                                added.deviceId ?: return@withLock MlsEpochRotationOutcome.Conflict,
+                                added.revision,
+                                added.signatureKey ?: return@withLock MlsEpochRotationOutcome.Conflict)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                            if (remoteCodeOf(error) == RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE) {
+                                // Another chat consumed the last package after the atomic
+                                // participant mutation. The reserved Commit remains recoverable.
+                                return@withLock MlsEpochRotationOutcome.RecipientPackagesUnavailable
+                            }
+                            throw error
+                        }
                         if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                         if (packageRow.revision != added.revision ||
                             packageRow.signatureKey != added.signatureKey ||

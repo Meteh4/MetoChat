@@ -57,6 +57,7 @@
     <string name="groups_error_session">Your session has expired. Please sign in again.</string>
     <string name="groups_error_network">Couldn't confirm the server response. Please try again when connected.</string>
     <string name="groups_error_awaiting_encryption">Waiting for the other devices to confirm secure group setup or the member change. The group name is not confirmed yet; messages remain paused.</string>
+    <string name="groups_error_recipient_packages_unavailable">One or more devices need to open MetoChat to refresh their encryption keys. The secure member change is not complete yet. Retry the same selection later; the app will not make an unencrypted change.</string>
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
     <string name="groups_error_encryption_unavailable">This secure group action could not finish. The app will not fall back to an unencrypted change.</string>

@@ -130,6 +130,10 @@ internal object RemoteErrorCodes {
     /** The old message/media path was used for an MLS-only conversation (ML012). */
     const val MLS_REQUIRED: String = "ML012"
 
+    /** No fresh one-time MLS package, or a package was already consumed (ML005).
+     * Group-add plans use this ONLY as an availability refusal, never as identity proof. */
+    const val MLS_PACKAGE_UNAVAILABLE: String = "ML005"
+
     /** An MLS writer has no live registered installation for the current GoTrue session. */
     const val MLS_DEVICE_SESSION_REQUIRED: String = "ML002"
 

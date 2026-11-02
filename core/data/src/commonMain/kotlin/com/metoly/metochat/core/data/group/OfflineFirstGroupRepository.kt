@@ -544,6 +544,8 @@ internal class OfflineFirstGroupRepository(
                 AppResult.Success(Unit)
             }
             MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
+            MlsEpochRotationOutcome.RecipientPackagesUnavailable ->
+                AppResult.Failure(GroupError.RecipientPackagesUnavailable)
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,
@@ -575,6 +577,8 @@ internal class OfflineFirstGroupRepository(
                 AppResult.Success(Unit)
             }
             MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
+            MlsEpochRotationOutcome.RecipientPackagesUnavailable ->
+                AppResult.Failure(GroupError.EncryptionUnavailable)
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,

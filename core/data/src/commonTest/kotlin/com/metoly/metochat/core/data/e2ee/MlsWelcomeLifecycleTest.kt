@@ -24,6 +24,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,8 +43,9 @@ internal class MlsWelcomeLifecycleTest {
     private val application = FakeApplication()
     private val network = FakeNetworkMonitor(true)
     private val foreground = object : LiveUpdatesRepository {
-        override val isAppInForeground: StateFlow<Boolean> = MutableStateFlow(true)
-        override fun setAppInForeground(isInForeground: Boolean) = Unit
+        private val active = MutableStateFlow(true)
+        override val isAppInForeground: StateFlow<Boolean> = active
+        override fun setAppInForeground(isInForeground: Boolean) { active.value = isInForeground }
     }
     private val deviceId get() = if (owner.userId.value == fixture.bob) fixture.bobDevice else fixture.aliceDevice
     private val identity = object : DeviceIdentity {
@@ -304,6 +306,106 @@ internal class MlsWelcomeLifecycleTest {
         store.enrolled = false
         assertEquals(false, coordinator.synchronizeOnce())
         assertEquals(3, calls.size, "an absent vault never triggers signer enrollment")
+    }
+
+    @Test
+    fun returningToForegroundOrOnlineRechecksPackagesWithoutWaitingFifteenMinutes() = runTest {
+        var checks = 0
+        val supply = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome {
+                checks++
+                return MlsEnrollmentOutcome.Available(25)
+            }
+        }
+        lifecycle(native, packageSupply = supply,
+            dispatcher = StandardTestDispatcher(testScheduler)).start(backgroundScope)
+        runCurrent()
+        assertEquals(1, checks)
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(1, checks, "an uninterrupted foreground tick should keep the healthy cache")
+
+        foreground.setAppInForeground(false)
+        runCurrent()
+        foreground.setAppInForeground(true)
+        runCurrent()
+        assertEquals(2, checks, "a newly reopened app must check packages claimed in background")
+        network.isOnline.value = false
+        runCurrent()
+        network.isOnline.value = true
+        runCurrent()
+        assertEquals(3, checks, "reconnect must also retry immediately, not after fifteen minutes")
+    }
+
+    @Test
+    fun directAccountSwitchCancelsOldForegroundWorkAndStartsTheNewOwnerImmediately() = runTest {
+        val bobStore = native
+        val store = object : MlsNativeSessionStore by bobStore {
+            override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
+                ownerId == fixture.bob && deviceId == fixture.bobDevice ||
+                    ownerId == fixture.alice && deviceId == fixture.aliceDevice
+        }
+        val started = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        val supply = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome {
+                started += ownerId
+                if (ownerId == fixture.bob) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled += ownerId
+                    }
+                }
+                return MlsEnrollmentOutcome.Available(25)
+            }
+        }
+        lifecycle(store, packageSupply = supply,
+            dispatcher = StandardTestDispatcher(testScheduler)).start(backgroundScope)
+        runCurrent()
+        assertEquals(listOf(fixture.bob), started)
+        assertEquals(emptyList(), cancelled)
+        owner.userId.value = fixture.alice // Both are online: the old Boolean active flag stayed true.
+        runCurrent()
+        assertEquals(listOf(fixture.bob), cancelled)
+        assertEquals(listOf(fixture.bob, fixture.alice), started)
+    }
+
+    @Test
+    fun hungPackagePublicationTimesOutWithoutBlockingAnIndependentWelcome() = runTest {
+        val prepared = fixture.prepared()
+        remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last()))
+        val clock = object : Clock {
+            var current = Instant.parse("2026-12-04T12:00:00Z")
+            override fun now(): Instant = current
+        }
+        var calls = 0
+        val supply = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome {
+                calls++
+                if (calls == 1) awaitCancellation()
+                return MlsEnrollmentOutcome.Available(25)
+            }
+        }
+        val coordinator = lifecycle(native, packageSupply = supply, clock = clock)
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(45_000L, testScheduler.currentTime)
+        assertEquals(1, calls)
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements)
+        assertEquals(1, initial.acceptCalls)
+
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(1, calls, "a timed-out publication cannot spin on each foreground tick")
+        clock.current += 1.minutes
+        assertEquals(true, coordinator.synchronizeOnce())
+        assertEquals(2, calls)
+        assertEquals(1, initial.acceptCalls, "a retry cannot re-ACK the joined conversation")
     }
 
     @Test

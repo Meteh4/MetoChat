@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.widget.NativeMlsWidgetMetadataSource
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
@@ -90,6 +91,7 @@ internal class MlsApplicationMessagesTest {
         groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
         groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
         groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
+        remoteCodeOf: (Throwable) -> String? = { null },
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
@@ -101,6 +103,7 @@ internal class MlsApplicationMessagesTest {
         groupRemovalRemote = groupRemovalRemote,
         groupAdditionRemote = groupAdditionRemote,
         groupRoleRemote = groupRoleRemote,
+        remoteCodeOf = remoteCodeOf,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -2255,6 +2258,8 @@ internal class MlsApplicationMessagesTest {
         }
         val membership = FakeMlsMembershipStore(native, alice)
         val commits = mutableListOf<String>()
+        val depleted = IllegalStateException("one of Carol's devices has no KeyPackage")
+        var noPackages = true
         var plans = 0
         val addition = object : MlsGroupAdditionRemoteDataSource {
             override suspend fun planBatch(senderDeviceId: String, conversationId: String,
@@ -2267,6 +2272,7 @@ internal class MlsApplicationMessagesTest {
                 targetUserId: String): MlsGroupAdditionPlanDto {
                 assertEquals(carol, targetUserId)
                 assertEquals(null, membership.reserved, "planning MUST NOT reserve before validation")
+                if (noPackages) throw depleted
                 plans++
                 return MlsGroupAdditionPlanDto(groupId, 1, 1, 2, old, next)
             }
@@ -2291,13 +2297,19 @@ internal class MlsApplicationMessagesTest {
         }
         val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
             membershipNative = membership, directoryRemote = directory,
-            groupAdditionRemote = addition)
+            groupAdditionRemote = addition,
+            remoteCodeOf = { if (it === depleted) RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE else null })
         remote.current = remote.current?.copy(transitionPending = true)
         assertEquals(MlsEpochRotationOutcome.Conflict,
             service.addGroupMember(conversation, carol))
         assertEquals(0, plans)
         assertEquals(0, membership.reservationCalls)
         remote.current = remote.current?.copy(transitionPending = false)
+        assertEquals(MlsEpochRotationOutcome.RecipientPackagesUnavailable,
+            service.addGroupMember(conversation, carol))
+        assertEquals(0, membership.reservationCalls)
+        assertEquals(emptyList(), commits)
+        noPackages = false
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.addGroupMember(conversation, carol))
         assertEquals(1, plans)
@@ -2410,6 +2422,97 @@ internal class MlsApplicationMessagesTest {
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.addGroupMembers(conversation, listOf(dave, carol)))
         assertEquals(2, mutations.size, "activation recovery cannot mutate participants again")
+    }
+
+    @Test
+    fun exhaustedTargetPackagesAreActionableBeforeAndAfterAnExactNativeReservation() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val dave = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        val targets = listOf(carol, dave)
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two",
+                "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        val next = old + listOf(
+            MlsWireRecipientDto(carol, 1, "carol-phone-01", "key-three",
+                "metochat:mls:v1:$carol:carol-phone-01"),
+            MlsWireRecipientDto(dave, 1, "dave-phone-01", "key-four",
+                "metochat:mls:v1:$dave:dave-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                it.deviceId, it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val depleted = IllegalStateException("recipient package supply was depleted")
+        var phase = 0
+        var plans = 0
+        val commits = mutableListOf<String>()
+        val addition = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun plan(senderDeviceId: String, conversationId: String,
+                targetUserId: String): MlsGroupAdditionPlanDto = error("No partial single add")
+            override suspend fun addMember(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int, targetUserId: String,
+                toRoster: List<MlsWireRecipientDto>): Boolean = error("No partial single add")
+            override suspend fun planBatch(senderDeviceId: String, conversationId: String,
+                targetUserIds: List<String>): MlsGroupAdditionPlanDto {
+                assertEquals(targets, targetUserIds)
+                plans++
+                if (phase == 0) throw depleted
+                return MlsGroupAdditionPlanDto(groupId, 1, 1, 3, old, next)
+            }
+            override suspend fun addMembers(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                targetUserIds: List<String>, toRoster: List<MlsWireRecipientDto>): Boolean {
+                assertEquals(targets, targetUserIds)
+                assertEquals(next, toRoster)
+                commits += commitId
+                assertEquals(membership.reserved?.intent?.commitId, commitId)
+                if (phase == 1) throw depleted // The last package vanished after the plan.
+                directory.rows = next.map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                    it.deviceId, it.signatureKey, it.credentialIdentity, 3) }
+                return true // SQL added both accounts in one transaction.
+            }
+        }
+        val claimed = mutableListOf<String>()
+        val epoch = object : FakeMlsEpochEventRemote(emptyList()) {
+            override suspend fun claimPackage(
+                senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+                recipientUserId: String, recipientDeviceId: String, expectedRevision: Long,
+                expectedSignatureKey: String,
+            ): MlsClaimedKeyPackageDto {
+                claimed += commitId
+                throw depleted // Another chat took the package after participant mutation.
+            }
+        }
+        val service = service(epochRemote = epoch, membershipNative = membership,
+            directoryRemote = directory, groupAdditionRemote = addition,
+            remoteCodeOf = { if (it === depleted) RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE else null })
+        assertEquals(MlsEpochRotationOutcome.RecipientPackagesUnavailable,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(0, membership.reservationCalls)
+        assertEquals(1, plans)
+        assertEquals(emptyList(), commits)
+
+        phase = 1
+        assertEquals(MlsEpochRotationOutcome.RecipientPackagesUnavailable,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(1, membership.reservationCalls)
+        val reservedId = requireNotNull(membership.reserved).intent.commitId
+        assertEquals(listOf(reservedId), commits)
+        phase = 2
+        assertEquals(MlsEpochRotationOutcome.RecipientPackagesUnavailable,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(1, membership.reservationCalls, "no replacement Commit after SQL/claim refusal")
+        assertEquals(2, plans, "a saved reservation must not request another plan")
+        assertEquals(listOf(reservedId, reservedId), commits)
+        assertEquals(listOf(reservedId), claimed)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.addGroupMembers(conversation, listOf(carol, "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(listOf(reservedId, reservedId), commits)
     }
 
     @Test

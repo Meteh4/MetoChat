@@ -1,6 +1,6 @@
 # First-public-release E2EE completion checklist
 
-**Status: open; not a release approval.** Updated 2026-11-02. Scope: Android, iOS, Desktop; new
+**Status: open; not a release approval.** Updated 2026-11-03. Scope: Android, iOS, Desktop; new
 direct and group chats, independent installations, all user-generated content, attachments, and
 offline use. This is the path to the agreed WhatsApp-like **experience**, not WhatsApp protocol
 compatibility.
@@ -168,9 +168,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       shares its existing SQLCipher/OS-vault-bound `MlsDeviceEnrollment`; the refill reads the
       same signer, rechecks the active server device session and resumes exact unpublished native
       package bytes before generating replacements. A healthy supply is checked at most every
-      15 minutes while foreground/online; failures retry after a minute without starving another
-      chat's Welcome, Commit or pending outbox. An unopenable vault never creates a replacement
-      signer in this path; account switches, offline state and revoked sessions fail closed.
+      15 minutes during one continuous foreground/online session; returning from background or
+      reconnecting rechecks immediately because recipients may have claimed those packages.
+      Failures retry after a minute without starving another chat's Welcome, Commit or pending
+      outbox. A hung, suspending publication attempt times out
+      after 45 seconds so the inbox can progress; its exact native outbox remains for retry.
+      This does not promise to interrupt a blocking native/OS call. The foreground loop also
+      keys its active work by owner ID: a direct A→B account switch cancels A's suspending work
+      and immediately starts B's pass, rather than waiting for a Boolean online flag to change.
+      An unopenable vault never creates a replacement signer in this path; offline state and
+      revoked sessions fail closed.
       Source and fake regressions were added but NOT compiled or exercised with a live account.
       T05 acceptance and independent sender verification remain open.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
@@ -536,6 +543,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       devices for that author/Commit. The existing one-account RPC remains supported. The group
       picker, repository, Supabase transport and owner-bound MLS coordinator now use this batch
       route for multiple selections and refuse a tampered plan or a changed selection on retry.
+      The KMP coordinator now distinguishes the server's ML005 package depletion during plan,
+      locked apply or later claim: before any reservation it does not invent a pending Commit;
+      afterward it retains the exact native ID for the SAME selection. The group UI reports
+      that recipients must replenish, not a successful change or a generic network failure.
+      Kotlin regressions for these races and UI wording were written but NOT run.
       A locally saved predecessor distinguishes the actual added accounts from pre-existing group
       members after activation. The isolated real-migration regression covers atomic inserts,
       canonical input, plan refusal, exact retries, claims, Welcome/Commit/ACK/activation and no

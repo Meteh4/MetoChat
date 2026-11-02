@@ -792,6 +792,7 @@ internal class OfflineFirstMessageRepository(
                 MlsEpochRotationOutcome.AwaitingReceipts -> MlsDeviceSyncResult.AwaitingReceipts
                 MlsEpochRotationOutcome.RetryExactCommit -> MlsDeviceSyncResult.RetryExactCommit
                 MlsEpochRotationOutcome.Conflict -> MlsDeviceSyncResult.Conflict
+                MlsEpochRotationOutcome.RecipientPackagesUnavailable,
                 MlsEpochRotationOutcome.Unavailable -> MlsDeviceSyncResult.Unavailable
                 MlsEpochRotationOutcome.SessionChanged -> MlsDeviceSyncResult.SessionChanged
             }
@@ -835,6 +836,7 @@ internal class OfflineFirstMessageRepository(
                 MlsEpochRotationOutcome.RetryExactCommit -> MlsEpochUpdateResult.RetryExactCommit
                 MlsEpochRotationOutcome.Conflict -> MlsEpochUpdateResult.Conflict
                 MlsEpochRotationOutcome.Unavailable,
+                MlsEpochRotationOutcome.RecipientPackagesUnavailable,
                 MlsEpochRotationOutcome.AlreadyCurrent -> MlsEpochUpdateResult.Unavailable
                 MlsEpochRotationOutcome.SessionChanged -> MlsEpochUpdateResult.SessionChanged
             }
