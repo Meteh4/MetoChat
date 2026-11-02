@@ -32,7 +32,7 @@ internal object MlsMediaContent {
         }
         fun image(image: ImageAttachment): Boolean {
             if (!source(image.source, image.sizeBytes) ||
-                (image.width != null && image.width <= 0) || (image.height != null && image.height <= 0)
+                (image.width?.let { it <= 0 } == true) || (image.height?.let { it <= 0 } == true)
             ) return false
             val extension = (image.source as MediaSource.Remote).fileExtension
             return when (image.mimeType) {
@@ -57,7 +57,8 @@ internal object MlsMediaContent {
                 source(content.video.source, content.video.sizeBytes) &&
                 mime(content.video.mimeType, "video/") &&
                 ((content.video.thumbnail == null) == (content.video.thumbnailSizeBytes == null)) &&
-                (content.video.thumbnail == null || source(content.video.thumbnail, content.video.thumbnailSizeBytes)) &&
+                (content.video.thumbnail == null ||
+                    content.video.thumbnail?.let { source(it, content.video.thumbnailSizeBytes) } == true) &&
                 (content.video.thumbnail == null ||
                     (content.video.thumbnail as MediaSource.Remote).fileExtension in POSTER_EXTENSIONS &&
                     (content.video.thumbnail as MediaSource.Remote).path !=
@@ -73,7 +74,7 @@ internal object MlsMediaContent {
                 content.document.mimeType?.let { it.length <= MAX_MIME_LENGTH } == true
             is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.image?.let { sticker ->
                 sticker.mimeType in StickerFormats.MIME_TYPES && image(sticker) &&
-                    sticker.sizeBytes != null && sticker.sizeBytes <= StickerFormats.MAX_BYTES
+                    sticker.sizeBytes?.let { it <= StickerFormats.MAX_BYTES } == true
             } == true
             else -> false
         }

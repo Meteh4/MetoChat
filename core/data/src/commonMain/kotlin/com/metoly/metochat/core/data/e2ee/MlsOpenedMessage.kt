@@ -38,9 +38,11 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         is MessageContent.Text -> value.takeIf { MessageValidator.validate(value.body) == null &&
             MessageValidator.normalize(value.body) == value.body }
         is MessageContent.Location -> value.takeIf { it.point.isValid &&
-            (it.label == null || it.label.isNotBlank() && it.label.length <= MAX_MLS_LOCATION_LABEL) }
+            (it.label?.let { label ->
+                label.isNotBlank() && label.length <= MAX_MLS_LOCATION_LABEL
+            } ?: true) }
         is MessageContent.Sticker -> value.takeIf {
-            it.art is StickerArt.Bundled && StickerIds.isValid(it.art.id) ||
+            ((it.art as? StickerArt.Bundled)?.let { art -> StickerIds.isValid(art.id) } == true) ||
                 MlsMediaContent.valid(it, conversationId, senderId, clientId)
         }
         is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
@@ -49,14 +51,18 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         is MessageContent.Reaction -> value.takeIf { reaction ->
             opened.replyTo == null && opened.mentions.isEmpty() &&
                 validMlsActionTarget(reaction.targetMessageId, messageId) &&
-                (reaction.emoji == null || MessageActionPolicy.isValidReactionEmoji(reaction.emoji) &&
-                    MessageActionPolicy.canonicalizeReactionEmoji(reaction.emoji) == reaction.emoji)
+                (reaction.emoji?.let { emoji ->
+                    MessageActionPolicy.isValidReactionEmoji(emoji) &&
+                        MessageActionPolicy.canonicalizeReactionEmoji(emoji) == emoji
+                } ?: true)
         }
         is MessageContent.Edit -> value.takeIf { edit ->
             opened.replyTo == null && opened.mentions.isEmpty() &&
                 validMlsActionTarget(edit.targetMessageId, messageId) &&
-                (edit.newText == null || MessageValidator.validate(edit.newText) == null &&
-                    MessageValidator.normalize(edit.newText) == edit.newText)
+                (edit.newText?.let { text ->
+                    MessageValidator.validate(text) == null &&
+                        MessageValidator.normalize(text) == text
+                } ?: true)
         }
         is MessageContent.Retraction -> value.takeIf { event ->
             opened.replyTo == null && opened.mentions.isEmpty() &&

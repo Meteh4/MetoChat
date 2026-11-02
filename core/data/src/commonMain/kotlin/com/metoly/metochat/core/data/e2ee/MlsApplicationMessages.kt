@@ -30,6 +30,7 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
@@ -565,10 +566,12 @@ internal class MlsApplicationMessages(
                 MessageContent.Text(text)
             }
             is MessageContent.Location -> if (plaintext.point.isValid &&
-                (plaintext.label == null || plaintext.label.isNotBlank() && plaintext.label.length <= MAX_MLS_LOCATION_LABEL)
+                (plaintext.label?.let { label ->
+                    label.isNotBlank() && label.length <= MAX_MLS_LOCATION_LABEL
+                } ?: true)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.Sticker -> when {
-                !media && plaintext.art is StickerArt.Bundled && StickerIds.isValid(plaintext.art.id) -> plaintext
+                !media && ((plaintext.art as? StickerArt.Bundled)?.let { StickerIds.isValid(it.id) } == true) -> plaintext
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
@@ -584,15 +587,19 @@ internal class MlsApplicationMessages(
             is MessageContent.Reaction -> if (reaction && !edit && !retract && !media && !groupTitle && !groupPhoto &&
                 replyTo == null && mentions.isEmpty() &&
                 plaintext.targetMessageId.value.isNotBlank() &&
-                (plaintext.emoji == null || MessageActionPolicy.isValidReactionEmoji(plaintext.emoji) &&
-                    MessageActionPolicy.canonicalizeReactionEmoji(plaintext.emoji) == plaintext.emoji)
+                (plaintext.emoji?.let { emoji ->
+                    MessageActionPolicy.isValidReactionEmoji(emoji) &&
+                        MessageActionPolicy.canonicalizeReactionEmoji(emoji) == emoji
+                } ?: true)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.Edit -> if (edit && !reaction && !retract && !media && !groupTitle && !groupPhoto &&
                 replyTo == null && mentions.isEmpty() &&
                 runCatching { Uuid.parse(plaintext.targetMessageId.value).toString() ==
                     plaintext.targetMessageId.value }.getOrDefault(false) &&
-                (plaintext.newText == null || MessageValidator.validate(plaintext.newText) == null &&
-                    MessageValidator.normalize(plaintext.newText) == plaintext.newText)
+                (plaintext.newText?.let { text ->
+                    MessageValidator.validate(text) == null &&
+                        MessageValidator.normalize(text) == text
+                } ?: true)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.Retraction -> if (retract && !reaction && !edit && !media &&
                 !groupTitle && !groupPhoto && replyTo == null && mentions.isEmpty() &&
