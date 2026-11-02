@@ -244,6 +244,50 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun inboxPreviewFindsAnOlderNativeMessageAfterFiveHundredSuppressedTitleEvents() = runTest {
+        completed(MessageContent.Text("older authenticated message"))
+        for (number in 1..501) {
+            val suffix = number.toString().padStart(12, '0')
+            val messageId = "77777777-7777-4777-8777-$suffix"
+            val clientId = "88888888-8888-4888-8888-$suffix"
+            val row = remote.row(messageId, clientId, chat, peer,
+                createdAt = Instant.fromEpochSeconds(date.epochSeconds + number),
+                deliveryOrder = number.toLong() + 1, senderWasGroupAdmin = false)
+            native.incomingContent[messageId] = SealedContent.encodeMls(MessageContent.System(
+                GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Not an admin"),
+            ), SealedContent.Context(chat, clientId))
+            native.stage(me, row)
+            native.complete(me, row)
+        }
+        network.isOnline.value = false
+        val source = preview(kind = ConversationKind.Group).copy(
+            title = "untrusted relay title", groupPhotoPath = "untrusted/photo.jpg")
+        val opened = opener().open(source)
+        assertEquals(id, opened.lastMessage?.id?.value)
+        assertEquals("older authenticated message", opened.lastMessage?.text)
+        assertNull(opened.title)
+        assertNull(opened.groupPhotoPath)
+        assertEquals("stale server body", source.lastMessage?.text)
+        assertEquals(502, native.completed.size)
+    }
+
+    @Test
+    fun inboxPreviewSkipsAnUnattributedNativeSenderWithoutTrustingTheServerBody() = runTest {
+        completed(MessageContent.Text("earlier attributable message"))
+        val newerId = "99999999-9999-4999-8999-999999999999"
+        val newerClient = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val row = remote.row(newerId, newerClient, chat, other,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 1), deliveryOrder = 2)
+        native.incomingContent[newerId] = SealedContent.encodeMls(
+            MessageContent.Text("not in the displayed group"), SealedContent.Context(chat, newerClient))
+        native.stage(me, row)
+        native.complete(me, row)
+        val result = opener().open(preview(kind = ConversationKind.Group))
+        assertEquals(id, result.lastMessage?.id?.value)
+        assertEquals("earlier attributable message", result.lastMessage?.text)
+    }
+
+    @Test
     fun authenticatedMemberWithoutSendTimeAdminCannotRenameThePreview() = runTest {
         completed(MessageContent.System(GroupMembershipEvent(
             GroupMembershipEvent.Kind.TitleChanged, "", "", "Forged member title",

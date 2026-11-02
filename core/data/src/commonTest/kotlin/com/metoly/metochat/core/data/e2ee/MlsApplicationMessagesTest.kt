@@ -233,6 +233,56 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun newestNativeHistorySkipsEntirePagesOfUnauthorizedTitlesWithoutLosingAnOlderMessage() = runTest {
+        val oldId = "77777777-7777-7777-7777-000000000000"
+        val oldClient = "88888888-8888-8888-8888-000000000000"
+        remote.rows += remote.row(oldId, oldClient, conversation, bob)
+        native.incomingContent[oldId] = text(oldClient, "still readable")
+        repeat(150) { n ->
+            val number = (n + 1).toString().padStart(12, '0')
+            val id = "77777777-7777-7777-7777-$number"
+            val titleClient = "88888888-8888-8888-8888-$number"
+            remote.rows += remote.row(id, titleClient, conversation, bob, senderWasGroupAdmin = false)
+            native.incomingContent[id] = SealedContent.encodeMls(MessageContent.System(
+                GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Not an admin"),
+            ), SealedContent.Context(conversation, titleClient))
+        }
+        val service = service()
+        val visible = watch(service).filterIsInstance<AppResult.Success<MessageTimeline>>().last().data
+        assertEquals(listOf(oldId), visible.messages.map { it.id.value })
+        assertFalse(visible.hasOlderMessages)
+        assertEquals(151, native.completed.size, "Even suppressed MLS wires must advance the receiver")
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun loadingOlderNativeHistoryCrossesSuppressedPagesAndKeepsTheNativeCursor() = runTest {
+        repeat(207) { n ->
+            val number = n.toString().padStart(12, '0')
+            val id = "77777777-7777-7777-7777-$number"
+            val rowClient = "88888888-8888-8888-8888-$number"
+            remote.rows += remote.row(id, rowClient, conversation, bob, senderWasGroupAdmin = false)
+            native.incomingContent[id] = if (n in 1..105) SealedContent.encodeMls(
+                MessageContent.System(GroupMembershipEvent(
+                    GroupMembershipEvent.Kind.TitleChanged, "", "", "Not an admin",
+                )), SealedContent.Context(conversation, rowClient),
+            ) else text(rowClient, "visible $n")
+        }
+        val service = service()
+        val seen = watch(service)
+        val recent = seen.filterIsInstance<AppResult.Success<MessageTimeline>>().last().data
+        assertEquals(100, recent.messages.size)
+        assertTrue(recent.hasOlderMessages)
+        assertEquals(AppResult.Success(Unit), service.loadOlder(conversation))
+        runCurrent()
+        val all = seen.filterIsInstance<AppResult.Success<MessageTimeline>>().last().data
+        assertEquals(102, all.messages.size)
+        assertEquals("77777777-7777-7777-7777-000000000000", all.messages.last().id.value)
+        assertFalse(all.hasOlderMessages)
+        assertEquals(207, native.completed.size)
+    }
+
+    @Test
     fun titleRefusesToPrepareWhenIndependentVerificationIsMissing() = runTest {
         verified = false
         val result = service().sendGroupTitle(conversation, "Family plans", alice)
@@ -515,6 +565,36 @@ internal class MlsApplicationMessagesTest {
         assertEquals(1, next.items.size)
         assertFalse(next.hasMore)
         assertEquals(remoteCalls, remote.fetchCursors.size, "Local search must not query the relay")
+    }
+
+    @Test
+    fun sparseMlsSearchReturnsAnOlderCursorForAnEmptyBoundedScanWindow() = runTest {
+        repeat(620) { n ->
+            val number = n.toString().padStart(12, '0')
+            val id = "77777777-7777-7777-7777-$number"
+            val rowClient = "88888888-8888-8888-8888-$number"
+            remote.rows += remote.row(id, rowClient, conversation, bob, senderWasGroupAdmin = false)
+            native.incomingContent[id] = if (n == 610) SealedContent.encodeMls(
+                MessageContent.System(GroupMembershipEvent(
+                    GroupMembershipEvent.Kind.TitleChanged, "", "", "Needle title",
+                )), SealedContent.Context(conversation, rowClient),
+            ) else text(rowClient, if (n == 7) "private needle" else "unrelated")
+        }
+        val service = service()
+        watch(service)
+        val remoteReads = remote.fetchCursors.size
+        val first = assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "needle", null),
+        ).data
+        assertTrue(first.items.isEmpty(), "An unauthorized MLS title cannot become a search result")
+        assertTrue(first.hasMore)
+        assertEquals("77777777-7777-7777-7777-000000000120", first.nextCursor?.messageId?.value)
+        val second = assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "needle", first.nextCursor),
+        ).data
+        assertEquals(listOf("77777777-7777-7777-7777-000000000007"), second.items.map { it.id.value })
+        assertFalse(second.hasMore)
+        assertEquals(remoteReads, remote.fetchCursors.size, "The search term never reaches the relay")
     }
 
     @Test

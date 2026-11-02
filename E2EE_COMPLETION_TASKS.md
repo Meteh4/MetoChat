@@ -554,6 +554,20 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       pagination, no list RPC and account switching; they have NOT been compiled or run.
       Offline search is limited to locally synced membership rows, not a claim to cover all
       remote conversations, live membership revocations or missing/locked native stores.
+    - [x] **Code written (Kotlin tests NOT run):** the MLS timeline now fills newest/older pages
+      with *visible* authenticated messages instead of treating suppressed, non-admin title
+      events as visible slots. It advances by the last inspected native `(time, id)` cursor,
+      checks strictly descending history, yields during long scans and reopens the rows through
+      the existing content validator. A full suppressed page cannot strand an older message.
+      Native search remains bounded to 500 inspected rows per request; the chat search screen
+      continues across empty local windows until it finds a match or reaches EOF, rejects a
+      stalled/non-descending cursor, rechecks the MLS-only route and never sends the query to
+      the legacy server. Inbox previews likewise scan older native pages instead of blanking
+      after 100 suppressed title events; they never revive a relay/Room body. Fake tests cover
+      150 suppressed newest events, older page recovery, a sparse 620-row search, multiple
+      empty screen pages, cursor refusal, 501 suppressed inbox events and an unattributed
+      newest sender. They have NOT been compiled or run here. This does not implement group
+      photos or edits/reactions, independently verify recipients or open the send gate.
     - [x] **Code written (Kotlin/device tests not run):** an MLS-only group rename now checks the
       local native group, explicit MLS route, signed-in owner and current administrator role before
       sending a normalized 1–64 character title as a conversation/client-bound MLS application
@@ -571,7 +585,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       upgrade backfills authorized, completed history; old unknown-role events stay excluded.
       The owner-bound native read reopens and validates the authenticated record and skips local
       hide masks. The Kotlin list/header/search opener uses this read rather than dropping a
-      title after 500 newer records; the last-message scan remains independently bounded.
+      title after 500 newer records; the last-message preview now independently pages native
+      history until a visible authenticated message or EOF (see the T12 subtask above).
       Rust multi-device ACK/receive/restart/backfill/hide and Kotlin 501-message/ABI regressions
       were written but not compiled or run. No plaintext title is put in the index, relay, Room,
       or widget. Group photos, independently verified recipient identities and live multi-device

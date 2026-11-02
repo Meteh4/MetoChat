@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
@@ -17,6 +18,7 @@ import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.kind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.yield
 
 /** Builds *in-memory* list, search and header previews from completed native MLS history.
  * Room retains only server-safe ciphertext/metadata; widget snapshots remain generic. A native
@@ -61,11 +63,9 @@ internal class MlsNativePreviewOpener(
         // bound v2 content is checked by the exact decoder the chat timeline uses. Server list
         // fields (including an old Room plaintext body) are never used to create this preview.
         val (last, openedTitle) = try {
-            // The last application event may be an unauthorized/suppressed title. Keep the
-            // bounded last-message scan independent of the unbounded native title index.
-            val rows = store.history(userId, conversation.id.value, before = null, limit = PREVIEW_PAGE_SIZE)
-            if (rows.size > PREVIEW_PAGE_SIZE) throw IllegalStateException("Invalid native preview history page")
-            val recent = rows.firstNotNullOfOrNull { it.toVisibleMessage(conversation.id.value) }
+            // The native title index and the most recent visible message are independent. A
+            // page containing only suppressed events cannot erase an older chat preview.
+            val recent = newestVisible(store, userId, conversation)
             val title = if (conversation.kind == ConversationKind.Group) {
                 val indexed = store.indexedGroupTitle(userId, conversation.id.value)
                 if (indexed == null) null else {
@@ -84,9 +84,35 @@ internal class MlsNativePreviewOpener(
             return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
-        val shown = last?.takeIf { senderBelongsToConversation(it, conversation, userId) }
-            ?.toPreview(userId)
-        return conversation.withoutUntrustedMlsMetadata(shown, openedTitle)
+        return conversation.withoutUntrustedMlsMetadata(last?.toPreview(userId), openedTitle)
+    }
+
+    /** Read completed native history only. A suppressed title or an unattributed sender must
+     * not prevent an older authenticated message from appearing in the inbox. Never substitute
+     * the server's preview body when the native history runs out. */
+    private suspend fun newestVisible(
+        store: MlsNativeApplicationStore, userId: String, conversation: ConversationPreview,
+    ): Message? {
+        var cursor: MlsHistoryCursor? = null
+        while (true) {
+            ensureOwner(userId)
+            val rows = store.history(userId, conversation.id.value, cursor, PREVIEW_PAGE_SIZE)
+            if (rows.size > PREVIEW_PAGE_SIZE) throw IllegalStateException("Invalid native preview history page")
+            for (row in rows) {
+                val position = MlsHistoryCursor(row.createdAt, row.messageId)
+                if (cursor != null && (position.createdAt > cursor.createdAt ||
+                    position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
+                ) throw IllegalStateException("Native preview history did not advance")
+                val visible = row.toVisibleMessage(conversation.id.value)
+                cursor = position
+                if (visible != null && senderBelongsToConversation(visible, conversation, userId)) {
+                    ensureOwner(userId)
+                    return visible
+                }
+            }
+            if (rows.size < PREVIEW_PAGE_SIZE) return null
+            yield()
+        }
     }
 
     /** No local group is not proof of a legacy chat (e.g. an unjoined MLS device). The server

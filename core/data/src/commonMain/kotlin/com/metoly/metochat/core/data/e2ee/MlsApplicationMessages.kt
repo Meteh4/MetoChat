@@ -854,13 +854,14 @@ internal class MlsApplicationMessages(
                     refresh(userId, conversationId)
                 } else if (window.hasOlder) {
                     val oldest = window.oldestNative ?: throw MlsContentRejected()
-                    val rows = native.history(userId, conversationId, oldest, PAGE_SIZE)
-                    val older = rows.mapNotNull { it.toVisibleMessage(conversationId) }
+                    // An authenticated but unauthorized title is not a visible chat row. Keep
+                    // reading native pages until there are actual messages (or the end of the
+                    // vault); a page made solely of suppressed events must not strand the UI.
+                    val page = visibleHistoryPage(userId, conversationId, oldest, PAGE_SIZE)
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
-                    val items = (window.items + older).distinctBy { it.id }
+                    val items = (window.items + page.items).distinctBy { it.id }
                         .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
-                    val next = rows.lastOrNull()?.let { MlsHistoryCursor(it.createdAt, it.messageId) }
-                    windows.update { it + (key to Window(items, rows.size == PAGE_SIZE, next)) }
+                    windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
                 }
                 AppResult.Success(Unit)
             }
@@ -1691,20 +1692,56 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** Fill a VISIBLE page from completed SQLCipher history. Title events from a sender who was
+     * not an administrator still occupy ordered native rows, but cannot consume every slot in
+     * the timeline or hide older messages. The cursor always advances over the last inspected
+     * native row; an early stop inside a batch must not skip the remaining rows. */
+    private suspend fun visibleHistoryPage(
+        userId: String, conversationId: String, before: MlsHistoryCursor?, wanted: Int,
+    ): VisibleHistoryPage {
+        require(wanted in 1..MAX_WINDOW)
+        val items = ArrayList<Message>(wanted)
+        var cursor = before
+        while (items.size < wanted) {
+            if (owner.userId.value != userId) throw CancellationException("MLS history owner changed")
+            val rows = native.history(userId, conversationId, cursor, PAGE_SIZE)
+            if (rows.size > PAGE_SIZE) throw MlsContentRejected()
+            for ((index, row) in rows.withIndex()) {
+                val position = MlsHistoryCursor(row.createdAt, row.messageId)
+                if (cursor != null && (position.createdAt > cursor.createdAt ||
+                    position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
+                ) throw MlsContentRejected()
+                val message = row.toVisibleMessage(conversationId)
+                cursor = position
+                if (message != null) items += message
+                if (items.size == wanted) {
+                    return VisibleHistoryPage(items, cursor, index < rows.lastIndex || rows.size == PAGE_SIZE)
+                }
+            }
+            if (rows.size < PAGE_SIZE) return VisibleHistoryPage(items, cursor, hasOlder = false)
+            // Large native histories (including suppressed events) must remain cancellable.
+            yield()
+        }
+        return VisibleHistoryPage(items, cursor, hasOlder = false)
+    }
+
+    @Serializable
+    private data class VisibleHistoryPage(
+        val items: List<Message>, val oldestNative: MlsHistoryCursor?, val hasOlder: Boolean,
+    )
+
     private suspend fun refresh(userId: String, conversationId: String) {
         val key = key(userId, conversationId)
         val previous = windows.value[key]
         val limit = ((previous?.items?.size ?: 0) + PAGE_SIZE).coerceIn(PAGE_SIZE, MAX_WINDOW)
-        val rows = native.history(userId, conversationId, before = null, limit = limit)
-        val recent = rows.mapNotNull { it.toVisibleMessage(conversationId) }
+        val page = visibleHistoryPage(userId, conversationId, before = null, wanted = limit)
         if (owner.userId.value != userId) return
-        // The native query already covers the entire prior visible window plus one page. Never
-        // union an old in-memory item: another owner-bound view may have hidden it since last sync.
-        val items = recent.distinctBy { it.id }
+        // Reload the entire prior visible window plus one page. Never union an old in-memory
+        // item: another owner-bound view may have hidden it since the last sync.
+        val items = page.items.distinctBy { it.id }
             .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
             .take(MAX_WINDOW)
-        val oldest = rows.lastOrNull()?.let { MlsHistoryCursor(it.createdAt, it.messageId) }
-        windows.update { it + (key to Window(items, rows.size == limit || items.size == MAX_WINDOW, oldest)) }
+        windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
     }
 
     private fun validate(opened: MlsOpenedApplicationMessage, row: MlsApplicationMessageDto, conversationId: String) {

@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -131,7 +132,7 @@ internal class ChatSearchViewModel(
             val result: AppResult<SearchPage<Message, MessageCursor>, MessageError> = if (snapshot.failure != null) {
                 AppResult.Failure(snapshot.failure)
             } else if (fullLocal) {
-                searchMessages(conversationId, query, after)
+                nextFullLocalMatch(query, after)
             } else if (local) {
                 withContext(mappingDispatcher) {
                     AppResult.Success(SearchPage<Message, MessageCursor>(items = LocalMessageSearch.search(snapshot.searchableMessages, query)))
@@ -147,6 +148,35 @@ internal class ChatSearchViewModel(
                     is AppResult.Failure -> current.copy(isLoaded = true, status = LoadMoreStatus.Failed, failure = result.error)
                 }
             }
+        }
+    }
+
+    /** Native MLS searches scan a bounded number of authenticated rows per request. A sparse
+     * query can return an empty scan window with an older cursor: there is no result row for the
+     * user to scroll past to request another page. Continue locally until a real match or EOF,
+     * yielding between scans so changing/closing the query cancels the work. Never retry a
+     * cursor that did not move backwards, or let a route change turn a private term into a
+     * legacy server search. */
+    private suspend fun nextFullLocalMatch(
+        query: String, after: MessageCursor?,
+    ): AppResult<SearchPage<Message, MessageCursor>, MessageError> {
+        var cursor = after
+        while (true) {
+            if (!searchMessages.supportsFullLocalSearch(conversationId)) {
+                return AppResult.Failure(MessageError.ActionNotAllowed)
+            }
+            val result = searchMessages(conversationId, query, cursor)
+            coroutineContext.ensureActive()
+            if (result !is AppResult.Success) return result
+            val page = result.data
+            val next = page.nextCursor
+            if (page.hasMore && (next == null || cursor != null &&
+                (next.sentAt > cursor.sentAt || next.sentAt == cursor.sentAt &&
+                    next.messageId.value >= cursor.messageId.value)
+            )) return AppResult.Failure(MessageError.DecryptionFailed)
+            if (page.items.isNotEmpty() || !page.hasMore) return result
+            cursor = next
+            yield()
         }
     }
 

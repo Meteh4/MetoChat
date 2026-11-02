@@ -2353,6 +2353,52 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun mlsSearchAutomaticallyPassesEmptyProtectedScanWindowsUntilAMatchAppears() = runTest(dispatcher) {
+        messages.fullLocalSearch = true
+        messages.requiresSealedSend = true
+        val vm = createSearchViewModel()
+        messages.timeline.emit(timeline(message(1), hasOlder = true))
+        val first = MessageCursor(message(30).sentAt, message(30).id)
+        val second = MessageCursor(message(20).sentAt, message(20).id)
+        messages.searchPages = mutableListOf(
+            AppResult.Success(SearchPage(items = emptyList(), nextCursor = first, hasMore = true)),
+            AppResult.Success(SearchPage(items = emptyList(), nextCursor = second, hasMore = true)),
+            AppResult.Success(SearchPage(items = listOf(message(10)), hasMore = false)),
+        )
+        advanceUntilIdle()
+
+        vm.onAction(ChatSearchAction.QueryChanged("private result"))
+        advanceUntilIdle()
+        assertEquals(listOf("private result" to null, "private result" to first,
+            "private result" to second), messages.searches)
+        assertEquals(listOf(message(10).id.value), vm.state.value.results.map { it.messageId })
+        assertTrue(vm.state.value.isLocal)
+        assertFalse(vm.state.value.localHistoryLimited)
+        assertFalse(vm.state.value.hasMore)
+        assertNull(vm.state.value.failure)
+    }
+
+    @Test
+    fun mlsSearchRejectsAStalledNativeCursorInsteadOfRepeatingTheSamePage() = runTest(dispatcher) {
+        messages.fullLocalSearch = true
+        messages.requiresSealedSend = true
+        val vm = createSearchViewModel()
+        val cursor = MessageCursor(message(30).sentAt, message(30).id)
+        messages.searchPages = mutableListOf(
+            AppResult.Success(SearchPage(items = emptyList(), nextCursor = cursor, hasMore = true)),
+            AppResult.Success(SearchPage(items = emptyList(), nextCursor = cursor, hasMore = true)),
+        )
+        advanceUntilIdle()
+
+        vm.onAction(ChatSearchAction.QueryChanged("private result"))
+        advanceUntilIdle()
+        assertEquals(listOf("private result" to null, "private result" to cursor), messages.searches)
+        assertTrue(vm.state.value.results.isEmpty())
+        assertEquals(MessageError.DecryptionFailed, vm.state.value.failure)
+        assertEquals(LoadMoreStatus.Failed, vm.state.value.loadMoreStatus)
+    }
+
+    @Test
     fun encryptedChatSearchWorksOfflineAndClearsWithoutARemoteRequest() = runTest(dispatcher) {
         val viewModel = createSearchViewModel(encrypted = true)
         conversations.conversation.value = AppResult.Success(preview())
