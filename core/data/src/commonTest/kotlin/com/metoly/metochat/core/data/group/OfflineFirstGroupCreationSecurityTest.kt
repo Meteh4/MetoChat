@@ -230,6 +230,45 @@ internal class OfflineFirstGroupCreationSecurityTest {
     }
 
     @Test
+    fun mlsPhotoRemovalSendsAnAuthenticatedEventInsteadOfAStorageOrLegacyPhotoRpc() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")
+        val transport = FakeMlsApplicationRemote(userId, "test-group").apply { senderWasGroupAdmin = true }
+        val checked: suspend (String, String) -> Boolean = { _, _ -> true }
+        val sender = MlsApplicationMessages(native, transport,
+            MlsApplicationDelivery(native, transport, owner, checked), owner, backgroundScope, checked)
+        val remote = GroupPages(listOf(groupRow(0, "Untrusted server title").copy(
+            conversationId = chatId.value, currentUserRole = "admin",
+            groupPhotoPath = "relay/old-photo.jpg",
+        )))
+        val repo = repository(nativeGroups = native, groupRemote = remote, mlsMessages = sender)
+        assertEquals(AppResult.Success(Unit), repo.removeGroupPhoto(chatId))
+        assertEquals(1, transport.sent.size)
+        val event = (native.history(userId, chatId.value, null, 10).single()
+            .toMessage(chatId.value).content as MessageContent.System).event
+        assertEquals(GroupMembershipEvent.Kind.PhotoChanged, event.kind)
+        assertNull(event.newPhoto)
+        assertNull(cached.get(chatId.value)?.groupPhotoPath, "MLS photo bytes/path cannot enter Room")
+    }
+
+    @Test
+    fun unverifiedDevicesCannotRemoveAnMlsGroupPhotoOrTriggerLegacyRemoval() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")
+        val transport = FakeMlsApplicationRemote(userId, "test-group").apply { senderWasGroupAdmin = true }
+        val neverVerified: suspend (String, String) -> Boolean = { _, _ -> false }
+        val sender = MlsApplicationMessages(native, transport,
+            MlsApplicationDelivery(native, transport, owner, neverVerified), owner, backgroundScope, neverVerified)
+        val remote = GroupPages(listOf(groupRow(0, "Untrusted server title")
+            .copy(conversationId = chatId.value, currentUserRole = "admin")))
+        assertEquals(AppResult.Failure(GroupError.VerificationRequired), repository(
+            nativeGroups = native, groupRemote = remote, mlsMessages = sender,
+        ).removeGroupPhoto(chatId))
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), transport.sent)
+    }
+
+    @Test
     fun nonAdministratorCannotPrepareAnMlsGroupRename() = runTest {
         routingRemote.protectedConversations += chatId.value
         val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")

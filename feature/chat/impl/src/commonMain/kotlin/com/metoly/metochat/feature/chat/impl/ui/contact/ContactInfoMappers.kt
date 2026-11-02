@@ -77,6 +77,7 @@ internal fun List<ConversationPreview>.inCommonWith(userId: UserId): ImmutableLi
             conversationId = group.id.value,
             title = group.title.orEmpty(),
             photoPath = group.groupPhotoPath,
+            photoInline = group.groupPhotoInline,
             memberCount = group.participants.size,
         )
     }

@@ -335,10 +335,11 @@ private fun PeerPill(
             if (peer?.isGroup == true) {
                 // The group's photo as in the Groups tab; the groups glyph while it has none.
                 MetoAvatar(
-                    imageUrl = null,
+                    imageUrl = peer.groupPhotoInline,
                     contentDescription = null,
                     size = AvatarSize,
-                    imageSource = peer.groupPhotoPath?.let(MediaSource::Remote),
+                    imageSource = peer.groupPhotoPath?.takeIf { peer.groupPhotoInline == null }
+                        ?.let(MediaSource::Remote),
                     groupId = peer.groupId,
                     placeholderPainter = painterResource(MetoIcons.Groups),
                 )

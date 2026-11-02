@@ -16,11 +16,11 @@ import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.user.UserId
 
 internal class MlsContentRejected : Exception("MLS content could not be authenticated")
-/** A valid MLS wire from a non-admin still advances the ratchet, but cannot rename a group. */
-internal class MlsUnauthorizedTitle : Exception("MLS title author was not an administrator at send time")
+/** A valid MLS wire from a non-admin still advances the ratchet, but cannot edit group metadata. */
+internal class MlsUnauthorizedMetadata : Exception("MLS metadata author was not an administrator at send time")
 
 internal fun MlsOpenedApplicationMessage.toVisibleMessage(expectedConversationId: String): Message? =
-    try { toMessage(expectedConversationId) } catch (_: MlsUnauthorizedTitle) { null }
+    try { toMessage(expectedConversationId) } catch (_: MlsUnauthorizedMetadata) { null }
 
 /** Use the *same* inner-context and content validation for timeline, reads and list previews.
  * Native history contains only completed protected rows; the backend's sender/content claims alone
@@ -45,10 +45,15 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
             value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
         is MessageContent.System -> value.takeIf {
             val event = it.event
-            event.kind == GroupMembershipEvent.Kind.TitleChanged &&
-                event.actorName.isEmpty() && event.memberName.isEmpty() &&
-                event.newTitle?.let { title -> normalizedMlsGroupTitle(title) == title } == true &&
-                opened.replyTo == null && opened.mentions.isEmpty()
+            event.actorName.isEmpty() && event.memberName.isEmpty() &&
+                opened.replyTo == null && opened.mentions.isEmpty() &&
+                when (event.kind) {
+                    GroupMembershipEvent.Kind.TitleChanged -> event.newPhoto == null &&
+                        event.newTitle?.let { title -> normalizedMlsGroupTitle(title) == title } == true
+                    GroupMembershipEvent.Kind.PhotoChanged -> event.newTitle == null &&
+                        MlsGroupPhotoInline.valid(event.newPhoto)
+                    else -> false // A member may not forge a legacy server system event.
+                }
         }
         else -> null // Forged membership event, unimplemented poll ballot or unknown content.
     } ?: throw MlsContentRejected()
@@ -56,7 +61,7 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         opened.mentions.distinct().size != opened.mentions.size ||
         checked !is MessageContent.Text && opened.mentions.isNotEmpty()
     ) throw MlsContentRejected()
-    if (checked is MessageContent.System && !senderWasGroupAdmin) throw MlsUnauthorizedTitle()
+    if (checked is MessageContent.System && !senderWasGroupAdmin) throw MlsUnauthorizedMetadata()
     return Message(
         id = MessageId(messageId), clientId = ClientMessageId(clientId),
         conversationId = ConversationId(conversationId), senderId = UserId(senderId),

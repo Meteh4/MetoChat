@@ -407,6 +407,7 @@ internal class OfflineFirstConversationRepository(
         lastMessage = null,
         title = if (kind == ConversationKind.Group) null else title,
         groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
+        groupPhotoInline = null,
     )
 
     /** Open only in memory. A missing native opener cannot fall back to a legacy body for an

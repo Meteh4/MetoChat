@@ -410,6 +410,14 @@ mod tests {
         envelope["content"]["event"]["actorName"] = serde_json::json!("");
         envelope["content"]["event"]["newTitle"] = serde_json::json!("Another");
         assert!(!is_exact_group_title(&sealed(&envelope), &intent));
+        envelope["content"]["event"]["newTitle"] = serde_json::json!("Family");
+        // The Kotlin serializer must never add even a null photo field to the old exact
+        // four-field title shape, or native indexing and named-group completion will stop.
+        envelope["content"]["event"]["newPhoto"] = serde_json::Value::Null;
+        assert!(!is_exact_group_title(&sealed(&envelope), &intent));
+        envelope["content"]["event"].as_object_mut().unwrap().remove("newPhoto");
+        envelope["content"]["event"]["kind"] = serde_json::json!("PhotoChanged");
+        assert!(!is_exact_group_title(&sealed(&envelope), &intent));
     }
 
     #[test]

@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.group.MAX_GROUP_PHOTO_SOURCE_BYTES
+import com.metoly.metochat.core.domain.group.PICKED_GROUP_PHOTO_CACHE_DIRECTORY
+import com.metoly.metochat.core.domain.group.isPickedGroupPhotoCopy
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_photo
@@ -24,6 +26,7 @@ import io.github.vinceglb.filekit.div
 import io.github.vinceglb.filekit.mimeType
 import io.github.vinceglb.filekit.name
 import io.github.vinceglb.filekit.path
+import io.github.vinceglb.filekit.parent
 import io.github.vinceglb.filekit.size
 import io.github.vinceglb.filekit.write
 import kotlin.coroutines.cancellation.CancellationException
@@ -82,10 +85,11 @@ private suspend fun PlatformFile.toGroupPhotoFileOrNull(onError: (StringResource
 private suspend fun PlatformFile.toGroupPhotoFile(): LocalFile = withContext(Dispatchers.IO) {
     val displayName = name
     val detectedMimeType = mimeType()?.toString()
-    val folder = FileKit.cacheDir / GROUP_PHOTO_PICKER_CACHE / Uuid.random().toString()
+    val folder = FileKit.cacheDir / PICKED_GROUP_PHOTO_CACHE_DIRECTORY / Uuid.random().toString()
     try {
         folder.createDirectories()
-        val safeName = displayName.replace('/', '_').ifBlank { GROUP_PHOTO_FALLBACK_NAME }
+        val safeName = displayName.replace('/', '_').replace('\\', '_').take(120)
+            .takeUnless { it.isBlank() || it == "." || it == ".." } ?: GROUP_PHOTO_FALLBACK_NAME
         val copy = folder / safeName
         copy.write(this@toGroupPhotoFile)
         val sizeBytes = copy.size()
@@ -106,7 +110,17 @@ private suspend fun PlatformFile.toGroupPhotoFile(): LocalFile = withContext(Dis
     }
 }
 
+/** Discard only our own picker copy, never the selected original file. */
+internal suspend fun discardPickedGroupPhoto(photo: LocalFile) {
+    withContext(Dispatchers.IO) {
+        val root = (FileKit.cacheDir / PICKED_GROUP_PHOTO_CACHE_DIRECTORY).path
+        if (!isPickedGroupPhotoCopy(photo.uri, root)) return@withContext
+        val picked = PlatformFile(photo.uri)
+        picked.delete(mustExist = false)
+        picked.parent()?.delete(mustExist = false)
+    }
+}
+
 private class GroupPhotoTooLargeException : IllegalArgumentException()
 
-private const val GROUP_PHOTO_PICKER_CACHE: String = "picked-group-photos"
 private const val GROUP_PHOTO_FALLBACK_NAME: String = "group-photo"

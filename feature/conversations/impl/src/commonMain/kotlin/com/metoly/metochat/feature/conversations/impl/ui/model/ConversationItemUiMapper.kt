@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
+import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageKind
@@ -29,6 +30,9 @@ internal fun ConversationPreview.toItemUi(
         nickname = peerProfile?.let { "@${it.username}" } ?: title.orEmpty(),
         fullName = peerProfile?.displayName,
         avatarUrl = peerProfile?.avatarUrl,
+        isGroup = kind == ConversationKind.Group,
+        groupPhotoPath = groupPhotoPath,
+        groupPhotoInline = groupPhotoInline,
         isOnline = peerProfile?.id?.let { it in onlineUserIds } ?: false,
         lastMessage = message?.toLastMessageUi(),
         isLastMessageMine = message != null && peerProfile != null && message.senderId != peerProfile.id,

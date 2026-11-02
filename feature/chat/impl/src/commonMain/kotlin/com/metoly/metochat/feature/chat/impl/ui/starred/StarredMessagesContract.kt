@@ -12,6 +12,7 @@ import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /** The content category of a starred message. */
@@ -56,6 +57,7 @@ internal data class StarredMessageUi(
     val conversationTitle: String? = null,
     val conversationAvatarUrl: String? = null,
     val groupPhotoPath: String? = null,
+    @Transient val groupPhotoInline: String? = null,
     val isGroup: Boolean = false,
     val senderName: String? = null,
     val isOwnMessage: Boolean = false,

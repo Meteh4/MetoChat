@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
@@ -44,6 +45,7 @@ import com.metoly.metochat.core.ui.paging.FriendSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.user.MetoUserSearch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.collections.immutable.toImmutableList
@@ -99,6 +101,7 @@ internal class GroupsViewModel(
     val effects: Flow<GroupsEffect> = _effects.receiveAsFlow()
 
     private val local = MutableStateFlow(GroupsLocalState())
+    private val log = Logger.withTag("GroupsViewModel")
 
     private val groupSearch = GroupSearchController(
         scope = viewModelScope,
@@ -257,6 +260,7 @@ internal class GroupsViewModel(
                         members = members.toImmutableList(),
                         adminCount = group.participants.count { it.role == ConversationRole.Admin },
                         photoPath = group.groupPhotoPath,
+                        photoInline = group.groupPhotoInline,
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
                         page = active.page,
@@ -317,6 +321,9 @@ internal class GroupsViewModel(
             is GroupsAction.SearchQueryChanged -> groupSearch.search(action.query)
             is GroupsAction.OpenMember -> _effects.trySend(GroupsEffect.OpenContact(action.memberId))
             GroupsAction.CreateClicked -> {
+                val previous = local.value.dialog as? GroupsLocalDialog.Create
+                if (previous?.isCreating == true) return
+                previous?.photo?.let(::discardPhoto)
                 friendSearch.search("")
                 local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
             }
@@ -428,16 +435,25 @@ internal class GroupsViewModel(
 
     /** A photo came back from the picker: for a group being created it waits; for an open one it is saved. */
     private fun photoSelected(file: LocalFile) {
-        when (state.value.dialog) {
-            is GroupDialogUi.Create -> updateCreate { if (isCreating) this else copy(photo = file) }
-            is GroupDialogUi.Manage -> savePhoto(file)
-            null -> Unit
+        when (val dialog = local.value.dialog) {
+            is GroupsLocalDialog.Create -> if (dialog.isCreating) {
+                discardPhoto(file)
+            } else {
+                updateCreate { copy(photo = file) }
+                dialog.photo?.let(::discardPhoto)
+            }
+            is GroupsLocalDialog.Manage -> savePhoto(file)
+            null -> discardPhoto(file) // The picker returned after its sheet closed.
         }
     }
 
     private fun savePhoto(photo: LocalFile) {
-        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage) return
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage
+        val localManage = local.value.dialog as? GroupsLocalDialog.Manage
+        if (manageUi?.canManage != true || localManage?.isBusy != false) {
+            discardPhoto(photo)
+            return
+        }
         mutateGroup(
             canStart = { !isBusy },
             begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
@@ -447,7 +463,7 @@ internal class GroupsViewModel(
 
     private fun removePhoto() {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || manageUi.photoPath == null) return
+        if (!manageUi.canManage || manageUi.photoPath == null && manageUi.photoInline == null) return
         mutateGroup(
             canStart = { !isBusy },
             begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
@@ -643,7 +659,24 @@ internal class GroupsViewModel(
         }
         // The next dialog starts from its own list, not from what the closed one searched for — but a
         // refusal to close (a running request) keeps everything, search included.
-        if (dismissed != before) friendSearch.search("")
+        if (dismissed != before) {
+            (before.dialog as? GroupsLocalDialog.Create)?.photo?.let(::discardPhoto)
+            friendSearch.search("")
+        }
+    }
+
+    /** The staging directory contains only our picker copies. A canceled/dismissed sheet must
+     * not leave a raw private image in cache, nor delete the original selected file. */
+    private fun discardPhoto(photo: LocalFile) {
+        viewModelScope.launch {
+            try {
+                discardPickedGroupPhoto(photo)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                log.w { "Discarding a staged group photo failed" }
+            }
+        }
     }
 
     /** The three lists one dialog needs: the groups, the friends and the current friend search. */

@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +26,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoPresenceColors
 import com.metoly.metochat.core.model.media.MediaSource
@@ -79,7 +83,17 @@ public fun MetoAvatar(
     groupId: String? = null,
 ) {
     val ambientImageCallback = LocalAmbientAvatarImage.current
-    val imageModel: Any? = imageSource ?: imageUrl
+    val context = LocalPlatformContext.current
+    val inlineRequest = if (imageSource == null && imageUrl?.startsWith("data:image/png;base64,") == true) {
+        // MLS group photos are inline authenticated content, not public image URLs. Never put
+        // their bytes or data-URI keys in Coil's disk or shared memory cache across a sign-out.
+        // Keep only a stable request for the lifetime of this visible composable.
+        remember(context, imageUrl) {
+            ImageRequest.Builder(context).data(imageUrl)
+                .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build()
+        }
+    } else null
+    val imageModel: Any? = imageSource ?: inlineRequest ?: imageUrl
     // Group and user identities are explicit; loading and not-yet-created groups stay neutral.
     val colorKey = avatarColorKey(userId, groupId, placeholderPainter != null)
     val placeholderColor = colorKey?.let(::avatarPaletteColor)

@@ -16,6 +16,7 @@ import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNamedGroupOutcome
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsGroupPhotoInline
 import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
 import com.metoly.metochat.core.data.e2ee.MlsGroupRoleOutcome
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
@@ -37,6 +38,8 @@ import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.domain.group.PICKED_GROUP_PHOTO_CACHE_DIRECTORY
+import com.metoly.metochat.core.domain.group.isPickedGroupPhotoCopy
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -55,6 +58,7 @@ import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +66,11 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.cacheDir
+import io.github.vinceglb.filekit.div
+import io.github.vinceglb.filekit.path
+import kotlin.uuid.Uuid
 
 /** Group membership and metadata, cached on-device and refreshed from Supabase while online. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -253,7 +262,7 @@ internal class OfflineFirstGroupRepository(
     }
 
     private fun ConversationPreview.withoutServerContent(): ConversationPreview = copy(
-        lastMessage = null, title = null, groupPhotoPath = null,
+        lastMessage = null, title = null, groupPhotoPath = null, groupPhotoInline = null,
     )
 
     /** Require BOTH an explicit legacy route and no local MLS group before keeping a server
@@ -371,23 +380,117 @@ internal class OfflineFirstGroupRepository(
         }
     }
 
+    /** Inline group photos go into the same durable MLS outbox as text, never Storage. Verify the
+     * complete roster and administrator role BEFORE opening the picker copy. The actual send
+     * repeats both checks after normalization; the relay's frozen role bit decides the ACK. */
     override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
         try {
-            return AppResult.Failure(GroupError.EncryptionUnavailable)
+            val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+            mlsPhotoPermission(conversationId, userId)?.let { return AppResult.Failure(it) }
+            val sender = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+            val clientId = Uuid.random().toString()
+            sender.preflightMediaUpload(conversationId.value, clientId)?.let {
+                return AppResult.Failure(it.toPhotoError())
+            }
+            if (photo.sizeBytes !in 1..MlsGroupPhotoInline.MAX_PICKED_BYTES) {
+                return AppResult.Failure(if (photo.sizeBytes > MlsGroupPhotoInline.MAX_PICKED_BYTES)
+                    GroupError.PhotoTooLarge else GroupError.InvalidPhoto)
+            }
+            val bytes = try {
+                val actualSize = files.size(photo.uri)
+                if (actualSize != photo.sizeBytes) return AppResult.Failure(GroupError.InvalidPhoto)
+                files.readBytes(photo.uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return AppResult.Failure(GroupError.InvalidPhoto)
+            }
+            val png = try {
+                withContext(Dispatchers.Default) { MlsGroupPhotoInline.normalize(bytes) }
+            } finally {
+                bytes.fill(0)
+            } ?: return AppResult.Failure(GroupError.InvalidPhoto)
+            if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+            return sendMlsPhoto(conversationId, png, userId, clientId)
         } finally {
-            // The picker may have staged a temporary local copy. Do not leave it behind on a
-            // refused operation; never read, compress or upload its plaintext bytes.
+            // Only the picker-owned COPY may be deleted; a repository caller can also pass an
+            // arbitrary original path. Never erase that person's file on a failed/successful send.
             withContext(NonCancellable) {
-                suspendRunCatching { files.delete(photo.uri) }
-                    .onFailure { log.w(it) { "Deleting the picked group photo failed" } }
+                suspendRunCatching {
+                    val root = (FileKit.cacheDir / PICKED_GROUP_PHOTO_CACHE_DIRECTORY).path
+                    if (isPickedGroupPhotoCopy(photo.uri, root)) files.delete(photo.uri)
+                }.onFailure { log.w(it) { "Deleting the picked group photo failed" } }
             }
         }
     }
 
+    private suspend fun mlsPhotoPermission(conversationId: ConversationId, userId: String): GroupError? {
+        if (!network.isOnline.value) return GroupError.Network
+        val native = nativeGroups ?: return GroupError.EncryptionUnavailable
+        if (mlsMessages == null || mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return GroupError.EncryptionUnavailable
+        }
+        val local = try {
+            native.hasLocalGroup(userId, conversationId.value)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return GroupError.EncryptionUnavailable
+        }
+        if (owner.userId.value != userId) return GroupError.SessionExpired
+        if (!local) return GroupError.EncryptionUnavailable
+        val group = try {
+            remote.fetchGroup(conversationId.value) ?: return GroupError.NotFound
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return error.toGroupError()
+        }
+        if (owner.userId.value != userId) return GroupError.SessionExpired
+        if (group.conversationId != conversationId.value ||
+            group.conversationKind != ConversationKind.Group.value
+        ) return GroupError.EncryptionUnavailable
+        return if (group.currentUserRole == ConversationRole.Admin.value) null else GroupError.PermissionDenied
+    }
+
+    private suspend fun sendMlsPhoto(
+        conversationId: ConversationId, pngBase64: String?, userId: String, clientId: String = Uuid.random().toString(),
+    ): EmptyResult<GroupError> {
+        val sender = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        return when (val outcome = sender.sendGroupPhoto(conversationId.value, pngBase64, userId, clientId)) {
+            is MlsTextSendOutcome.Confirmed -> {
+                if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+                refreshCachedGroup(conversationId.value, userId)
+                if (owner.userId.value == userId) AppResult.Success(Unit)
+                else AppResult.Failure(GroupError.SessionExpired)
+            }
+            is MlsTextSendOutcome.Failed -> AppResult.Failure(outcome.reason.toPhotoError())
+        }
+    }
+
+    private fun MessageError.toPhotoError(): GroupError = when (this) {
+        MessageError.SessionExpired -> GroupError.SessionExpired
+        MessageError.VerificationRequired -> GroupError.VerificationRequired
+        MessageError.Network -> GroupError.Network
+        MessageError.ConfirmationUnknown -> GroupError.ConfirmationUnknown
+        MessageError.ActionNotAllowed -> GroupError.PermissionDenied
+        MessageError.KeyChangedDuringSend -> GroupError.AwaitingEncryption
+        else -> GroupError.EncryptionUnavailable
+    }
+
     override suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError> {
-        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        if (!mayUseLegacyGroupRpc(conversationId)) return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val mode = mlsRouting.mode(conversationId.value)
+        if (mode == MlsRoutingMode.MlsOnly) {
+            mlsPhotoPermission(conversationId, userId)?.let { return AppResult.Failure(it) }
+            // No Storage DELETE: null is an authenticated MLS event that supersedes older
+            // photos for every recipient, including devices which were offline at removal.
+            return sendMlsPhoto(conversationId, pngBase64 = null, userId = userId)
+        }
+        if (mode != MlsRoutingMode.Legacy || !mayUseLegacyGroupRpc(conversationId)) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
         val error = suspendRunCatching {
             val current = remote.fetchGroup(conversationId.value)
                 ?: throw GroupOperationException(GroupError.NotFound)

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.core.ui.user.UserListItem
@@ -97,19 +98,24 @@ internal fun ConversationListItem(
             { ActivityInfo(conversation = conversation, isUnread = isUnread) }
         }
 
-    val avatarContent: (@Composable () -> Unit)? = if (onAvatarClick == null) {
+    val avatarContent: (@Composable () -> Unit)? = if (!conversation.isGroup && onAvatarClick == null) {
         null
     } else {
         {
             MetoAvatar(
-                imageUrl = conversation.avatarUrl,
+                imageUrl = if (conversation.isGroup) conversation.groupPhotoInline else conversation.avatarUrl,
+                imageSource = if (conversation.isGroup && conversation.groupPhotoInline == null) {
+                    conversation.groupPhotoPath?.let(MediaSource::Remote)
+                } else null,
                 userId = conversation.peerId,
+                groupId = conversation.id.takeIf { conversation.isGroup },
+                placeholderPainter = if (conversation.isGroup) painterResource(MetoIcons.Groups) else null,
                 contentDescription = null,
-                isOnline = conversation.isOnline,
-                modifier = Modifier.clickable(
+                isOnline = if (conversation.isGroup) null else conversation.isOnline,
+                modifier = if (onAvatarClick != null) Modifier.clickable(
                     onClickLabel = stringResource(Res.string.conversations_open_contact),
                     onClick = onAvatarClick,
-                ),
+                ) else Modifier,
             )
         }
     }

@@ -39,11 +39,14 @@ import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
+import io.github.yuroyami.imagekodec.ImageKodec
+import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -138,6 +141,79 @@ internal class MlsApplicationMessagesTest {
         ))
         assertEquals(1, native.prepareCalls)
         assertEquals(1, remote.sent.size)
+    }
+
+    private fun photo(): String = requireNotNull(MlsGroupPhotoInline.normalize(
+        ImageKodec.encodePng(KiteBitmap(32, 24, IntArray(32 * 24) { 0xFF2876AD.toInt() })),
+    ))
+
+    @Test
+    fun groupPhotoAndRemovalRequireVerifiedNativeSendAndExactAdminAck() = runTest {
+        remote.senderWasGroupAdmin = true
+        val service = service()
+        val png = photo()
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendGroupPhoto(conversation, png, alice, client))
+        assertEquals(0, native.prepareCalls)
+        verified = true
+        val changed = assertIs<MlsTextSendOutcome.Confirmed>(
+            service.sendGroupPhoto(conversation, png, alice, client))
+        val event = assertIs<MessageContent.System>(assertNotNull(native.authenticatedRecord(
+            alice, conversation, changed.messageId)).toMessage(conversation).content).event
+        assertEquals(GroupMembershipEvent.Kind.PhotoChanged, event.kind)
+        assertEquals(png, event.newPhoto)
+        assertEquals(null, event.newTitle)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, "55555555-5555-5555-5555-555555555555", MessageContent.System(event),
+        ))
+        val removed = assertIs<MlsTextSendOutcome.Confirmed>(service.sendGroupPhoto(
+            conversation, null, alice, "66666666-6666-6666-6666-666666666666"))
+        val removal = assertIs<MessageContent.System>(assertNotNull(native.authenticatedRecord(
+            alice, conversation, removed.messageId)).toMessage(conversation).content).event
+        assertEquals(GroupMembershipEvent.Kind.PhotoChanged, removal.kind)
+        assertNull(removal.newPhoto)
+        assertEquals(2, remote.sent.size)
+    }
+
+    @Test
+    fun photoDemotionAtTheRelayDoesNotProduceAnAuthorizedAck() = runTest {
+        val outcome = service().sendGroupPhoto(conversation, photo(), alice, client)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), outcome)
+        assertEquals(1, remote.sent.size) // Committed wire is never re-encrypted as a new attempt.
+        assertNull(native.history(alice, conversation, null, 10).single().toVisibleMessage(conversation))
+    }
+
+    @Test
+    fun photoWithoutAuthenticatedStaticPngCannotEnterTheNativeOutbox() = runTest {
+        val service = service()
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed),
+            service.sendGroupPhoto(conversation, "invalid-png", alice, client))
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun incomingNonAdminPhotoIsSuppressedWithoutBlockingTheFollowingMessage() = runTest {
+        val photoId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val photoClient = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        val row = remote.row(photoId, photoClient, conversation, bob, deliveryOrder = 1,
+            senderWasGroupAdmin = false)
+        remote.rows += row
+        native.incomingContent[photoId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = photo()),
+        ), SealedContent.Context(conversation, photoClient))
+        val nextId = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val nextClient = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        val next = remote.row(nextId, nextClient, conversation, bob, deliveryOrder = 2,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        remote.rows += next
+        native.incomingContent[nextId] = text(nextClient, "still readable")
+        val seen = watch(service()).filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages
+        assertEquals(listOf("still readable"), seen.map { (it.content as MessageContent.Text).body })
+        assertEquals(listOf(photoId, nextId), native.completed)
+        assertEquals(2L, native.receiveCursor(alice, conversation)?.deliveryOrder)
     }
 
     @Test

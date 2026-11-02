@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.conversation
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsGroupPhotoInline
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.e2ee.toVisibleMessage
@@ -62,9 +63,9 @@ internal class MlsNativePreviewOpener(
         // A native history entry is verified and completed in the SQLCipher/MLS store, then its
         // bound v2 content is checked by the exact decoder the chat timeline uses. Server list
         // fields (including an old Room plaintext body) are never used to create this preview.
-        val (last, openedTitle) = try {
-            // The native title index and the most recent visible message are independent. A
-            // page containing only suppressed events cannot erase an older chat preview.
+        val (last, openedTitle, openedPhoto) = try {
+            // Native title index, inline photo and most recent message are independent. A
+            // page of suppressed events cannot erase an older authenticated group setting.
             val recent = newestVisible(store, userId, conversation)
             val title = if (conversation.kind == ConversationKind.Group) {
                 val indexed = store.indexedGroupTitle(userId, conversation.id.value)
@@ -76,7 +77,8 @@ internal class MlsNativePreviewOpener(
                     title
                 }
             } else null
-            recent to title
+            val photo = if (conversation.kind == ConversationKind.Group) newestPhoto(store, userId, conversation.id.value) else null
+            Triple(recent, title, photo)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -84,7 +86,7 @@ internal class MlsNativePreviewOpener(
             return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
-        return conversation.withoutUntrustedMlsMetadata(last?.toPreview(userId), openedTitle)
+        return conversation.withoutUntrustedMlsMetadata(last?.toPreview(userId), openedTitle, openedPhoto)
     }
 
     /** Read completed native history only. A suppressed title or an unattributed sender must
@@ -115,6 +117,35 @@ internal class MlsNativePreviewOpener(
         }
     }
 
+    /** The latest authenticated admin event wins; a null payload is an explicit removal, NOT
+     * permission to show a stale relay photo. No PNG bytes or data URI are stored in Room or an
+     * index. A cold device can page beyond 500 newer events without downloading any media. */
+    private suspend fun newestPhoto(
+        store: MlsNativeApplicationStore, userId: String, conversationId: String,
+    ): String? {
+        var cursor: MlsHistoryCursor? = null
+        while (true) {
+            ensureOwner(userId)
+            val rows = store.history(userId, conversationId, cursor, PREVIEW_PAGE_SIZE)
+            if (rows.size > PREVIEW_PAGE_SIZE) throw IllegalStateException("Invalid native photo history page")
+            for (row in rows) {
+                val position = MlsHistoryCursor(row.createdAt, row.messageId)
+                if (cursor != null && (position.createdAt > cursor.createdAt ||
+                    position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
+                ) throw IllegalStateException("Native photo history did not advance")
+                val event = (row.toVisibleMessage(conversationId)?.content as? MessageContent.System)?.event
+                cursor = position
+                if (event?.kind == GroupMembershipEvent.Kind.PhotoChanged) {
+                    ensureOwner(userId)
+                    return event.newPhoto?.let { MlsGroupPhotoInline.dataUri(it)
+                        ?: throw IllegalStateException("Invalid native group photo") }
+                }
+            }
+            if (rows.size < PREVIEW_PAGE_SIZE) return null
+            yield()
+        }
+    }
+
     /** No local group is not proof of a legacy chat (e.g. an unjoined MLS device). The server
      * routing check must explicitly allow the old preview; offline/unknown and MLS-only blank it. */
     private suspend fun routedLegacy(
@@ -132,19 +163,22 @@ internal class MlsNativePreviewOpener(
         return legacy(conversation, userId)
     }
 
-    /** Only a native-authenticated MLS title event can name a protected group. The photo still
-     * has no encrypted metadata event and must never come from a relay/Room field. */
+    /** Only native-authenticated MLS title/photo events can describe a protected group. */
     private fun ConversationPreview.withoutUntrustedMlsMetadata(
         openedLastMessage: LastMessagePreview? = null,
         openedTitle: String? = null,
+        openedPhoto: String? = null,
     ): ConversationPreview = copy(
         lastMessage = openedLastMessage,
         title = if (kind == ConversationKind.Group) openedTitle else title,
         groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
+        groupPhotoInline = if (kind == ConversationKind.Group) openedPhoto else null,
     )
 
     private suspend fun legacy(conversation: ConversationPreview, userId: String): ConversationPreview {
-        val opened = sealed.open(conversation)
+        // An earlier in-memory MLS photo is never valid evidence for a newly explicit legacy
+        // route; only the legacy source path is meaningful on this branch.
+        val opened = sealed.open(conversation.copy(groupPhotoInline = null))
         ensureOwner(userId)
         return opened
     }

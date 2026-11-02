@@ -18,6 +18,7 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 @Immutable
@@ -42,6 +43,8 @@ internal data class GroupRowUi(
     val memberCount: Int,
     val unreadCount: Int,
     val photoPath: String? = null,
+    /** Authenticated inline MLS image; never persist this UI-only data URI. */
+    @Transient val photoInline: String? = null,
     val lastMessage: LastMessagePreview? = null,
     val senderName: String? = null,
     val senderAvatarUrl: String? = null,
@@ -110,6 +113,8 @@ internal sealed interface GroupDialogUi {
         val members: ImmutableList<GroupMemberUi>,
         val adminCount: Int,
         val photoPath: String? = null,
+        /** Authenticated inline MLS image, excluded from serialized UI state. */
+        @Transient val photoInline: String? = null,
         val canManage: Boolean,
         val currentUserId: String?,
         val page: GroupSettingsPage = GroupSettingsPage.Overview,

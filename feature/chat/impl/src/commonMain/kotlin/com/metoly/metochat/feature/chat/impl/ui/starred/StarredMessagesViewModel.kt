@@ -215,6 +215,7 @@ private fun Message.toStarredUi(
         conversationTitle = header?.title,
         conversationAvatarUrl = header?.avatarUrl,
         groupPhotoPath = header?.groupPhotoPath,
+        groupPhotoInline = header?.groupPhotoInline,
         isGroup = isGroup,
         senderName = senderName,
         isOwnMessage = isOwn,

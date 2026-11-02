@@ -247,10 +247,11 @@ internal fun ContactGroupsSection(
                 },
                 leading = {
                     MetoAvatar(
-                        imageUrl = null,
+                        imageUrl = group.photoInline,
                         contentDescription = null,
                         size = GroupAvatarSize,
-                        imageSource = group.photoPath?.let(MediaSource::Remote),
+                        imageSource = group.photoPath?.takeIf { group.photoInline == null }
+                            ?.let(MediaSource::Remote),
                         groupId = group.conversationId,
                         placeholderPainter = painterResource(MetoIcons.Groups),
                     )

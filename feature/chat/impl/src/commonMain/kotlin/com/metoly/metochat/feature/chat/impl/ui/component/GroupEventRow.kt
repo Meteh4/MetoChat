@@ -23,6 +23,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_left_you
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_removed_you
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_title_changed
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_photo_changed
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_photo_removed
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import org.jetbrains.compose.resources.stringResource
 
@@ -47,6 +49,11 @@ internal fun GroupEventRow(event: GroupEventItemUi, modifier: Modifier = Modifie
         }
         GroupMembershipEvent.Kind.TitleChanged ->
             stringResource(Res.string.chat_group_event_title_changed, event.event.newTitle.orEmpty())
+        GroupMembershipEvent.Kind.PhotoChanged ->
+            stringResource(
+                if (event.event.newPhoto == null) Res.string.chat_group_event_photo_removed
+                else Res.string.chat_group_event_photo_changed,
+            )
     }
 
     Column(

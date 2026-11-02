@@ -99,6 +99,26 @@ class SealedContentTest {
         assertEquals("Family 💬", event.getValue("newTitle").jsonPrimitive.content)
         assertEquals("", event.getValue("actorName").jsonPrimitive.content)
         assertEquals("", event.getValue("memberName").jsonPrimitive.content)
+        // The SQLCipher title index requires exactly these four event fields. An optional MLS
+        // photo field, even a JSON null, would silently make all new group titles unindexable.
+        assertEquals(setOf("kind", "actorName", "memberName", "newTitle"), event.keys)
+    }
+
+    @Test
+    fun mlsPhotoIsBoundToItsMessageAndDoesNotChangeTheExistingTitleEnvelope() {
+        val photo = MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = "opaque-image-bytes",
+        ))
+        val encoded = SealedContent.encodeMls(photo, CONTEXT)
+        val event = Json.parseToJsonElement(encoded.decodeToString(startIndex = 1)).jsonObject
+            .getValue("content").jsonObject.getValue("event").jsonObject
+        assertEquals("PhotoChanged", event.getValue("kind").jsonPrimitive.content)
+        assertEquals("opaque-image-bytes", event.getValue("newPhoto").jsonPrimitive.content)
+        assertEquals(photo, assertIs<SealedContent.Opened.Content>(
+            SealedContent.openMls(encoded, CONTEXT),
+        ).content)
+        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(encoded,
+            SealedContent.Context(CHAT, "another-client")))
     }
 
     @Test

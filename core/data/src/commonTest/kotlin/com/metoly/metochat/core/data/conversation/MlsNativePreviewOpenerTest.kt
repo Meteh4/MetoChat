@@ -6,6 +6,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsGroupPhotoInline
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
@@ -26,6 +27,8 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import io.github.yuroyami.imagekodec.ImageKodec
+import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -91,6 +94,81 @@ internal class MlsNativePreviewOpenerTest {
             SealedContent.Context(boundConversation, client))
         native.stage(me, row)
         native.complete(me, row)
+    }
+
+    private fun photo(): String = requireNotNull(MlsGroupPhotoInline.normalize(
+        ImageKodec.encodePng(KiteBitmap(24, 24, IntArray(24 * 24) { 0xFF3276BA.toInt() })),
+    ))
+
+    @Test
+    fun authenticatedPhotoIsOnlyInLivePreviewAndRemovalSupersedesIt() = runTest {
+        val png = photo()
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = png,
+        )), senderWasGroupAdmin = true)
+        network.isOnline.value = false
+        val source = preview(ConversationKind.Group).copy(
+            title = "Untrusted server name", groupPhotoPath = "relay/old-photo.png",
+            groupPhotoInline = "data:image/png;base64,untrusted",
+        )
+        val opened = opener().open(source)
+        assertEquals(MlsGroupPhotoInline.dataUri(png), opened.groupPhotoInline)
+        assertNull(opened.groupPhotoPath)
+        assertEquals("relay/old-photo.png", source.groupPhotoPath)
+        val removalId = "77777777-7777-7777-7777-777777777777"
+        val removalClient = "88888888-8888-8888-8888-888888888888"
+        val removal = remote.row(removalId, removalClient, chat, peer,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 1), senderWasGroupAdmin = true)
+        native.incomingContent[removalId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = null),
+        ), SealedContent.Context(chat, removalClient))
+        native.stage(me, removal)
+        native.complete(me, removal)
+        assertNull(opener().open(source).groupPhotoInline)
+        native.hideForMe(me, chat, listOf(removalId))
+        assertEquals(MlsGroupPhotoInline.dataUri(png), opener().open(source).groupPhotoInline)
+        native.hideForMe(me, chat, listOf(id))
+        assertNull(opener().open(source).groupPhotoInline)
+    }
+
+    @Test
+    fun newerNonAdminPhotoCannotReplaceAnOlderAuthenticatedPhoto() = runTest {
+        val png = photo()
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = png,
+        )), senderWasGroupAdmin = true)
+        val forgeryId = "77777777-7777-7777-7777-777777777777"
+        val forgeryClient = "88888888-8888-8888-8888-888888888888"
+        val forged = remote.row(forgeryId, forgeryClient, chat, peer,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 1), senderWasGroupAdmin = false)
+        native.incomingContent[forgeryId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = photo()),
+        ), SealedContent.Context(chat, forgeryClient))
+        native.stage(me, forged)
+        native.complete(me, forged)
+        network.isOnline.value = false
+        assertEquals(MlsGroupPhotoInline.dataUri(png), opener().open(preview(ConversationKind.Group)).groupPhotoInline)
+    }
+
+    @Test
+    fun photoBeforeFiveHundredNewerMessagesIsStillFoundFromNativeHistory() = runTest {
+        val png = photo()
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = png,
+        )), senderWasGroupAdmin = true)
+        repeat(501) { n ->
+            val suffix = (n + 1).toString().padStart(12, '0')
+            val messageId = "77777777-7777-4777-8777-$suffix"
+            val clientId = "88888888-8888-4888-8888-$suffix"
+            val row = remote.row(messageId, clientId, chat, peer,
+                createdAt = Instant.fromEpochSeconds(date.epochSeconds + n + 1))
+            native.incomingContent[messageId] = SealedContent.encodeMls(
+                MessageContent.Text("newer"), SealedContent.Context(chat, clientId))
+            native.stage(me, row)
+            native.complete(me, row)
+        }
+        network.isOnline.value = false
+        assertEquals(MlsGroupPhotoInline.dataUri(png), opener().open(preview(ConversationKind.Group)).groupPhotoInline)
     }
 
     @Test
@@ -339,9 +417,12 @@ internal class MlsNativePreviewOpenerTest {
 
         // An explicitly routed, pre-existing legacy group is still allowed its server metadata.
         routingRemote.protectedConversations.clear()
-        val legacyChat = group.copy(id = ConversationId(other))
-        assertEquals("My group", opener().open(legacyChat).title)
-        assertEquals("server/legacy-photo", opener().open(legacyChat).groupPhotoPath)
+        val legacyChat = group.copy(id = ConversationId(other),
+            groupPhotoInline = "data:image/png;base64,stale-native-avatar")
+        val explicitlyLegacy = opener().open(legacyChat)
+        assertEquals("My group", explicitlyLegacy.title)
+        assertEquals("server/legacy-photo", explicitlyLegacy.groupPhotoPath)
+        assertNull(explicitlyLegacy.groupPhotoInline)
     }
 
     @Test

@@ -134,18 +134,20 @@ private fun GroupInfoHero(dialog: GroupDialogUi.Manage, onAction: (GroupsAction)
             if (dialog.canManage) {
                 MetoEditableAvatar(
                     onEditClick = {
-                        if (dialog.photoPath == null) onPickGroupPhoto()
+                        if (dialog.photoPath == null && dialog.photoInline == null) onPickGroupPhoto()
                         else onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Photo))
                     },
                     editContentDescription = stringResource(Res.string.groups_photo_change_description),
                     enabled = !dialog.isBusy || dialog.isSavingPhoto,
                     isBusy = dialog.isSavingPhoto,
                 ) { size ->
-                    GroupPhotoAvatar(dialog.photoPath, size, contentDescription = photoDescription, groupId = dialog.groupId)
+                    GroupPhotoAvatar(dialog.photoPath, size, contentDescription = photoDescription,
+                        groupId = dialog.groupId, photoInline = dialog.photoInline)
                 }
             } else {
                 GroupPhotoAvatar(dialog.photoPath, MetoSpacing.editableAvatarSize,
-                    contentDescription = photoDescription, groupId = dialog.groupId)
+                    contentDescription = photoDescription, groupId = dialog.groupId,
+                    photoInline = dialog.photoInline)
             }
             Text(
                 text = dialog.title.ifBlank { stringResource(Res.string.groups_group_untitled) },

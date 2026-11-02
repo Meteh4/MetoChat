@@ -46,6 +46,7 @@ internal fun ConversationPreview.toForwardTargetUi(isArchived: Boolean = false):
         title = title.orEmpty(),
         memberCount = participants.size,
         photoPath = groupPhotoPath,
+        photoInline = groupPhotoInline,
         isGroup = true,
         isArchived = isArchived,
     )

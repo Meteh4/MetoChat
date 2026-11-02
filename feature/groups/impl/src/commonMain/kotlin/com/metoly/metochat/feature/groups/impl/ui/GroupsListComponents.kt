@@ -243,10 +243,11 @@ private fun GroupRow(
             fullName = null,
             avatarUrl = null,
             groupId = group.id,
-            ambientImageKey = group.photoPath,
+            ambientImageKey = group.photoPath ?: group.photoInline?.hashCode()?.let { "${group.id}/$it" },
             avatar = {
                 GroupPhotoAvatar(
                     photoPath = group.photoPath,
+                    photoInline = group.photoInline,
                     groupId = group.id,
                     size = MetoSpacing.touchTarget,
                     modifier = Modifier.clickable(

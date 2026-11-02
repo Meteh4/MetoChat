@@ -317,6 +317,22 @@ internal class MlsApplicationMessages(
         ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupTitle = true)
     }
 
+    /** Static group avatar bytes stay inside the MLS application ciphertext: there is NO raw
+     * photo upload, Storage key/path, Room photo field or legacy group-photo RPC. Null means
+     * removal. The repository confirms current admin status; the exact ACK confirms that the
+     * author was still an administrator at the moment the relay serialized this send. */
+    suspend fun sendGroupPhoto(
+        conversationId: String, pngBase64: String?, expectedOwnerId: String,
+        clientId: String = Uuid.random().toString(),
+    ): MlsTextSendOutcome {
+        if (!MlsGroupPhotoInline.valid(pngBase64)) {
+            return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        }
+        return sendContent(conversationId, clientId, MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = pngBase64),
+        ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupPhoto = true)
+    }
+
     /** Recover a title whose immutable wire reached the relay but whose ACK was lost locally.
      * No call on this path can prepare or transmit a wire. In particular, a later demotion or
      * unverified current roster cannot retroactively invalidate a previously authorized send. */
@@ -351,7 +367,7 @@ internal class MlsApplicationMessages(
                 ) return@withLock MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
                 when (val result = delivery.confirmCommitted(intent.clientId)) {
                     is MlsDeliveryOutcome.Confirmed -> {
-                        titleAckError(userId, intent.conversationId, intent.clientId, result.messageId, expected)
+                            metadataAckError(userId, intent.conversationId, intent.clientId, result.messageId, expected)
                             ?.let { return@withLock MlsTitleReadbackOutcome.Failed(it) }
                         MlsTitleReadbackOutcome.Confirmed(result.messageId)
                     }
@@ -428,7 +444,7 @@ internal class MlsApplicationMessages(
     private suspend fun sendContent(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
-        expectedOwnerId: String? = null, groupTitle: Boolean = false,
+        expectedOwnerId: String? = null, groupTitle: Boolean = false, groupPhoto: Boolean = false,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (expectedOwnerId != null && userId != expectedOwnerId) {
@@ -451,10 +467,15 @@ internal class MlsApplicationMessages(
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
-            is MessageContent.System -> if (groupTitle && !media && replyTo == null && mentions.isEmpty() &&
-                plaintext.event.kind == GroupMembershipEvent.Kind.TitleChanged &&
+            is MessageContent.System -> if (!media && replyTo == null && mentions.isEmpty() &&
                 plaintext.event.actorName.isEmpty() && plaintext.event.memberName.isEmpty() &&
-                plaintext.event.newTitle?.let { normalizedMlsGroupTitle(it) == it } == true
+                (groupTitle && !groupPhoto &&
+                    plaintext.event.kind == GroupMembershipEvent.Kind.TitleChanged &&
+                    plaintext.event.newPhoto == null &&
+                    plaintext.event.newTitle?.let { normalizedMlsGroupTitle(it) == it } == true ||
+                 groupPhoto && !groupTitle &&
+                    plaintext.event.kind == GroupMembershipEvent.Kind.PhotoChanged &&
+                    plaintext.event.newTitle == null && MlsGroupPhotoInline.valid(plaintext.event.newPhoto))
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             else -> if (media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId)) {
                 plaintext
@@ -551,11 +572,11 @@ internal class MlsApplicationMessages(
                 if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
                 when (val result = delivery.sendCommitted(clientId)) {
                     is MlsDeliveryOutcome.Confirmed -> {
-                        if (groupTitle) {
-                            // A demotion between the preflight and SQL's serialized send may
-                            // commit the exact wire without authorizing its title. Never report
-                            // a named group as ready or clear its native intent on that ACK.
-                            titleAckError(userId, conversationId, clientId, result.messageId, supported)
+                        if (groupTitle || groupPhoto) {
+                            // Demotion between preflight and the serialized send may commit the
+                            // exact wire without authorizing its title/photo. Never report a
+                            // protected metadata edit as complete on that ACK.
+                            metadataAckError(userId, conversationId, clientId, result.messageId, supported)
                                 ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
                         // The native acknowledgment has durably attached the server ID/time to local
@@ -1757,7 +1778,7 @@ internal class MlsApplicationMessages(
     }
 
     /** Historical role is the SQL snapshot bound to this exact native ACK, never today's role. */
-    private suspend fun titleAckError(
+    private suspend fun metadataAckError(
         userId: String, conversationId: String, clientId: String, messageId: String,
         expected: MessageContent,
     ): MessageError? {
@@ -1774,14 +1795,14 @@ internal class MlsApplicationMessages(
             acknowledged.senderId != userId || acknowledged.clientId != clientId
         ) return MessageError.ConfirmationUnknown
         if (!acknowledged.senderWasGroupAdmin) return MessageError.ActionNotAllowed
-        val exactTitle = try {
+        val exactMetadata = try {
             acknowledged.toMessage(conversationId).content == expected
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             false
         }
-        return if (exactTitle && owner.userId.value == userId) null else MessageError.ConfirmationUnknown
+        return if (exactMetadata && owner.userId.value == userId) null else MessageError.ConfirmationUnknown
     }
 
     private fun sameAttempt(

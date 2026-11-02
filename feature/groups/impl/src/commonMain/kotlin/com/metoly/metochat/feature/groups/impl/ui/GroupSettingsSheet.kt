@@ -160,7 +160,7 @@ internal fun GroupSettingsOverview(
             dialog = dialog,
             onEditPhoto = {
                 // Without a photo there is nothing to remove: straight to the library.
-                if (dialog.photoPath == null) {
+                if (dialog.photoPath == null && dialog.photoInline == null) {
                     onPickGroupPhoto()
                 } else {
                     onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Photo))
@@ -230,11 +230,13 @@ private fun GroupSettingsHeader(dialog: GroupDialogUi.Manage, onEditPhoto: () ->
                 enabled = !dialog.isBusy || dialog.isSavingPhoto,
                 isBusy = dialog.isSavingPhoto,
             ) { avatarSize ->
-                GroupPhotoAvatar(photoPath = dialog.photoPath, size = avatarSize, contentDescription = photoDescription, groupId = dialog.groupId)
+                GroupPhotoAvatar(photoPath = dialog.photoPath, photoInline = dialog.photoInline,
+                    size = avatarSize, contentDescription = photoDescription, groupId = dialog.groupId)
             }
         } else {
             GroupPhotoAvatar(
                 photoPath = dialog.photoPath,
+                photoInline = dialog.photoInline,
                 groupId = dialog.groupId,
                 size = MetoSpacing.editableAvatarSize,
                 contentDescription = photoDescription,

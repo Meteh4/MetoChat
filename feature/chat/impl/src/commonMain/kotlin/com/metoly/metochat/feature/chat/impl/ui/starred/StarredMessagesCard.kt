@@ -214,10 +214,11 @@ private fun StarredCardHeader(
     ) {
         if (item.isGroup) {
             MetoAvatar(
-                imageUrl = null,
+                imageUrl = item.groupPhotoInline,
                 contentDescription = null,
                 size = HeaderAvatarSize,
-                imageSource = item.groupPhotoPath?.let(MediaSource::Remote),
+                imageSource = item.groupPhotoPath?.takeIf { item.groupPhotoInline == null }
+                    ?.let(MediaSource::Remote),
                 groupId = item.conversationId,
                 placeholderPainter = painterResource(MetoIcons.Groups),
             )

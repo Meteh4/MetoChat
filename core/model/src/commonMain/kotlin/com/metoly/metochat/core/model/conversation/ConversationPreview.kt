@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * A cached chat-list row and the header data for one conversation.
@@ -40,8 +41,11 @@ public data class ConversationPreview(
     val title: String? = null,
     val participants: List<ConversationParticipant> = emptyList(),
     val currentUserRole: ConversationRole? = null,
-    /** Private Storage path of a group's photo; `null` for direct conversations or groups without one. */
+    /** Private Storage path for explicitly legacy group history; never set for a native MLS group. */
     val groupPhotoPath: String? = null,
+    /** Authenticated MLS inline PNG data URI, held only in this device's live UI. Never encode it
+     * into Room, SavedState, a widget, a push payload or the relay metadata response. */
+    @Transient val groupPhotoInline: String? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val mutedUntil: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)
