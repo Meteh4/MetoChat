@@ -6,6 +6,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsPendingCommitInboxDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.test.Test
@@ -120,6 +121,8 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
         return rows.filter { beforeCreatedAt == null || it.createdAt < beforeCreatedAt ||
             it.createdAt == beforeCreatedAt && it.commitId < beforeCommitId.orEmpty() }.take(limit)
     }
+    override suspend fun pendingCommitInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+        beforeCommitId: String?, limit: Int): List<MlsPendingCommitInboxDto> = error("Unused")
     override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean {
         check(recipientDeviceId == "bob-desktop-03")

@@ -6,6 +6,8 @@ import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
@@ -15,12 +17,18 @@ import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /** Lifecycle tests only: fake native stores do not establish cryptographic correctness. */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class MlsWelcomeLifecycleTest {
     private val fixture = MlsWelcomeTestFixture
     private val owner = FakeLocalDataOwner(fixture.bob)
@@ -43,12 +51,16 @@ internal class MlsWelcomeLifecycleTest {
         FakeMlsApplicationStore(owner.userId.value.orEmpty(), deviceId, fixture.groupId),
         owner.userId.value.orEmpty(), deviceId)
 
-    private fun lifecycle(store: MlsNativeSessionStore) = MlsWelcomeLifecycle(
+    private fun lifecycle(store: MlsNativeSessionStore,
+        pendingMessages: MlsApplicationMessages? = null,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) = MlsWelcomeLifecycle(
         native = store,
         receiver = MlsInitialWelcomeReceiver(remote, store, owner),
         activation = MlsInitialActivation(remote, application, store, owner),
         intents = intents, owner = owner, identity = identity, network = network,
-        liveUpdates = foreground, ioDispatcher = Dispatchers.Default,
+        liveUpdates = foreground, ioDispatcher = dispatcher,
+        pendingMessages = pendingMessages,
     )
 
     @Test
@@ -94,6 +106,41 @@ internal class MlsWelcomeLifecycleTest {
         assertEquals(false, lifecycle(native).synchronizeOnce())
         assertEquals(null, intents.saved) // Independent owner/device activation still progresses.
         assertEquals(emptyList(), remote.acknowledgements)
+    }
+
+    @Test
+    fun foregroundTickRetriesOnlyThePreviouslyCommittedNativeOutbox() = runTest {
+        val clientId = "99999999-9999-9999-9999-999999999999"
+        val messagesNative = FakeMlsApplicationStore(fixture.bob, fixture.bobDevice, fixture.groupId)
+        val messagesRemote = FakeMlsApplicationRemote(fixture.bob, fixture.groupId).apply {
+            current = MlsConversationStateDto(true, fixture.groupId, 1, 1, listOf(
+                com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto(fixture.bob, 1,
+                    fixture.bobDevice, "pinned-test-key", "test")))
+        }
+        val content = SealedContent.encodeMls(MessageContent.Text("durably prepared"),
+            SealedContent.Context(fixture.conversation, clientId))
+        messagesNative.prepareContent(fixture.bob, fixture.conversation, clientId, content,
+            requireNotNull(messagesRemote.current))
+        val verified: suspend (String, String) -> Boolean = { user, chat ->
+            user == fixture.bob && chat == fixture.conversation
+        }
+        val messages = MlsApplicationMessages(messagesNative, messagesRemote,
+            MlsApplicationDelivery(messagesNative, messagesRemote, owner, verified),
+            owner, backgroundScope, verifiedForSend = verified)
+        var connectedToRelay = false
+        messagesRemote.onSend = { if (!connectedToRelay) error("simulated lost reply") }
+        lifecycle(native, pendingMessages = messages,
+            dispatcher = StandardTestDispatcher(testScheduler)).start(backgroundScope)
+        runCurrent()
+        assertEquals(1, messagesNative.pending(fixture.bob).size)
+        assertEquals(1, messagesNative.prepareCalls)
+        connectedToRelay = true
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(emptyList(), messagesNative.pending(fixture.bob))
+        assertEquals(1, messagesNative.prepareCalls, "a tick must NEVER stage another native wire")
+        assertEquals(2, messagesRemote.sent.size)
+        assertEquals(messagesRemote.sent.first(), messagesRemote.sent.last(), "the exact wire is retried")
     }
 
     @Test

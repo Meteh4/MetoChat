@@ -781,6 +781,23 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** A pending inbox row is only a routing hint. Under the SAME chat receive lock as the
+     * visible timeline, authenticate the signed Commit and compare its durable native cursor
+     * with the hinted ID/order. The ACK is sent only inside [synchronize] after native merge. */
+    suspend fun syncPendingCommit(ownerId: String, conversationId: String, commitId: String,
+        deliveryOrder: Long): Boolean {
+        if (owner.userId.value != ownerId || conversationId.isBlank() ||
+            commitId.isBlank() || deliveryOrder <= 0) return false
+        return lockFor(ownerId, conversationId).withLock {
+            if (owner.userId.value != ownerId || !native.hasLocalGroup(ownerId, conversationId)) {
+                return@withLock false
+            }
+            synchronize(ownerId, conversationId)
+            owner.userId.value == ownerId &&
+                native.receiveCursor(ownerId, conversationId) == MlsReceiveCursor(deliveryOrder, commitId)
+        }
+    }
+
     /** The inbox/list may receive a new wire while the chat screen is closed. Catch up the SAME
      * native receiver and contiguous cursor used by the timeline before opening an in-memory
      * preview. A bad row blocks later wires; no Room plaintext, skip or legacy fallback. */
@@ -1898,44 +1915,118 @@ internal class MlsApplicationMessages(
         return roster to revision
     }
 
-    /** Resume native committed attempts, never a Room draft. A failure leaves the exact wire in
-     * SQLCipher for another retry; it does not synthesize a new application message. */
+    /** Resume native committed attempts, never a Room draft. One corrupt/temporarily offline
+     * conversation must not starve OTHER pending Commits on a foreground tick. Exact native
+     * outboxes survive failures; no app or group ratchet is prepared from this replay. */
     suspend fun resumePending() {
         val userId = owner.userId.value ?: return
-        val attempts = native.pending(userId)
+        var failed = false
+        val attempts = try {
+            native.pending(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
+        }
         for (attempt in attempts) {
             if (owner.userId.value != userId) return
-            if (attempt.ownerId != userId || attempt.prepared.clientId.isBlank()) return
-            val conversationId = attempt.prepared.conversationId
-            lockFor(userId, conversationId).withLock {
-                if (delivery.sendCommitted(attempt.prepared.clientId) is MlsDeliveryOutcome.Confirmed) {
-                    refresh(userId, conversationId)
+            // A cross-account listing means the native owner boundary failed: stop the
+            // entire replay, not just this conversation. A malformed same-owner ID can be
+            // left pending while other account-bound chats make progress.
+            if (attempt.ownerId != userId) throw MlsContentRejected()
+            if (attempt.prepared.clientId.isBlank()) {
+                failed = true
+                continue
+            }
+            try {
+                val conversationId = attempt.prepared.conversationId
+                lockFor(userId, conversationId).withLock {
+                    if (delivery.sendCommitted(attempt.prepared.clientId) is MlsDeliveryOutcome.Confirmed) {
+                        refresh(userId, conversationId)
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
             }
         }
         // An earlier sender Commit can be native-merged while its relay activation is still
         // waiting for another device's ACK. Only retries that exact durable outbox; no auto-spin.
-        for (attempt in epochNative?.pendingRotations(userId).orEmpty()) {
-            if (owner.userId.value != userId || attempt.ownerId != userId) return
-            rotateEpoch(attempt.prepared.conversationId, onlyPending = true)
+        val rotations = try {
+            epochNative?.pendingRotations(userId).orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
+        }
+        for (attempt in rotations) {
+            if (owner.userId.value != userId) return
+            if (attempt.ownerId != userId) throw MlsContentRejected()
+            try {
+                rotateEpoch(attempt.prepared.conversationId, onlyPending = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            }
         }
         // A reservation can survive partial server claims, a staged outbox or lost activation.
         // Only a previously reserved ID is retried here; no new directory-driven change.
-        for (attempt in membershipNative?.pendingMemberships(userId).orEmpty()) {
-            if (owner.userId.value != userId || attempt.ownerId != userId) return
-            reconcileMembership(attempt.intent.conversationId, onlyPending = true)
+        val memberships = try {
+            membershipNative?.pendingMemberships(userId).orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
         }
-        // Recipients may have persisted a Commit before losing the ACK response, even when
-        // there is no sender outbox. Restore those receipts on reconnect without touching ratchets.
-        val pendingReceipts = (epochNative?.unacknowledgedRotations(userId).orEmpty() +
-            membershipNative?.unacknowledgedMemberships(userId).orEmpty())
-            .map(MlsRotationReceipt::conversationId).distinct()
-        for (conversationId in pendingReceipts) {
+        for (attempt in memberships) {
             if (owner.userId.value != userId) return
-            lockFor(userId, conversationId).withLock {
-                if (native.hasLocalGroup(userId, conversationId)) synchronize(userId, conversationId)
+            if (attempt.ownerId != userId) throw MlsContentRejected()
+            try {
+                reconcileMembership(attempt.intent.conversationId, onlyPending = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
             }
         }
+        // Recipients may have persisted a Commit before losing the ACK response, even when
+        // there is no sender outbox. Restore those receipts without touching ratchets.
+        val rotationReceipts = try {
+            epochNative?.unacknowledgedRotations(userId).orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
+        }
+        val membershipReceipts = try {
+            membershipNative?.unacknowledgedMemberships(userId).orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
+        }
+        for (conversationId in (rotationReceipts + membershipReceipts)
+            .map(MlsRotationReceipt::conversationId).distinct()) {
+            if (owner.userId.value != userId) return
+            try {
+                lockFor(userId, conversationId).withLock {
+                    if (native.hasLocalGroup(userId, conversationId)) synchronize(userId, conversationId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            }
+        }
+        if (owner.userId.value != userId) return
+        if (failed) throw MlsContentRejected()
     }
 
     private suspend fun synchronize(userId: String, conversationId: String) {

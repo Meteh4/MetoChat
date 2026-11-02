@@ -32,6 +32,7 @@ import com.metoly.metochat.core.data.e2ee.MlsInitialWelcomeReceiver
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
 import com.metoly.metochat.core.data.e2ee.MlsNamedGroupCreation
+import com.metoly.metochat.core.data.e2ee.MlsPendingEpochCommitReceiver
 import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
 import com.metoly.metochat.core.data.e2ee.MlsTitleReadbackOutcome
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
@@ -253,12 +254,20 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
         if (native != null && activation != null) {
+            // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
+            // ACK a durable native Commit; the author retries activation on every foreground
+            // tick without synthesizing another MLS Commit or bypassing send verification.
+            val pendingMessages = get<MlsApplicationRuntime>().messages
             MlsWelcomeLifecycle(
                 native = native,
                 receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
                 namedGroups = get<MlsNamedGroupCreation>(),
+                pendingMessages = pendingMessages,
+                pendingCommits = pendingMessages?.let { receiver ->
+                    MlsPendingEpochCommitReceiver(remote = get(), messages = receiver, owner = get())
+                },
                 epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
                     ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
                         remote = get(), native = store, owner = get(),

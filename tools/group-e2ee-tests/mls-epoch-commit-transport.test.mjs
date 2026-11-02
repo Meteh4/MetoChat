@@ -67,6 +67,9 @@ const oldFeed = (after = null) => db.query(
   "select * from get_mls_application_messages_after($1,$2::bigint,50)", [group, after]);
 const welcome = (id, device) => db.query("select * from get_mls_epoch_welcome($1,$2,$3)",
   [group, id, device]);
+const pendingInbox = (device, beforeTime = null, beforeId = null, limit = 50) => db.query(
+  "select * from get_mls_pending_commit_inbox($1,$2::timestamptz,$3::uuid,$4)",
+  [device, beforeTime, beforeId, limit]);
 const mediaPath = (user) => `${group}/${user}/${bootstrap}/0.bin`;
 
 try {
@@ -121,6 +124,24 @@ try {
   const rotated = (await post(epochTwo, 1, initialRoster, 14)).rows[0];
   assert.equal(rotated.to_epoch, 2);
   assert.ok(rotated.delivery_order > app1.delivery_order);
+  // The retained installation finds ONLY its pending ID while the chat is closed. A hint
+  // neither exposes signed bytes nor marks the native/relay ACK; the old send remains blocked.
+  const ownHint = (await pendingInbox(aliceDevice, null, null, 1)).rows[0];
+  assert.deepEqual(Object.keys(ownHint), ["conversation_id", "commit_id", "created_at", "delivery_order"]);
+  assert.equal(ownHint.conversation_id, group);
+  assert.equal(ownHint.commit_id, epochTwo);
+  assert.equal(ownHint.delivery_order, rotated.delivery_order);
+  assert.deepEqual((await pendingInbox(aliceDevice, ownHint.created_at, epochTwo, 1)).rows, []);
+  await fails(pendingInbox(aliceTablet), "ML002");
+  await fails(pendingInbox(aliceDevice, ownHint.created_at), "ML026");
+  await fails(pendingInbox(aliceDevice, null, null, 0), "ML026");
+  await fails(pendingInbox(aliceDevice, null, null, 101), "ML026");
+  await as(alice, aliceTabletSession);
+  assert.equal((await pendingInbox(aliceTablet)).rows[0].commit_id, epochTwo);
+  await as(outsider, outsiderSession);
+  assert.deepEqual((await pendingInbox(outsiderDevice)).rows, []);
+  await fails(pendingInbox(aliceDevice), "ML002");
+  await as(alice, aliceSession);
   assert.equal((await post(epochTwo, 1, initialRoster, 14)).rows[0].delivery_order, rotated.delivery_order);
   assert.equal((await db.query("select * from confirm_mls_epoch_commit($1,$2,$3)",
     [group, epochTwo, aliceDevice])).rows[0].commit_wire, wire(14));
@@ -150,16 +171,21 @@ try {
   await as(bob, bobSession);
   assert.equal((await events(bobDevice, app1.delivery_order)).rows[0].event_type, "commit");
   await fails(ack(epochTwo, aliceTablet), "ML002");
+  assert.equal((await pendingInbox(bobDevice)).rows[0].commit_id, epochTwo);
   assert.equal((await ack(epochTwo, bobDevice)).rows[0].ack, true);
+  assert.deepEqual((await pendingInbox(bobDevice)).rows, [], "a durable recipient ACK clears only its inbox");
   assert.equal((await ack(epochTwo, bobDevice)).rows[0].ack, true);
   await as(alice, aliceTabletSession);
   await ack(epochTwo, aliceTablet);
+  assert.deepEqual((await pendingInbox(aliceTablet)).rows, []);
   await as(alice, aliceSession);
+  assert.equal((await pendingInbox(aliceDevice)).rows[0].commit_id, epochTwo);
   await fails(activate(epochTwo), "ML035"); // The author must also merge + ACK locally.
   await ack(epochTwo, aliceDevice);
   assert.equal((await activate(epochTwo)).rows[0].active, true);
   assert.equal((await activate(epochTwo)).rows[0].active, true);
   assert.equal((await state()).epoch, 2);
+  assert.deepEqual((await pendingInbox(aliceDevice)).rows, []);
   await fails(db.query("update mls_conversation_sessions set epoch=4 where conversation_id=$1", [group]), "ML036");
   await fails(send("00000000-0000-0000-0000-000000000004", 1, initialRoster, 20), "ML015");
   const app2 = (await send("00000000-0000-0000-0000-000000000005", 2, initialRoster, 21)).rows[0];
@@ -206,6 +232,8 @@ try {
   await as(bob, bobSession);
   assert.equal((await welcome(epochThree, bobDevice)).rows.length, 0);
   await as(bob, bobTabletSession);
+  assert.deepEqual((await pendingInbox(bobTablet)).rows, [],
+    "a new installation joins through its own Welcome, not a retained-device Commit");
   assert.equal((await welcome(epochThree, bobTablet)).rows[0].welcome_wire, wire(25));
   assert.equal((await db.query("select * from get_mls_epoch_welcome_inbox($1,null::timestamptz,null::uuid,50)",
     [bobTablet])).rows[0].commit_id, epochThree);
@@ -237,6 +265,7 @@ try {
   // (no signature key), so the publisher MUST NOT silently omit it.
   await as(bob, bobSession);
   await db.query("select revoke_mls_device($1)", [bobDevice]);
+  await fails(pendingInbox(bobDevice), "ML002");
   await as(alice, aliceSession);
   await fails(post(epochFour, 3, await roster(), 28), "ML017");
   await db.query("delete from auth.sessions where id=$1", [bobSession]); // isolated fixture only
@@ -335,9 +364,11 @@ try {
   await fails(db.query("select * from mls_epoch_commits"), "42501");
   await fails(db.query("update mls_epoch_commit_recipients set acknowledged_at=now()"), "42501");
   await fails(db.query("select * from mls_epoch_welcome_recipients"), "42501");
+  assert.deepEqual((await pendingInbox(bobTablet)).rows, [], "authenticated RPC stays callable");
   await db.exec("reset role");
   await db.exec("set role anon");
   await fails(events(bobTablet), "42501");
+  await fails(pendingInbox(bobTablet), "42501");
   await fails(post(epochFive, 5, onlyAlice, 35), "42501");
   await db.exec("reset role");
   console.log("MLS epoch Commit/Welcome ordering, lifecycle and fail-closed SQL tests passed");

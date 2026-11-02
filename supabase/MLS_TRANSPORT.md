@@ -216,6 +216,16 @@ independent device identity proof. The native verification gate still blocks sen
   isolated SQL fixture passed; the Room migration was additionally exercised with SQLite and
   Kotlin/Room/device tests have been written but NOT compiled or run. Neither server migration
   was deployed; Room 23's real compiler schema JSON still needs export on an equipped machine.
+- `20261231120000_mls_pending_commit_inbox.sql`: read-only, keyset-paginated pending Commit
+  routing for the exact active, enrolled installation and current member. It exposes only
+  conversation/Commit IDs, created time and delivery order; the old epoch/roster, target signer,
+  ACK state and join boundary are checked before returning a hint. A new device must use its
+  own Welcome; a removed/revoked device cannot enumerate retained-device Commits. A partial
+  index covers unacknowledged recipient rows. The existing ordered feed alone supplies signed
+  Commit bytes; only the native SQLCipher/OpenMLS transition may ACK. The foreground client
+  now processes closed chats and retries immutable outbox/receipt IDs every 15 seconds while
+  online. Both isolated SQL Commit suites passed (21/21 SQL groups overall); Kotlin/native builds,
+  live migration and multi-device product recovery have NOT run. This is not send authorization.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
@@ -282,6 +292,8 @@ The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verifi
 npm test --prefix tools/group-e2ee-tests
 ```
 
+The `mls-pending-commit-inbox.test.mjs` suite uses two independent pending chats to check
+cross-chat keyset pages, owner/device isolation and ACK removal without affecting other devices.
 The `mls-epoch-commit-transport.test.mjs` suite uses placeholder wires to check the shared
 delivery order, bound KeyPackage claims, exact retries, per-device Welcome permission,
 receipt-gated successor epochs, pending-send/media stops, add/remove/rejoin boundaries and
@@ -305,7 +317,7 @@ asserts that a delayed action webhook cannot inspect participants or call a prov
 persisted ID is rechecked; neither test uses real service credentials or FCM/APNs.
 `mls-direct-read-receipts.test.mjs` checks the member-scoped direct snapshot, other chat kinds,
 three-person/removed peers, valid sessions, role grants, 100-ID bound and monotonic read cursor.
-The local 20-case SQL suite passed; these are fixture metadata checks, not MLS-device receipts.
+The local 21-group SQL suite passed; these are fixture metadata checks, not MLS-device receipts.
 `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
 active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
 It cannot prove the uploaded bytes really are ciphertext. `starred-message-keyset.test.mjs`

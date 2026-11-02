@@ -415,6 +415,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       written but NOT executed here; no Rust, Kotlin or
       platform build was performed for this change. This does not add/remove installations or
       people, approve any signer, deploy migrations or satisfy T09 acceptance.
+    - [x] **Code written (isolated SQL 21/21; new Kotlin tests NOT compiled/run):**
+      `20261231120000_mls_pending_commit_inbox.sql` adds a read-only, authenticated
+      installation-bound, keyset-paginated inbox for unacknowledged **retained-device** Commit
+      IDs/orders, without Welcome bytes or ciphertext. An active device session, current
+      participant, frozen predecessor and target signer roster are required; removed/revoked,
+      unrelated and newly added installations cannot use this route to bypass the ordered feed.
+      While online and foreground, the existing 15-second lifecycle now catches up CLOSED chats
+      through the shared native-authenticated application/Commit cursor, verifies the exact
+      hinted ID/order after persistence, and only the native receive path sends an ACK. It then
+      retries sender rotation, membership, application outbox and durable recipient receipts from
+      their SAME protected IDs/wires; a failed chat no longer starves independent chats. A signed
+      Commit/Welcome/ACK never grants independent identity verification or unlocks a send.
+      The real-migration PGlite tests passed all 21 groups, including multi-chat keyset, role,
+      revocation, per-device ACK and new-join separation. Kotlin/native builds, live migrations,
+      concurrent PostgreSQL, actual multi-device recovery and self-leave remain OPEN; T09 is not
+      accepted. No live or Storage data was removed.
     - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
       `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
       without a plaintext system event. The production participant-version trigger advances the
@@ -533,6 +549,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       passed, but the product app/live-server path has not run.
       Server migrations/release artifact review remain open. This does not enable an independently
       unverified send on any platform.
+    - [x] **Code written (SQL 21/21; Kotlin/platform tests not run):** the foreground
+      provider now reuses the actual timeline receiver for retained-device pending Commits when
+      their chat is closed, then replays EXACT native outbox/receipt IDs every 15 seconds or on
+      reconnect while enrolled, online and foreground. A forged inbox hint cannot ACK a Commit;
+      native SQLCipher cursor persistence and signed feed processing are still required. The
+      per-installation RPC and KMP tests are written; the SQL suite passed, but migration deployment,
+      Kotlin compilation, real device catch-up and T11 acceptance are still outstanding.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read

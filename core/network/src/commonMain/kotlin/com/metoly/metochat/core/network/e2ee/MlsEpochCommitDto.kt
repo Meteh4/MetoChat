@@ -100,6 +100,17 @@ public data class MlsEpochCommitEventDto(
     @SerialName("created_at") val createdAt: Instant,
 )
 
+/** Routing-only hint for a retained installation with an unacknowledged Commit. The actual
+ * signed wire must be fetched from the ordered feed and authenticated natively BEFORE ACK. */
+@Serializable
+public data class MlsPendingCommitInboxDto(
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("commit_id") val commitId: String,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("created_at") val createdAt: Instant,
+    @SerialName("delivery_order") val deliveryOrder: Long,
+)
+
 /** A single delivery-order sequence shared by application wires and Commits. The native
  * receive cursor is advanced only by an authenticated, durable application/Commit transition. */
 @Serializable

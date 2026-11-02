@@ -22,8 +22,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * Cold-start, foreground and reconnect work for a real native MLS installation. The recipient
- * independently opens and ACKs every pending Welcome. The original sender retries only its
- * owner/device-bound durable bootstrap IDs until server activation and native state agree.
+ * independently opens and ACKs every pending Welcome; retained installations process
+ * closed-chat Commit hints through the existing native-authenticated ordered feed. The original
+ * sender retries only its durable bootstrap/Commit IDs until server activation and native state
+ * agree. Neither a server hint nor a retry independently verifies a signer.
  *
  * The server inbox is keyset paginated; a failed native join stops on that exact envelope rather
  * than skipping to later Welcomes. The periodic foreground pass is a fallback for missed realtime
@@ -42,6 +44,8 @@ internal class MlsWelcomeLifecycle(
     private val ioDispatcher: CoroutineDispatcher,
     private val epochReceiver: MlsEpochWelcomeReceiver? = null,
     private val namedGroups: MlsNamedGroupCreation? = null,
+    private val pendingCommits: MlsPendingEpochCommitReceiver? = null,
+    private val pendingMessages: MlsApplicationMessages? = null,
 ) {
     fun start(scope: CoroutineScope) {
         scope.launch {
@@ -122,6 +126,27 @@ internal class MlsWelcomeLifecycle(
         }
         if (owner.userId.value != userId) return false
 
+        // Retained devices must merge and ACK a signed Commit even when its chat is closed.
+        // Then the original author may recheck all receipts and activate the SAME native
+        // Commit. This foreground pass never stages a new ratchet, identity or membership.
+        val commitHealthy = try {
+            pendingCommits?.synchronize(userId, deviceId) ?: true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return false
+        val outboxHealthy = try {
+            pendingMessages?.resumePending()
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return false
+
         // A named group may have reserved a Room bootstrap ID and crashed BEFORE preparing a
         // native Welcome. Resume its private intent FIRST: the general activation loop below
         // cannot activate an outbox that does not exist yet. Never invent a new group/claim ID.
@@ -172,7 +197,8 @@ internal class MlsWelcomeLifecycle(
         }
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or verification must not look like a titled group.
-        return inboxHealthy && epochHealthy && owner.userId.value == userId &&
+        return inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
+            owner.userId.value == userId &&
             (namedResult == null || namedResult is MlsNamedGroupOutcome.Ready)
     }
 }

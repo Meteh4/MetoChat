@@ -41,6 +41,7 @@ import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsPendingCommitInboxDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
@@ -1956,6 +1957,106 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun closedChatInboxMergesNativeCommitThenRetriesTheExactDurableAck() = runTest {
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc1"
+        val roster = requireNotNull(remote.current).roster
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, id, time, 1)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val service = service(epochRemote = feed, epochNative = epoch)
+        val closed = MlsPendingEpochCommitReceiver(feed, service, owner)
+        feed.onAcknowledge = { check(native.receiveCursor(alice, conversation) == MlsReceiveCursor(1, id)) }
+        feed.failNextAcknowledge = true
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(id), epoch.applied)
+        assertEquals(emptyList(), feed.acknowledged)
+        assertEquals(listOf(MlsRotationReceipt(conversation, id)), epoch.unacknowledgedRotations(alice))
+        assertTrue(closed.synchronize(alice, device))
+        assertEquals(listOf(id), epoch.applied, "ACK retry may not reapply the OpenMLS Commit")
+        assertEquals(listOf(id), feed.acknowledged)
+        assertTrue(epoch.unacknowledgedRotations(alice).isEmpty())
+        assertTrue(closed.synchronize(alice, device)) // SQL inbox has no ACKed hint now.
+        assertEquals(listOf(id), feed.acknowledged)
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun foregroundReplaysNativeReceiptWhenServerAlreadyAckedButReplyWasLost() = runTest {
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc6"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val roster = requireNotNull(remote.current).roster
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, id, time, 1)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val service = service(epochRemote = feed, epochNative = epoch)
+        feed.onAcknowledge = { feed.inboxRows.clear() } // Server committed ACK, reply was lost.
+        feed.failNextAcknowledge = true
+        assertFalse(MlsPendingEpochCommitReceiver(feed, service, owner).synchronize(alice, device))
+        assertEquals(listOf(id), epoch.applied)
+        assertTrue(feed.inboxRows.isEmpty())
+        assertEquals(listOf(MlsRotationReceipt(conversation, id)), epoch.unacknowledgedRotations(alice))
+        service.resumePending() // No server hint; replay ONLY the native persisted receipt.
+        assertEquals(listOf(id), epoch.applied)
+        assertEquals(listOf(id), feed.acknowledged)
+        assertTrue(epoch.unacknowledgedRotations(alice).isEmpty())
+    }
+
+    @Test
+    fun closedChatInboxRejectsForgedCommitHintAndNativeRefusal() = runTest {
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc2"
+        val forged = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc3"
+        val roster = requireNotNull(remote.current).roster
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, forged, time, 1)
+        val missingNative = MlsPendingEpochCommitReceiver(feed, service(epochRemote = feed), owner)
+        assertFalse(missingNative.synchronize(alice, device))
+        assertEquals(null, native.receiveCursor(alice, conversation))
+        assertTrue(feed.acknowledged.isEmpty(), "an inbox hint cannot ACK without native merge")
+        val epoch = FakeMlsRotationStore(native, alice)
+        val closed = MlsPendingEpochCommitReceiver(feed, service(epochRemote = feed, epochNative = epoch), owner)
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(id), epoch.applied)
+        assertEquals(listOf(id), feed.acknowledged, "only the real native-authenticated Commit may be ACKed")
+        assertEquals(listOf(forged), feed.inboxRows.map { it.commitId })
+        assertFalse(closed.synchronize(alice, device), "a forged Commit hint cannot be treated as processed")
+    }
+
+    @Test
+    fun failedClosedChatDoesNotStarveOtherChatsButOwnerChangeStopsAll() = runTest {
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc4"
+        val other = "99999999-9999-9999-9999-999999999999"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val roster = requireNotNull(remote.current).roster
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(other, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbc5",
+            Instant.parse("2026-12-18T12:01:00Z"), 1)
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, id, time, 1)
+        native.groupConversations = setOf(conversation)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val closed = MlsPendingEpochCommitReceiver(feed, service(epochRemote = feed, epochNative = epoch), owner)
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(id), feed.acknowledged)
+        assertEquals(listOf(id), epoch.applied)
+        owner.userId.value = bob
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(id), feed.acknowledged)
+        owner.userId.value = alice
+        feed.onInbox = { owner.userId.value = bob }
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(id), feed.acknowledged)
+    }
+
+    @Test
     fun changedRosterRequiresNativeMembershipAndLostAckRetriesBeforeSuccessorMessage() = runTest {
         val oldRoster = listOf(
             com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto(
@@ -2641,7 +2742,7 @@ internal class MlsApplicationMessagesTest {
             "a matching activated Commit is insufficient when server state has a different roster")
         assertEquals(1, epoch.pending.size, "do not discard the native intent on a mismatched state")
         transport.wrongRosterOnActivation = false
-        assertEquals(MlsEpochRotationOutcome.Activated(2), coordinator.rotateEpoch(conversation))
+        coordinator.resumePending() // A foreground tick, without a chat screen or another tap.
         assertEquals(1, epoch.preparations, "recipient ACK retry cannot stage a new self-update")
         assertEquals(1, transport.publications)
         assertEquals(2L, remote.current?.epoch)
@@ -2831,6 +2932,9 @@ private open class FakeMlsEpochEventRemote(
     val cursors = mutableListOf<Long?>()
     val devices = mutableListOf<String>()
     val acknowledged = mutableListOf<String>()
+    val inboxRows = mutableListOf<MlsPendingCommitInboxDto>()
+    val inboxCursors = mutableListOf<Pair<Instant?, String?>>()
+    var onInbox: () -> Unit = {}
     var failNextAcknowledge = false
     var onAcknowledge: suspend () -> Unit = {}
 
@@ -2865,6 +2969,16 @@ private open class FakeMlsEpochEventRemote(
         }
         acknowledged += commitId
         return true
+    }
+    override suspend fun pendingCommitInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+        beforeCommitId: String?, limit: Int): List<MlsPendingCommitInboxDto> {
+        check(recipientDeviceId == "alice-phone-01")
+        inboxCursors += beforeCreatedAt to beforeCommitId
+        onInbox()
+        return inboxRows.filter { row -> row.commitId !in acknowledged &&
+            (beforeCreatedAt == null || row.createdAt < beforeCreatedAt ||
+                row.createdAt == beforeCreatedAt && row.commitId < beforeCommitId.orEmpty())
+        }.take(limit)
     }
     override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean = error("Unused")

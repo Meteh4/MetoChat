@@ -82,6 +82,22 @@ internal class SupabaseMlsEpochCommitRemoteDataSource(
             put("p_limit", limit)
         }).decodeList<MlsEpochWelcomeDto>()
 
+    override suspend fun pendingCommitInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int,
+    ): List<MlsPendingCommitInboxDto> {
+        require(recipientDeviceId.isNotBlank() && limit in 1..100 &&
+            (beforeCreatedAt == null) == (beforeCommitId == null))
+        val rows = supabase.postgrest.rpc("get_mls_pending_commit_inbox", buildJsonObject {
+            put("p_recipient_device_id", recipientDeviceId)
+            put("p_before_created_at", beforeCreatedAt?.toString())
+            put("p_before_commit_id", beforeCommitId)
+            put("p_limit", limit)
+        }).decodeList<MlsPendingCommitInboxDto>()
+        // This read-only hint NEVER supplies a signed wire or performs an ACK. A bad page
+        // stops foreground catch-up without skipping a native MLS transition.
+        return validateMlsPendingCommitPage(rows, beforeCreatedAt, beforeCommitId, limit)
+    }
+
     override suspend fun acknowledgeCommit(conversationId: String, commitId: String, recipientDeviceId: String): Boolean =
         supabase.postgrest.rpc("ack_mls_epoch_commit", buildJsonObject {
             put("p_conversation_id", conversationId)
@@ -146,6 +162,25 @@ internal fun validateMlsEpochEventPage(
             else -> throw IllegalArgumentException("Unsupported MLS event type")
         }
         last = row.deliveryOrder
+    }
+    return rows
+}
+
+/** Guard cursor monotonicity even when a caller bypasses the foreground receiver. A relay page
+ * is only a hint; the native ordered feed independently validates the real Commit. */
+internal fun validateMlsPendingCommitPage(
+    rows: List<MlsPendingCommitInboxDto>, beforeCreatedAt: Instant?,
+    beforeCommitId: String?, limit: Int,
+): List<MlsPendingCommitInboxDto> {
+    require(limit in 1..100 && rows.size <= limit &&
+        (beforeCreatedAt == null) == (beforeCommitId == null))
+    var time = beforeCreatedAt
+    var id = beforeCommitId
+    for (row in rows) {
+        require(row.conversationId.isNotBlank() && row.commitId.isNotBlank() && row.deliveryOrder > 0 &&
+            (time == null || row.createdAt < time || row.createdAt == time && row.commitId < id.orEmpty()))
+        time = row.createdAt
+        id = row.commitId
     }
     return rows
 }

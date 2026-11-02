@@ -31,6 +31,13 @@ public interface MlsEpochCommitRemoteDataSource {
         beforeCommitId: String? = null, limit: Int = 50,
     ): List<MlsEpochWelcomeDto>
 
+    /** Only an unacknowledged retained installation may enumerate its pending Commit IDs.
+     * Fetch signed bytes via [eventsAfter]; this metadata NEVER authorizes an ACK or send. */
+    public suspend fun pendingCommitInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant? = null,
+        beforeCommitId: String? = null, limit: Int = 50,
+    ): List<MlsPendingCommitInboxDto>
+
     /** Only AFTER the native previous group processes and durably merges the exact Commit. */
     public suspend fun acknowledgeCommit(conversationId: String, commitId: String, recipientDeviceId: String): Boolean
 

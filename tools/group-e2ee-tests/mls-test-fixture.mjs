@@ -177,6 +177,7 @@ create trigger conversation_participants_after_insert_notify
     ...(withNamedGroupBirth ? ["20261226120000_mls_idempotent_named_group_birth.sql"] : []),
     "20261227120000_mls_sender_role_at_delivery.sql",
     ...(includeNotifications ? ["20261228120000_mls_silent_action_notifications.sql"] : []),
+    ...(includeCommits ? ["20261231120000_mls_pending_commit_inbox.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }
