@@ -339,7 +339,7 @@ internal class MlsApplicationMessages(
      * target ID enters the legacy reaction RPC. The usual independent send gate still applies. */
     suspend fun sendReaction(
         messageId: String, emoji: String?, expectedOwnerId: String,
-        clientId: String = Uuid.random().toString(),
+        clientId: String = MlsSilentEventIds.newClientId(),
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
@@ -362,7 +362,7 @@ internal class MlsApplicationMessages(
      * the ordinary verified, exact-ACK MLS application outbox. Never call the legacy vote RPC. */
     suspend fun sendPollVote(
         messageId: String, optionIds: List<String>, expectedOwnerId: String,
-        clientId: String = Uuid.random().toString(),
+        clientId: String = MlsSilentEventIds.newClientId(),
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
@@ -384,7 +384,7 @@ internal class MlsApplicationMessages(
      * a server-delayed ACK is separately checked against the authoritative event timestamp. */
     suspend fun sendEdit(
         messageId: String, text: String?, expectedOwnerId: String, now: Instant,
-        clientId: String = Uuid.random().toString(),
+        clientId: String = MlsSilentEventIds.newClientId(),
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
@@ -406,7 +406,7 @@ internal class MlsApplicationMessages(
      * and Storage objects remain intact; recipients project a visible tombstone from this event. */
     suspend fun sendRetraction(
         messageId: String, expectedOwnerId: String, now: Instant,
-        clientId: String = Uuid.random().toString(),
+        clientId: String = MlsSilentEventIds.newClientId(),
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
@@ -540,7 +540,11 @@ internal class MlsApplicationMessages(
         if (expectedOwnerId != null && userId != expectedOwnerId) {
             return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         }
+        // The reserved `8e2e` ID suppresses server unread/push without exposing action type. Never
+        // let a visible payload use it: recipients also check the MLS-authenticated inner content.
+        // Historical version-4 actions and already committed outboxes remain valid on retry.
         if (conversationId.isBlank() || clientId.isBlank() ||
+            MlsSilentEventIds.isSilent(clientId) && !MlsSilentEventIds.isAction(plaintext) ||
             media && !MlsMediaContent.valid(plaintext, conversationId, userId, clientId)
         ) return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
         val supported = when (plaintext) {

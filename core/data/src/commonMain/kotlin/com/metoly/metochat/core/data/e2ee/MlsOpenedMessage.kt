@@ -83,6 +83,11 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         }
         else -> null // Deleted placeholders, forged membership activity or unknown content.
     } ?: throw MlsContentRejected()
+    // The server suppresses alerts for `8e2e`-tagged client IDs without seeing ciphertext.
+    // The authenticated inner context must still prove this is an action, not a hidden message.
+    if (MlsSilentEventIds.isSilent(clientId) && !MlsSilentEventIds.isAction(checked)) {
+        throw MlsContentRejected()
+    }
     if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
         opened.mentions.distinct().size != opened.mentions.size ||
         checked !is MessageContent.Text && opened.mentions.isNotEmpty()

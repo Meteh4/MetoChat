@@ -17,8 +17,16 @@ export interface MlsPushRow {
   id: string;
   conversation_id: string;
   sender_id: string;
+  client_id: string;
   created_at: string;
   delivery_order: number;
+}
+
+/** The reserved UUIDv8 `8e2e` tag is the only public action hint; never decode MLS content
+ * here. A delayed/spoofed webhook must not reinstate a suppressed alert. */
+export function isSilentMlsAction(clientId: unknown): boolean {
+  return typeof clientId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-8e2e-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clientId);
 }
 
 export interface MlsParticipantRow {
@@ -44,6 +52,7 @@ export function eligibleMlsRecipients(
   now: number,
 ): string[] {
   if (
+    isSilentMlsAction(message.client_id) ||
     !Number.isSafeInteger(message.delivery_order) || message.delivery_order < 1
   ) return [];
   const switches = new Map(preferences.map((row) => [

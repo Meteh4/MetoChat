@@ -16,7 +16,8 @@ const aliceSession = "66666666-6666-6666-6666-666666666666";
 const bobSession = "77777777-7777-7777-7777-777777777777";
 const charlieSession = "88888888-8888-8888-8888-888888888888";
 const firstId = "99999999-9999-9999-9999-999999999999";
-const secondId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+// Non-reserved historical UUIDv8 values must keep the ordinary notification behavior.
+const secondId = "aaaaaaaa-aaaa-8aaa-8aaa-aaaaaaaaaaaa";
 const legacyId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const base64 = (value, size = 32) => Buffer.alloc(size, value).toString("base64");
 const as = async (user, session) => {
@@ -142,6 +143,40 @@ await fails(db.query("update conversation_participants set mls_clear_delivery_or
   [group, bob]), "ML029");
 
 await as(alice, aliceSession);
+// An action is still an ordered, fetchable MLS wire. Only its public client UUID version
+// distinguishes its notification QoS; the server neither reads nor learns which action it is.
+const silentId = "12121212-1212-8e2e-8121-121212121212";
+const beforeSilentLastMessage = (await db.query(
+  "select last_message_at from conversations where id=$1", [group],
+)).rows[0].last_message_at;
+const beforeSilentPushes = (await db.query(
+  "select count(*)::int as n from push_events where event->>'type'='mls_message'",
+)).rows[0].n;
+const beforeSilentSignal = await signalCount();
+const silent = (await send(silentId, 11)).rows[0];
+assert.equal(silent.client_id, silentId);
+assert.equal(silent.delivery_order > first.delivery_order, true);
+assert.equal(await badge(bob), 0, "An action alone must not leave a phantom badge");
+assert.equal(Date.parse((await db.query(
+  "select last_message_at from conversations where id=$1", [group],
+)).rows[0].last_message_at), Date.parse(beforeSilentLastMessage),
+"A ballot must not reorder the chat list");
+assert.equal((await db.query(
+  "select count(*)::int as n from push_events where event->>'type'='mls_message'",
+)).rows[0].n, beforeSilentPushes, "No push was even queued for a silent action");
+assert.equal(await signalCount(), beforeSilentSignal + 1,
+  "Active clients still refresh the authenticated poll/reaction projection");
+await as(bob, bobSession);
+assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
+assert.deepEqual((await db.query(
+  "select client_id from get_mls_application_messages_after($1,$2)",
+  [group, first.delivery_order],
+)).rows.map((row) => row.client_id), [silentId], "The recipient must receive the action wire");
+await as(alice, aliceSession);
+assert.equal((await send(silentId, 11)).rows[0].id, silent.id, "An exact retry changes nothing");
+assert.equal((await db.query(
+  "select count(*)::int as n from push_events where event->>'type'='mls_message'",
+)).rows[0].n, beforeSilentPushes);
 const second = (await send(secondId, 10)).rows[0];
 assert.equal(second.delivery_order > first.delivery_order, true);
 // Model overlapping writer transactions: the later delivery can have an older transaction-start

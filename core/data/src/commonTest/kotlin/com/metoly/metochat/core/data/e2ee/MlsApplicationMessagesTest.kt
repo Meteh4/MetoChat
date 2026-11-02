@@ -172,6 +172,45 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun newPollBallotIsSilentButCannotDisguiseAnOrdinaryMessage() = runTest {
+        val service = service()
+        val question = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Pick one", listOf("A", "B"), multiple = false), client))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(conversation, client, question))
+        val pollId = remote.rows.single().id
+        watch(service)
+        val sent = assertIs<MlsTextSendOutcome.Confirmed>(service.sendPollVote(
+            pollId, listOf("$client/0"), alice))
+        val record = assertNotNull(native.authenticatedRecord(alice, conversation, sent.messageId))
+        assertTrue(MlsSilentEventIds.isSilent(record.clientId))
+        assertIs<MessageContent.PollVote>(record.toMessage(conversation).content)
+        assertEquals(listOf(1, 0), assertIs<MessageContent.Poll>(
+            assertNotNull(service.loadedMessage(pollId)).content).poll.options.map { it.votes })
+        // A version-8 ID is a public QoS hint, not permission to hide a real text bubble.
+        val disguised = record.copy(content = SealedContent.encodeMls(
+            MessageContent.Text("Hidden text"), SealedContent.Context(conversation, record.clientId)))
+        assertFailsWith<MlsContentRejected> { disguised.toMessage(conversation) }
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed),
+            service.sendInline(conversation, MlsSilentEventIds.newClientId(), MessageContent.Text("No")))
+        assertEquals(2, native.prepareCalls)
+        // Historical/non-reserved UUIDs must not be reinterpreted as silent actions.
+        assertFalse(MlsSilentEventIds.isSilent(client))
+        assertFalse(MlsSilentEventIds.isSilent("88888888-8888-8888-8888-888888888888"))
+    }
+
+    @Test
+    fun forgedSilentHintForIncomingTextDoesNotAdvanceTheNativeReceiveCursor() = runTest {
+        val forgedId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val forgedClient = "bbbbbbbb-bbbb-8e2e-8bbb-bbbbbbbbbbbb"
+        remote.rows += remote.row(forgedId, forgedClient, conversation, bob)
+        native.incomingContent[forgedId] = text(forgedClient, "must not be silently delivered")
+        val results = watch(service())
+        assertTrue(results.any { it is AppResult.Failure })
+        assertTrue(native.completed.isEmpty(), "The fake receiver must not commit a forged hidden text")
+        assertNull(native.receiveCursor(alice, conversation), "The next feed read must retry this exact wire")
+    }
+
+    @Test
     fun peerAndSecondInstallationVotesAreTalliedOncePerAccountFromCompletedHistory() = runTest {
         val pollClient = client
         val poll = requireNotNull(MlsPollContent.fromDraft(
@@ -634,13 +673,13 @@ internal class MlsApplicationMessagesTest {
         assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired), service.sendRetraction(
             targetId, alice, now, "55555555-5555-5555-5555-555555555555"))
         verified = true
-        assertIs<MlsTextSendOutcome.Confirmed>(service.sendEdit(targetId, "private updated", alice, now,
-            "55555555-5555-5555-5555-555555555555"))
-        assertIs<MlsTextSendOutcome.Confirmed>(service.sendReaction(targetId, "👍", alice,
-            "66666666-6666-6666-6666-666666666666"))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendEdit(targetId, "private updated", alice, now))
+        assertTrue(MlsSilentEventIds.isSilent(remote.rows.last().clientId))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendReaction(targetId, "👍", alice))
+        assertTrue(MlsSilentEventIds.isSilent(remote.rows.last().clientId))
         assertEquals(AppResult.Success(Unit), service.setStarred(targetId, true))
-        val deleted = assertIs<MlsTextSendOutcome.Confirmed>(service.sendRetraction(targetId, alice, now,
-            "77777777-7777-7777-7777-777777777777"))
+        val deleted = assertIs<MlsTextSendOutcome.Confirmed>(service.sendRetraction(targetId, alice, now))
+        assertTrue(MlsSilentEventIds.isSilent(remote.rows.last().clientId))
         assertEquals(MessageContent.Retraction(MessageId(targetId)), native.authenticatedRecord(
             alice, conversation, deleted.messageId)?.toMessage(conversation)?.content)
         assertNull(service.loadedMessage(deleted.messageId), "A retraction cannot be a second chat bubble")

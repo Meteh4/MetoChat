@@ -189,6 +189,20 @@ independent device identity proof. The native verification gate still blocks sen
   return the immutable bit; the native v11 inbox/outbox binds it to the MLS-authenticated sender.
   PGlite tests passed in the isolated 19-case suite, NOT in live PostgreSQL; the Rust/Kotlin
   receive/projection tests have been written but NOT compiled or run. This migration is NOT live.
+- `20261228120000_mls_silent_action_notifications.sql`: the reserved `8e2e` UUIDv8
+  client-ID tag labels *only* MLS reaction, edit, retraction and poll-vote wires as
+  non-bubble actions. This is a public
+  one-bit QoS hint: Supabase can distinguish an action from a visible message, but cannot learn
+  which action, target ID, emoji, poll answer or text from the hint. Ordinary sends use version 4.
+  The exact client ID is included in the native-authenticated MLS inner context; the recipient
+  rejects tagged IDs with ordinary opened content; non-reserved UUIDv8 values remain normal.
+  SQL keeps ALL action ciphertext in the ordered feed and signals active viewers, without
+  bumping `last_message_at`, unread/badge or queuing a push. The Edge handler rechecks the
+  saved client ID against delayed/spoofed webhooks. Pre-existing version-4 action wires and
+  non-reserved UUIDv8 IDs are untouched and may still notify. SQL can never prove a malicious
+  sender chose the correct hint; server suppression is not a message-authentication
+  decision. The migration has NOT been deployed; isolated SQL and Node Edge tests passed, while
+  Kotlin/real-device compilation and APNs/FCM behavior are still unverified.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
@@ -271,7 +285,12 @@ The older application-transport-only suite loads migrations only through 2026120
 isolated transport rules; it does **not** represent authorization to enable a complete MLS group.
 `mls-notifications-and-reads.test.mjs` covers the exact SQL event, active/legacy read cursors,
 post-join and clear boundaries, badge counts, and revoked-session failures with opaque fixture
-wires. `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
+wires. It now checks that an `8e2e`-tagged action still reaches recipients without unread, push or
+chat-list reordering. The HTTP entry test runs with
+`node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs` and
+asserts that a delayed action webhook cannot inspect participants or call a provider after the
+persisted ID is rechecked; neither test uses real service credentials or FCM/APNs.
+`mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
 active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
 It cannot prove the uploaded bytes really are ciphertext. `starred-message-keyset.test.mjs`
 checks the additive legacy-star RPC's equal-timestamp pagination and owner/visibility guards;

@@ -37,6 +37,7 @@ import {
   bindMlsRecipientData,
   eligibleMlsRecipients,
   ignoreLegacyChatPushEvent,
+  isSilentMlsAction,
   mlsNotification,
   type MlsParticipantRow,
   type MlsPreferenceRow,
@@ -278,13 +279,17 @@ async function handleMlsMessage(
   if (!conversationId || !messageId) return { ignored: "missing_ids" };
   const messages = await rest.select<MlsPushRow>("mls_application_messages", {
     id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,created_at,delivery_order",
+    select: "id,conversation_id,sender_id,client_id,created_at,delivery_order",
     limit: "1",
   });
   const message = messages[0];
   if (!message || message.conversation_id !== conversationId) {
     return { ignored: "message_gone" };
   }
+  // Recheck the persisted client ID, not a hint in the untrusted webhook. No preference,
+  // participant, device or provider lookup is made for an action/replayed pg_net event.
+  if (typeof message.client_id !== "string") return { ignored: "invalid_mls_client_id" };
+  if (isSilentMlsAction(message.client_id)) return { ignored: "silent_action" };
   const sentAt = Date.parse(message.created_at);
   if (!Number.isFinite(sentAt) || Date.now() - sentAt > MAX_MESSAGE_AGE_MS) {
     return { ignored: "message_too_old" };

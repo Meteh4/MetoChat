@@ -4,6 +4,7 @@ import {
   bindMlsRecipientData,
   eligibleMlsRecipients,
   ignoreLegacyChatPushEvent,
+  isSilentMlsAction,
   mlsNotification,
   type MlsParticipantRow,
   type MlsPushRow,
@@ -13,6 +14,7 @@ const message: MlsPushRow = {
   id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   conversation_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
   sender_id: "alice",
+  client_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   created_at: "2026-11-01T12:00:00Z",
   delivery_order: 17,
 };
@@ -132,6 +134,18 @@ Deno.test("MLS push uses only delivery order and current recipient preferences",
     ),
     [],
   );
+});
+
+Deno.test("MLS silent action uses only an immutable UUID version hint, not wire contents", () => {
+  const silentId = "aaaaaaaa-aaaa-8e2e-8aaa-aaaaaaaaaaaa";
+  equal(isSilentMlsAction(silentId), true);
+  equal(isSilentMlsAction("aaaaaaaa-aaaa-8aaa-8aaa-aaaaaaaaaaaa"), false,
+    "Unreserved historical UUIDv8 values are not action hints");
+  equal(isSilentMlsAction(message.client_id), false);
+  equal(isSilentMlsAction("not-a-uuid"), false);
+  equal(isSilentMlsAction(undefined), false);
+  deepEqual(eligibleMlsRecipients({ ...message, client_id: silentId }, participants, [], true, now), []);
+  deepEqual(eligibleMlsRecipients(message, participants, [], true, now), ["bob", "unmuted"]);
 });
 
 Deno.test("MLS push carries only its actual recipient ID; legacy payloads are unchanged", () => {
