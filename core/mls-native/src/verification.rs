@@ -157,12 +157,19 @@ impl MlsDeviceStore {
             entered.bytes().any(|byte| !byte.is_ascii_digit() && byte != b' ')
         { return Err(IdentityCheckError::InvalidInput); }
         let tx = Transaction::begin(self.connection())?;
-        let target = self.group_device_codes(conversation)?.into_iter()
+        // The code AND the durable receipt must refer to the SAME signed MLS tree key.
+        // An account-wide observed directory can contain another (newer) signer for this
+        // device ID; accepting the old tree's code for that key could silently pre-approve
+        // a future group containing the new signer.
+        let target = self.local_comparison_snapshot(conversation)?.roster.into_iter()
             .find(|member| member.user_id == user && member.device_id == device)
             .ok_or(IdentityCheckError::InvalidInput)?;
-        if target.is_current_installation { return Err(IdentityCheckError::InvalidInput); }
+        if user == self.owner() && device == self.device_id() {
+            return Err(IdentityCheckError::InvalidInput);
+        }
+        let expected = self.device_comparison_code(user, device, target.signature_key)?;
         let digits: String = entered.chars().filter(|c| c.is_ascii_digit()).collect();
-        if digits != target.comparison_code.replace(' ', "") {
+        if digits != expected.replace(' ', "") {
             self.connection().execute(
                 "delete from mls_device_verification where user_id=?1 and device_id=?2",
                 params![user.as_slice(), device],
@@ -182,6 +189,9 @@ impl MlsDeviceStore {
         ).optional()?;
         if old.as_ref().is_some_and(|prior| prior != &key) {
             return Err(IdentityCheckError::Conflict);
+        }
+        if key.as_slice() != target.signature_key.as_slice() {
+            return Err(IdentityCheckError::UntrustedRoster);
         }
         self.connection().execute(
             "insert or ignore into mls_device_verification(user_id,device_id,signature_key) values(?1,?2,?3)",

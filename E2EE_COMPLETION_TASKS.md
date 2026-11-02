@@ -240,6 +240,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       New native/Kotlin regressions were written but NOT executed here. The migration is NOT
       deployed; no independent identity policy or cross-device freshness guarantee was inferred,
       and `isVerifiedForSend` remains false.
+    - [x] **Code written (Kotlin builds/tests NOT run):** the product MLS device-code dialog now
+      requires a stable, complete, canonically ordered native signed roster matching the live
+      relay state before enumerating codes and before writing an out-of-band approval. It reads
+      both again after the native operation, refuses a pending remote transition, and attempts
+      to withdraw a newly written approval if the group changed or the caller was canceled
+      mid-comparison. Explicit withdrawal remains available without a relay read. Synthetic
+      repository/coordinator tests cover reserved rosters, enumeration/comparison races and
+      cancellation after a native write. The native receipt writer now also requires the
+      account-wide observed signer to equal the signer from the code's signed MLS tree;
+      otherwise a later group could inherit an approval for a different key. A regression
+      checks this mismatch. Rust/Kotlin builds and these tests have NOT run. A server read is
+      not an atomic MLS freshness proof; the independent send gate remains closed.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their
@@ -608,6 +620,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       group add/leave and encrypted metadata, live PostgreSQL concurrency/RLS, independent
       identity verification and cross-platform product tests remain open. T15 acceptance is
       not complete.
+    - [x] **Code written (isolated SQL 18/18 passed; NOT deployed):** an additive INSERT trigger
+      rejects new application ciphertext in a predecessor epoch with a reserved add/remove
+      intent, including privileged direct INSERTs before the participant roster changes. Exact
+      retries of a previously saved wire still return its immutable row. Synthetic addition and
+      removal reservations exercise both RPC and direct INSERT; this does not establish live
+      PostgreSQL concurrency or native cryptographic validity.
 - [ ] **T16 — Close *all* plaintext and old-client bypasses.** Audit and test direct/group creation,
       edits, media/upload references, group metadata, system rows, URL unfurl, Storage policies,
       privileged services, and remaining legacy RPC `EXECUTE` grants. Enforce a minimum client

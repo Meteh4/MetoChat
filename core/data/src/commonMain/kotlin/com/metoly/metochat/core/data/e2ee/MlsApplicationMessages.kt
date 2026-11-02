@@ -39,6 +39,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 
@@ -182,17 +184,43 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** An out-of-band ceremony still needs a stable CURRENT group, not only a signed but stale
+     * local tree. Do not display an old installation list while another device has reserved a
+     * membership change or the server is waiting for Commit/Welcome receipts. The relay's match
+     * is a freshness refusal, NOT identity proof and never a send permit. */
+    private suspend fun stableIdentityTree(
+        userId: String, conversationId: String, identity: MlsNativeIdentityStore,
+    ): MlsNativeComparisonSnapshot? {
+        if (conversationId.isBlank() || owner.userId.value != userId) return null
+        val local = identity.localComparisonSnapshot(userId, conversationId)
+        if (owner.userId.value != userId) return null
+        val live = remote.state(conversationId) ?: return null
+        if (owner.userId.value != userId ||
+            MlsDeviceRosterComparison.compare(userId, local, live) == null ||
+            // Native code enumeration and sender ratchets use the canonical signed order.
+            local.roster != live.roster) return null
+        return local
+    }
+
     /** Native SQLCipher/MLS signer fingerprints, never a server directory's "verified" flag.
-     * The routing repository first checks the explicit MLS route. An absent native provider or
-     * account change cannot make an empty device list look fully checked. */
+     * Re-read the group after enumerating codes, so a pending remote transition or a native
+     * Commit started while the screen loads cannot leave a stale list on that screen. */
     suspend fun deviceCodes(conversationId: String): List<MlsNativeIdentityCode>? {
         val userId = owner.userId.value ?: return null
         val identity = native as? MlsNativeIdentityStore ?: return null
+        val before = stableIdentityTree(userId, conversationId, identity) ?: return null
         val result = identity.groupDeviceCodes(userId, conversationId)
-        return result.takeIf { owner.userId.value == userId && result.size in 2..256 &&
-            result.count(MlsNativeIdentityCode::isCurrentInstallation) == 1 &&
-            result.any { it.isCurrentInstallation && it.userId == userId } &&
-            result.map { it.userId to it.deviceId }.distinct().size == result.size }
+        val after = stableIdentityTree(userId, conversationId, identity) ?: return null
+        return result.takeIf { owner.userId.value == userId && before == after &&
+            it.size == after.roster.size && it.count(MlsNativeIdentityCode::isCurrentInstallation) == 1 &&
+            it.zip(after.roster).withIndex().all { (index, pair) ->
+                val (code, member) = pair
+                code.userId == member.userId && code.deviceId == member.deviceId &&
+                    code.isCurrentInstallation == (code.userId == userId &&
+                        code.deviceId == after.ownDeviceId) &&
+                    code.independentlyChecked == after.checked[index]
+            }
+        }
     }
 
     suspend fun ownDeviceCode(): MlsNativeIdentityCode? {
@@ -206,8 +234,46 @@ internal class MlsApplicationMessages(
         targetDevice: String, code: String): Boolean {
         val userId = owner.userId.value ?: return false
         val identity = native as? MlsNativeIdentityStore ?: return false
+        val before = stableIdentityTree(userId, conversationId, identity) ?: return false
+        val index = before.roster.indexOfFirst { it.userId == targetUser && it.deviceId == targetDevice }
+        if (index < 0 || targetUser == userId && targetDevice == before.ownDeviceId) return false
+        // The native transaction compares only the signed current signer and pins an EXACT
+        // entered code. The relay cannot authorize that approval or supply an expected code.
         val matched = identity.compareGroupDeviceCode(userId, conversationId, targetUser, targetDevice, code)
-        return owner.userId.value == userId && matched
+        if (!matched) return false
+        var confirmed = false
+        try {
+            if (owner.userId.value != userId) return false
+            val after = try {
+                stableIdentityTree(userId, conversationId, identity)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (after != null && before.groupId == after.groupId && before.epoch == after.epoch &&
+                before.membershipRevision == after.membershipRevision && before.ownDeviceId == after.ownDeviceId &&
+                before.roster == after.roster && after.checked[index] && owner.userId.value == userId
+            ) {
+                confirmed = true
+                return true
+            }
+            return false
+        } finally {
+            // A transition or cancellation after the native write is NOT a successful
+            // comparison. Withdraw this receipt even if the caller's coroutine was canceled.
+            // A pending native Commit may prevent access; it also revokes changed/removed
+            // signers on merge. No UI read can guarantee atomic relay freshness.
+            if (!confirmed && owner.userId.value == userId) withContext(NonCancellable) {
+                if (owner.userId.value == userId) {
+                    try {
+                        identity.revokeGroupDeviceCode(userId, conversationId, targetUser, targetDevice)
+                    } catch (_: Exception) {
+                        // A locked or transitioning native store cannot yield send permission.
+                    }
+                }
+            }
+        }
     }
 
     suspend fun revokeDeviceCode(conversationId: String, targetUser: String, targetDevice: String): Boolean {

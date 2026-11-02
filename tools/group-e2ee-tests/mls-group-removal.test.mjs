@@ -91,6 +91,28 @@ try {
   assert.equal((await state()).transition_pending, false);
 
   const to = original.filter((item) => item.user_id !== bob);
+  // Even if an intent is durable before the participant mutation, a still-matching old
+  // roster cannot be used for a new wire. Removal is checked separately from addition.
+  await db.query(`insert into mls_group_removal_intents(
+    conversation_id,from_epoch,commit_id,author_id,author_device_id,target_id,
+    from_revision,to_revision,from_roster,to_roster)
+    values($1,1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb)`,
+  [group, hijack, alice, aliceDevice, bob, fromRevision, fromRevision + 1,
+    JSON.stringify(original), JSON.stringify(to)]);
+  assert.equal((await state()).transition_pending, true);
+  await fails(db.query(
+    "select * from send_mls_application_message($1,$2,$3,$4,1::bigint,$5,$6::jsonb,$7,1::smallint)",
+    [aliceDevice, group, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", groupId,
+      fromRevision, JSON.stringify(original), wire(23)]), "ML037");
+  await fails(db.query(`insert into mls_application_messages(
+    conversation_id,sender_id,sender_device_id,client_id,group_id,epoch,
+    membership_revision,wire_version,wire,roster)
+    values($1,$2,$3,$4,$5,1,$6,1,$7,$8::jsonb)`,
+  [group, alice, aliceDevice, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", groupId,
+    fromRevision, wire(24), JSON.stringify(original)]), "ML037");
+  assert.equal((await db.query("select count(*)::integer as n from mls_application_messages")).rows[0].n, 0);
+  await db.query("delete from mls_group_removal_intents where conversation_id=$1 and from_epoch=1", [group]);
+  assert.equal((await state()).transition_pending, false);
   await fails(db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, bob]), "ML039");
   await fails(db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, outsider]), "ML039");
   await fails(db.query("update conversation_participants set user_id=$1 where conversation_id=$2 and user_id=$3", [outsider, group, bob]), "ML039");

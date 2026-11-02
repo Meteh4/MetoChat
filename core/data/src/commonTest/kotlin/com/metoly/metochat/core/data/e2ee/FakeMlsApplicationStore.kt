@@ -39,6 +39,10 @@ internal class FakeMlsApplicationStore(
         val matched = current.comparisonCode.filter(Char::isDigit) == code.filter(Char::isDigit)
         identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
             it.copy(independentlyChecked = matched) else it }
+        localSnapshot = localSnapshot?.let { snapshot -> snapshot.copy(checked = snapshot.checked.mapIndexed { index, checked ->
+            if (snapshot.roster[index].userId == userId && snapshot.roster[index].deviceId == deviceId)
+                matched else checked
+        }) }
         return matched
     }
     override suspend fun revokeGroupDeviceCode(ownerId: String, conversationId: String,
@@ -47,6 +51,10 @@ internal class FakeMlsApplicationStore(
         revokedIdentities += userId to deviceId
         identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
             it.copy(independentlyChecked = false) else it }
+        localSnapshot = localSnapshot?.let { snapshot -> snapshot.copy(checked = snapshot.checked.mapIndexed { index, checked ->
+            if (snapshot.roster[index].userId == userId && snapshot.roster[index].deviceId == deviceId)
+                false else checked
+        }) }
     }
     private val prepared = mutableMapOf<String, MlsProtectedAttempt>()
     private val content = mutableMapOf<String, ByteArray>()

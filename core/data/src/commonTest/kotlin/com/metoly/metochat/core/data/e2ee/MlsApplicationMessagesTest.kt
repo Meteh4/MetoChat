@@ -41,10 +41,12 @@ import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -820,6 +822,66 @@ internal class MlsApplicationMessagesTest {
         assertFalse(service.hasActiveGroupEncryption(conversation),
             "switching accounts while the relay answers cannot inherit the native lock")
         assertFalse(service.hasActiveGroupEncryption(conversation), "another account cannot inherit the lock")
+    }
+
+    @Test
+    fun aRelayTransitionRacingAValidDeviceCodeWithdrawsTheNewLocalApproval() = runTest {
+        val entered = "12345 ".repeat(8).trim()
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        native.identityCodes = listOf(
+            MlsNativeIdentityCode(alice, device, "11111 ".repeat(8).trim(), false, true),
+            MlsNativeIdentityCode(bob, "bob-phone-01", entered, false, false),
+        )
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, device,
+            roster, listOf(false, false))
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val service = service()
+        var stateReads = 0
+        remote.onState = {
+            if (++stateReads == 1) remote.current = remote.current?.copy(transitionPending = true)
+        }
+        assertNull(service.deviceCodes(conversation),
+            "a transition between native enumeration and the second relay read hides codes")
+        assertEquals(2, stateReads)
+        remote.current = remote.current?.copy(transitionPending = false)
+        stateReads = 0
+        assertFalse(service.compareDeviceCode(conversation, bob, "bob-phone-01", entered))
+        assertEquals(2, stateReads, "the relay is rechecked after the native comparison")
+        assertEquals(listOf(bob to "bob-phone-01"), native.comparedIdentities)
+        assertEquals(listOf(bob to "bob-phone-01"), native.revokedIdentities)
+        assertFalse(native.identityCodes.last().independentlyChecked)
+        assertNull(service.deviceCodes(conversation))
+        remote.onState = {}
+        remote.current = remote.current?.copy(transitionPending = false)
+        assertEquals(2, service.deviceCodes(conversation)?.size)
+    }
+
+    @Test
+    fun cancellationAfterWritingADeviceCodeWithdrawsTheReceiptWithoutSwallowingCancellation() = runTest {
+        val entered = "12345 ".repeat(8).trim()
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        native.identityCodes = listOf(
+            MlsNativeIdentityCode(alice, device, "11111 ".repeat(8).trim(), false, true),
+            MlsNativeIdentityCode(bob, "bob-phone-01", entered, false, false),
+        )
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, device,
+            roster, listOf(false, false))
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        var stateReads = 0
+        remote.onState = { if (++stateReads == 2) throw CancellationException("dialog closed") }
+        assertFailsWith<CancellationException> {
+            service().compareDeviceCode(conversation, bob, "bob-phone-01", entered)
+        }
+        assertEquals(2, stateReads)
+        assertEquals(listOf(bob to "bob-phone-01"), native.comparedIdentities)
+        assertEquals(listOf(bob to "bob-phone-01"), native.revokedIdentities)
+        assertFalse(native.identityCodes.last().independentlyChecked)
     }
 
     @Test

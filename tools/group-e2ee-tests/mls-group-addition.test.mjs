@@ -102,6 +102,34 @@ try {
   assert.deepEqual((await state()).roster, oldRoster, "planning changes no participant or epoch");
   assert.equal((await state()).transition_pending, false,
     "an unactioned addition plan must not hide a stable group");
+  // Simulate a durable reservation whose participant mutation has not yet occurred. Normal
+  // RPCs do both atomically, but the INSERT guard must reject the frozen old roster on its
+  // own rather than relying on the changed participant set or a published Commit.
+  await db.query(`insert into mls_group_addition_intents(
+    conversation_id,from_epoch,commit_id,author_id,author_device_id,target_id,
+    from_revision,to_revision,from_roster,to_roster)
+    values($1,1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb)`,
+  [group, wrongCommit, alice, aliceDevice, carol, revision, revision + 1,
+    JSON.stringify(oldRoster), JSON.stringify(planned.to_roster)]);
+  assert.equal((await state()).transition_pending, true);
+  await fails(db.query(
+    "select * from send_mls_application_message($1,$2,$3,$4,1::bigint,$5,$6::jsonb,$7,1::smallint)",
+    [aliceDevice, group, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", groupId,
+      revision, JSON.stringify(oldRoster), wire(21)]), "ML037");
+  await fails(db.query(`insert into mls_application_messages(
+    conversation_id,sender_id,sender_device_id,client_id,group_id,epoch,
+    membership_revision,wire_version,wire,roster)
+    values($1,$2,$3,$4,$5,1,$6,1,$7,$8::jsonb)`,
+  [group, alice, aliceDevice, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", groupId,
+    revision, wire(22), JSON.stringify(oldRoster)]), "ML037");
+  const retry = (await db.query(
+    "select * from send_mls_application_message($1,$2,$3,$4,1::bigint,$5,$6::jsonb,$7,1::smallint)",
+    [aliceDevice, group, oldMessage.client_id, groupId,
+      revision, JSON.stringify(oldRoster), wire(12)])).rows[0];
+  assert.equal(retry.id, oldMessage.id, "exact lost-response retry must not create a new wire");
+  assert.equal((await db.query("select count(*)::integer as n from mls_application_messages")).rows[0].n, 1);
+  await db.query("delete from mls_group_addition_intents where conversation_id=$1 and from_epoch=1", [group]);
+  assert.equal((await state()).transition_pending, false);
   await fails(apply(addition, 1, revision, carol, planned.to_roster.map((item) =>
     item.user_id === bob ? { ...item, signature_key: key(9) } : item)), "ML017");
   await fails(apply(addition, 1, revision - 1, carol, planned.to_roster), "ML017");

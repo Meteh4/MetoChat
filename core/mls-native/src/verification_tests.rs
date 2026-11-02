@@ -80,6 +80,30 @@ fn wrong_code_revokes_an_earlier_receipt_and_revoke_does_not_change_the_signed_p
 }
 
 #[test]
+fn code_from_an_old_signed_tree_cannot_approve_a_different_observed_signer() {
+    let fixture = Fixture::new();
+    fixture.prepare().unwrap();
+    let bob_id = &fixture.bob.member.device_id;
+    let old_tree_code = fixture.bob.store.own_device_code().unwrap().comparison_code;
+    // Model an account-wide signer replacement that has not yet joined THIS MLS tree.
+    // The two device IDs match, but the signed tree key and directory key differ.
+    fixture.alice.store.connection().execute(
+        "update observed_device_identity set signature_key=?1
+         where user_id=?2 and device_id=?3 and assurance=0",
+        rusqlite::params![[0x97; 32].as_slice(), BOB.as_slice(), bob_id],
+    ).unwrap();
+    assert_eq!(fixture.alice.store.compare_group_device_code(CONVERSATION, BOB, bob_id,
+        &old_tree_code), Err(IdentityCheckError::UntrustedRoster));
+    let saved: i64 = fixture.alice.store.connection().query_row(
+        "select count(*) from mls_device_verification where user_id=?1 and device_id=?2",
+        rusqlite::params![BOB.as_slice(), bob_id], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(saved, 0, "a future group with the new signer must not inherit this approval");
+    assert!(!fixture.alice.reopen().group_device_codes(CONVERSATION).unwrap()
+        .iter().find(|row| &row.device_id == bob_id).unwrap().independently_checked);
+}
+
+#[test]
 fn checked_record_cannot_authorize_a_changed_signer_or_an_unjoined_conversation() {
     let fixture = Fixture::new();
     fixture.prepare().unwrap();

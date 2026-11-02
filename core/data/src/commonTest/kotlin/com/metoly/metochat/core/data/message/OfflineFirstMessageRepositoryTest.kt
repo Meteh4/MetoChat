@@ -14,6 +14,7 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsNativeIdentityCode
+import com.metoly.metochat.core.data.e2ee.MlsNativeComparisonSnapshot
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
@@ -79,6 +80,8 @@ import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
@@ -396,18 +399,39 @@ class OfflineFirstMessageRepositoryTest {
             )
         }
         val relay = FakeMlsApplicationRemote(ME, groupId)
+        val roster = listOf(
+            MlsWireRecipientDto(ME, 1, "alice-phone-01", "own-key",
+                "metochat:mls:v1:$ME:alice-phone-01"),
+            MlsWireRecipientDto(PEER, 1, "bob-phone-01", "phone-key",
+                "metochat:mls:v1:$PEER:bob-phone-01"),
+            MlsWireRecipientDto(PEER, 1, "bob-tablet-02", "tablet-key",
+                "metochat:mls:v1:$PEER:bob-tablet-02"),
+        )
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, "alice-phone-01", roster,
+            listOf(false, false, false))
+        relay.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
             owner, backgroundScope, verifiedForSend = { _, _ -> false },
         )
         val mlsRepository = repository(mlsMessages = mls)
+        relay.current = relay.current?.copy(transitionPending = true)
+        assertNull(mlsRepository.mlsDeviceIdentities(conversationId),
+            "a reserved membership change must not display codes from the old local tree")
+        assertFalse(mlsRepository.compareMlsDeviceIdentity(conversationId, UserId(PEER),
+            "bob-phone-01", phoneCode))
+        assertTrue(native.comparedIdentities.isEmpty(), "no native approval while the server is transitioning")
+        relay.current = relay.current?.copy(transitionPending = false)
         assertEquals(3, mlsRepository.mlsDeviceIdentities(conversationId)?.size)
         assertTrue(mlsRepository.compareMlsDeviceIdentity(conversationId, UserId(PEER),
             "bob-phone-01", phoneCode))
         val after = mlsRepository.mlsDeviceIdentities(conversationId)!!
         assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
         assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
-        assertTrue(mlsRepository.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"))
+        relay.current = relay.current?.copy(transitionPending = true)
+        assertTrue(mlsRepository.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"),
+            "withdrawing a local receipt must not require a stable server answer")
+        relay.current = relay.current?.copy(transitionPending = false)
         assertTrue(mlsRepository.mlsDeviceIdentities(conversationId)!!.none { it.independentlyChecked })
 
         mlsRemote.protectedConversations.clear()
