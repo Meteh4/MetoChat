@@ -742,6 +742,20 @@ internal class NativeMlsSessionAdapter(
         }
     }
 
+    override suspend fun indexedGroupTitle(
+        ownerId: String, conversationId: String,
+    ): MlsOpenedApplicationMessage? {
+        ensureOwner(ownerId)
+        require(canonical(conversationId))
+        val result = request(ownerId, "indexed_group_title") { put("conversation_id", conversationId) }
+        val opened = result.takeUnless { it == JsonNull }
+            ?.let { json.decodeFromJsonElement(NativeOpened.serializer(), it).toApplication() }
+        require(opened == null || opened.conversationId == conversationId &&
+            opened.senderWasGroupAdmin && !opened.isHidden)
+        ensureOwner(ownerId)
+        return opened
+    }
+
     override suspend fun mediaForClient(
         ownerId: String, conversationId: String, clientId: String,
     ): MlsOpenedApplicationMessage? = request(ownerId, "media_for_client") {

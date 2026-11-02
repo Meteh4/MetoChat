@@ -5,9 +5,9 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 11 are checked on restart.
-Known v2–v10 files get only additive personal-index/epoch-ledger/join/membership/verification/
-private-title-intent/role-snapshot migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 12 are checked on restart.
+Known v2–v11 files get only additive personal-index/epoch-ledger/join/membership/verification/
+private-title-intent/role-snapshot/opaque-title-reference migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided. A single outstanding named
@@ -20,13 +20,16 @@ An exact ACK with a false admin bit instead leaves the title hidden and the inte
 only the native vault can atomically renew its client ID after proving that historical rejection.
 The old outbox/history/ratchet stay intact and the new attempt still requires independent device
 verification and a fresh administrator check. The relay and Room receive no title.
-This v11 code and its Rust/Kotlin tests have NOT been compiled or device-tested here. The
-server snapshots each sender's group-admin role while serializing the exact opaque send, and
-SQLCipher preserves that bit beside the MLS-authenticated sender across restart. Recipients
-suppress a title with no send-time admin bit without blocking subsequent MLS ratchets; the
-sender cannot clear a named-title intent with such an ACK. This trusts the server as the role
-authority, NOT as an MLS signer or independent device verifier. The independent MLS
-send-verification gate remains closed.
+The current v12 changes and their new Rust/Kotlin tests have NOT been compiled or device-tested
+here. The server snapshots each sender's group-admin role while serializing the exact opaque
+send, and SQLCipher preserves that bit beside the MLS-authenticated sender across restart.
+Recipients suppress a title with no send-time admin bit without blocking subsequent MLS ratchets;
+the sender cannot clear a named-title intent with such an ACK. V12 indexes only opaque message
+references in the same ACK or receiver-completion transaction and backfills authorized completed
+v11 history. Group previews reopen the authenticated title rather than scanning only 500 messages;
+hiding a title reveals the preceding authorized one, not any server-supplied name. This trusts the
+server as the role authority, NOT as an MLS signer or independent device verifier. The
+independent MLS send-verification gate remains closed.
 
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
 devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted

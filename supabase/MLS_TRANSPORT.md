@@ -122,9 +122,11 @@ common feed/ACK/activation retry. A separate admin-authorized role-only path cha
 tree or content. Multi-selection, self-leave and plaintext group-title/photo upload remain
 blocked. Protected rename likewise prepares a bound MLS event only after native group, MLS
 routing, admin and independent sender-verification checks; opened titles are projected in memory
-from bounded SQLCipher history, never relay/Room title. Kotlin/Rust for named creation and
-private-title completion have NOT been compiled or run on devices. Protected photo metadata
-and historical title indexing remain open. Recipients now require an immutable server snapshot
+from owner-bound SQLCipher, never relay/Room title. The v12 native opaque-reference index now
+looks up authenticated title records beyond the former 500-message preview scan, skips locally
+hidden titles and backfills authorized completed v11 history. This index and the named-creation/
+private-title flows have NOT been compiled or run on devices. Protected photo metadata remains
+open. Recipients now require an immutable server snapshot
 of the author's ADMIN role at the exact send transaction in addition to the authenticated MLS
 sender and content; a regular member's forged title is suppressed without blocking the next MLS
 message. The snapshot is trusted server role authority, NOT a cryptographic role signature or

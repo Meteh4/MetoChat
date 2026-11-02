@@ -267,6 +267,16 @@ fn bound_content(conversation: [u8; 16], client: [u8; 16], text: &str) -> Vec<u8
     content
 }
 
+fn bound_title(conversation: [u8; 16], client: [u8; 16], title: &str) -> Vec<u8> {
+    let mut content = vec![2u8];
+    content.extend_from_slice(&serde_json::to_vec(&serde_json::json!({
+        "conversationId": format_uuid(conversation), "clientId": format_uuid(client),
+        "content": {"type":"com.metoly.metochat.core.model.message.MessageContent.System",
+            "event":{"kind":"TitleChanged","actorName":"","memberName":"","newTitle":title}}
+    })).unwrap());
+    content
+}
+
 fn delivery<'a>(prepared: &'a PreparedApplication, sender: &'a Member,
     message: [u8; 16], order: i64) -> ApplicationDelivery<'a> {
     ApplicationDelivery {
@@ -371,6 +381,74 @@ fn an_authorized_old_title_ack_cannot_be_reclassified_for_renewal() {
         Err(TitleIntentError::Conflict));
     assert_eq!(fixture.alice.store.pending_group_title().unwrap().unwrap().client_id, client);
     assert_eq!(fixture.alice.store.complete_group_title(conversation), Ok(true));
+}
+
+#[test]
+fn authorized_title_index_is_atomic_with_ack_and_receive_and_rebuilt_on_v11_upgrade() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let first_client = [0xa1; 16];
+    let first_content = bound_title(CONVERSATION, first_client, "Original private title");
+    let first = fixture.alice.store.prepare_application(CONVERSATION, first_client,
+        &first_content, welcome.group_id, 1, REVISION).unwrap();
+    let mut first_row = delivery(&first, &fixture.alice.member, [0xb1; 16], 11);
+    first_row.sender_was_group_admin = true;
+    assert_eq!(fixture.bob.store.indexed_group_title(CONVERSATION), Ok(None));
+    fixture.bob.store.stage_application(&first_row).unwrap();
+    assert_eq!(fixture.bob.store.indexed_group_title(CONVERSATION), Ok(None),
+        "an uncompleted receive must not name a group");
+    fixture.bob.store.complete_application(&first_row).unwrap();
+    fixture.bob.store.complete_application(&first_row).unwrap(); // Exact replay cannot duplicate the reference.
+    assert_eq!(fixture.bob.store.indexed_group_title(CONVERSATION).unwrap().unwrap().content,
+        first_content);
+    fixture.alice.store.acknowledge_application(first_client, first_row.message_id,
+        first_row.created_at_us, true).unwrap();
+    fixture.alice.store.acknowledge_application(first_client, first_row.message_id,
+        first_row.created_at_us, true).unwrap();
+    assert_eq!(fixture.alice.reopen().indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        first_row.message_id);
+
+    let rejected_client = [0xa2; 16];
+    let rejected = fixture.alice.store.prepare_application(CONVERSATION, rejected_client,
+        &bound_title(CONVERSATION, rejected_client, "Unauthorized title"),
+        welcome.group_id, 1, REVISION).unwrap();
+    let rejected_row = delivery(&rejected, &fixture.alice.member, [0xb2; 16], 12);
+    fixture.bob.store.stage_application(&rejected_row).unwrap();
+    fixture.bob.store.complete_application(&rejected_row).unwrap();
+    fixture.alice.store.acknowledge_application(rejected_client, rejected_row.message_id,
+        rejected_row.created_at_us, false).unwrap();
+    assert_eq!(fixture.bob.store.indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        first_row.message_id);
+    assert_eq!(fixture.alice.store.indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        first_row.message_id);
+
+    let latest_client = [0xa3; 16];
+    let latest = fixture.alice.store.prepare_application(CONVERSATION, latest_client,
+        &bound_title(CONVERSATION, latest_client, "New private title"),
+        welcome.group_id, 1, REVISION).unwrap();
+    let mut latest_row = delivery(&latest, &fixture.alice.member, [0xb3; 16], 13);
+    latest_row.sender_was_group_admin = true;
+    fixture.bob.store.stage_application(&latest_row).unwrap();
+    fixture.bob.store.complete_application(&latest_row).unwrap();
+    assert_eq!(fixture.bob.reopen().indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        latest_row.message_id);
+    // Emulate a previously created v11 SQLCipher file. Reopen backfills the two authorized
+    // references, skips the false role and keeps the same OpenMLS signer and receive cursor.
+    fixture.bob.store.connection().execute_batch(
+        "drop table mls_title_index; pragma user_version=11;"
+    ).unwrap();
+    let migrated = fixture.bob.reopen();
+    assert_eq!(migrated.signature_key(), fixture.bob.member.signature_key);
+    assert_eq!(migrated.indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        latest_row.message_id);
+    assert_eq!(migrated.connection().query_row("select count(*) from mls_title_index", [],
+        |r| r.get::<_, i64>(0)).unwrap(), 2);
+    migrated.hide_applications_for_me(CONVERSATION, &[latest_row.message_id]).unwrap();
+    assert_eq!(migrated.indexed_group_title(CONVERSATION).unwrap().unwrap().message_id,
+        first_row.message_id);
+    migrated.hide_applications_for_me(CONVERSATION, &[first_row.message_id]).unwrap();
+    assert_eq!(migrated.indexed_group_title(CONVERSATION), Ok(None));
 }
 
 #[test]

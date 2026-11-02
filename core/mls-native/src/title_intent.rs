@@ -5,7 +5,21 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::{application::ApplicationError, format_uuid, MlsDeviceStore, Transaction};
+use crate::{application::{ApplicationError, OpenedApplication}, format_uuid,
+    Connection, MlsDeviceStore, StoreError, Transaction};
+
+/// Only opaque references and ordering live here. The name stays in the original SQLCipher
+/// MLS history; an index entry is never trusted without reopening its authenticated record.
+pub(crate) const TITLE_INDEX_SCHEMA: &str = "
+    create table mls_title_index (
+        conversation_id blob not null check(length(conversation_id)=16),
+        message_id blob not null unique check(length(message_id)=16),
+        created_at_us integer not null check(created_at_us>0),
+        primary key(conversation_id,message_id)
+    ) without rowid;
+    create index mls_title_recent_idx on mls_title_index
+        (conversation_id,created_at_us desc,message_id desc);
+";
 
 pub(crate) const TITLE_INTENT_SCHEMA: &str = "
     create table mls_group_title_intent (
@@ -45,7 +59,8 @@ impl std::fmt::Debug for GroupTitleIntent {
 
 fn v4(id: &[u8; 16]) -> bool { (id[6] & 0xf0) == 0x40 && (id[8] & 0xc0) == 0x80 }
 fn valid_title(title: &str) -> bool {
-    title.trim() == title && title.chars().count() <= 64 && !title.is_empty() &&
+    // Match Kotlin String.length (UTF-16 code units), not Rust Unicode scalar count.
+    title.trim() == title && (1..=64).contains(&title.encode_utf16().count()) &&
         !title.chars().any(|ch| ch.is_control()) && title.len() <= 256
 }
 fn members_bytes(members: &[[u8; 16]]) -> Vec<u8> {
@@ -191,34 +206,138 @@ impl MlsDeviceStore {
     }
 }
 
-fn is_exact_group_title(content: &[u8], intent: &GroupTitleIntent) -> bool {
-    if content.first() != Some(&2) { return false; }
-    let Ok(bound) = serde_json::from_slice::<serde_json::Value>(&content[1..]) else {
-        return false;
-    };
-    let Some(object) = bound.as_object() else { return false; };
-    if object.keys().any(|key| !["conversationId", "clientId", "content", "replyTo", "mentions"]
-        .contains(&key.as_str())) { return false; }
-    let Some(event) = bound.get("content").and_then(|value| value.as_object()) else {
-        return false;
-    };
-    if event.len() != 2 || !event.contains_key("type") || !event.contains_key("event") {
-        return false;
+fn put_title_reference(
+    connection: &Connection, conversation: [u8; 16], message: [u8; 16], time: i64,
+) -> Result<(), ApplicationError> {
+    if conversation == [0; 16] || message == [0; 16] || time <= 0 {
+        return Err(ApplicationError::CorruptState);
     }
-    let Some(title_event) = event.get("event").and_then(|value| value.as_object()) else {
-        return false;
-    };
-    if title_event.len() != 4 || !["kind", "actorName", "memberName", "newTitle"]
-        .iter().all(|key| title_event.contains_key(*key)) { return false; }
-    bound.get("conversationId").and_then(|v| v.as_str()) == Some(format_uuid(intent.conversation_id).as_str()) &&
-    bound.get("clientId").and_then(|v| v.as_str()) == Some(format_uuid(intent.client_id).as_str()) &&
-    bound.get("replyTo").is_none_or(|v| v.is_null()) &&
-    bound.get("mentions").is_none_or(|v| v.as_array().is_some_and(|array| array.is_empty())) &&
-    event.get("type").and_then(|v| v.as_str()) == Some("com.metoly.metochat.core.model.message.MessageContent.System") &&
-    event.get("event").and_then(|v| v.get("kind")).and_then(|v| v.as_str()) == Some("TitleChanged") &&
-    event.get("event").and_then(|v| v.get("newTitle")).and_then(|v| v.as_str()) == Some(intent.title.as_str()) &&
-    event.get("event").and_then(|v| v.get("actorName")).and_then(|v| v.as_str()) == Some("") &&
-    event.get("event").and_then(|v| v.get("memberName")).and_then(|v| v.as_str()) == Some("")
+    connection.execute(
+        "insert into mls_title_index(conversation_id,message_id,created_at_us)
+         values(?1,?2,?3) on conflict(message_id) do nothing",
+        params![conversation.as_slice(), message.as_slice(), time],
+    )?;
+    // An own ACK followed by its feed echo is idempotent, not permission to change the
+    // message's conversation or time. A conflicting reference rolls back the caller's tx.
+    let (stored_conversation, stored_time): (Vec<u8>, i64) = connection.query_row(
+        "select conversation_id,created_at_us from mls_title_index where message_id=?1",
+        params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if stored_conversation.as_slice() != conversation.as_slice() || stored_time != time {
+        return Err(ApplicationError::CorruptState);
+    }
+    Ok(())
+}
+
+impl MlsDeviceStore {
+    /// Called INSIDE the atomic ACK or ordered receive-complete transaction. A staging row
+    /// and an unauthorized title can never update this private reference index.
+    pub(crate) fn index_group_title(
+        &self, conversation: [u8; 16], client: [u8; 16], message: [u8; 16], time: i64,
+        content: &[u8], sender_was_group_admin: bool,
+    ) -> Result<(), ApplicationError> {
+        if sender_was_group_admin && group_title_from_content(content, conversation, client).is_some() {
+            put_title_reference(self.connection(), conversation, message, time)?;
+        }
+        Ok(())
+    }
+
+    /// Return ONLY a reopened, authenticated native history record. The index contains no
+    /// title plaintext and is never itself a source of sender, role, or message content.
+    pub fn indexed_group_title(&self, conversation: [u8; 16])
+        -> Result<Option<OpenedApplication>, ApplicationError> {
+        if !self.has_initial_group(conversation)? { return Err(ApplicationError::MissingGroup); }
+        let candidate: Option<(Vec<u8>, i64)> = self.connection().query_row(
+            "select i.message_id,i.created_at_us from mls_title_index i
+             left join mls_message_hide h on h.message_id=i.message_id
+             where i.conversation_id=?1 and h.message_id is null
+             order by i.created_at_us desc,i.message_id desc limit 1",
+            params![conversation.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let Some((id, time)) = candidate else { return Ok(None); };
+        let message: [u8; 16] = id.try_into().map_err(|_| ApplicationError::CorruptState)?;
+        let opened = self.application_record(conversation, message)?
+            .ok_or(ApplicationError::CorruptState)?;
+        if opened.is_hidden || opened.created_at_us != time || !opened.sender_was_group_admin ||
+            group_title_from_content(&opened.content, conversation, opened.client_id).is_none()
+        { return Err(ApplicationError::CorruptState); }
+        Ok(Some(opened))
+    }
+}
+
+/// One-time v11→v12 migration. Bounded rowid batches rebuild opaque references from existing
+/// SQLCipher content; no plaintext title or remote metadata leaves the database. A reopened
+/// history record is still independently authenticated on EVERY read after the migration.
+pub(crate) fn backfill_title_index(connection: &Connection) -> Result<(), StoreError> {
+    for sql in [
+        "select rowid,conversation_id,client_id,message_id,created_at_us,content,
+                sender_was_group_admin from mls_send_outbox
+         where rowid>?1 and message_id is not null order by rowid limit 100",
+        "select rowid,conversation_id,client_id,message_id,created_at_us,content,
+                sender_was_group_admin from mls_receive_inbox
+         where rowid>?1 and completed=1 order by rowid limit 100",
+    ] {
+        let mut cursor = 0i64;
+        loop {
+            let batch = {
+                let mut statement = connection.prepare(sql)?;
+                let rows = statement.query_map(params![cursor], |row| Ok((
+                    row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Vec<u8>>(3)?, row.get::<_, i64>(4)?, row.get::<_, Vec<u8>>(5)?,
+                    row.get::<_, i64>(6)?,
+                )))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            if batch.is_empty() { break; }
+            for (rowid, conversation, client, message, time, content, role) in batch {
+                cursor = rowid;
+                if !matches!(role, 0 | 1) { return Err(StoreError::IncompleteIdentity); }
+                if role != 1 { continue; } // Old unknown snapshots remain non-authoritative.
+                let conversation: [u8; 16] = conversation.try_into()
+                    .map_err(|_| StoreError::IncompleteIdentity)?;
+                let client: [u8; 16] = client.try_into()
+                    .map_err(|_| StoreError::IncompleteIdentity)?;
+                let message: [u8; 16] = message.try_into()
+                    .map_err(|_| StoreError::IncompleteIdentity)?;
+                if group_title_from_content(&content, conversation, client).is_some() {
+                    put_title_reference(connection, conversation, message, time)
+                        .map_err(|_| StoreError::IncompleteIdentity)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn group_title_from_content(
+    content: &[u8], conversation: [u8; 16], client: [u8; 16],
+) -> Option<String> {
+    if content.first() != Some(&2) { return None; }
+    let bound: serde_json::Value = serde_json::from_slice(&content[1..]).ok()?;
+    let object = bound.as_object()?;
+    if object.keys().any(|key| !["conversationId", "clientId", "content", "replyTo", "mentions"]
+        .contains(&key.as_str())) { return None; }
+    if bound.get("conversationId")?.as_str()? != format_uuid(conversation) ||
+        bound.get("clientId")?.as_str()? != format_uuid(client) ||
+        !bound.get("replyTo").is_none_or(|v| v.is_null()) ||
+        !bound.get("mentions").is_none_or(|v| v.as_array().is_some_and(|array| array.is_empty()))
+    { return None; }
+    let event = bound.get("content")?.as_object()?;
+    if event.len() != 2 || event.get("type")?.as_str()? !=
+        "com.metoly.metochat.core.model.message.MessageContent.System"
+    { return None; }
+    let title_event = event.get("event")?.as_object()?;
+    if title_event.len() != 4 || title_event.get("kind")?.as_str()? != "TitleChanged" ||
+        title_event.get("actorName")?.as_str()? != "" ||
+        title_event.get("memberName")?.as_str()? != ""
+    { return None; }
+    let title = title_event.get("newTitle")?.as_str()?;
+    valid_title(title).then(|| title.to_owned())
+}
+
+fn is_exact_group_title(content: &[u8], intent: &GroupTitleIntent) -> bool {
+    group_title_from_content(content, intent.conversation_id, intent.client_id)
+        .as_deref() == Some(intent.title.as_str())
 }
 
 #[cfg(test)]

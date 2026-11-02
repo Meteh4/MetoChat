@@ -206,7 +206,12 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     sender_was_group_admin). A changed role bit for the same wire is a replay conflict.
  *     Host MUST validate staged bound-v2 content and row identity before complete.
  *   history: conversation_id, before_created_at_us, before_message_id, limit (1..100);
- *     both `before` fields must either be present or null. save_draft: conversation_id,
+ *     both `before` fields must either be present or null.
+ *   indexed_group_title: conversation_id; returns the most recent visible, authorized title's
+ *     exact reopened native history row, or null. SQLCipher v12 stores only opaque message IDs
+ *     and timestamps in its index; the title itself stays inside authenticated MLS content.
+ *     A corrupt index/row fails rather than falling back to a relay or Room group name.
+ *     save_draft: conversation_id,
  *     content (Base64). read_draft / clear_draft: conversation_id.
  *
  * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
@@ -223,7 +228,8 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * `stage`, `complete` and `history` yield object(s) with message_id, conversation_id,
  * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us, Base64 content
  * and sender_was_group_admin from the owner-bound SQLCipher inbox/outbox snapshot.
- * `cursor` yields {delivery_order,message_id} or null. Draft read returns Base64 or null.
+ * `indexed_group_title` yields the same authenticated opened-row format or null; `cursor`
+ * yields {delivery_order,message_id} or null. Draft read returns Base64 or null.
  * `verify_directory` returns {matches_first_observed,independently_verified:false} and DOES
  * NOT mean a human verified the identity. `own_device_code` returns {user_id,device_id,
  * comparison_code,independently_checked:false,is_current_installation:true};

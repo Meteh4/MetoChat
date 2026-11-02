@@ -154,6 +154,7 @@ enum SessionOperation {
     Starred { before_created_at_us: Option<i64>, limit: u32 },
     StarredPage { before_created_at_us: Option<i64>, before_message_id: Option<String>, limit: u32 },
     HistoryRecord { conversation_id: String, message_id: String },
+    IndexedGroupTitle { conversation_id: String },
     MediaForClient { conversation_id: String, client_id: String },
     RetainMedia { conversation_id: String, message_id: String, path: String,
         source: Value, downloaded_at_us: i64 },
@@ -566,6 +567,9 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         }
         SessionOperation::HistoryRecord { conversation_id, message_id } =>
             Ok(store.application_record(uuid(&conversation_id)?, uuid(&message_id)?)
+                .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),
+        SessionOperation::IndexedGroupTitle { conversation_id } =>
+            Ok(store.indexed_group_title(uuid(&conversation_id)?)
                 .map_err(application_status)?.map(opened_value).unwrap_or(Value::Null)),
         SessionOperation::MediaForClient { conversation_id, client_id } =>
             Ok(store.media_message_for_client(uuid(&conversation_id)?, uuid(&client_id)?)

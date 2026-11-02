@@ -110,6 +110,17 @@ internal class MlsApplicationMessagesTest {
     )
 
     @Test
+    fun titleValidationMatchesTheNativeIndexBeforeAnyWireIsPrepared() = runTest {
+        val service = service()
+        assertNull(normalizedMlsGroupTitle("My\u0085group"), "C1 control characters are not native titles")
+        assertEquals("😀".repeat(32), normalizedMlsGroupTitle("😀".repeat(32)))
+        assertNull(normalizedMlsGroupTitle("😀".repeat(33)), "Kotlin counts UTF-16 code units")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed),
+            service.sendGroupTitle(conversation, "My\u0085group", alice))
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
     fun groupTitleUsesBoundNativeOutboxAndCannotBeForgedThroughInlineSystemSend() = runTest {
         remote.senderWasGroupAdmin = true // Immutable server-side role snapshot for the test send.
         val service = service()

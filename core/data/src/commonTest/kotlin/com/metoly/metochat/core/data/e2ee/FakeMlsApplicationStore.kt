@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
@@ -185,6 +187,20 @@ internal class FakeMlsApplicationStore(
         if (authenticatedRecordError) error("test native exact history unavailable")
         check(ownerId == userId && localGroup)
         return history[messageId]?.takeIf { it.conversationId == conversationId }
+    }
+
+    override suspend fun indexedGroupTitle(ownerId: String, conversationId: String): MlsOpenedApplicationMessage? {
+        check(hasLocalGroup(ownerId, conversationId))
+        if (authenticatedRecordError) error("test native index unavailable")
+        return history.values.asSequence()
+            .filter { it.conversationId == conversationId && !it.isHidden && it.senderWasGroupAdmin }
+            .filter { row ->
+                val content = runCatching { row.toVisibleMessage(conversationId)?.content }.getOrNull()
+                (content as? MessageContent.System)?.event?.kind == GroupMembershipEvent.Kind.TitleChanged
+            }
+            .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
+                .thenByDescending { it.messageId })
+            .firstOrNull()
     }
 
     override suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>) {

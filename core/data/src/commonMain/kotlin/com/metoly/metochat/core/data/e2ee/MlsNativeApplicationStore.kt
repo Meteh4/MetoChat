@@ -101,6 +101,11 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
         ownerId: String, conversationId: String, messageId: String,
     ): MlsOpenedApplicationMessage?
 
+    /** Latest visible, authorized MLS title from a SQLCipher-only reference index. Native MUST
+     * reopen the exact authenticated history and current pinned group; a missing/corrupt index
+     * must never fall back to relay, Room, or an arbitrary plaintext title. */
+    suspend fun indexedGroupTitle(ownerId: String, conversationId: String): MlsOpenedApplicationMessage?
+
     /** Atomic local-only hide for a single native chat. The SQLCipher history and receive cursor
      * remain available for authenticated reads/replay, while visible pages exclude these IDs. */
     suspend fun hideForMe(ownerId: String, conversationId: String, messageIds: List<String>)

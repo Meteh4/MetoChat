@@ -60,6 +60,7 @@ internal class NativeMlsSessionAdapterTest {
         var hidden = false
         var snapshotOverride: JsonElement? = null
         var groupTitleIntent: JsonElement? = null
+        var indexedTitle: JsonElement = JsonNull
         var titleAcknowledged = false
         val checkedDevices = mutableSetOf<String>()
         val bobCode = "54321 ".repeat(8).trim()
@@ -71,7 +72,7 @@ internal class NativeMlsSessionAdapterTest {
             put("independently_checked", !isCurrent && id in checkedDevices)
             put("is_current_installation", isCurrent)
         }
-        private fun opened(): JsonElement = buildJsonObject {
+        fun opened(): JsonElement = buildJsonObject {
             put("message_id", "55555555-5555-5555-5555-555555555555")
             put("conversation_id", "11111111-1111-1111-1111-111111111111")
             put("client_id", "22222222-2222-2222-2222-222222222222")
@@ -200,6 +201,7 @@ internal class NativeMlsSessionAdapterTest {
                 }
                 "history" -> buildJsonArray { if (!hidden) add(opened()) }
                 "history_record" -> opened()
+                "indexed_group_title" -> indexedTitle
                 "hide_for_me" -> JsonPrimitive(true).also {
                     hidden = true
                     starred = false
@@ -420,6 +422,40 @@ internal class NativeMlsSessionAdapterTest {
         owner.userId.value = bob
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.stage(alice, row) }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun indexedTitleAbiRefusesWrongOwnerHiddenOrHistoricallyUnauthorizedRows() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        assertEquals(null, adapter.indexedGroupTitle(alice, conversation))
+        val titleRow = buildJsonObject {
+            bridge.opened().jsonObject.forEach { (name, field) -> put(name, field) }
+            put("sender_was_group_admin", true)
+        }
+        bridge.indexedTitle = titleRow
+        assertEquals(message, adapter.indexedGroupTitle(alice, conversation)?.messageId)
+        assertEquals("indexed_group_title", bridge.requests.last().jsonObject.getValue("operation")
+            .jsonPrimitive.content)
+        bridge.indexedTitle = buildJsonObject {
+            titleRow.forEach { (name, field) -> put(name, field) }
+            put("sender_was_group_admin", false)
+        }
+        assertFailsWith<IllegalArgumentException> { adapter.indexedGroupTitle(alice, conversation) }
+        bridge.indexedTitle = buildJsonObject {
+            titleRow.forEach { (name, field) -> put(name, field) }
+            put("is_hidden", true)
+        }
+        assertFailsWith<IllegalArgumentException> { adapter.indexedGroupTitle(alice, conversation) }
+        bridge.indexedTitle = buildJsonObject {
+            titleRow.forEach { (name, field) -> put(name, field) }
+            put("conversation_id", bob)
+        }
+        assertFailsWith<IllegalArgumentException> { adapter.indexedGroupTitle(alice, conversation) }
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> { adapter.indexedGroupTitle(alice, conversation) }
         assertEquals(calls, bridge.requests.size)
     }
 

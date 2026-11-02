@@ -348,6 +348,8 @@ impl MlsDeviceStore {
                 i64::from(sender_was_group_admin)],
         )?;
         if changed != 1 { return Err(ApplicationError::ReplayConflict); }
+        self.index_group_title(conversation, client, message, created_at_us, &row.content,
+            sender_was_group_admin)?;
         tx.commit().map_err(|_| ApplicationError::Storage)
     }
 
@@ -533,6 +535,8 @@ impl MlsDeviceStore {
                 // ciphertext and never by advancing the cursor just because send was ACKed.
                 self.acknowledge_echo(row)?;
             }
+            self.index_group_title(row.conversation_id, row.client_id, row.message_id,
+                row.created_at_us, &opened.content, row.sender_was_group_admin)?;
         }
         tx.commit().map_err(|_| ApplicationError::Storage)?;
         Ok(opened)

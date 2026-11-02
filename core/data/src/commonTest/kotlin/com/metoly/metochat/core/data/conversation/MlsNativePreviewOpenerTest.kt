@@ -194,6 +194,41 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun indexedTitleSurvivesMoreThanFiveHundredMessagesAndLocalHideFindsPreviousTitle() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "First private title",
+        )), senderWasGroupAdmin = true)
+        for (number in 1..501) {
+            val suffix = number.toString().padStart(12, '0')
+            val messageId = "77777777-7777-4777-8777-$suffix"
+            val clientId = "88888888-8888-4888-8888-$suffix"
+            val row = remote.row(messageId, clientId, chat, peer,
+                createdAt = Instant.fromEpochSeconds(date.epochSeconds + number),
+                deliveryOrder = number.toLong() + 1)
+            native.incomingContent[messageId] = SealedContent.encodeMls(
+                MessageContent.Text("later line"), SealedContent.Context(chat, clientId))
+            native.stage(me, row)
+            native.complete(me, row)
+        }
+        network.isOnline.value = false
+        val source = preview(kind = ConversationKind.Group).copy(title = "forged relay title")
+        assertEquals("First private title", opener().open(source).title)
+        val secondId = "99999999-9999-4999-8999-999999999999"
+        val secondClient = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val second = remote.row(secondId, secondClient, chat, peer,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 502),
+            deliveryOrder = 503, senderWasGroupAdmin = true)
+        native.incomingContent[secondId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Second private title"),
+        ), SealedContent.Context(chat, secondClient))
+        native.stage(me, second)
+        native.complete(me, second)
+        assertEquals("Second private title", opener().open(source).title)
+        native.hideForMe(me, chat, listOf(secondId))
+        assertEquals("First private title", opener().open(source).title)
+    }
+
+    @Test
     fun authenticatedMemberWithoutSendTimeAdminCannotRenameThePreview() = runTest {
         completed(MessageContent.System(GroupMembershipEvent(
             GroupMembershipEvent.Kind.TitleChanged, "", "", "Forged member title",

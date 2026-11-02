@@ -66,7 +66,8 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
 }
 
 internal fun normalizedMlsGroupTitle(value: String): String? = value.trim().takeIf { title ->
-    title.length in 1..64 && title.none { it in '\u0000'..'\u001F' || it == '\u007F' }
+    // Match the native SQLCipher title parser: UTF-16 length and both C0 and C1 controls.
+    title.length in 1..64 && title.none { it in '\u0000'..'\u001F' || it in '\u007F'..'\u009F' }
 }
 
 internal const val MAX_MLS_LOCATION_LABEL: Int = 200

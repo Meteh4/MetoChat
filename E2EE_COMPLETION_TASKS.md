@@ -271,8 +271,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       group UUID and member IDs, but no name, draft, client-message ID or legacy system event.
       Retrying an uncertain RPC returns ONLY the same owner-created, same-member MLS-from-birth
       conversation; an ID collision, different owner or changed participant set is rejected.
-      The owner-bound native SQLCipher v11 table durably reserves the title, group UUID and
-      title-client ID BEFORE the RPC. The product group repository now calls the coordinator,
+      The owner-bound native SQLCipher title-intent table (introduced in v11; current format v12)
+      durably reserves the title, group UUID and title-client ID BEFORE the RPC. The product group repository now calls the coordinator,
       retries the same ID on foreground/reconnect, reuses the existing native Welcome/activation
       and exact MLS application outbox. Direct and named bootstrap now require the exact selected
       USER set in both a new directory and an existing native Welcome before any KeyPackage claim;
@@ -281,7 +281,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       delivery does not report success. SQL suite passed in isolated PGlite; Rust/Kotlin changes
       have NOT been compiled or device-tested, and no migration was applied to live Supabase.
       A new SQL trigger snapshots the sender's ADMIN role under the same conversation lock as
-      the opaque send; SQLCipher v11 persists that immutable bit beside MLS-authenticated history.
+      the opaque send; SQLCipher persists that immutable bit beside MLS-authenticated history.
       Recipients suppress a member's title without blocking later valid messages; exact ACK alone
       cannot clear the name intent if the sender was demoted at send time. This relies on the
       server as role authority, NOT as an MLS signer or independent device identity check.
@@ -546,18 +546,25 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       sending a normalized 1–64 character title as a conversation/client-bound MLS application
       event via the protected outbox. Generic inline/system sends still reject it; the receive
       decoder rejects malformed or forged membership events, unbound titles, replies and mentions.
-      Group lists, detail and on-device title search project the most recent opened native title
-      from bounded SQLCipher history into memory only; relay/Room titles still remain blank for
-      MLS groups. A missing independent device comparison refuses preparation with a distinct UI
-      error, not a legacy RPC fallback. Kotlin sender, repository, preview and UI regressions are
-      written but NOT run. A follow-up (see T07) now codes native-intent-backed named group
-      creation through this sender, but the independent send gate still blocks its title event.
-      This is only partial encrypted group metadata: group photos, a persistent title index for
-      histories beyond 500 entries, independently verified recipient identities and live
-      multi-device interoperability remain open. Event-time admin gating is coded using immutable
-      server role metadata plus the MLS-authenticated signer, not a server-independent role proof.
-      Do not count a pending or
-      unverified group as complete T12 acceptance.
+      Group lists, detail and on-device title search project opened native titles into memory
+      only; relay/Room titles still remain blank for MLS groups. A missing independent device
+      comparison refuses preparation with a distinct UI error, not a legacy RPC fallback.
+      Kotlin sender, repository, preview and UI regressions are written but NOT run. A follow-up
+      (see T07) codes native-intent-backed named group creation through this sender, but the
+      independent send gate still blocks its title event.
+    - [x] **Code written (new Rust/Kotlin tests NOT run):** SQLCipher format v12 now indexes only
+      opaque references to bound MLS title events with the immutable send-time administrator
+      bit, in the same transaction as exact sender ACK or ordered receiver completion. A v11→v12
+      upgrade backfills authorized, completed history; old unknown-role events stay excluded.
+      The owner-bound native read reopens and validates the authenticated record and skips local
+      hide masks. The Kotlin list/header/search opener uses this read rather than dropping a
+      title after 500 newer records; the last-message scan remains independently bounded.
+      Rust multi-device ACK/receive/restart/backfill/hide and Kotlin 501-message/ABI regressions
+      were written but not compiled or run. No plaintext title is put in the index, relay, Room,
+      or widget. Group photos, independently verified recipient identities and live multi-device
+      interoperability remain open. Event-time admin gating relies on server role metadata plus
+      the MLS-authenticated signer, not a server-independent role proof. Do not count a pending
+      or unverified group as complete T12 acceptance.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,
