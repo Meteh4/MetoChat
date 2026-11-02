@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 21 exports only `21.json`; earlier versions need their original exports. These tests
+ * version 22 exports only `22.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–21 exports are committed.
+ * Add helper-based migration validation after the real 1–22 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -136,6 +136,80 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingFromVersion21ScrubsOldRelayPreviewsButPreservesUserDataAndListState() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, `kind` TEXT, " +
+                    "`title` TEXT, `group_photo_path` TEXT, `peer_username` TEXT, " +
+                    "`last_activity_micros` INTEGER, `unread_count` INTEGER, " +
+                    "`last_message_id` TEXT, `last_message_sender_id` TEXT, `last_message_kind` TEXT, " +
+                    "`last_message_text` TEXT, `last_message_ciphertext` TEXT, `last_message_nonce` TEXT, " +
+                    "`last_message_sender_key_id` TEXT, `last_message_client_id` TEXT, " +
+                    "`last_message_signature` TEXT, `last_message_group_epoch` INTEGER, " +
+                    "`last_message_is_encrypted` INTEGER, `last_message_sent_micros` INTEGER, " +
+                    "`last_message_attachment_count` INTEGER, `last_message_file_name` TEXT, " +
+                    "`last_message_duration_ms` INTEGER, `last_message_mentions_me` INTEGER)",
+            )
+            connection.execSQL(
+                "INSERT INTO `conversations` (`id`, `kind`, `title`, `group_photo_path`, " +
+                    "`peer_username`, `last_activity_micros`, `unread_count`, `last_message_id`, " +
+                    "`last_message_sender_id`, `last_message_kind`, `last_message_text`, " +
+                    "`last_message_ciphertext`, `last_message_nonce`, `last_message_sender_key_id`, " +
+                    "`last_message_client_id`, `last_message_signature`, `last_message_group_epoch`, " +
+                    "`last_message_is_encrypted`, `last_message_sent_micros`, `last_message_attachment_count`, " +
+                    "`last_message_file_name`, `last_message_duration_ms`, `last_message_mentions_me`) " +
+                    "VALUES ('group-1', 'group', 'Sensitive title', 'private-photo', NULL, 123, 4, " +
+                    "'message', 'author', 'text', 'relay body', 'ciphertext', 'nonce', 'key', " +
+                    "'client', 'signature', 1, 1, 456, 2, 'filename', 789, 1)",
+            )
+            connection.execSQL(
+                "INSERT INTO `conversations` (`id`, `kind`, `peer_username`, `last_activity_micros`, " +
+                    "`unread_count`, `last_message_text`, `last_message_file_name`, " +
+                    "`last_message_attachment_count`, `last_message_is_encrypted`, `last_message_mentions_me`) " +
+                    "VALUES ('direct-1', 'direct', 'friend', 321, 5, 'private DM', 'other file', 1, 0, 0)",
+            )
+            connection.execSQL("CREATE TABLE `outbox` (`id` TEXT NOT NULL PRIMARY KEY, `body` TEXT)")
+            connection.execSQL("INSERT INTO `outbox` VALUES ('queued-1', 'unsent draft')")
+            connection.execSQL("CREATE TABLE `messages` (`id` TEXT NOT NULL PRIMARY KEY, `body` TEXT)")
+            connection.execSQL("INSERT INTO `messages` VALUES ('historical-1', 'historic content')")
+            connection.execSQL("CREATE TABLE `composer_drafts` (`id` TEXT NOT NULL PRIMARY KEY, `text` TEXT)")
+            connection.execSQL("INSERT INTO `composer_drafts` VALUES ('draft-1', 'typed content')")
+
+            MetoDatabaseMigrations.MIGRATION_21_22.migrate(connection)
+
+            assertEquals(21, MetoDatabaseMigrations.MIGRATION_21_22.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_21_22.endVersion)
+            assertEquals(2, connection.intValue("SELECT COUNT(*) FROM `conversations`"))
+            assertEquals(123, connection.intValue("SELECT `last_activity_micros` FROM `conversations` WHERE `id` = 'group-1'"))
+            assertEquals(4, connection.intValue("SELECT `unread_count` FROM `conversations` WHERE `id` = 'group-1'"))
+            assertEquals("friend", connection.textValue("SELECT `peer_username` FROM `conversations` WHERE `id` = 'direct-1'"))
+            assertEquals(5, connection.intValue("SELECT `unread_count` FROM `conversations` WHERE `id` = 'direct-1'"))
+            assertEquals(2, connection.intValue(
+                "SELECT COUNT(*) FROM `conversations` WHERE " +
+                    "`last_message_id` IS NULL AND `last_message_sender_id` IS NULL AND " +
+                    "`last_message_kind` IS NULL AND `last_message_text` IS NULL AND " +
+                    "`last_message_ciphertext` IS NULL AND `last_message_nonce` IS NULL AND " +
+                    "`last_message_sender_key_id` IS NULL AND `last_message_client_id` IS NULL AND " +
+                    "`last_message_signature` IS NULL AND `last_message_group_epoch` IS NULL AND " +
+                    "`last_message_is_encrypted` = 0 AND `last_message_sent_micros` IS NULL AND " +
+                    "`last_message_attachment_count` = 0 AND `last_message_file_name` IS NULL AND " +
+                    "`last_message_duration_ms` IS NULL AND `last_message_mentions_me` = 0",
+            ))
+            assertEquals(1, connection.intValue(
+                "SELECT COUNT(*) FROM `conversations` WHERE `kind` = 'group' AND `title` IS NULL " +
+                    "AND `group_photo_path` IS NULL",
+            ))
+            assertEquals("unsent draft", connection.textValue("SELECT `body` FROM `outbox` WHERE `id` = 'queued-1'"))
+            assertEquals("historic content", connection.textValue("SELECT `body` FROM `messages` WHERE `id` = 'historical-1'"))
+            assertEquals("typed content", connection.textValue("SELECT `text` FROM `composer_drafts` WHERE `id` = 'draft-1'"))
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
     fun upgradingFromVersion20KeepsStoredConversationsAndAddsTheGroupPreviewColumns() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
@@ -153,7 +227,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_20_21.migrate(connection)
 
             assertEquals(20, MetoDatabaseMigrations.MIGRATION_20_21.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
+            assertEquals(21, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
             // Nothing is dropped, and a row cached before this step simply has no group preview.
             assertEquals(
                 expected = "see you at eight",

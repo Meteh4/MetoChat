@@ -494,6 +494,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       clear a relay-only message/filename/ciphertext before Room persistence on MLS or unknown
       routing, and a missing native opener cannot fall through to the legacy renderer. Native
       opened bytes are still in-memory only; Kotlin regressions were written but NOT run.
+      A local Room 21→22 migration also scrubs OLD cached conversation previews and group
+      title/photo paths before an offline app start or widget read. It keeps rows, unread state,
+      messages, drafts and outbox intact; explicitly legacy previews refill on online refresh.
+      The new migration regression was written but NOT run and Room 22 schema JSON is NOT exported.
       Encrypted MLS group metadata is NOT implemented yet, so an MLS group still has no
       searchable title or photo; device tests have not run here.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS

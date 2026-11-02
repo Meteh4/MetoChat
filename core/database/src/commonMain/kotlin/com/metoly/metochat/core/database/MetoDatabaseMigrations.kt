@@ -330,6 +330,30 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 21 -> 22, MLS-from-birth list cutover. Version-21 Room rows predate the fail-closed
+     * routing filter: the plaintext title, photo path, filename or body could survive an offline
+     * startup and feed the widget before the app ever refreshes that group. Neither the migration
+     * nor a locally cached bool can prove whether an old row is legacy, so scrub ALL cached
+     * conversation previews. The server refills only explicitly legacy-routed rows on the next
+     * online refresh; native MLS previews are opened in memory. Preserve conversation IDs/order,
+     * unread state, outbox, messages, drafts, and user-created content without changes.
+     */
+    val MIGRATION_21_22: Migration = Migration(21, 22) { connection ->
+        connection.execAll(
+            "UPDATE `conversations` SET `title` = NULL, `group_photo_path` = NULL WHERE `kind` = 'group'",
+            "UPDATE `conversations` SET " +
+                "`last_message_id` = NULL, `last_message_sender_id` = NULL, " +
+                "`last_message_kind` = NULL, `last_message_text` = NULL, " +
+                "`last_message_ciphertext` = NULL, `last_message_nonce` = NULL, " +
+                "`last_message_sender_key_id` = NULL, `last_message_client_id` = NULL, " +
+                "`last_message_signature` = NULL, `last_message_group_epoch` = NULL, " +
+                "`last_message_is_encrypted` = 0, `last_message_sent_micros` = NULL, " +
+                "`last_message_attachment_count` = 0, `last_message_file_name` = NULL, " +
+                "`last_message_duration_ms` = NULL, `last_message_mentions_me` = 0",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -351,6 +375,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_18_19,
         MIGRATION_19_20,
         MIGRATION_20_21,
+        MIGRATION_21_22,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
