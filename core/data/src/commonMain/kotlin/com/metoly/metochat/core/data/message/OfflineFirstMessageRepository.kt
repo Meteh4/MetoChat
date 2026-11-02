@@ -830,8 +830,28 @@ internal class OfflineFirstMessageRepository(
         applicationScope.launch { cleanUp(clientId, delivery) }
     }
 
-    override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
-        runAction("Editing a message") {
+    override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val native = mlsMessages
+        val opened = native?.loadedMessage(messageId.value)
+        if (opened != null) {
+            if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+            // A stale Room ID can never authorize the old plaintext edit RPC. The native sender
+            // reopens the exact target and applies the independent verification gate itself.
+            val mode = try {
+                mlsMode(opened.conversationId.value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return AppResult.Failure(MessageError.EncryptionFailed)
+            }
+            if (mode != MlsRoutingMode.MlsOnly) return AppResult.Failure(MessageError.EncryptionFailed)
+            return when (val outcome = native.sendEdit(messageId.value, text, userId, clock.now())) {
+                is MlsTextSendOutcome.Confirmed -> AppResult.Success(Unit)
+                is MlsTextSendOutcome.Failed -> AppResult.Failure(outcome.reason)
+            }
+        }
+        return runAction("Editing a message") {
             if (!legacyWriteFixturesEnabled) throw MessagePreparationException(MessageError.EncryptionFailed)
             // The legacy edit RPC takes only an ID and the new plaintext. An MLS message is not
             // stored in Room; with no known local row we cannot classify its conversation before
@@ -857,6 +877,7 @@ internal class OfflineFirstMessageRepository(
             storeIfPresent(updated)
             scheduleMessageUnfurlIfNeeded(updated, suppressLinkPreview = false)
         }
+    }
 
     /**
      * Opens a sealed message, puts [text] in place of the text or caption it has, and seals the

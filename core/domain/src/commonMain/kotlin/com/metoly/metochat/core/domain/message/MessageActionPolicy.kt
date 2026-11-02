@@ -125,7 +125,8 @@ public object MessageActionPolicy {
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
         is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
-        is MessageContent.Reaction, MessageContent.Unsupported, MessageContent.Deleted,
+        is MessageContent.Reaction, is MessageContent.Edit,
+        MessageContent.Unsupported, MessageContent.Deleted,
         -> null
         // An undecrypted row has no text this device can read (ADR 0048).
         is MessageContent.Encrypted -> null
@@ -136,7 +137,8 @@ public object MessageActionPolicy {
 
     private val Message.isActive: Boolean
         get() = content != MessageContent.Deleted && content != MessageContent.Unsupported &&
-            content !is MessageContent.System && content !is MessageContent.Reaction
+            content !is MessageContent.System && content !is MessageContent.Reaction &&
+            content !is MessageContent.Edit
 
     private val MessageContent.isEditable: Boolean
         get() = when (this) {
@@ -144,7 +146,7 @@ public object MessageActionPolicy {
             is MessageContent.Video, is MessageContent.AudioFile, is MessageContent.Document,
             -> true
             is MessageContent.Audio, is MessageContent.Location, is MessageContent.Sticker, is MessageContent.Poll,
-            is MessageContent.System, is MessageContent.Reaction,
+            is MessageContent.System, is MessageContent.Reaction, is MessageContent.Edit,
             MessageContent.Unsupported, MessageContent.Deleted, is MessageContent.Encrypted,
             -> false
         }

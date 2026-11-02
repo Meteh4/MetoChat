@@ -107,7 +107,7 @@ internal fun MessageContent.toBodyUi(
         MessageBodyUi.System(event.copy(newPhoto = null), photoWasSet = event.newPhoto != null)
     } else MessageBodyUi.System(event)
     // This sealed event is projected onto its target before it reaches the timeline.
-    is MessageContent.Reaction -> MessageBodyUi.Unsupported
+    is MessageContent.Reaction, is MessageContent.Edit -> MessageBodyUi.Unsupported
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
     // Still encrypted: this device has not opened it (yet), so there is nothing to render — but

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsGroupPhotoInline
+import com.metoly.metochat.core.data.e2ee.MlsMessageMutationProjection
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.e2ee.toVisibleMessage
@@ -66,7 +67,10 @@ internal class MlsNativePreviewOpener(
         val (last, openedTitle, openedPhoto) = try {
             // Native title index, inline photo and most recent message are independent. A
             // page of suppressed events cannot erase an older authenticated group setting.
-            val recent = newestVisible(store, userId, conversation)
+            val recent = newestVisible(store, userId, conversation)?.let { original ->
+                MlsMessageMutationProjection.apply(store, owner, userId, conversation.id.value,
+                    listOf(original)).single()
+            }
             val title = if (conversation.kind == ConversationKind.Group) {
                 val indexed = store.indexedGroupTitle(userId, conversation.id.value)
                 if (indexed == null) null else {
@@ -108,6 +112,7 @@ internal class MlsNativePreviewOpener(
                 val visible = row.toVisibleMessage(conversation.id.value)
                 cursor = position
                 if (visible != null && visible.content !is MessageContent.Reaction &&
+                    visible.content !is MessageContent.Edit &&
                     senderBelongsToConversation(visible, conversation, userId)) {
                     ensureOwner(userId)
                     return visible

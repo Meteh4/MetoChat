@@ -191,6 +191,9 @@ class OfflineFirstMessageRepositoryTest {
         groupSession: GroupMessageCipherSession? = null,
         mlsMessages: MlsApplicationMessages? = null,
         clientIds: (() -> String)? = null,
+        clock: Clock = object : Clock {
+            override fun now(): Instant = Instant.fromEpochSeconds(0)
+        },
         // Historical fake-remote tests still exercise the old transport. Shipped DI uses false.
         legacyWriteFixturesEnabled: Boolean = true,
     ): OfflineFirstMessageRepository {
@@ -217,9 +220,7 @@ class OfflineFirstMessageRepositoryTest {
             owner = owner,
             network = network,
             applicationScope = scope,
-            clock = object : Clock {
-                override fun now(): Instant = Instant.fromEpochSeconds(0)
-            },
+            clock = clock,
             groupGate = groupGate,
             groupSession = groupSession,
             mlsRouting = MlsRoutingGate(mlsRemote, owner),
@@ -2959,6 +2960,38 @@ class OfflineFirstMessageRepositoryTest {
         assertTrue(latest.messages.single().reactions.isEmpty())
         assertEquals(3, relay.sent.size)
         assertTrue(remote.reactionAttempts.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun `native MLS edit updates the shown message without invoking the plaintext edit RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        var verified = true
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> verified },
+            owner, backgroundScope, verifiedForSend = { _, _ -> verified },
+        )
+        val repository = repository(mlsMessages = mls, clock = object : Clock {
+            override fun now(): Instant = Instant.parse("2026-12-08T12:05:00Z")
+        })
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Before edit"))
+        runCurrent()
+        val target = latest.messages.single().id
+        verified = false
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired),
+            repository.editMessage(target, "After edit"))
+        verified = true
+        assertEquals(AppResult.Success(Unit), repository.editMessage(target, "After edit"))
+        runCurrent()
+        assertEquals(listOf("After edit"), latest.texts())
+        assertNotNull(latest.messages.single().editedAt)
+        assertEquals(2, relay.sent.size)
+        assertTrue(remote.editedBodies.isEmpty())
         assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
         assertTrue(outboxDao.rows.value.isEmpty())
     }

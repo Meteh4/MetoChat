@@ -47,13 +47,15 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
             value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
         is MessageContent.Reaction -> value.takeIf { reaction ->
             opened.replyTo == null && opened.mentions.isEmpty() &&
-                reaction.targetMessageId.value != messageId &&
-                // Relay message IDs are UUIDs; no arbitrary user-supplied key can be used to
-                // reach another history table or accidentally alias a local message.
-                runCatching { Uuid.parse(reaction.targetMessageId.value).toString() ==
-                    reaction.targetMessageId.value }.getOrDefault(false) &&
+                validMlsActionTarget(reaction.targetMessageId, messageId) &&
                 (reaction.emoji == null || MessageActionPolicy.isValidReactionEmoji(reaction.emoji) &&
                     MessageActionPolicy.canonicalizeReactionEmoji(reaction.emoji) == reaction.emoji)
+        }
+        is MessageContent.Edit -> value.takeIf { edit ->
+            opened.replyTo == null && opened.mentions.isEmpty() &&
+                validMlsActionTarget(edit.targetMessageId, messageId) &&
+                (edit.newText == null || MessageValidator.validate(edit.newText) == null &&
+                    MessageValidator.normalize(edit.newText) == edit.newText)
         }
         is MessageContent.System -> value.takeIf {
             val event = it.event
@@ -81,6 +83,11 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         mentions = opened.mentions, isStarred = isStarred,
     )
 }
+
+/** A target is an exact canonical relay message ID, never an arbitrary local/native key. */
+private fun validMlsActionTarget(target: MessageId, eventMessageId: String): Boolean =
+    target.value != eventMessageId &&
+        runCatching { Uuid.parse(target.value).toString() == target.value }.getOrDefault(false)
 
 internal fun normalizedMlsGroupTitle(value: String): String? = value.trim().takeIf { title ->
     // Match the native SQLCipher title parser: UTF-16 length and both C0 and C1 controls.

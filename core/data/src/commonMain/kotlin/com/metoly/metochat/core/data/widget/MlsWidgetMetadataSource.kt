@@ -58,7 +58,8 @@ internal class NativeMlsWidgetMetadataSource(
                         ) error("Invalid native widget history")
                         prior = MlsHistoryCursor(row.createdAt, row.messageId)
                         val opened = row.toVisibleMessage(conversationId) ?: continue
-                        if (opened.content is MessageContent.Reaction) continue
+                        if (opened.content is MessageContent.Reaction ||
+                            opened.content is MessageContent.Edit) continue
                         val entry = MlsWidgetMessage(row.messageId, conversationId, opened.senderId.value,
                             row.createdAt.toEpochMilliseconds())
                         if (newest == null) newest = entry

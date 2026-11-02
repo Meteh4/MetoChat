@@ -114,6 +114,236 @@ internal class MlsApplicationMessagesTest {
     )
 
     @Test
+    fun ownEditUsesVerifiedNativeOutboxAndUpdatesTimelineSearchAndLaterReactions() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "old private text"))
+        val targetId = remote.rows.single().id
+        val observed = watch(service)
+        val editClient = "55555555-5555-5555-5555-555555555555"
+        val at = Instant.parse("2026-12-08T12:05:00Z")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, editClient, MessageContent.Edit(MessageId(targetId), "new private text")))
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendEdit(targetId, "new private text", alice, at, editClient))
+        assertEquals(1, native.prepareCalls)
+        verified = true
+        val sent = assertIs<MlsTextSendOutcome.Confirmed>(
+            service.sendEdit(targetId, "new private text", alice, at, editClient))
+        assertEquals(MessageContent.Edit(MessageId(targetId), "new private text"),
+            native.authenticatedRecord(alice, conversation, sent.messageId)?.toMessage(conversation)?.content)
+        assertNull(service.loadedMessage(sent.messageId), "An edit is an event, never a bubble")
+        val updated = assertNotNull(service.loadedMessage(targetId))
+        assertEquals(MessageContent.Text("new private text"), updated.content)
+        assertEquals(Instant.parse("2026-12-08T12:00:00Z"), updated.editedAt)
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.map { it.id.value })
+        assertTrue(assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "old private text", null)).data.items.isEmpty())
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "new private text", null)).data.items.map { it.id.value })
+        assertEquals(AppResult.Success(Unit), service.setStarred(targetId, true))
+        assertEquals(MessageContent.Text("new private text"), assertIs<AppResult.Success<List<Message>>>(
+            service.starred(null, 10)).data.single().content)
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendReaction(targetId, "👍", alice,
+            "66666666-6666-6666-6666-666666666666"))
+        assertEquals(listOf(MessageReaction(UserId(alice), "👍")),
+            service.loadedMessage(targetId)?.reactions)
+        val forwarded = assertIs<MlsTextSendOutcome.Confirmed>(service.forwardInline(
+            targetId, conversation, "77777777-7777-7777-7777-777777777777", alice))
+        assertEquals(MessageContent.Text("new private text"), native.authenticatedRecord(
+            alice, conversation, forwarded.messageId)?.toMessage(conversation)?.content)
+        assertEquals(4, remote.sent.size)
+    }
+
+    @Test
+    fun captionReplacementAndRemovalKeepTheOriginalProtectedMediaKey() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        val source = MediaSource.Remote(
+            "mls/$conversation/$alice/$targetClient/0.bin",
+            FileKey("A".repeat(43), "B".repeat(11), 64 * 1024), 4,
+            fileExtension = "jpg",
+        )
+        val original = MessageContent.Image(ImageAttachment(source, sizeBytes = 4,
+            mimeType = "image/jpeg"), "old caption")
+        remote.rows += remote.row(targetId, targetClient, conversation, alice,
+            senderDeviceId = device)
+        native.incomingContent[targetId] = SealedContent.encodeMls(original,
+            SealedContent.Context(conversation, targetClient))
+        val service = service()
+        watch(service)
+        val at = Instant.parse("2026-12-08T12:05:00Z")
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendEdit(targetId, "new caption", alice, at,
+            "55555555-5555-5555-5555-555555555555"))
+        assertEquals(original.copy(caption = "new caption"), service.loadedMessage(targetId)?.content)
+        assertTrue(assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "old caption", null)).data.items.isEmpty())
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "new caption", null)).data.items.map { it.id.value })
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendEdit(targetId, null, alice, at,
+            "66666666-6666-6666-6666-666666666666"))
+        assertEquals(original.copy(caption = null), service.loadedMessage(targetId)?.content)
+        assertEquals(original, native.authenticatedRecord(alice, conversation, targetId)
+            ?.toMessage(conversation)?.content, "The original encrypted media key is never rewritten")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendEdit(
+            targetId, "too late", alice, Instant.parse("2026-12-08T12:16:00Z")))
+    }
+
+    @Test
+    fun peerCannotEditSomeoneElsesMessageOrRewriteItOutsideTheTimeWindow() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "original"))
+        val targetId = remote.rows.single().id
+        watch(service)
+        val forgedId = "33333333-4444-4444-4444-444444444444"
+        val forgedClient = "55555555-4444-4444-4444-444444444444"
+        remote.rows += remote.row(forgedId, forgedClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[forgedId] = SealedContent.encodeMls(
+            MessageContent.Edit(MessageId(targetId), "unauthorized"),
+            SealedContent.Context(conversation, forgedClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("original"), service.loadedMessage(targetId)?.content)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed),
+            service.sendEdit(targetId, "too late", alice, Instant.parse("2026-12-08T12:16:00Z")))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed),
+            service.sendEdit(forgedId, "cannot edit event", alice, Instant.parse("2026-12-08T12:02:00Z")))
+        assertEquals(1, native.prepareCalls)
+    }
+
+    @Test
+    fun relayTimestampCrossingEditWindowDoesNotClaimThatTheEditApplied() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "original"))
+        val targetId = remote.rows.single().id
+        watch(service)
+        remote.onSend = {
+            val prepared = remote.sent.last()
+            remote.rows += remote.row(
+                "99999999-9999-9999-9999-000000000002", prepared.clientId,
+                conversation, alice, senderDeviceId = device, wire = prepared.wire,
+                createdAt = Instant.parse("2026-12-08T12:16:00Z"),
+            ).copy(roster = prepared.roster)
+        }
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendEdit(
+            targetId, "late arrival", alice, Instant.parse("2026-12-08T12:05:00Z"),
+            "55555555-5555-5555-5555-555555555555"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("original"), service.loadedMessage(targetId)?.content)
+        assertEquals(2, native.prepareCalls, "The relay accepted a wire, but recipients reject its late edit")
+    }
+
+    @Test
+    fun incomingAuthenticatedPeerEditChangesTheOriginalWithoutAnExtraBubbleOrWidgetEntry() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        val editId = "22222222-2222-3333-4444-555555555555"
+        val editClient = "22222222-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "old peer text")
+        remote.rows += remote.row(editId, editClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:03:00Z"))
+        native.incomingContent[editId] = SealedContent.encodeMls(
+            MessageContent.Edit(MessageId(targetId), "new peer text"),
+            SealedContent.Context(conversation, editClient))
+        val service = service()
+        val observed = watch(service)
+        val timeline = assertIs<AppResult.Success<MessageTimeline>>(observed.last()).data.messages
+        assertEquals(listOf(targetId), timeline.map { it.id.value })
+        assertEquals(MessageContent.Text("new peer text"), timeline.single().content)
+        assertEquals(Instant.parse("2026-12-08T12:03:00Z"), timeline.single().editedAt)
+        assertEquals(listOf(targetId), NativeMlsWidgetMetadataSource(native, owner)
+            .recent(alice, listOf(conversation), 3).single().incoming.map { it.messageId })
+        assertTrue(assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "old peer text", null)).data.items.isEmpty())
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "new peer text", null)).data.items.map { it.id.value })
+    }
+
+    @Test
+    fun anEditOutsideTheFirstVisiblePageIsAppliedWhenOlderHistoryLoads() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        val editId = "22222222-2222-3333-4444-555555555555"
+        val editClient = "22222222-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "old outside window")
+        remote.rows += remote.row(editId, editClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:00:01Z"))
+        native.incomingContent[editId] = SealedContent.encodeMls(
+            MessageContent.Edit(MessageId(targetId), "new outside window"),
+            SealedContent.Context(conversation, editClient))
+        for (number in 2..105) {
+            val suffix = number.toString().padStart(12, '0')
+            val id = "77777777-7777-4777-8777-$suffix"
+            val rowClient = "88888888-8888-4888-8888-$suffix"
+            remote.rows += remote.row(id, rowClient, conversation, bob,
+                createdAt = Instant.fromEpochSeconds(
+                    Instant.parse("2026-12-08T12:00:00Z").epochSeconds + number))
+            native.incomingContent[id] = text(rowClient, "later $number")
+        }
+        val service = service()
+        val observed = watch(service)
+        assertNull(service.loadedMessage(targetId))
+        assertEquals(AppResult.Success(Unit), service.loadOlder(conversation))
+        runCurrent()
+        val opened = assertNotNull(service.loadedMessage(targetId))
+        assertEquals(MessageContent.Text("new outside window"), opened.content)
+        assertEquals(Instant.parse("2026-12-08T12:00:01Z"), opened.editedAt)
+        assertEquals(targetId, assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.last().id.value)
+    }
+
+    @Test
+    fun reactionThatPredatesItsOwnTargetCannotBeProjectedEvenIfAnotherSelectedTargetIsOlder() = runTest {
+        val oldId = "11111111-2222-3333-4444-555555555555"
+        val oldClient = "11111111-2222-3333-4444-666666666666"
+        val newerId = "33333333-2222-3333-4444-555555555555"
+        val newerClient = "33333333-2222-3333-4444-666666666666"
+        val reactionId = "22222222-2222-3333-4444-555555555555"
+        val reactionClient = "22222222-2222-3333-4444-666666666666"
+        remote.rows += remote.row(oldId, oldClient, conversation, bob)
+        native.incomingContent[oldId] = text(oldClient, "old")
+        remote.rows += remote.row(reactionId, reactionClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[reactionId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(newerId), "❤️"),
+            SealedContent.Context(conversation, reactionClient))
+        remote.rows += remote.row(newerId, newerClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[newerId] = text(newerClient, "newer")
+        val observed = watch(service())
+        val messages = assertIs<AppResult.Success<MessageTimeline>>(observed.last()).data.messages
+        assertEquals(listOf(newerId, oldId), messages.map { it.id.value })
+        assertTrue(messages.all { it.reactions.isEmpty() })
+    }
+
+    @Test
+    fun incomingEditRejectsUnboundTargetsMalformedTextAndQuotedEvents() {
+        val eventId = "33333333-4444-4444-4444-444444444444"
+        val eventClient = "55555555-4444-4444-4444-444444444444"
+        val row = remote.row(eventId, eventClient, conversation, bob)
+        fun opened(content: MessageContent.Edit, reply: ReplyPreview? = null): MlsOpenedApplicationMessage =
+            MlsOpenedApplicationMessage(row.id, conversation, row.clientId, bob,
+                row.senderDeviceId, groupId, 1, row.createdAt, SealedContent.encodeMls(
+                    content, SealedContent.Context(conversation, row.clientId), reply))
+        val target = MessageId("11111111-2222-3333-4444-555555555555")
+        for (bad in listOf(
+            MessageContent.Edit(MessageId("not-a-uuid"), "new text"),
+            MessageContent.Edit(MessageId(eventId), "self edit"),
+            MessageContent.Edit(target, "  unnormalized text  "),
+            MessageContent.Edit(target, " "),
+        )) assertFailsWith<MlsContentRejected> { opened(bad).toMessage(conversation) }
+        val quote = ReplyPreview(target, UserId(bob), MessageKind.Text, "old quote")
+        assertFailsWith<MlsContentRejected> {
+            opened(MessageContent.Edit(target, "new text"), quote).toMessage(conversation)
+        }
+    }
+
+    @Test
     fun boundReactionReachesNativeOutboxButCannotBeSentAsGenericInlineContent() = runTest {
         val targetId = "11111111-2222-3333-4444-555555555555"
         val targetClient = "11111111-2222-3333-4444-666666666666"
