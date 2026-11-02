@@ -116,6 +116,7 @@ enum SessionOperation {
     ReserveGroupTitle { conversation_id: String, client_id: String, title: String,
         member_ids: Vec<String> },
     PendingGroupTitle,
+    PendingGroupTitles,
     CompleteGroupTitle { conversation_id: String },
     RenewRejectedGroupTitle { conversation_id: String, rejected_client_id: String,
         new_client_id: String },
@@ -402,6 +403,8 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         }
         SessionOperation::PendingGroupTitle => Ok(store.pending_group_title()
             .map_err(title_intent_status)?.as_ref().map(group_title_intent_value).unwrap_or(Value::Null)),
+        SessionOperation::PendingGroupTitles => Ok(Value::Array(store.pending_group_titles()
+            .map_err(title_intent_status)?.iter().map(group_title_intent_value).collect())),
         SessionOperation::CompleteGroupTitle { conversation_id } =>
             Ok(json!(store.complete_group_title(uuid(&conversation_id)?)
                 .map_err(title_intent_status)?)),

@@ -60,7 +60,7 @@ internal class NativeMlsSessionAdapterTest {
         var hidden = false
         var hasCompleteOrder = true
         var snapshotOverride: JsonElement? = null
-        var groupTitleIntent: JsonElement? = null
+        val groupTitleIntents = mutableListOf<JsonElement>()
         var indexedTitle: JsonElement = JsonNull
         var titleAcknowledged = false
         val checkedDevices = mutableSetOf<String>()
@@ -153,22 +153,36 @@ internal class NativeMlsSessionAdapterTest {
                     checkedDevices -= command.getValue("device_id").jsonPrimitive.content
                 }
                 "has_group" -> JsonPrimitive(true)
-                "reserve_group_title" -> groupTitleIntent ?: buildJsonObject {
+                "reserve_group_title" -> groupTitleIntents.firstOrNull { existing ->
+                    val saved = existing.jsonObject
+                    saved.getValue("title") == command.getValue("title") &&
+                        saved.getValue("member_ids") == command.getValue("member_ids")
+                } ?: buildJsonObject {
                     put("conversation_id", command.getValue("conversation_id"))
                     put("client_id", command.getValue("client_id"))
                     put("title", command.getValue("title"))
                     put("member_ids", command.getValue("member_ids"))
-                }.also { groupTitleIntent = it }
-                "pending_group_title" -> groupTitleIntent ?: JsonNull
-                "renew_rejected_group_title" -> buildJsonObject {
-                    val old = requireNotNull(groupTitleIntent).jsonObject
-                    check(old.getValue("conversation_id") == command.getValue("conversation_id"))
+                }.also { groupTitleIntents += it }
+                "pending_group_title" -> groupTitleIntents.firstOrNull() ?: JsonNull
+                "pending_group_titles" -> buildJsonArray { groupTitleIntents.forEach { add(it) } }
+                "renew_rejected_group_title" -> {
+                    val index = groupTitleIntents.indexOfFirst {
+                        it.jsonObject.getValue("conversation_id") == command.getValue("conversation_id")
+                    }
+                    val old = groupTitleIntents[index].jsonObject
                     check(old.getValue("client_id") == command.getValue("rejected_client_id"))
-                    old.forEach { (name, value) -> put(name, value) }
-                    put("client_id", command.getValue("new_client_id"))
-                }.also { groupTitleIntent = it }
-                "complete_group_title" -> JsonPrimitive(titleAcknowledged && groupTitleIntent != null).also {
-                    if (titleAcknowledged) groupTitleIntent = null
+                    buildJsonObject {
+                        old.forEach { (name, value) -> put(name, value) }
+                        put("client_id", command.getValue("new_client_id"))
+                    }.also { groupTitleIntents[index] = it }
+                }
+                "complete_group_title" -> {
+                    val index = groupTitleIntents.indexOfFirst {
+                        it.jsonObject.getValue("conversation_id") == command.getValue("conversation_id")
+                    }
+                    JsonPrimitive(titleAcknowledged && index >= 0).also {
+                        if (titleAcknowledged && index >= 0) groupTitleIntents.removeAt(index)
+                    }
                 }
                 "prepare_rotation" -> buildJsonObject {
                     put("ownerId", ownerId)
@@ -268,6 +282,31 @@ internal class NativeMlsSessionAdapterTest {
         assertFailsWith<IllegalStateException> {
             adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), title)
         }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun multipleEncryptedTitlesAreListedAndCompletedOnlyByExactConversation() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val first = adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), "Family")
+        val nextConversation = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val nextClient = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        val second = adapter.reserveGroupTitle(alice, nextConversation, nextClient, listOf(bob), "Work")
+        assertEquals(listOf(first, second), adapter.pendingGroupTitles(alice))
+        assertEquals(first, adapter.pendingGroupTitle(alice)) // Old ABI remains first-only.
+        assertEquals(first, adapter.reserveGroupTitle(alice,
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            listOf(bob), "Family"))
+        assertEquals(2, adapter.pendingGroupTitles(alice).size)
+        bridge.titleAcknowledged = true
+        assertTrue(adapter.completeGroupTitle(alice, second.conversationId))
+        assertEquals(listOf(first), adapter.pendingGroupTitles(alice))
+        bridge.groupTitleIntents += bridge.groupTitleIntents.first()
+        assertFailsWith<IllegalArgumentException> { adapter.pendingGroupTitles(alice) }
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> { adapter.pendingGroupTitles(alice) }
         assertEquals(calls, bridge.requests.size)
     }
 

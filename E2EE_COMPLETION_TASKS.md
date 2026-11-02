@@ -325,6 +325,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       renewal response resumes the native ID rather than guessing another. Kotlin/Rust regression
       tests were added but have NOT been compiled or run in this sandbox. T07/T12 acceptance,
       live multi-device interoperability and the independent send gate remain open.
+    - [x] **Code written (Rust/Kotlin tests NOT compiled or run):** distinct pending named groups
+      now keep independent owner-bound SQLCipher title intents, client IDs and Welcome bootstrap
+      records (up to 100 pending groups). A repeated title/member request reuses its original
+      reservation, while the foreground pass retries every pending group without a stalled
+      group's RPC/verification withholding another group's exact native title ACK. The legacy
+      single-intent ABI remains readable; the new bounded-list ABI validates every private row,
+      targets renewals/completions by conversation and fails closed on malformed duplicates.
+      New native/adapter/coordinator regressions cover restart, capacity, multi-chat retry and
+      account switches. This does NOT open the independent send gate, prove device joins or
+      complete T07's live multi-device acceptance.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same

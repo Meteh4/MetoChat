@@ -125,6 +125,61 @@ internal class MlsNamedGroupCreationTest {
     }
 
     @Test
+    fun stalledFirstNamedGroupCannotBlockSecondGroupTitleOrReuseItsIds() = runTest {
+        val named = coordinator()
+        creation.loseFirstResponse = true
+        assertEquals(MlsNamedGroupOutcome.RemoteUnavailable,
+            named.create("Family", listOf(fixture.bob)))
+        val first = requireNotNull(native.intent)
+        enableWhenActivated()
+        val waiting = assertIs<MlsNamedGroupOutcome.VerificationRequired>(
+            named.create("Work", listOf(fixture.bob)))
+        val second = native.pendingIntents.last()
+        assertEquals(second.conversationId, waiting.conversationId)
+        assertTrue(first.conversationId != second.conversationId && first.clientId != second.clientId)
+        assertEquals(2, native.reservations)
+        assertEquals(listOf(first, second), native.pendingIntents)
+        creation.failConversation = first.conversationId
+        assertEquals(MlsNamedGroupOutcome.RemoteUnavailable,
+            named.create("Family", listOf(fixture.bob)))
+        assertEquals(2, native.pendingIntents.size) // Repeated tap kept the exact first ID.
+
+        sendResult = MlsTextSendOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        assertEquals(MlsNamedGroupReplay.Incomplete, named.resumeAllPending())
+        assertEquals(listOf(first), native.pendingIntents) // Only Work's own exact ACK cleared Work.
+        assertEquals(1, native.completions)
+        assertEquals(second.clientId, sent.last().clientId)
+        assertEquals(listOf(first.conversationId, second.conversationId,
+            first.conversationId, first.conversationId, second.conversationId),
+            creation.requests.map { it.first })
+
+        creation.failConversation = null
+        native.acked = false
+        assertEquals(MlsNamedGroupReplay.Complete, named.resumeAllPending())
+        assertEquals(emptyList(), native.pendingIntents)
+        assertEquals(2, native.completions)
+        assertEquals(first.clientId, sent.last().clientId)
+    }
+
+    @Test
+    fun ownerSwitchDuringMultiGroupReplayNeverTriesTheNextGroup() = runTest {
+        val named = coordinator()
+        creation.loseFirstResponse = true
+        assertEquals(MlsNamedGroupOutcome.RemoteUnavailable,
+            named.create("Family", listOf(fixture.bob)))
+        creation.loseFirstResponse = true
+        assertEquals(MlsNamedGroupOutcome.RemoteUnavailable,
+            named.create("Work", listOf(fixture.bob)))
+        val saved = native.pendingIntents.toList()
+        creation.onRequest = { owner.userId.value = fixture.bob }
+        assertEquals(MlsNamedGroupReplay.SessionChanged, named.resumeAllPending())
+        assertEquals(listOf(saved[0].conversationId, saved[1].conversationId,
+            saved[0].conversationId), creation.requests.map { it.first })
+        assertEquals(saved, native.pendingIntents)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
     fun extraOrMissingDirectoryMemberCannotReceiveTheSelectedGroupsWelcome() = runTest {
         val third = "55555555-5555-5555-5555-555555555555"
         directory.rows = fixture.rows + fixture.row(third, "third-phone-01", 1)
@@ -323,12 +378,14 @@ internal class MlsNamedGroupCreationTest {
     private inner class FakeBirth : MlsConversationCreationRemoteDataSource {
         val requests = mutableListOf<Pair<String, List<String>>>()
         var loseFirstResponse = false
+        var failConversation: String? = null
         var onRequest: () -> Unit = {}
         override suspend fun createDirect(friendId: String): String = error("never plaintext/direct")
         override suspend fun createGroup(memberIds: List<String>): String = error("never untitled/legacy")
         override suspend fun createNamedGroup(conversationId: String, memberIds: List<String>): String {
             requests += conversationId to memberIds
             onRequest()
+            if (conversationId == failConversation) error("this chat's birth response is unavailable")
             if (loseFirstResponse) {
                 loseFirstResponse = false
                 error("server committed but the reply disappeared")
@@ -340,7 +397,8 @@ internal class MlsNamedGroupCreationTest {
     private class FakeTitleSession(
         private val session: FakeMlsSessionStore, private val owner: String,
     ) : MlsNativeSessionStore by session, MlsNativeGroupTitleStore {
-        var intent: MlsGroupTitleIntent? = null
+        val pendingIntents = mutableListOf<MlsGroupTitleIntent>()
+        val intent: MlsGroupTitleIntent? get() = pendingIntents.firstOrNull()
         var reservations = 0
         var completions = 0
         val renewedFrom = mutableListOf<String>()
@@ -355,28 +413,36 @@ internal class MlsNamedGroupCreationTest {
         ): MlsGroupTitleIntent {
             check(ownerId == owner && enrolled)
             reservations++
-            return intent ?: MlsGroupTitleIntent(conversationId, clientId, memberIds.sorted(), title)
-                .also { intent = it }
+            return pendingIntents.firstOrNull { it.title == title && it.memberIds == memberIds.sorted() }
+                ?: MlsGroupTitleIntent(conversationId, clientId, memberIds.sorted(), title)
+                    .also { pendingIntents += it }
         }
         override suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent? {
             check(ownerId == owner && enrolled)
             return intent
         }
+        override suspend fun pendingGroupTitles(ownerId: String): List<MlsGroupTitleIntent> {
+            check(ownerId == owner && enrolled)
+            return pendingIntents.toList()
+        }
         override suspend fun renewRejectedGroupTitle(
             ownerId: String, conversationId: String, rejectedClientId: String, newClientId: String,
         ): MlsGroupTitleIntent {
-            check(ownerId == owner && intent?.conversationId == conversationId &&
-                intent?.clientId == rejectedClientId && newClientId != rejectedClientId &&
-                acked && !adminAtSend)
+            val index = pendingIntents.indexOfFirst { it.conversationId == conversationId }
+            val previous = pendingIntents.getOrNull(index)
+            check(ownerId == owner && previous?.clientId == rejectedClientId &&
+                newClientId != rejectedClientId && acked && !adminAtSend)
             renewedFrom += rejectedClientId
             acked = false
-            return requireNotNull(intent).copy(clientId = newClientId).also { intent = it }
+            return requireNotNull(previous).copy(clientId = newClientId)
+                .also { pendingIntents[index] = it }
         }
         override suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean {
             check(ownerId == owner)
-            if (!acked || !adminAtSend || intent?.conversationId != conversationId) return false
+            val index = pendingIntents.indexOfFirst { it.conversationId == conversationId }
+            if (!acked || !adminAtSend || index < 0) return false
             completions++
-            intent = null
+            pendingIntents.removeAt(index)
             return true
         }
     }

@@ -3,6 +3,7 @@
 //! exact, historically unauthorized ACK can atomically renew the pending intent with a fresh ID.
 //! No title, draft, or key goes into Room or an RPC argument.
 
+use std::collections::BTreeSet;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{application::{ApplicationError, OpenedApplication}, format_uuid,
@@ -67,10 +68,12 @@ fn members_bytes(members: &[[u8; 16]]) -> Vec<u8> {
     members.iter().flat_map(|id| id.iter().copied()).collect()
 }
 
+const MAX_PENDING_GROUP_TITLES: usize = 100;
+
 impl MlsDeviceStore {
-    /// At most ONE pending named group per installation; a second tap with the same title and
-    /// member set reuses the first reservation. A different request waits until completion,
-    /// rather than creating a second unnamed group after an uncertain network result.
+    /// Different groups have independent encrypted title intents. An uncertain repeated tap
+    /// with the SAME title and exact member set still reuses its previous group/client IDs.
+    /// All pending rows are checked in the SAME SQLCipher transaction before reserving one.
     pub fn reserve_group_title(
         &self, requested_id: [u8; 16], client_id: [u8; 16],
         title: &str, member_ids: &[[u8; 16]],
@@ -85,13 +88,15 @@ impl MlsDeviceStore {
             return Err(TitleIntentError::InvalidInput);
         }
         let tx = Transaction::begin(self.connection()).map_err(|_| TitleIntentError::Storage)?;
-        if let Some(existing) = self.pending_group_title()? {
-            if existing.title != title || existing.members != sorted {
-                return Err(TitleIntentError::Conflict);
-            }
+        let pending = self.pending_group_titles()?;
+        if let Some(existing) = pending.iter().find(|intent|
+            intent.title == title && intent.members == sorted)
+        {
+            let existing = existing.clone();
             tx.commit().map_err(|_| TitleIntentError::Storage)?;
             return Ok(existing);
         }
+        if pending.len() >= MAX_PENDING_GROUP_TITLES { return Err(TitleIntentError::Conflict); }
         self.connection().execute(
             "insert into mls_group_title_intent(conversation_id,client_id,members,title)
              values(?1,?2,?3,?4)",
@@ -103,17 +108,50 @@ impl MlsDeviceStore {
             title: title.to_owned() })
     }
 
-    /// Local private retry state only, never sent as a title to the directory or relay.
-    pub fn pending_group_title(&self) -> Result<Option<GroupTitleIntent>, TitleIntentError> {
+    /// Local private retry state only; the names never go to Room or the relay. Read every
+    /// bounded row and validate its IDs, member set and title before ANY recovery operation.
+    pub fn pending_group_titles(&self) -> Result<Vec<GroupTitleIntent>, TitleIntentError> {
         let mut stmt = self.connection().prepare(
-            "select conversation_id,client_id,members,title from mls_group_title_intent limit 2")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?,
-            row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, Vec<u8>>(3)?)))?
+            "select conversation_id,client_id,members,title from mls_group_title_intent
+             order by rowid limit ?1")?;
+        let rows = stmt.query_map(params![MAX_PENDING_GROUP_TITLES as i64 + 1], |row|
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, Vec<u8>>(2)?, row.get::<_, Vec<u8>>(3)?)))?
             .collect::<Result<Vec<_>, _>>()?;
-        if rows.len() > 1 { return Err(TitleIntentError::CorruptState); }
-        let Some((conversation, client, members, title)) = rows.into_iter().next() else {
-            return Ok(None);
-        };
+        if rows.len() > MAX_PENDING_GROUP_TITLES { return Err(TitleIntentError::CorruptState); }
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::with_capacity(rows.len());
+        for (conversation, client, members, title) in rows {
+            let intent = self.decode_group_title_intent(conversation, client, members, title)?;
+            if !seen.insert((intent.title.clone(), intent.members.clone())) {
+                return Err(TitleIntentError::CorruptState);
+            }
+            pending.push(intent);
+        }
+        Ok(pending)
+    }
+
+    /// Compatibility for older native callers; product recovery uses the full list. Never
+    /// treat a second pending group as corruption or as permission to drop its private intent.
+    pub fn pending_group_title(&self) -> Result<Option<GroupTitleIntent>, TitleIntentError> {
+        Ok(self.pending_group_titles()?.into_iter().next())
+    }
+
+    fn group_title_intent(&self, conversation: [u8; 16])
+        -> Result<Option<GroupTitleIntent>, TitleIntentError> {
+        if !v4(&conversation) { return Err(TitleIntentError::InvalidInput); }
+        let row = self.connection().query_row(
+            "select conversation_id,client_id,members,title from mls_group_title_intent
+             where conversation_id=?1",
+            params![conversation.as_slice()], |row| Ok((row.get::<_, Vec<u8>>(0)?,
+                row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, Vec<u8>>(3)?)),
+        ).optional()?;
+        row.map(|(id, client, members, title)|
+            self.decode_group_title_intent(id, client, members, title)).transpose()
+    }
+
+    fn decode_group_title_intent(&self, conversation: Vec<u8>, client: Vec<u8>,
+        members: Vec<u8>, title: Vec<u8>) -> Result<GroupTitleIntent, TitleIntentError> {
         let conversation_id: [u8; 16] = conversation.try_into().map_err(|_| TitleIntentError::CorruptState)?;
         let client_id: [u8; 16] = client.try_into().map_err(|_| TitleIntentError::CorruptState)?;
         let title = String::from_utf8(title).map_err(|_| TitleIntentError::CorruptState)?;
@@ -126,7 +164,7 @@ impl MlsDeviceStore {
             parsed.iter().any(|id| *id == self.owner() || *id == [0; 16]) ||
             parsed.windows(2).any(|pair| pair[0] >= pair[1])
         { return Err(TitleIntentError::CorruptState); }
-        Ok(Some(GroupTitleIntent { conversation_id, client_id, members: parsed, title }))
+        Ok(GroupTitleIntent { conversation_id, client_id, members: parsed, title })
     }
 
     /// Retire ONLY the pending intent's client ID after its exact own title was durably ACKed
@@ -140,8 +178,7 @@ impl MlsDeviceStore {
             rejected_client == new_client || conversation == new_client
         { return Err(TitleIntentError::InvalidInput); }
         let tx = Transaction::begin(self.connection()).map_err(|_| TitleIntentError::Storage)?;
-        let intent = self.pending_group_title()?.ok_or(TitleIntentError::Conflict)?;
-        if intent.conversation_id != conversation { return Err(TitleIntentError::Conflict); }
+        let intent = self.group_title_intent(conversation)?.ok_or(TitleIntentError::Conflict)?;
         if intent.client_id == new_client {
             tx.commit().map_err(|_| TitleIntentError::Storage)?;
             return Ok(intent); // The earlier native transaction committed before its reply was lost.
@@ -179,10 +216,9 @@ impl MlsDeviceStore {
     /// then remove the recovery data. A lost reply retries the *same* ID and ratchet outbox.
     pub fn complete_group_title(&self, conversation: [u8; 16]) -> Result<bool, TitleIntentError> {
         let tx = Transaction::begin(self.connection()).map_err(|_| TitleIntentError::Storage)?;
-        let Some(intent) = self.pending_group_title()? else {
+        let Some(intent) = self.group_title_intent(conversation)? else {
             return Ok(false);
         };
-        if intent.conversation_id != conversation { return Err(TitleIntentError::Conflict); }
         let row: Option<Vec<u8>> = self.connection().query_row(
             "select message_id from mls_send_outbox where client_id=?1 and conversation_id=?2
                 and message_id is not null and created_at_us is not null",
@@ -366,9 +402,11 @@ mod tests {
         assert_eq!(reserved.title, name);
         assert_eq!(store.reserve_group_title(random_id(0x34), random_id(0x35), name, &[peer]).unwrap(), reserved,
             "a second tap cannot make a new group if the first response was uncertain");
-        assert_eq!(store.reserve_group_title(random_id(0x36), random_id(0x37), "Other", &[peer]),
-            Err(TitleIntentError::Conflict));
+        let other = store.reserve_group_title(random_id(0x36), random_id(0x37), "Other", &[peer]).unwrap();
+        assert_ne!(other.conversation_id, reserved.conversation_id);
+        assert_eq!(store.pending_group_titles().unwrap(), vec![reserved.clone(), other.clone()]);
         assert_eq!(store.complete_group_title(conversation).unwrap(), false);
+        assert_eq!(store.complete_group_title(other.conversation_id).unwrap(), false);
         drop(store);
         let ciphertext = std::fs::read(&path).unwrap();
         assert!(!ciphertext.windows(name.len()).any(|slice| slice == name.as_bytes()));
@@ -377,8 +415,38 @@ mod tests {
         assert!(matches!(MlsDeviceStore::open(&path, [0x55; 16], DEVICE, &KEY),
             Err(crate::StoreError::WrongOwnerOrInstallation)));
         let reopened = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
-        assert_eq!(reopened.pending_group_title().unwrap(), Some(reserved));
+        assert_eq!(reopened.pending_group_title().unwrap(), Some(reserved.clone()));
+        assert_eq!(reopened.pending_group_titles().unwrap(), vec![reserved, other]);
         assert_eq!(reopened.complete_group_title(conversation).unwrap(), false);
+    }
+
+    #[test]
+    fn distinct_group_intents_are_bounded_and_corrupt_duplicates_never_create_a_new_group() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = MlsDeviceStore::create(&directory.path().join("titles.db"), OWNER, DEVICE, &KEY).unwrap();
+        let peer = [0x44; 16];
+        for index in 0..MAX_PENDING_GROUP_TITLES {
+            let title = format!("Group {index}");
+            let id = random_id(index as u8 + 1);
+            let client = random_id(index as u8 + 101);
+            let reserved = store.reserve_group_title(id, client, &title, &[peer]).unwrap();
+            assert_eq!(reserved.conversation_id, id);
+        }
+        assert_eq!(store.pending_group_titles().unwrap().len(), MAX_PENDING_GROUP_TITLES);
+        assert_eq!(store.reserve_group_title(random_id(201), random_id(202), "Another", &[peer]),
+            Err(TitleIntentError::Conflict));
+        let first = store.pending_group_titles().unwrap()[0].clone();
+        assert_eq!(store.reserve_group_title(random_id(203), random_id(204), &first.title, &[peer]),
+            Ok(first.clone()), "exact retries still reuse an ID at the capacity bound");
+        // A malformed duplicate can only arise through a damaged native store. Reject every
+        // reservation before any new group ID or title leaks outside the vault.
+        store.connection().execute(
+            "update mls_group_title_intent set title=?1 where conversation_id=?2",
+            params![first.title.as_bytes(), random_id(2).as_slice()],
+        ).unwrap();
+        assert!(matches!(store.pending_group_titles(), Err(TitleIntentError::CorruptState)));
+        assert_eq!(store.reserve_group_title(random_id(205), random_id(206), "Yet another", &[peer]),
+            Err(TitleIntentError::CorruptState));
     }
 
     #[test]
@@ -460,9 +528,18 @@ mod tests {
         assert_eq!(call(&store, OWNER, reserve), (0, saved.clone())); // Same intent.
         assert_eq!(call(&store, OWNER, json!({"operation":"complete_group_title",
             "conversation_id":conversation})), (0, json!(false)));
+        let other_conversation = format_uuid(random_id(0x34));
+        let (code, second) = call(&store, OWNER, json!({"operation":"reserve_group_title",
+            "conversation_id":other_conversation, "client_id":format_uuid(random_id(0x35)),
+            "title":STANDARD.encode("Work"), "member_ids":[peer]}));
+        assert_eq!(code, 0);
+        assert_eq!(call(&store, OWNER, json!({"operation":"pending_group_titles"})),
+            (0, json!([saved.clone(), second.clone()])));
         drop(store);
         let reopened = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
-        assert_eq!(call(&reopened, OWNER, json!({"operation":"pending_group_title"})), (0, saved));
+        assert_eq!(call(&reopened, OWNER, json!({"operation":"pending_group_title"})), (0, saved.clone()));
+        assert_eq!(call(&reopened, OWNER, json!({"operation":"pending_group_titles"})),
+            (0, json!([saved, second])));
     }
 
     #[test]

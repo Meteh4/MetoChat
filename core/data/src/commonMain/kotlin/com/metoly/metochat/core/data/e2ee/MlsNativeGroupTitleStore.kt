@@ -4,7 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import kotlinx.serialization.Serializable
 
-/** One pending group creation per owner's native SQLCipher database. It is intentionally NOT a
+/** Private creation state in the owner's native SQLCipher database. It is intentionally NOT a
  * Room outbox: a group name must not leave this vault before a verified MLS application send. */
 @Serializable
 internal data class MlsGroupTitleIntent(
@@ -24,7 +24,12 @@ internal interface MlsNativeGroupTitleStore {
         memberIds: List<String>, title: String,
     ): MlsGroupTitleIntent
 
+    /** Compatibility with the original single-intent reader. New product callers must enumerate
+     * all pending groups, rather than dropping a different group's encrypted title on restart. */
     suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent?
+
+    /** A bounded, validated snapshot of all pending native title intents for this owner. */
+    suspend fun pendingGroupTitles(ownerId: String): List<MlsGroupTitleIntent>
 
     /** The native vault must prove the old title's exact ACK and historical NON-admin role
      * before atomically reserving a different client ID. Never rewrite or delete its outbox. */

@@ -147,19 +147,17 @@ internal class MlsWelcomeLifecycle(
         }
         if (owner.userId.value != userId) return false
 
-        // A named group may have reserved a Room bootstrap ID and crashed BEFORE preparing a
-        // native Welcome. Resume its private intent FIRST: the general activation loop below
-        // cannot activate an outbox that does not exist yet. Never invent a new group/claim ID.
-        var namedHealthy = true
+        // Each named group may have reserved a native title and Room bootstrap ID before
+        // preparing its Welcome. Resume ALL owner-bound intents before the general activation
+        // loop; a bad chat must not leave another named group permanently without a title.
         val namedResult = try {
-            namedGroups?.resumePending()
+            namedGroups?.resumeAllPending() ?: MlsNamedGroupReplay.Complete
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            namedHealthy = false
-            null
+            MlsNamedGroupReplay.Incomplete
         }
-        if (owner.userId.value != userId || namedResult == MlsNamedGroupOutcome.SessionChanged) {
+        if (owner.userId.value != userId || namedResult == MlsNamedGroupReplay.SessionChanged) {
             return false
         }
 
@@ -227,7 +225,7 @@ internal class MlsWelcomeLifecycle(
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or verification must not look like a titled group.
         return inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
-            namedHealthy && bootstrapHealthy && owner.userId.value == userId &&
-            (namedResult == null || namedResult is MlsNamedGroupOutcome.Ready)
+            namedResult == MlsNamedGroupReplay.Complete && bootstrapHealthy &&
+            owner.userId.value == userId
     }
 }

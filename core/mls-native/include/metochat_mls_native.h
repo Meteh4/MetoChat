@@ -151,10 +151,13 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   has_group: conversation_id.
  *   reserve_group_title: conversation_id (random v4 UUID), client_id (different random v4
  *     UUID), title (canonical Base64 UTF-8, 1..64 non-control characters), member_ids[]
- *     (1..99 distinct canonical UUIDs excluding owner). Transactionally stores ONE pending
- *     title + member set in owner-bound SQLCipher BEFORE any group-creation RPC. Another call
- *     with the same title/members returns the original IDs; a different pending group conflicts.
- *   pending_group_title: no other fields; returns that reservation or null after a restart.
+ *     (1..99 distinct canonical UUIDs excluding owner). Transactionally stores a per-group
+ *     pending title + member set in owner-bound SQLCipher BEFORE any group-creation RPC. Another
+ *     call with the same title/members returns its original IDs; distinct groups may coexist
+ *     (maximum 100). No title or member list goes to the relay before its MLS-bound send.
+ *   pending_group_title: compatibility read; returns the first reservation or null.
+ *   pending_group_titles: no other fields; returns ALL validated pending reservations in
+ *     insertion order as an array. A corrupt or oversized native list fails closed.
  *   complete_group_title: conversation_id; true ONLY if the exact reserved client ID has a
  *     server-ACKed, locally authenticated own MLS TitleChanged event with the reserved name
  *     AND the immutable send-time server administrator bit set in SQLCipher. An exact ACK with
@@ -217,7 +220,8 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
  * `reserve_group_title` / `pending_group_title` / `renew_rejected_group_title` yield
  * {conversation_id,client_id,member_ids:[uuid],title:"Base64 UTF-8"} or null for pending;
- * `complete_group_title` yields a boolean. These private results are NEVER sent to the
+ * `pending_group_titles` yields a bounded array of those objects. `complete_group_title`
+ * yields a boolean. These private results are NEVER sent to the
  * Supabase relay or Room.
  * `prepare_initial` / `load_initial` yield {ownerId,prepared:MlsPreparedWelcomeDto} or null;
  * `prepare_rotation` / `load_rotation` yield {ownerId,prepared:MlsPreparedEpochCommitDto}

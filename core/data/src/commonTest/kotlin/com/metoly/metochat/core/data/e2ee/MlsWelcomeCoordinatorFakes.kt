@@ -14,6 +14,7 @@ import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWelcomeRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 internal object MlsWelcomeTestFixture {
     const val conversation = "11111111-1111-1111-1111-111111111111"
@@ -62,10 +63,19 @@ internal object MlsWelcomeTestFixture {
 }
 
 internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
-    var saved: MlsBootstrapIntent? = null
+    private val attempts = linkedMapOf<String, MlsBootstrapIntent>()
+    private var issuedIds = 0
+    // Single-attempt tests can still inject a committed Room row; the real store is per-chat.
+    var saved: MlsBootstrapIntent?
+        get() = attempts.values.firstOrNull()
+        set(value) {
+            val conversation = reservedConversation ?: MlsWelcomeTestFixture.conversation
+            attempts.clear()
+            if (value != null) attempts[conversation] = value
+        }
     var unavailable = false
     var reservations = 0
-    var reservedConversation: String? = null
+    val reservedConversation: String? get() = attempts.keys.firstOrNull()
 
     override suspend fun reserve(
         ownerId: String, conversationId: String, senderDeviceId: String,
@@ -73,33 +83,31 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
     ): String? {
         reservations++
         if (unavailable) error("Bootstrap intent storage unavailable")
-        if (reservedConversation != null && reservedConversation != conversationId) return null
-        reservedConversation = conversationId
-        saved?.let { existing ->
+        attempts[conversationId]?.let { existing ->
             if (existing.ownerId != ownerId || existing.senderDeviceId != senderDeviceId ||
                 preparedBootstrapId != null && existing.bootstrapId != preparedBootstrapId
             ) return null
             return existing.bootstrapId
         }
-        val id = preparedBootstrapId ?: MlsWelcomeTestFixture.bootstrap
-        saved = MlsBootstrapIntent(ownerId, senderDeviceId, id)
+        val id = preparedBootstrapId ?: if (issuedIds++ == 0) MlsWelcomeTestFixture.bootstrap
+            else Uuid.random().toString()
+        attempts[conversationId] = MlsBootstrapIntent(ownerId, senderDeviceId, id)
         return id
     }
 
     override suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap> =
-        saved?.takeIf { it.ownerId == ownerId && it.senderDeviceId == senderDeviceId }
-            ?.let { listOf(MlsPendingBootstrap(reservedConversation ?: MlsWelcomeTestFixture.conversation, it.bootstrapId)) }
-            ?: emptyList()
+        attempts.mapNotNull { (conversation, intent) ->
+            if (intent.ownerId == ownerId && intent.senderDeviceId == senderDeviceId) {
+                MlsPendingBootstrap(conversation, intent.bootstrapId)
+            } else null
+        }
 
     override suspend fun complete(
         ownerId: String, conversationId: String, senderDeviceId: String, bootstrapId: String,
     ): Boolean {
-        val attempt = saved ?: return true
-        if (attempt != MlsBootstrapIntent(ownerId, senderDeviceId, bootstrapId) ||
-            conversationId != (reservedConversation ?: MlsWelcomeTestFixture.conversation)
-        ) return false
-        saved = null
-        reservedConversation = null
+        val attempt = attempts[conversationId] ?: return true
+        if (attempt != MlsBootstrapIntent(ownerId, senderDeviceId, bootstrapId)) return false
+        attempts.remove(conversationId)
         return true
     }
 }
@@ -126,7 +134,13 @@ internal class FakeMlsDirectory : MlsKeyPackageRemoteDataSource {
 internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
     var trusted = true
     var joined = true
+    private val preparedByConversation = mutableMapOf<String, MlsProtectedWelcome>()
     var existing: MlsProtectedWelcome? = null
+        set(value) {
+            field = value
+            if (value == null) preparedByConversation.clear()
+            else preparedByConversation[value.prepared.conversationId] = value
+        }
     var verifyCalls = 0
     var loadCalls = 0
     var prepareCalls = 0
@@ -158,7 +172,7 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
     }
     override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? {
         loadCalls++
-        return existing
+        return preparedByConversation[conversationId]
     }
     override suspend fun acceptInitial(ownerId: String, recipientDeviceId: String, welcome: MlsReceivedWelcomeDto): Boolean {
         acceptCalls++

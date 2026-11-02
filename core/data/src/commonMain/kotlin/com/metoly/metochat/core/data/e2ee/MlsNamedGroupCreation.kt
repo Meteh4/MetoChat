@@ -36,10 +36,11 @@ internal sealed interface MlsNamedGroupOutcome {
     @Serializable data object SessionChanged : MlsNamedGroupOutcome
 }
 
-/** A single native installation owns the pending name, new-group UUID, initial Welcome and
- * application outbox. The RPC receives only member UUIDs, and retries the reserved group UUID.
- * Re-entrancy from the create screen and foreground lifecycle is serialized in this process;
- * native and SQL uniqueness are the durable authority across crashes and other processes. */
+/** Each independent group has its own owner-bound title, UUID, Welcome and application outbox.
+ * The RPC receives only member UUIDs and retries each previously reserved group UUID. Native
+ * SQLCipher is the durable authority; the process mutex serializes UI and foreground replay. */
+internal enum class MlsNamedGroupReplay { Complete, Incomplete, SessionChanged }
+
 internal class MlsNamedGroupCreation(
     private val creation: MlsConversationCreationRemoteDataSource,
     private val native: MlsNativeSessionStore?,
@@ -66,17 +67,17 @@ internal class MlsNamedGroupCreation(
         if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
         val titleStore = native as? MlsNativeGroupTitleStore
             ?: return@withLock MlsNamedGroupOutcome.Unavailable
+        val sortedMembers = members.sorted()
         val existing = try {
-            titleStore.pendingGroupTitle(userId)
+            titleStore.pendingGroupTitles(userId).singleOrNull { pending ->
+                pending.title == normalized && pending.memberIds == sortedMembers
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return@withLock MlsNamedGroupOutcome.Unavailable
         }
         if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
-        if (existing != null && (existing.title != normalized || existing.memberIds != members.sorted())) {
-            return@withLock MlsNamedGroupOutcome.Conflict
-        }
         val intent = try {
             titleStore.reserveGroupTitle(userId, Uuid.random().toString(), Uuid.random().toString(),
                 members, normalized)
@@ -88,6 +89,8 @@ internal class MlsNamedGroupCreation(
             return@withLock MlsNamedGroupOutcome.Unavailable
         }
         if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        if ((existing != null && intent != existing) || intent.title != normalized ||
+            intent.memberIds != sortedMembers) return@withLock MlsNamedGroupOutcome.Conflict
         continueIntent(userId, deviceId, titleStore, intent)
     }
 
@@ -100,7 +103,7 @@ internal class MlsNamedGroupCreation(
         val deviceId = enrolledDevice(userId) ?: return@withLock MlsNamedGroupOutcome.Unavailable
         if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
         val intent = try {
-            titleStore.pendingGroupTitle(userId)
+            titleStore.pendingGroupTitles(userId).firstOrNull()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -108,6 +111,41 @@ internal class MlsNamedGroupCreation(
         } ?: return@withLock null
         if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
         continueIntent(userId, deviceId, titleStore, intent)
+    }
+
+    /** Foreground pass over EVERY private group-creation intent. One missing peer/verification
+     * cannot strand another group's title. No result grants send permission or clears an intent:
+     * only continueIntent's exact native ACK can mark an individual group ready. */
+    suspend fun resumeAllPending(): MlsNamedGroupReplay = mutex.withLock {
+        val userId = owner.userId.value ?: return@withLock MlsNamedGroupReplay.SessionChanged
+        val titleStore = native as? MlsNativeGroupTitleStore
+            ?: return@withLock MlsNamedGroupReplay.Incomplete
+        val deviceId = enrolledDevice(userId) ?: return@withLock MlsNamedGroupReplay.Incomplete
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupReplay.SessionChanged
+        val pending = try {
+            titleStore.pendingGroupTitles(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock MlsNamedGroupReplay.Incomplete
+        }
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupReplay.SessionChanged
+        var complete = true
+        for (intent in pending) {
+            if (owner.userId.value != userId) return@withLock MlsNamedGroupReplay.SessionChanged
+            val outcome = try {
+                continueIntent(userId, deviceId, titleStore, intent)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MlsNamedGroupOutcome.Unavailable
+            }
+            if (owner.userId.value != userId || outcome == MlsNamedGroupOutcome.SessionChanged) {
+                return@withLock MlsNamedGroupReplay.SessionChanged
+            }
+            if (outcome !is MlsNamedGroupOutcome.Ready) complete = false
+        }
+        if (complete) MlsNamedGroupReplay.Complete else MlsNamedGroupReplay.Incomplete
     }
 
     private suspend fun enrolledDevice(userId: String): String? {

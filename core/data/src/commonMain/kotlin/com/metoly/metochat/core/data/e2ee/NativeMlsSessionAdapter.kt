@@ -203,6 +203,21 @@ internal class NativeMlsSessionAdapter(
         return intent
     }
 
+    override suspend fun pendingGroupTitles(ownerId: String): List<MlsGroupTitleIntent> {
+        val rows = request(ownerId, "pending_group_titles") {}
+        val intents = json.decodeFromJsonElement(
+            ListSerializer(NativeGroupTitleIntent.serializer()), rows).map { it.toIntent() }
+        require(intents.size <= 100 && intents.all { intent ->
+            canonical(intent.conversationId) && canonical(intent.clientId) &&
+                intent.memberIds.size in 1..99 && intent.memberIds == intent.memberIds.distinct().sorted() &&
+                intent.memberIds.all { canonical(it) && it != ownerId }
+        } && intents.map { it.conversationId }.distinct().size == intents.size &&
+            intents.map { it.clientId }.distinct().size == intents.size &&
+            intents.map { it.title to it.memberIds }.distinct().size == intents.size)
+        ensureOwner(ownerId)
+        return intents
+    }
+
     override suspend fun renewRejectedGroupTitle(
         ownerId: String, conversationId: String, rejectedClientId: String, newClientId: String,
     ): MlsGroupTitleIntent {
