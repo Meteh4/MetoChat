@@ -42,6 +42,7 @@ import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -570,6 +571,152 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
         assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
+    }
+
+    @Test
+    fun `direct chat installation sync is explicit refreshes signers and never unlocks send`() = runTest(dispatcher) {
+        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
+        val phone = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false)
+        val tablet = MlsDeviceIdentity(jane.id, "jane-tablet-02", "67890 ".repeat(8).trim(), false, false)
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(own, phone)
+        messages.deviceSyncResult = MlsDeviceSyncResult.Updated
+        val gate = CompletableDeferred<Unit>()
+        messages.deviceSyncGate = gate
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        assertTrue(messages.deviceSyncCalls.isEmpty(), "a closed security dialog must not start a Commit")
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        runCurrent()
+        assertEquals(listOf(conversationId), messages.deviceSyncCalls,
+            "a second tap must not reserve a second native Commit")
+        assertTrue(viewModel.state.value.isMlsIdentityLoading)
+        messages.nativeIdentityCodes = listOf(own, phone, tablet)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityLoading)
+        assertEquals(3, viewModel.state.value.mlsDeviceIdentities.size)
+        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == tablet.deviceId }
+            .independentlyChecked, "enrollment never compares a new signer automatically")
+        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
+        viewModel.onAction(ChatAction.SendMessage("Not verified by sync"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `group chat sync reports awaiting device receipts without claiming activation`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.deviceSyncResult = MlsDeviceSyncResult.AwaitingReceipts
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        advanceUntilIdle()
+        assertEquals(listOf(conversationId), messages.deviceSyncCalls)
+        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.AwaitingReceipts)))
+        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        viewModel.onAction(ChatAction.SendMessage("Still waiting"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+    }
+
+    @Test
+    fun `pending device sync preserves its retry status when native codes are temporarily hidden`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.deviceSyncResult = MlsDeviceSyncResult.RetryExactCommit
+        val gate = CompletableDeferred<Unit>()
+        messages.deviceSyncGate = gate
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        runCurrent()
+        messages.nativeIdentityCodes = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
+        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.RetryExactCommit)))
+        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
+    }
+
+    @Test
+    fun `session change during MLS device sync clears the old identity snapshot`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.deviceSyncResult = MlsDeviceSyncResult.SessionChanged
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
+        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.SessionChanged)))
+    }
+
+    @Test
+    fun `a late device sync cannot restore a dismissed or switched MLS identity dialog`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.deviceSyncResult = MlsDeviceSyncResult.Updated
+        val gate = CompletableDeferred<Unit>()
+        messages.deviceSyncGate = gate
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        runCurrent()
+        assertEquals(listOf(conversationId), messages.deviceSyncCalls)
+        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
+        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)),
+            "an old callback must not claim success in a different dialog/session")
     }
 
     @Test

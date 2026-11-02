@@ -15,6 +15,7 @@ import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
 import com.metoly.metochat.core.data.e2ee.MlsMediaContent
 import com.metoly.metochat.core.data.e2ee.MlsPollContent
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
@@ -48,6 +49,7 @@ import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipa
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
@@ -771,6 +773,33 @@ internal class OfflineFirstMessageRepository(
         conversationId: ConversationId, userId: UserId, deviceId: String,
     ): Boolean = mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
         mlsMessages?.revokeDeviceCode(conversationId.value, userId.value, deviceId) == true
+
+    override suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult {
+        val userId = owner.userId.value ?: return MlsDeviceSyncResult.SessionChanged
+        if (!network.isOnline.value) return MlsDeviceSyncResult.Offline
+        val coordinator = mlsMessages ?: return MlsDeviceSyncResult.Unavailable
+        return try {
+            if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+                return MlsDeviceSyncResult.Unavailable
+            }
+            if (owner.userId.value != userId) return MlsDeviceSyncResult.SessionChanged
+            val outcome = coordinator.reconcileDevices(conversationId.value)
+            if (owner.userId.value != userId) MlsDeviceSyncResult.SessionChanged
+            else when (outcome) {
+                is MlsEpochRotationOutcome.Activated -> MlsDeviceSyncResult.Updated
+                MlsEpochRotationOutcome.AlreadyCurrent -> MlsDeviceSyncResult.UpToDate
+                MlsEpochRotationOutcome.AwaitingReceipts -> MlsDeviceSyncResult.AwaitingReceipts
+                MlsEpochRotationOutcome.RetryExactCommit -> MlsDeviceSyncResult.RetryExactCommit
+                MlsEpochRotationOutcome.Conflict -> MlsDeviceSyncResult.Conflict
+                MlsEpochRotationOutcome.Unavailable -> MlsDeviceSyncResult.Unavailable
+                MlsEpochRotationOutcome.SessionChanged -> MlsDeviceSyncResult.SessionChanged
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsDeviceSyncResult.Unavailable
+        }
+    }
 
     override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
         mlsMessages?.readBoundary(conversationId.value, messageId.value) ?: MlsReadBoundary.Unavailable

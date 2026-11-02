@@ -383,6 +383,23 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Native tamper/rollback/restart/old-history/addition/removal tests and Kotlin feed/ACK tests
       are written, NOT run. Identity approval is not implemented and `isVerifiedForSend` stays
       false. Do not mark T09 accepted.
+    - [x] **Code written (isolated SQL suite 20/20; new Kotlin builds/tests and device acceptance
+      NOT run):** the native MLS security dialog in direct AND group chats now offers an explicit online installation
+      sync for enrollment/revocation. The message repository calls the existing native SQLCipher
+      changed-roster Commit coordinator through a device-only path: it refuses an account-set
+      change, participant-revision change, retained-signer substitution or a different pending
+      admin add/remove intent BEFORE a new device reservation. An unchanged complete roster
+      reports already current only if this installation's signed native epoch/roster matches the
+      activated server state; a new/revoked installation reserves an exact native intent and
+      enters the existing package-claim, opaque Commit/Welcome, receipt and server-activation
+      protocol. Uncertain responses retry the SAME durable ID, not a new Commit. The UI refreshes
+      the signed device list, never approves a new signer automatically and distinguishes awaiting
+      ACK from activation. Kotlin coordinator, repository route/availability and direct/group
+      ViewModel regressions are written but NOT executed here. The isolated SQL suite passed 20/20 in this pass, including existing
+      device join/removal cases; it does not prove cryptographic correctness or live direct/group
+      concurrency. Native ABI integration,
+      real multi-installation behavior, self-leave, migrations and the independent identity gate
+      remain unaccepted; `isVerifiedForSend` stays false and T09 remains OPEN.
     - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
       `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
       without a plaintext system event. The production participant-version trigger advances the

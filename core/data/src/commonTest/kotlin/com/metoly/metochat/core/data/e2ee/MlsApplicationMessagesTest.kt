@@ -2414,6 +2414,123 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun deviceSyncReservesOnlyTheNewInstallationAndRetriesItsExactNativeIntent() = runTest {
+        val tablet = "bob-tablet-02"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        val next = old.map { if (it.userId == bob) it.copy(revision = 2) else it } +
+            MlsWireRecipientDto(bob, 2, tablet, "key-three", "metochat:mls:v1:$bob:$tablet")
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = next.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val coordinator = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory)
+        verified = false
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.reconcileDevices(conversation))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(1, membership.reserved?.intent?.toMembershipRevision)
+        assertEquals(next, membership.reserved?.intent?.toRoster)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.reconcileDevices(conversation))
+        assertEquals(1, membership.reservationCalls, "retry must reuse the same SQLCipher Commit ID")
+        // Server activation alone is not evidence of our OWN native predecessor. Only the
+        // exact prepared device-only Commit is eligible for an activation-response retry.
+        remote.current = MlsConversationStateDto(true, groupId, 2, 1, next)
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        membership.preparedForRecovery = MlsProtectedMembership(alice, MlsPreparedEpochCommitDto(
+            conversation, membership.reserved!!.intent.commitId, device, 1, groupId, 1, next,
+            fromMembershipRevision = 1, fromRoster = old, commitWire = "opaque-device-commit",
+        ))
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.reconcileDevices(conversation))
+        assertEquals(1, membership.reservationCalls, "an activated server row is never a new local intent")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            coordinator.sendText(conversation, client, "a device Commit cannot verify an identity"))
+    }
+
+    @Test
+    fun deviceSyncRevocationDoesNotRemoveAnAccountAndReportsAlreadyCurrent() = runTest {
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+            MlsWireRecipientDto(bob, 1, "bob-tablet-02", "key-three", "metochat:mls:v1:$bob:bob-tablet-02"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val coordinator = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.reconcileDevices(conversation),
+            "a relay-directory match alone is not native signed-tree freshness")
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 2, 1, device,
+            old, listOf(false, false, false))
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation),
+            "a stale or future native epoch cannot be called current")
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, device,
+            old, listOf(false, false, false))
+        assertEquals(MlsEpochRotationOutcome.AlreadyCurrent, coordinator.reconcileDevices(conversation))
+        assertEquals(0, membership.reservationCalls)
+        val remaining = listOf(old.first(), old[1].copy(revision = 2))
+        directory.rows = remaining.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+            it.signatureKey, it.credentialIdentity, 1) }
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.reconcileDevices(conversation))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(remaining, membership.reserved?.intent?.toRoster)
+        assertEquals(1, membership.reserved?.intent?.toMembershipRevision,
+            "revoking an installation is NOT an account membership revision")
+    }
+
+    @Test
+    fun deviceSyncRejectsAccountRevisionAndRetainedSignerChangesBeforeNativeReservation() = runTest {
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory()
+        val membership = FakeMlsMembershipStore(native, alice)
+        val coordinator = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory)
+        fun rows(roster: List<MlsWireRecipientDto>, revision: Int = 1) = roster.map {
+            MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, revision)
+        }
+        directory.rows = rows(old + MlsWireRecipientDto(
+            "cccccccc-cccc-cccc-cccc-cccccccccccc", 1, "carol-phone-01", "key-three",
+            "metochat:mls:v1:cccccccc-cccc-cccc-cccc-cccccccccccc:carol-phone-01"))
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        directory.rows = rows(old + old.last().copy(deviceId = "bob-tablet-02", signatureKey = "key-three",
+            credentialIdentity = "metochat:mls:v1:$bob:bob-tablet-02"), revision = 2)
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        directory.rows = rows(listOf(old.first(), old.last().copy(signatureKey = "substituted")))
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        directory.rows = rows(listOf(old.first(), old.last().copy(revision = 2)))
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        directory.rows = rows(old).map { if (it.userId == bob) it.copy(signatureKey = null,
+            credentialIdentity = null) else it }
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation),
+            "a signed-out/revoked device with a still-live session must not be silently omitted")
+        assertEquals(0, membership.reservationCalls,
+            "a device-only button must not reserve a person add, revision change or signer swap")
+        // An unfinished admin mutation must not be driven forward by this different button.
+        membership.reserveMembership(alice, conversation, client, remote.current!!, 2,
+            old + MlsWireRecipientDto("cccccccc-cccc-cccc-cccc-cccccccccccc", 1,
+                "carol-phone-01", "key-three",
+                "metochat:mls:v1:cccccccc-cccc-cccc-cccc-cccccccccccc:carol-phone-01"))
+        directory.rows = rows(old)
+        val beforeFetches = directory.fetches
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation))
+        assertEquals(beforeFetches, directory.fetches)
+        assertEquals(1, membership.reservationCalls)
+    }
+
+    @Test
     fun pendingRemoteTransitionStopsNewRotationAndReconciliationBeforeNativePreparation() = runTest {
         val roster = listOf(
             MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),

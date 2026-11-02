@@ -50,6 +50,7 @@ import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
 import com.metoly.metochat.core.domain.message.PollBallotContext
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -443,6 +444,34 @@ class OfflineFirstMessageRepositoryTest {
         assertFalse(legacy.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"))
         assertEquals(1, native.comparedIdentities.size)
         assertEquals(1, native.revokedIdentities.size)
+    }
+
+    @Test
+    fun `installation sync refuses offline legacy and unknown routing without calling the native coordinator`() = runTest {
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply { localGroup = false }
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
+            owner, backgroundScope, verifiedForSend = { _, _ -> false },
+        )
+        val repository = repository(mlsMessages = mls)
+        network.isOnline.value = false
+        assertEquals(MlsDeviceSyncResult.Offline, repository.syncMlsDevices(conversationId))
+        assertTrue(mlsRemote.checked.isEmpty(), "offline actions never fetch the routing table")
+        network.isOnline.value = true
+        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
+            "a definitely legacy chat cannot run an MLS Commit")
+        mlsRemote.failure = IllegalStateException("unavailable routing")
+        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
+            "unknown routing must not be guessed as native MLS")
+        mlsRemote.failure = null
+        mlsRemote.protectedConversations += CONVERSATION
+        native.localGroup = true
+        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
+            "MLS without the native membership and Commit transports stops closed")
+        assertTrue(relay.sent.isEmpty())
+        assertTrue(remote.sentRequests.isEmpty())
     }
 
     @Test

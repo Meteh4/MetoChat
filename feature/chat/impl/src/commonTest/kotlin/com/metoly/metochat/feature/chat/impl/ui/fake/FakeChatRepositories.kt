@@ -13,6 +13,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
@@ -170,6 +171,16 @@ class FakeMessageRepository : MessageRepository {
             if (it.userId == userId && it.deviceId == deviceId) it.copy(independentlyChecked = false) else it
         }
         return true
+    }
+
+    var deviceSyncResult = MlsDeviceSyncResult.UpToDate
+    var deviceSyncGate: CompletableDeferred<Unit>? = null
+    val deviceSyncCalls = mutableListOf<ConversationId>()
+    override suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult {
+        deviceSyncCalls += conversationId
+        deviceSyncGate?.await()
+        return if (isNativeMlsConversation(conversationId) == true) deviceSyncResult
+            else MlsDeviceSyncResult.Unavailable
     }
 
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend

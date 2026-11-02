@@ -46,6 +46,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_qr_a11y
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_qr_caption
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_revoke
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_button
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_select
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_unchecked
@@ -89,6 +91,11 @@ internal fun MlsDeviceIdentityDialog(
                 onClick = compare, enabled = canCompare, loading = state.isMlsIdentityLoading)
         },
         alternatives = listOfNotNull(
+            MetoDialogAction(text = stringResource(Res.string.chat_mls_device_sync_button),
+                onClick = { onAction(ChatAction.SyncMlsDevices) },
+                enabled = !state.isMlsIdentityLoading &&
+                    state.mlsDeviceIdentities.any(MlsDeviceIdentityUi::isCurrentInstallation),
+                loading = state.isMlsIdentityLoading),
             selected?.takeIf { !it.isCurrentInstallation && state.canScanMlsIdentity }?.let { device ->
                 MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_scan),
                     onClick = { onScan(device.userId, device.deviceId) },
@@ -103,6 +110,9 @@ internal fun MlsDeviceIdentityDialog(
         dismiss = MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_close),
             onClick = { onAction(ChatAction.DismissMlsIdentityDialog) }),
     ) {
+        Text(stringResource(Res.string.chat_mls_device_sync_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.isMlsIdentityLoading && state.mlsDeviceIdentities.isEmpty()) {
             Text(stringResource(Res.string.chat_mls_identity_loading))
         }

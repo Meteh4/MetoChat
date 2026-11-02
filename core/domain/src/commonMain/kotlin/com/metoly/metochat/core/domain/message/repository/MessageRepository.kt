@@ -20,6 +20,14 @@ import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.Serializable
+
+/** Explicit per-chat installation reconciliation, never an account membership edit or a send
+ * permission. The success state means the SERVER activated an exact native MLS Commit. */
+@Serializable
+public enum class MlsDeviceSyncResult {
+    UpToDate, Updated, AwaitingReceipts, RetryExactCommit, Conflict, Offline, Unavailable, SessionChanged,
+}
 
 /** Readable MLS transcript errors are separate from message-send failures. */
 public enum class LocalChatExportError {
@@ -170,6 +178,12 @@ public interface MessageRepository {
     public suspend fun revokeMlsDeviceIdentity(
         conversationId: ConversationId, userId: UserId, deviceId: String,
     ): Boolean = false
+
+    /** Explicit online repair of a changed installation roster in a native MLS direct/group
+     * chat. Never authorize a person add/remove or override independent verification; callers
+     * must tell the user whether the Commit activated, is awaiting receipts, or needs retry. */
+    public suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult =
+        MlsDeviceSyncResult.Unavailable
 
     /**
      * Authenticate the UI-requested MLS read ID against native history, then return the latest

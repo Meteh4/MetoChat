@@ -83,6 +83,8 @@ private class MlsServerOrderRejected : Exception("MLS feed cursor moved backward
 /** A rotation is not independent identity verification and never enables application sends. */
 internal sealed interface MlsEpochRotationOutcome {
     data class Activated(val epoch: Long) : MlsEpochRotationOutcome
+    /** Only an explicit device-only request may report an unchanged complete roster. */
+    data object AlreadyCurrent : MlsEpochRotationOutcome
     data object AwaitingReceipts : MlsEpochRotationOutcome
     data object RetryExactCommit : MlsEpochRotationOutcome
     data object Conflict : MlsEpochRotationOutcome
@@ -1580,8 +1582,14 @@ internal class MlsApplicationMessages(
     suspend fun reconcileMembership(conversationId: String): MlsEpochRotationOutcome =
         reconcileMembership(conversationId, onlyPending = false)
 
+    /** Explicit user request to repair a direct/group chat after an installation was enrolled
+     * or revoked. The exact account set and participant revision MUST remain unchanged. Adding or
+     * removing a person is exclusively the separate admin-authorized group mutation path. */
+    suspend fun reconcileDevices(conversationId: String): MlsEpochRotationOutcome =
+        reconcileMembership(conversationId, onlyPending = false, devicesOnly = true)
+
     private suspend fun reconcileMembership(
-        conversationId: String, onlyPending: Boolean,
+        conversationId: String, onlyPending: Boolean, devicesOnly: Boolean = false,
     ): MlsEpochRotationOutcome {
         val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
         val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
@@ -1610,6 +1618,17 @@ internal class MlsApplicationMessages(
                     state.membershipRevision <= 0 || state.roster.size !in 2..256
                 ) return@withLock MlsEpochRotationOutcome.Unavailable
                 val resumed = pending.singleOrNull()?.intent
+                if (devicesOnly && resumed != null) {
+                    // An earlier admin add/remove may have an unfinished native attempt. A
+                    // "sync devices" tap must NEVER resume or authorize that account mutation.
+                    val before = if (state.epoch == resumed.fromEpoch + 1)
+                        membership.loadPreparedMembership(userId, conversationId)?.prepared?.fromRoster
+                    else state.roster
+                    if (before == null || !deviceOnlyChange(before, resumed.toRoster,
+                            resumed.fromMembershipRevision, resumed.toMembershipRevision)) {
+                        return@withLock MlsEpochRotationOutcome.Conflict
+                    }
+                }
                 if (resumed != null && state.epoch == resumed.fromEpoch + 1) {
                     // Crash after server activation but before marking the native outbox: the
                     // relay already moved on. Confirm EXACT old/new bytes and local cursor,
@@ -1640,7 +1659,22 @@ internal class MlsApplicationMessages(
                     val target = completeMembershipRoster(directoryRows, userId, device)
                         ?: return@withLock MlsEpochRotationOutcome.Conflict
                     if (target.first == state.roster && target.second == state.membershipRevision) {
-                        return@withLock MlsEpochRotationOutcome.Unavailable
+                        if (!devicesOnly) return@withLock MlsEpochRotationOutcome.Unavailable
+                        // The directory matching the relay is NOT proof this installation has
+                        // merged the current signed tree. Report "current" only after a fresh
+                        // owner-bound native snapshot matches this exact active server state.
+                        val identity = native as? MlsNativeIdentityStore
+                            ?: return@withLock MlsEpochRotationOutcome.Unavailable
+                        val local = identity.localComparisonSnapshot(userId, conversationId)
+                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                        if (local.roster != state.roster ||
+                            MlsDeviceRosterComparison.compare(userId, local, state) == null
+                        ) return@withLock MlsEpochRotationOutcome.Conflict
+                        return@withLock MlsEpochRotationOutcome.AlreadyCurrent
+                    }
+                    if (devicesOnly && !deviceOnlyChange(state.roster, target.first,
+                            state.membershipRevision, target.second)) {
+                        return@withLock MlsEpochRotationOutcome.Conflict
                     }
                     membership.reserveMembership(userId, conversationId, Uuid.random().toString(),
                         state, target.second, target.first).intent
@@ -1649,7 +1683,9 @@ internal class MlsApplicationMessages(
                     intent.fromEpoch != state.epoch ||
                     intent.fromMembershipRevision != state.membershipRevision ||
                     intent.toMembershipRevision < intent.fromMembershipRevision ||
-                    intent.toRoster.count { it.userId == userId && it.deviceId == device } != 1
+                    intent.toRoster.count { it.userId == userId && it.deviceId == device } != 1 ||
+                    devicesOnly && !deviceOnlyChange(state.roster, intent.toRoster,
+                        intent.fromMembershipRevision, intent.toMembershipRevision)
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 // A group-account removal is a distinct, admin-authorized server transaction.
@@ -1779,6 +1815,33 @@ internal class MlsApplicationMessages(
         row.commitWire == prepared.commitWire && row.welcomeWire == prepared.welcomeWire &&
         row.welcomeRecipients == prepared.welcomeRecipients &&
         row.wireVersion == 1 && row.deliveryOrder > 0
+
+    /** A device-only Commit may change installation membership, never the account set, signer
+     * of a retained installation or group participant revision. Canonical order is required
+     * before reserving a new SQLCipher intent, not inferred from a mutable directory response. */
+    private fun deviceOnlyChange(
+        before: List<MlsWireRecipientDto>, after: List<MlsWireRecipientDto>,
+        oldRevision: Int, newRevision: Int,
+    ): Boolean {
+        if (oldRevision <= 0 || oldRevision != newRevision ||
+            before.size !in 2..256 || after.size !in 2..256 || before == after ||
+            before.map { it.userId }.toSet() != after.map { it.userId }.toSet()
+        ) return false
+        val comparator = compareBy(MlsWireRecipientDto::userId, MlsWireRecipientDto::deviceId)
+        if (before != before.sortedWith(comparator) || after != after.sortedWith(comparator)) return false
+        val old = before.associateBy { it.userId to it.deviceId }
+        val next = after.associateBy { it.userId to it.deviceId }
+        if (old.size != before.size || next.size != after.size || old.keys == next.keys ||
+            (before + after).any { it.userId.isBlank() || it.deviceId.isNullOrBlank() ||
+                it.signatureKey.isNullOrBlank() || it.credentialIdentity.isNullOrBlank() ||
+                it.revision <= 0 }) return false
+        return after.all { member ->
+            val previous = old[member.userId to member.deviceId]
+            previous == null || (previous.signatureKey == member.signatureKey &&
+                previous.credentialIdentity == member.credentialIdentity &&
+                member.revision >= previous.revision)
+        }
+    }
 
     private fun completeMembershipRoster(
         rows: List<MlsDeviceDirectoryRowDto>, ownerId: String, device: String,

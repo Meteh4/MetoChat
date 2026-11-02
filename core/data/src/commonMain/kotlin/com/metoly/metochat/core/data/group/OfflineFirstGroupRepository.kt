@@ -546,6 +546,7 @@ internal class OfflineFirstGroupRepository(
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,
+            MlsEpochRotationOutcome.AlreadyCurrent,
             MlsEpochRotationOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
         }
     }
@@ -576,6 +577,7 @@ internal class OfflineFirstGroupRepository(
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,
+            MlsEpochRotationOutcome.AlreadyCurrent,
             MlsEpochRotationOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
         }
     }

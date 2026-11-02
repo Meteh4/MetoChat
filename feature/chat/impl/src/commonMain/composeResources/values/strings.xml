@@ -677,6 +677,16 @@
     <string name="chat_mls_identity_confirm">Compare this installation</string>
     <string name="chat_mls_identity_revoke">Remove local comparison</string>
     <string name="chat_mls_identity_close">Close</string>
+    <string name="chat_mls_device_sync_button">Sync chat installations</string>
+    <string name="chat_mls_device_sync_note">After a participant enrolls a new installation or signs one out, sync the signed chat roster here. This never adds or removes a person. Compare the code of each new installation separately; sending is still disabled in this dev build.</string>
+    <string name="chat_mls_device_sync_current">Chat installations are already up to date.</string>
+    <string name="chat_mls_device_sync_updated">Installation changes activated in this chat. Compare each new installation code separately.</string>
+    <string name="chat_mls_device_sync_pending">Waiting for other installations to acknowledge the protected change. Try again later.</string>
+    <string name="chat_mls_device_sync_retry">Installation state not confirmed. Try again; an unfinished protected change reuses its original Commit.</string>
+    <string name="chat_mls_device_sync_conflict">The account roster, signer or encryption state changed. This installation update cannot proceed right now.</string>
+    <string name="chat_mls_device_sync_offline">Connect to the internet to sync chat installations.</string>
+    <string name="chat_mls_device_sync_unavailable">Chat installations could not be synced securely.</string>
+    <string name="chat_mls_device_sync_session">The account changed. Open this chat again to sync installations.</string>
     <!-- E2EE safety number verification (ADR 0048) -->
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
     <string name="chat_e2ee_verify_hint">The first key came from the server and is unverified. Compare this full number with the other person in person or on a separately trusted call before sharing sensitive information.</string>

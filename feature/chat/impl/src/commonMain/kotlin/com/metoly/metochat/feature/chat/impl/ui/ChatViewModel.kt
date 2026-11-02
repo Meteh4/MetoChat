@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
@@ -1125,6 +1126,72 @@ internal class ChatViewModel(
             isMlsIdentityMismatch = false) }
     }
 
+    /** The user initiates a native installation Commit from the security dialog. Pending
+     * membership changes stay in their admin path; a successful Commit never unlocks send. */
+    private fun syncMlsDevices() {
+        val local = localState.value
+        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible ||
+            local.isMlsIdentityLoading || local.mlsDeviceIdentities.none { it.isCurrentInstallation }) return
+        val generation = mlsIdentityDialogGeneration
+        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false) }
+        viewModelScope.launch {
+            try {
+                val result = useCases.sealed?.syncMlsDevices(conversationId)
+                    ?: MlsDeviceSyncResult.Unavailable
+                if (generation != mlsIdentityDialogGeneration || localState.value.isNativeMls != true) return@launch
+                if (result == MlsDeviceSyncResult.SessionChanged || result == MlsDeviceSyncResult.Conflict ||
+                    result == MlsDeviceSyncResult.Unavailable || result == MlsDeviceSyncResult.Offline
+                ) {
+                    // A changed account or an unconfirmed tree cannot keep its old codes open.
+                    dismissMlsIdentityDialog()
+                    emit(ChatEffect.MlsDevicesSynced(result))
+                    return@launch
+                }
+                if (result == MlsDeviceSyncResult.Updated || result == MlsDeviceSyncResult.UpToDate ||
+                    result == MlsDeviceSyncResult.AwaitingReceipts || result == MlsDeviceSyncResult.RetryExactCommit
+                ) {
+                    // A membership Commit may remove the selected installation or temporarily
+                    // lock the native tree. Never keep a stale comparison/QR on screen.
+                    val refreshed = try {
+                        readMlsIdentityCodes()
+                    } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        // A pending native Commit can temporarily lock code enumeration.
+                        // It cannot erase the coordinator's exact retry/activation result.
+                        log.w(error) { "Refreshing MLS signers after device sync failed" }
+                        null
+                    }
+                    if (generation != mlsIdentityDialogGeneration) return@launch
+                    if (refreshed == null || localState.value.isNativeMls != true) {
+                        dismissMlsIdentityDialog()
+                    } else {
+                        localState.update { current ->
+                            val stillSelected = refreshed.any { it.userId == current.selectedMlsIdentityUserId &&
+                                it.deviceId == current.selectedMlsIdentityDeviceId }
+                            current.copy(mlsDeviceIdentities = refreshed,
+                                selectedMlsIdentityUserId = current.selectedMlsIdentityUserId.takeIf { stillSelected },
+                                selectedMlsIdentityDeviceId = current.selectedMlsIdentityDeviceId.takeIf { stillSelected })
+                        }
+                    }
+                }
+                emit(ChatEffect.MlsDevicesSynced(result))
+            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.w(error) { "Reconciling MLS installations failed" }
+                if (generation == mlsIdentityDialogGeneration) {
+                    dismissMlsIdentityDialog()
+                    emit(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Unavailable))
+                }
+            } finally {
+                if (generation == mlsIdentityDialogGeneration) {
+                    localState.update { it.copy(isMlsIdentityLoading = false) }
+                }
+            }
+        }
+    }
+
     private fun selectMlsIdentityDevice(userId: String, deviceId: String) {
         val local = localState.value
         if (!local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
@@ -1651,6 +1718,7 @@ internal class ChatViewModel(
             }
             ChatAction.OpenMlsIdentityDialog -> openMlsIdentityDialog()
             ChatAction.DismissMlsIdentityDialog -> dismissMlsIdentityDialog()
+            ChatAction.SyncMlsDevices -> syncMlsDevices()
             is ChatAction.SelectMlsIdentityDevice -> selectMlsIdentityDevice(action.userId, action.deviceId)
             is ChatAction.CompareMlsIdentityDevice -> compareMlsIdentityDevice(action)
             is ChatAction.ScanMlsIdentityDevice -> scanMlsIdentityDevice(action)

@@ -88,6 +88,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -159,6 +160,14 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailabl
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_current
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_updated
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_pending
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_retry
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_conflict
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_offline
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_session
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -371,6 +380,14 @@ internal fun ChatDestination(
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
+            }
+            is ChatEffect.MlsDevicesSynced -> scope.launch {
+                val kind = when (effect.result) {
+                    MlsDeviceSyncResult.Updated -> MetoToastKind.Success
+                    MlsDeviceSyncResult.UpToDate, MlsDeviceSyncResult.AwaitingReceipts -> MetoToastKind.Info
+                    else -> MetoToastKind.Error
+                }
+                toastState.show(effect.message(), kind)
             }
             // Every other effect reports a failure.
             else -> scope.launch {
@@ -1333,6 +1350,16 @@ private suspend fun ChatEffect.message(): String = when (this) {
     // The camera could not be used to read their code; typing it in still works.
     ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     ChatEffect.MlsIdentityScanUnavailable -> getString(Res.string.chat_mls_identity_scan_unavailable)
+    is ChatEffect.MlsDevicesSynced -> getString(when (result) {
+        MlsDeviceSyncResult.UpToDate -> Res.string.chat_mls_device_sync_current
+        MlsDeviceSyncResult.Updated -> Res.string.chat_mls_device_sync_updated
+        MlsDeviceSyncResult.AwaitingReceipts -> Res.string.chat_mls_device_sync_pending
+        MlsDeviceSyncResult.RetryExactCommit -> Res.string.chat_mls_device_sync_retry
+        MlsDeviceSyncResult.Conflict -> Res.string.chat_mls_device_sync_conflict
+        MlsDeviceSyncResult.Offline -> Res.string.chat_mls_device_sync_offline
+        MlsDeviceSyncResult.Unavailable -> Res.string.chat_mls_device_sync_unavailable
+        MlsDeviceSyncResult.SessionChanged -> Res.string.chat_mls_device_sync_session
+    })
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,

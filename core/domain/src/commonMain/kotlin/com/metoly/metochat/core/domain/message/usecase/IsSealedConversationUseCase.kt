@@ -4,6 +4,7 @@ package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 
@@ -44,4 +45,8 @@ public class IsSealedConversationUseCase(private val repository: MessageReposito
     public suspend fun revokeMlsDeviceIdentity(
         conversationId: ConversationId, userId: UserId, deviceId: String,
     ): Boolean = repository.revokeMlsDeviceIdentity(conversationId, userId, deviceId)
+
+    /** Does not perform an account membership change or grant a send permission. */
+    public suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult =
+        repository.syncMlsDevices(conversationId)
 }

@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.DateLabel
@@ -502,6 +503,10 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMlsIdentityDialog : ChatAction
 
+    /** User-initiated device-only MLS Commit; never adds/removes a person or verifies a signer. */
+    @Serializable
+    data object SyncMlsDevices : ChatAction
+
     @Serializable
     data class SelectMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
 
@@ -629,6 +634,10 @@ internal sealed interface ChatEffect {
     /** The MLS scanner failed; the per-installation code can still be entered by hand. */
     @Serializable
     data object MlsIdentityScanUnavailable : ChatEffect
+
+    /** A device-only Commit is not a verified send; tell the user its actual activation state. */
+    @Serializable
+    data class MlsDevicesSynced(val result: MlsDeviceSyncResult) : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable
