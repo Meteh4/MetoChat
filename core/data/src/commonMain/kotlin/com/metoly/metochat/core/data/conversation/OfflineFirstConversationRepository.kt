@@ -247,8 +247,37 @@ internal class OfflineFirstConversationRepository(
         val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT).foldConversationSearch()
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
         val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
-        // Offline, the screen matches the stored, opened pages and labels that limited scope.
-        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+        // Only the bounded, previously synced membership cache is searchable offline. Never
+        // match a Room body directly: old rows can predate the MLS cache scrub. Open every
+        // candidate through the same native/legacy preview gate as the online chat list.
+        if (!network.isOnline.value) return suspendRunCatching {
+            val stored = conversations.cachedSearchSnapshot(ConversationKind.Direct.value)
+            if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+            val matches = mutableListOf<ConversationPreview>()
+            for (row in stored) {
+                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+                if ((row.archivedAtMicros != null) != (list == ConversationList.Archive)) continue
+                val untrusted = row.toDomain()
+                val key = untrusted.searchCursor()
+                if (after != null && !key.follows(after)) continue
+                val opened = openPreview(untrusted, localOnly = true)
+                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
+                if (opened.kind == ConversationKind.Direct && opened.matchesSearch(term)) {
+                    matches += opened
+                    if (matches.size > SEARCH_PAGE_SIZE) break
+                }
+            }
+            val page = matches.take(SEARCH_PAGE_SIZE)
+            SearchPage(items = page,
+                nextCursor = if (matches.size > SEARCH_PAGE_SIZE) page.last().searchCursor() else null,
+                hasMore = matches.size > SEARCH_PAGE_SIZE)
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching cached conversations failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
 
         return suspendRunCatching {
             val matches = mutableListOf<ConversationPreview>()
@@ -382,8 +411,13 @@ internal class OfflineFirstConversationRepository(
 
     /** Open only in memory. A missing native opener cannot fall back to a legacy body for an
      * MLS/unknown route; the protected history stays unavailable rather than leaking a DTO. */
-    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview {
-        nativePreviews?.let { return it.open(preview) }
+    private suspend fun openPreview(
+        preview: ConversationPreview, localOnly: Boolean = false,
+    ): ConversationPreview {
+        nativePreviews?.let { return it.open(preview, localOnly = localOnly) }
+        // Without an opener no native row can be authenticated. An offline search also has no
+        // fresh explicit legacy route, so neither Room nor a remote classification is trusted.
+        if (localOnly) return preview.withoutServerContent()
         val userId = owner.userId.value ?: throw CancellationException("Inbox owner unavailable")
         val mode = messageRepository.isNativeMlsConversation(preview.id)
         if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")

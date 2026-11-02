@@ -172,6 +172,21 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun localOnlySearchNeverRequestsRoutingOrCatchUpAndStillOpensNativeTitle() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Private local title",
+        )), senderWasGroupAdmin = true)
+        val pending = preview(kind = ConversationKind.Group).copy(title = "untrusted cached title")
+        var catchUpCalls = 0
+        val opener = opener(catchUp = { catchUpCalls++ })
+        assertEquals("Private local title", opener.open(pending, localOnly = true).title)
+        native.groupConversations = emptySet()
+        assertNull(opener.open(pending, localOnly = true).title)
+        assertEquals(0, catchUpCalls)
+        assertEquals(emptyList(), routingRemote.checked)
+    }
+
+    @Test
     fun openedTitleSurvivesNewerMessagesWithoutTrustingTheRelayOrRoom() = runTest {
         completed(MessageContent.System(GroupMembershipEvent(
             GroupMembershipEvent.Kind.TitleChanged, "", "", "Private family plans",

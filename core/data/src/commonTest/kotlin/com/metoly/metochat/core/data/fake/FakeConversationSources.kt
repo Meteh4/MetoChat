@@ -76,6 +76,12 @@ internal class FakeConversationDao : ConversationDao {
         all.values.ordered(Int.MAX_VALUE)
     }
 
+    var afterSearchSnapshot: (() -> Unit)? = null
+    override suspend fun cachedSearchSnapshot(kind: String): List<ConversationEntity> =
+        rows.value.values.filter { it.kind == kind }.ordered(Int.MAX_VALUE).also {
+            afterSearchSnapshot?.invoke()
+        }
+
     override fun observeFirst(kind: String, limit: Int): Flow<List<ConversationEntity>> = rows.map { all ->
         all.values.filter { it.kind == kind }.ordered(limit)
     }

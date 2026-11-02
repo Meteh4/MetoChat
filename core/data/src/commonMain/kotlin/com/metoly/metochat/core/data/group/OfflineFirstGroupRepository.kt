@@ -159,7 +159,42 @@ internal class OfflineFirstGroupRepository(
         val term = query.trim().take(64).foldConversationSearch()
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
-        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        if (!network.isOnline.value) return suspendRunCatching {
+            // Search only previously synced group membership, but never the cached title: it
+            // could be an old plaintext/relay value. Native opens the authenticated v12 title
+            // index in memory, including an event older than the last 500 messages.
+            val stored = conversations.cachedSearchSnapshot(ConversationKind.Group.value)
+            if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+            val matches = mutableListOf<ConversationPreview>()
+            val ordered = stored.sortedWith(compareByDescending<ConversationEntity> { it.lastActivityMicros }
+                .thenByDescending { it.id })
+            for (row in ordered) {
+                if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+                val untrusted = row.toDomain()
+                val key = ConversationCursor(untrusted.lastActivityAt, untrusted.id)
+                if (after != null && !(key.lastActivityAt < after.lastActivityAt ||
+                        key.lastActivityAt == after.lastActivityAt && key.id.value < after.id.value)) continue
+                val group = openPreview(untrusted, localOnly = true)
+                if (owner.userId.value != userId) throw CancellationException("Group search owner changed")
+                if (group.kind == ConversationKind.Group &&
+                    group.title?.foldConversationSearch()?.contains(term) == true) {
+                    matches += group
+                    if (matches.size > PAGE_SIZE) break
+                }
+            }
+            val page = matches.take(PAGE_SIZE)
+            SearchPage(items = page,
+                nextCursor = if (matches.size > PAGE_SIZE) page.last().let {
+                    ConversationCursor(it.lastActivityAt, it.id)
+                } else null,
+                hasMore = matches.size > PAGE_SIZE)
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching cached groups failed" }
+                AppResult.Failure(error.toGroupError())
+            },
+        )
         return suspendRunCatching {
             val matches = mutableListOf<ConversationPreview>()
             var cursor = after
@@ -243,8 +278,13 @@ internal class OfflineFirstGroupRepository(
     /** Only the result is opened; group paging/search never persists decrypted MLS bytes.
      * Missing native preview DI is NOT permission to display a server-authored MLS title,
      * photo or body. A local group also outranks a false legacy routing claim. */
-    private suspend fun openPreview(preview: ConversationPreview): ConversationPreview {
-        nativePreviews?.let { return it.open(preview) }
+    private suspend fun openPreview(
+        preview: ConversationPreview, localOnly: Boolean = false,
+    ): ConversationPreview {
+        nativePreviews?.let { return it.open(preview, localOnly = localOnly) }
+        // Without an authenticated opener, an offline routing answer cannot authorize an old
+        // Room title. Keep the entire group preview blank instead of trying one HTTP RPC per row.
+        if (localOnly) return preview.withoutServerContent()
         val userId = owner.userId.value ?: throw CancellationException("Group preview owner unavailable")
         return if (stripServerGroupMetadata(preview.id.value, userId)) preview.withoutServerContent()
             else preview

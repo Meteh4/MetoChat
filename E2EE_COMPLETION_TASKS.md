@@ -541,6 +541,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       explicitly legacy, while authenticated native history remains readable offline. Race and
       stale-cache regressions were written but NOT run.
       MLS group photo metadata is still unavailable; device tests have not run here.
+    - [x] **Code written (Kotlin/Room tests NOT run):** when offline, direct and group search now
+      reads only previously synced, bounded conversation rows and reopens candidates through the
+      same owner-bound native MLS preview path used online. It matches native-authenticated text
+      and the v12 title index only in memory, not old Room body/title fields or relay claims;
+      offline queries cannot reach the old server search RPC or make per-row routing/catch-up HTTP
+      requests. Without a native opener or a local signed group, a local-only preview blanks
+      cached body/title rather than treating old Room data as an explicit legacy route. Direct
+      chat/archive/pin ordering
+      and group activity ordering retain last-match keyset cursors. A mid-search owner change
+      cancels the result. Fake regressions cover stale Room content, a hidden group title,
+      pagination, no list RPC and account switching; they have NOT been compiled or run.
+      Offline search is limited to locally synced membership rows, not a claim to cover all
+      remote conversations, live membership revocations or missing/locked native stores.
     - [x] **Code written (Kotlin/device tests not run):** an MLS-only group rename now checks the
       local native group, explicit MLS route, signed-in owner and current administrator role before
       sending a normalized 1–64 character title as a conversation/client-bound MLS application

@@ -30,9 +30,11 @@ internal class MlsNativePreviewOpener(
     private val routing: MlsRoutingGate,
     private val catchUp: (suspend (String) -> Unit)? = null,
 ) {
-    suspend fun open(conversation: ConversationPreview): ConversationPreview {
+    /** [localOnly] is for offline searches: never try a relay routing/read request just to
+     * decide whether an old Room body or title is safe. Native-authenticated history still opens. */
+    suspend fun open(conversation: ConversationPreview, localOnly: Boolean = false): ConversationPreview {
         val userId = owner.userId.value ?: throw CancellationException("MLS preview owner unavailable")
-        val store = native ?: return routedLegacy(conversation, userId)
+        val store = native ?: return routedLegacy(conversation, userId, localOnly)
         val nativeGroup = try {
             store.hasLocalGroup(userId, conversation.id.value)
         } catch (cancelled: CancellationException) {
@@ -42,8 +44,8 @@ internal class MlsNativePreviewOpener(
             return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
-        if (!nativeGroup) return routedLegacy(conversation, userId)
-        if (network?.isOnline?.value == true && catchUp != null) {
+        if (!nativeGroup) return routedLegacy(conversation, userId, localOnly)
+        if (!localOnly && network?.isOnline?.value == true && catchUp != null) {
             try {
                 catchUp.invoke(conversation.id.value)
             } catch (cancelled: CancellationException) {
@@ -89,7 +91,15 @@ internal class MlsNativePreviewOpener(
 
     /** No local group is not proof of a legacy chat (e.g. an unjoined MLS device). The server
      * routing check must explicitly allow the old preview; offline/unknown and MLS-only blank it. */
-    private suspend fun routedLegacy(conversation: ConversationPreview, userId: String): ConversationPreview {
+    private suspend fun routedLegacy(
+        conversation: ConversationPreview, userId: String, localOnly: Boolean,
+    ): ConversationPreview {
+        // No signed native group and no fresh explicit route: do not attempt an offline HTTP
+        // lookup or trust a previously cached plaintext value as proof of legacy routing.
+        if (localOnly) {
+            ensureOwner(userId)
+            return conversation.withoutUntrustedMlsMetadata()
+        }
         val mode = routing.mode(conversation.id.value)
         ensureOwner(userId)
         if (mode != MlsRoutingMode.Legacy) return conversation.withoutUntrustedMlsMetadata()

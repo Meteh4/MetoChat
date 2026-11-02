@@ -281,6 +281,100 @@ class OfflineFirstConversationRepositoryTest {
     }
 
     @Test
+    fun offlineInboxSearchUsesNativeHistoryNotOldRoomBodyAndMakesNoListRequest() = runTest {
+        isOnline.isOnline.value = false
+        conversations.store(CHAT, activityMicros = 1_000)
+        val original = conversations.get(CHAT)!!
+        conversations.upsert(listOf(original.copy(lastMessageId = "forged-row",
+            lastMessageSenderId = "peer-$CHAT", lastMessageKind = "Text",
+            lastMessageText = "forged Room secret", lastMessageSentMicros = 1_000)))
+        val native = FakeMlsApplicationStore(USER_ID, "device", "test-group")
+        native.groupConversations = setOf(CHAT)
+        val row = FakeMlsApplicationRemote(USER_ID, "test-group").row(
+            "opened-row", "opened-client", CHAT, "peer-$CHAT")
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Text("offline native secret"), SealedContent.Context(CHAT, row.clientId))
+        native.stage(USER_ID, row)
+        native.complete(USER_ID, row)
+        val routing = FakeMlsRoutingRemoteDataSource().apply { failure = IllegalStateException("offline") }
+        val opener = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2eeManager(), owner), isOnline,
+            MlsRoutingGate(routing, owner))
+        val pages = DirectPages(emptyList())
+        val repo = repository(nativePreviews = opener, remoteOverride = pages)
+        val opened = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("native secret"),
+        ).data
+        assertEquals(listOf(CHAT), opened.items.map { it.id.value })
+        assertEquals("offline native secret", opened.items.single().lastMessage?.text)
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("forged Room"),
+        ).data.items)
+        assertEquals(emptyList(), pages.requests)
+        assertEquals(emptyList(), routing.checked)
+        assertEquals("forged Room secret", conversations.get(CHAT)?.lastMessageText,
+            "Opening a preview must not write plaintext to Room")
+    }
+
+    @Test
+    fun missingNativeOpenerNeverTrustsAStaleRoomMessageOrCallsRoutingOffline() = runTest {
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = null // No offline routing/cryptographic answer can authorize plaintext.
+        conversations.store(CHAT, activityMicros = 1_000)
+        conversations.upsert(listOf(conversations.get(CHAT)!!.copy(
+            lastMessageId = "stale", lastMessageSenderId = "peer-$CHAT",
+            lastMessageKind = "Text", lastMessageText = "stale Room body", lastMessageSentMicros = 1_000,
+        )))
+        val pages = DirectPages(emptyList())
+        val repo = repository(remoteOverride = pages)
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("stale Room"),
+        ).data.items)
+        assertEquals(listOf(CHAT), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("peer_"),
+        ).data.items.map { it.id.value })
+        assertEquals(emptyList(), pages.requests)
+    }
+
+    @Test
+    fun offlineInboxSearchPagesByPinnedOrderAndSeparatesArchive() = runTest {
+        isOnline.isOnline.value = false
+        for (index in 0..70) conversations.store(searchChatId(index),
+            activityMicros = 1_800_000_000_000_000L - index,
+            pinnedAtMicros = if (index < 2) 1L else null,
+            archivedAtMicros = if (index == 70) 1L else null)
+        val pages = DirectPages(emptyList())
+        val repo = repository(remoteOverride = pages)
+        val first = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("peer_"),
+        ).data
+        assertEquals((0..29).map(::searchChatId), first.items.map { it.id.value })
+        assertEquals(searchChatId(29), first.nextCursor?.id?.value)
+        val second = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("peer_", first.nextCursor),
+        ).data
+        assertEquals((30..59).map(::searchChatId), second.items.map { it.id.value })
+        val third = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("peer_", second.nextCursor),
+        ).data
+        assertEquals((60..69).map(::searchChatId), third.items.map { it.id.value })
+        assertEquals(false, third.hasMore)
+        val archived = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchConversations("peer_", list = ConversationList.Archive),
+        ).data
+        assertEquals(listOf(searchChatId(70)), archived.items.map { it.id.value })
+        assertEquals(emptyList(), pages.requests)
+    }
+
+    @Test
+    fun offlineInboxSearchDropsAStaleOwnerAfterTheLocalSnapshot() = runTest {
+        conversations.store(CHAT, activityMicros = 1_000)
+        isOnline.isOnline.value = false
+        conversations.afterSearchSnapshot = { owner.userId.value = "other-user" }
+        assertFailsWith<CancellationException> { repository().searchConversations("peer_") }
+    }
+
+    @Test
     fun privateInboxSearchStopsOnAccountChangeWithoutPublishingOldRows() = runTest {
         val pages = DirectPages(listOf(directRow(0, "Private plan")))
         pages.afterFetch = { owner.userId.value = "other-user" }

@@ -400,10 +400,98 @@ internal class OfflineFirstGroupCreationSecurityTest {
     }
 
     @Test
+    fun offlineGroupSearchUsesOnlyTheNativeTitleIndexAndNeverRoomOrRelayTitles() = runTest {
+        val id = groupId(0)
+        cached.store(id, activityMicros = 1_800_000_000_000_000L, kind = "group")
+        cached.upsert(listOf(cached.get(id)!!.copy(title = "forged Room title")))
+        network.isOnline.value = false
+        routingRemote.failure = IllegalStateException("offline")
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        native.groupConversations = setOf(id)
+        val titleId = addNativeTitle(native, id, 0, "Private offline plans")
+        val remote = GroupPages(emptyList())
+        val repo = repository(native, nativeOpener(native), remote)
+        val opened = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", null),
+        ).data
+        assertEquals(listOf(id), opened.items.map { it.id.value })
+        assertEquals("Private offline plans", opened.items.single().title)
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("forged", null),
+        ).data.items)
+        native.hideForMe(userId, id, listOf(titleId))
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", null),
+        ).data.items)
+        assertEquals("forged Room title", cached.get(id)?.title,
+            "Opening native titles must not persist plaintext back to Room")
+        assertEquals(emptyList(), remote.requests)
+        assertEquals(emptyList(), routingRemote.checked)
+    }
+
+    @Test
+    fun offlineGroupSearchPagesByLastOpenedMatchWithoutAListRequest() = runTest {
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        val ids = (0..51).map(::groupId)
+        native.groupConversations = ids.toSet()
+        for ((index, id) in ids.withIndex()) {
+            cached.store(id, activityMicros = 1_800_000_000_000_000L - index, kind = "group")
+            addNativeTitle(native, id, index, "Private title $index")
+        }
+        network.isOnline.value = false
+        routingRemote.failure = IllegalStateException("offline")
+        val remote = GroupPages(emptyList())
+        val repo = repository(native, nativeOpener(native), remote)
+        val first = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", null),
+        ).data
+        assertEquals(ids.take(50), first.items.map { it.id.value })
+        assertEquals(groupId(49), first.nextCursor?.id?.value)
+        val second = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", first.nextCursor),
+        ).data
+        assertEquals(ids.drop(50), second.items.map { it.id.value })
+        assertEquals(false, second.hasMore)
+        assertEquals(emptyList(), remote.requests)
+    }
+
+    @Test
+    fun offlineGroupSearchDropsAStaleOwnerAfterTheLocalSnapshot() = runTest {
+        network.isOnline.value = false
+        cached.store(groupId(0), activityMicros = 1_000, kind = "group")
+        cached.afterSearchSnapshot = { owner.userId.value = "other-user" }
+        assertFailsWith<CancellationException> { repository().searchGroups("private", null) }
+    }
+
+    @Test
     fun ownerSwitchDuringUnfilteredSearchCannotPublishThePreviousAccountsGroup() = runTest {
         val remote = GroupPages(listOf(groupRow(0, "Private group")))
         remote.afterFetch = { owner.userId.value = "99999999-9999-9999-9999-999999999999" }
         assertFailsWith<CancellationException> { repository(groupRemote = remote).searchGroups("private", null) }
+    }
+
+    private suspend fun addNativeTitle(
+        native: FakeMlsApplicationStore, conversationId: String, index: Int, title: String,
+    ): String {
+        val suffix = index.toString().padStart(12, '0')
+        val row = FakeMlsApplicationRemote(userId, "test-group").row(
+            "aaaaaaaa-aaaa-aaaa-aaaa-$suffix", "bbbbbbbb-bbbb-bbbb-bbbb-$suffix",
+            conversationId, userId, senderWasGroupAdmin = true,
+        )
+        native.incomingContent[row.id] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", title),
+        ), SealedContent.Context(conversationId, row.clientId))
+        native.stage(userId, row)
+        native.complete(userId, row)
+        return row.id
+    }
+
+    private fun TestScope.nativeOpener(native: FakeMlsApplicationStore): MlsNativePreviewOpener {
+        val e2ee = E2eeKeyManager(CryptoPlatform(), FakeDeviceKeyRemoteDataSource(),
+            cached::get, FakeMetadataDao(), owner, backgroundScope)
+        return MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2ee, owner), network,
+            MlsRoutingGate(routingRemote, owner))
     }
 
     private fun groupId(index: Int): String = "00000000-0000-0000-0000-${index.toString().padStart(12, '0')}"
