@@ -605,9 +605,17 @@ internal class GroupsViewModel(
 
     private fun toggleAddFriend(friendId: String) {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || !manageUi.isAddingMembers) return
+        if (!manageUi.canManage || !manageUi.isAddingMembers || manageUi.isSavingMembers) return
         val friend = manageUi.friends.firstOrNull { it.id == friendId }
-        updateManage { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
+        // One account per native MLS Commit. Replacing a choice never partially sends an
+        // earlier selection to the server; the repository enforces the same limit independently.
+        updateManage {
+            copy(selectedFriends = when {
+                friendId in selectedFriends -> emptyMap()
+                friend != null -> mapOf(friendId to friend)
+                else -> selectedFriends
+            })
+        }
     }
 
     private inline fun updateCreate(transform: GroupsLocalDialog.Create.() -> GroupsLocalDialog.Create) {

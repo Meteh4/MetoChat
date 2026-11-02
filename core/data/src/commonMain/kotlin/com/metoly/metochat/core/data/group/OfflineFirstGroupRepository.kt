@@ -289,7 +289,7 @@ internal class OfflineFirstGroupRepository(
                 refreshCachedGroup(conversationId.value)
                 AppResult.Success(Unit)
             }
-            MlsEpochRotationOutcome.AwaitingReceipts,
+            MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,
@@ -319,7 +319,7 @@ internal class OfflineFirstGroupRepository(
                 refreshCachedGroup(conversationId.value)
                 AppResult.Success(Unit)
             }
-            MlsEpochRotationOutcome.AwaitingReceipts,
+            MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
             MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
             MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
             MlsEpochRotationOutcome.Conflict,

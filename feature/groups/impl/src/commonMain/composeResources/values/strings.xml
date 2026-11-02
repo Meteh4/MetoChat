@@ -55,10 +55,11 @@
     <string name="groups_error_member_required">Choose at least one friend.</string>
     <string name="groups_error_too_many_members">A group can have up to 100 members.</string>
     <string name="groups_error_session">Your session has expired. Please sign in again.</string>
-    <string name="groups_error_network">Connect to the internet to manage this group.</string>
+    <string name="groups_error_network">Couldn't confirm the server response. Please try again when connected.</string>
+    <string name="groups_error_awaiting_encryption">Waiting for every device to confirm the secure member change. Messages remain paused until the new encryption epoch is active.</string>
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
-    <string name="groups_error_encryption_unavailable">Secure group setup isn't available yet. No unencrypted group was created or updated.</string>
+    <string name="groups_error_encryption_unavailable">This secure group action could not finish. The app will not fall back to an unencrypted change.</string>
     <string name="groups_settings_summary">%1$s · %2$s</string>
     <string name="groups_admin_count_one">1 administrator</string>
     <string name="groups_admin_count_many">%1$d administrators</string>
@@ -86,7 +87,7 @@
     <string name="groups_name_subtitle">Everyone in the group sees the new name.</string>
     <string name="groups_members_subtitle_admin">Add friends, hand out the administrator role, or remove members.</string>
     <string name="groups_members_subtitle_member">Everyone in this group.</string>
-    <string name="groups_add_members_subtitle">Only your accepted friends can join.</string>
+    <string name="groups_add_members_subtitle">Choose one accepted friend at a time. Their devices must confirm the new encryption epoch.</string>
     <string name="groups_action_add_count">Add %1$d</string>
     <string name="groups_action_back">Back</string>
     <string name="groups_role_admin_short">Admin</string>

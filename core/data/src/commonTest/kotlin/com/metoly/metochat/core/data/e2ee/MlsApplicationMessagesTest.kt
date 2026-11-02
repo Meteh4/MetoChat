@@ -858,6 +858,17 @@ internal class MlsApplicationMessagesTest {
         assertEquals(1, plans, "a resumed intent must not ask for a second prospective roster")
         assertEquals(1, membership.reservationCalls)
         assertEquals(listOf(commits.first(), commits.first()), commits)
+        membership.preparedForRecovery = MlsProtectedMembership(alice, MlsPreparedEpochCommitDto(
+            conversation, commits.first(), device, 1, groupId, 2, next,
+            fromMembershipRevision = 1, fromRoster = old, commitWire = "opaque-test-commit",
+        ))
+        remote.current = MlsConversationStateDto(true, groupId, 2, 2, next)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMember(conversation, carol),
+            "an unknown activation reply resumes only the exact pending native attempt")
+        assertEquals(1, plans)
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(2, commits.size, "a new participant RPC must not run after activation")
     }
 
     @Test
@@ -990,6 +1001,7 @@ private class FakeMlsMembershipStore(
     private val awaiting = mutableListOf<MlsRotationReceipt>()
     var reserved: MlsReservedMembership? = null
         private set
+    var preparedForRecovery: MlsProtectedMembership? = null
     var reservationCalls = 0
         private set
 
@@ -1011,7 +1023,7 @@ private class FakeMlsMembershipStore(
     override suspend fun prepareMembership(ownerId: String, conversationId: String,
         claimed: List<MlsClaimedKeyPackageDto>): MlsProtectedMembership = error("Unused")
     override suspend fun loadPreparedMembership(ownerId: String,
-        conversationId: String): MlsProtectedMembership? = null
+        conversationId: String): MlsProtectedMembership? = preparedForRecovery
     override suspend fun applyMembership(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
         check(ownerId == owner && row.commitId !in applied)
         application.advanceRotationForTest(row.conversationId, row.commitId, row.deliveryOrder)

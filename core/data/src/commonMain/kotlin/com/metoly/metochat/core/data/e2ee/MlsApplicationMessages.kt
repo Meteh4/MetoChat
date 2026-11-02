@@ -887,12 +887,27 @@ internal class MlsApplicationMessages(
                 val state = remote.state(conversationId)
                     ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
                 if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE ||
-                    state.membershipRevision <= 0 || state.membershipRevision == Int.MAX_VALUE ||
-                    state.roster.size !in 2..255 || state.roster.any { it.userId == targetUserId }
+                    state.membershipRevision <= 0 || state.roster.size !in 2..256
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 val pending = membership.pendingMemberships(userId)
                     .filter { it.intent.conversationId == conversationId }
                 if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                if (state.roster.any { it.userId == targetUserId }) {
+                    // The server may have activated while our last response was lost. Only an
+                    // EXACT still-pending native intent may re-enter the confirm/mark path; a
+                    // different admin's already-added account is not a second addition request.
+                    val intent = pending.singleOrNull()?.intent
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    if (intent.groupId != state.groupId || intent.fromEpoch >= Long.MAX_VALUE - 1 ||
+                        state.epoch != intent.fromEpoch + 1 ||
+                        state.membershipRevision != intent.toMembershipRevision ||
+                        state.roster != intent.toRoster
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                    return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                }
+                if (state.roster.size == 256 || state.membershipRevision == Int.MAX_VALUE) {
                     return@withLock MlsEpochRotationOutcome.Conflict
                 }
                 if (pending.isNotEmpty()) {

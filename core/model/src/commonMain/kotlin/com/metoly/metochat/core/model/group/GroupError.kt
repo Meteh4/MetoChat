@@ -42,7 +42,12 @@ public sealed interface GroupError {
     @Serializable
     public data object Network : GroupError
 
-    /** No encrypted group-title, membership and native MLS lifecycle can be committed yet. */
+    /** The roster change is pending native Commit/Welcome receipts on other installations.
+     * The server participant row may already exist; it is NOT an activated MLS epoch. */
+    @Serializable
+    public data object AwaitingEncryption : GroupError
+
+    /** The required native/metadata operation cannot be performed securely yet. */
     @Serializable
     public data object EncryptionUnavailable : GroupError
 

@@ -279,8 +279,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       two-device target, all three bypass attempts, retries, Welcome/ACK/activation,
       prior-epoch isolation and unchanged plaintext feed.
       The group repository's **addMembers** handles exactly one person via this native/SQL/feed
-      path; multi-selection fails without partial adds. A Kotlin fake tests the durable
-      reservation and lost-RPC-response retry with the same ID; it has NOT been compiled here.
+      path. Its picker now selects one friend at a time, and the repository still refuses a
+      multi-selection without partial adds. Pending recipient/device ACKs are shown as waiting
+      for encryption, not as a successful change or a spurious offline error. Kotlin fakes cover
+      native reservation, a tampered plan, lost-RPC-response/activation retry with the same ID
+      and the active native+relay header lock; they have NOT been compiled here.
       The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
       creation, self-leave, account/device reconciliation under concurrency, role changes and
       encrypted group title/photo editing remain blocked; native build, real multi-device
