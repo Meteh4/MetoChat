@@ -210,7 +210,8 @@ internal class FakeMlsApplicationRemote(
     private val userId: String,
     private val groupId: String,
 ) : MlsApplicationRemoteDataSource {
-    var current: MlsConversationStateDto? = MlsConversationStateDto(true, groupId, 1, 1)
+    var current: MlsConversationStateDto? = MlsConversationStateDto(true, groupId, 1, 1,
+        listOf(MlsWireRecipientDto(userId, 1, "alice-phone-01", "pinned-test-key", "test")))
     var onState: () -> Unit = {}
     var onFetch: () -> Unit = {}
     var onSend: () -> Unit = {}

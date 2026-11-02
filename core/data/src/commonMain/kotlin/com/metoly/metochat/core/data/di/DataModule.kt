@@ -33,6 +33,7 @@ import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
+import com.metoly.metochat.core.data.e2ee.MlsSendPolicy
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
@@ -464,13 +465,15 @@ public val dataModule: Module = module {
         MlsApplicationRuntime(native?.let { store ->
             val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
             val identity = get<DeviceIdentity>()
+            val owner = get<LocalDataOwner>()
+            val policy = MlsSendPolicy(store, remote, owner, store::isVerifiedForSend)
             MlsApplicationMessages(
                 native = store,
                 remote = remote,
-                delivery = MlsApplicationDelivery(store, remote, get(), store::isVerifiedForSend),
-                owner = get(),
+                delivery = MlsApplicationDelivery(store, remote, owner, policy::canSend),
+                owner = owner,
                 applicationScope = get(named(APPLICATION_SCOPE)),
-                verifiedForSend = store::isVerifiedForSend,
+                verifiedForSend = policy::canSend,
                 hasLocalVault = { ownerId -> store.isEnrolled(ownerId, identity.deviceInfo().deviceId) },
                 epochRemote = get<com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource>(),
                 installationId = { identity.deviceInfo().deviceId },

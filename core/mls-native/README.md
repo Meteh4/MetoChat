@@ -60,7 +60,14 @@ The KMP chat lock now requires that exact native header/roster to match an enabl
 state, rather than trusting a remote flag or an old local group by itself. This check can race a
 later relay change and cannot authorize a send. These new Rust/Kotlin paths and their three-device/
 migration/ABI/UI tests are **written but not compiled or run**; a local comparison is not a
-reviewed enrollment/reconciliation policy.
+reviewed enrollment/reconciliation policy. Product DI additionally uses that signed snapshot
+and the full live relay roster as a fail-closed condition for media preflight, new message
+preparation and retries, always AFTER the separate independent-verification gate. The v2
+`prepare_content` request now requires a complete canonical live roster; Rust compares it with
+its current signed tree inside the SQLCipher sender-ratchet transaction and rejects a mismatch
+before advancing a generation. A committed ciphertext is never posted under a different
+relay roster, even if epoch/revision are unchanged. New native ABI, policy and retry regression
+tests are **written but not run**. A network read cannot prove server freshness after the read.
 No existing sender/receiver may send under an unverified device: `isVerifiedForSend` remains
 `false`. Rust/Kotlin membership and existing
 rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier

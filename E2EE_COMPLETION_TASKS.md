@@ -208,6 +208,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       pending-Commit, signer-substitution and epoch/revision tests were written, not executed.
       This read-only view cannot authorize sends or defeat a server that changes after the read;
       the sender gate and independent policy review remain open.
+    - [x] **Code written (new Rust/Kotlin builds and tests NOT run):** product DI now uses one
+      owner-bound `MlsSendPolicy` for media-upload preflight, new message preparation and immutable
+      outbox retries. The existing independent native check is still the PRIMARY gate; a complete
+      local receipt set alone cannot open it. If that gate later passes, the policy compares the
+      entire signed native tree, every non-self receipt and the enabled live relay roster, rechecks
+      owner/trust after the network request, and refuses omitted/sibling/replaced devices or a
+      noncanonical roster. The v2 native `prepare_content` request now REQUIRES the same complete
+      roster; the SQLCipher transaction refuses a different signed tree before ratchet/outbox
+      writes, and the host checks the returned exact roster. A committed-wire retry also refuses
+      a changed or missing roster at the same epoch, retaining only read-only exact confirmation.
+      Synthetic policy/delivery and native ABI regressions were written, not executed. This is
+      not an atomic server freshness proof, independent design review, or permission to send:
+      `isVerifiedForSend` stays false and T06 acceptance remains OPEN.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

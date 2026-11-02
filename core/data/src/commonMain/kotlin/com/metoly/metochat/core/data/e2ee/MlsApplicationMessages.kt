@@ -65,10 +65,6 @@ internal sealed interface MlsTextSendOutcome {
 
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
-/** A read-only agreement between the signed native tree and the live relay header. Even when
- * all local checks are complete, this is NOT an authorization token or a send permit. */
-internal data class MlsComparisonStatus(val compared: Int, val required: Int)
-
 /** A rotation is not independent identity verification and never enables application sends. */
 internal sealed interface MlsEpochRotationOutcome {
     data class Activated(val epoch: Long) : MlsEpochRotationOutcome
@@ -169,24 +165,10 @@ internal class MlsApplicationMessages(
         val identity = native as? MlsNativeIdentityStore ?: return null
         return try {
             val local = identity.localComparisonSnapshot(userId, conversationId)
-            if (owner.userId.value != userId || local.epoch <= 0 ||
-                local.membershipRevision <= 0 || local.roster.size !in 2..256 ||
-                local.checked.size != local.roster.size) return null
-            val ids = local.roster.map { it.userId to it.deviceId }
-            val ownIndex = ids.indexOf(userId to local.ownDeviceId)
-            if (ids.distinct().size != ids.size || ownIndex < 0 || local.checked[ownIndex] ||
-                local.roster.any { it.signatureKey.isNullOrBlank() || it.credentialIdentity.isNullOrBlank() })
-                return null
-            val live = remote.state(conversationId) ?: return null
-            if (owner.userId.value != userId || !live.enabled || live.groupId != local.groupId ||
-                live.epoch != local.epoch || live.membershipRevision != local.membershipRevision ||
-                live.roster.size != local.roster.size ||
-                live.roster.map { it.userId to it.deviceId }.distinct().size != live.roster.size)
-                return null
-            val byIdentity = compareBy<MlsWireRecipientDto>({ it.userId }, { it.deviceId.orEmpty() })
-            if (live.roster.sortedWith(byIdentity) != local.roster.sortedWith(byIdentity)) return null
             if (owner.userId.value != userId) return null
-            MlsComparisonStatus(compared = local.checked.count { it }, required = ids.size - 1)
+            val live = remote.state(conversationId) ?: return null
+            if (owner.userId.value != userId) return null
+            MlsDeviceRosterComparison.compare(userId, local, live)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

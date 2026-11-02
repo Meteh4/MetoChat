@@ -154,12 +154,31 @@ impl MlsDeviceStore {
         Ok(true)
     }
 
-    /// The caller must first check the independently verified roster and live relay state. Even
-    /// if it forgets the Kotlin pending precheck, a second sender generation is refused here.
+    /// The caller must first check independent identity verification and live relay state.
+    /// The UNTRUSTED complete live roster is compared to the signed native tree INSIDE the
+    /// ratchet transaction. A substituted/omitted signer cannot advance a sender generation.
     /// No ciphertext escapes until the ratchet, wire and local history have all committed.
+    pub fn prepare_application_for_roster(
+        &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],
+        group_id: [u8; 32], epoch: u64, revision: u32, expected_roster: &[Member],
+    ) -> Result<PreparedApplication, ApplicationError> {
+        self.prepare_application_inner(conversation, client, content, group_id, epoch, revision,
+            Some(expected_roster))
+    }
+
+    /// Existing native-only cryptographic fixtures deliberately bypass the *host's* relay
+    /// request; this API does not exist in shipping builds. The product ABI calls the bound API.
+    #[cfg(test)]
     pub fn prepare_application(
         &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],
         group_id: [u8; 32], epoch: u64, revision: u32,
+    ) -> Result<PreparedApplication, ApplicationError> {
+        self.prepare_application_inner(conversation, client, content, group_id, epoch, revision, None)
+    }
+
+    fn prepare_application_inner(
+        &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],
+        group_id: [u8; 32], epoch: u64, revision: u32, expected_roster: Option<&[Member]>,
     ) -> Result<PreparedApplication, ApplicationError> {
         validate_context(conversation, client)?;
         validate_content(content, conversation, client)?;
@@ -183,6 +202,9 @@ impl MlsDeviceStore {
         let snapshot = self.current_epoch_snapshot(conversation, group_id)?;
         if snapshot.revision != revision || snapshot.epoch != epoch {
             return Err(ApplicationError::StaleEpoch);
+        }
+        if expected_roster.is_some_and(|expected| snapshot.members.as_slice() != expected) {
+            return Err(ApplicationError::UntrustedRoster);
         }
         let mut group = self.open_current_group(group_id, &snapshot)?;
         if group.epoch().as_u64() != epoch { return Err(ApplicationError::StaleEpoch); }

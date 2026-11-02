@@ -551,6 +551,15 @@ internal class NativeMlsSessionAdapter(
         ensureOwner(ownerId)
         require(state.enabled)
         check(isVerifiedForSend(ownerId, conversationId)) { "MLS independent verification required" }
+        // The coordinator reads relay state again after the send policy. Tie THIS exact state
+        // passed into the native ratchet to the signed local tree and every sibling-device check;
+        // a prior successful comparison is not reusable across a suspended network read.
+        val signed = localComparisonSnapshot(ownerId, conversationId)
+        val match = MlsDeviceRosterComparison.compare(ownerId, signed, state)
+        check(match != null && signed.roster == state.roster && match.required > 0 &&
+            match.compared == match.required && owner.userId.value == ownerId) {
+            "MLS live roster or device verification changed"
+        }
         val result = request(ownerId, "prepare_content") {
             put("conversation_id", conversationId)
             put("client_id", clientId)
@@ -559,12 +568,15 @@ internal class NativeMlsSessionAdapter(
             put("group_id", state.groupId)
             put("epoch", state.epoch)
             put("membership_revision", state.membershipRevision)
+            put("roster", json.encodeToJsonElement(ListSerializer(MlsWireRecipientDto.serializer()),
+                state.roster))
         }
         return json.decodeFromJsonElement(MlsProtectedAttempt.serializer(), result)
             .also { require(it.ownerId == ownerId && it.prepared.conversationId == conversationId &&
                 it.prepared.clientId == clientId && it.prepared.groupId == state.groupId &&
                 it.prepared.epoch == state.epoch &&
-                it.prepared.membershipRevision == state.membershipRevision) }
+                it.prepared.membershipRevision == state.membershipRevision &&
+                it.prepared.roster == state.roster && owner.userId.value == ownerId) }
     }
 
     override suspend fun load(clientId: String): MlsProtectedAttempt? {

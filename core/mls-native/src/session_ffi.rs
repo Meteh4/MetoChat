@@ -131,7 +131,8 @@ enum SessionOperation {
     MarkMembershipAcknowledged { conversation_id: String, commit_id: String },
     MarkMembershipActivated { conversation_id: String, commit_id: String },
     PrepareContent { conversation_id: String, client_id: String, content: String,
-        enabled: bool, group_id: String, epoch: u64, membership_revision: u32 },
+        enabled: bool, group_id: String, epoch: u64, membership_revision: u32,
+        roster: Vec<WireMember> },
     PreparedForContent { conversation_id: String, client_id: String, content: String },
     LoadContent { client_id: String },
     Pending,
@@ -466,11 +467,12 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
             Ok(json!(true))
         }
         SessionOperation::PrepareContent { conversation_id, client_id, content,
-            enabled, group_id, epoch, membership_revision } => {
+            enabled, group_id, epoch, membership_revision, roster } => {
             if !enabled { return Err(STALE); }
-            let prepared = store.prepare_application(uuid(&conversation_id)?, uuid(&client_id)?,
-                &b64(&content, 65_536)?, b64_fixed(&group_id)?, epoch, membership_revision)
-                .map_err(application_status)?;
+            let expected = parse_roster(roster)?;
+            let prepared = store.prepare_application_for_roster(uuid(&conversation_id)?,
+                uuid(&client_id)?, &b64(&content, 65_536)?, b64_fixed(&group_id)?, epoch,
+                membership_revision, &expected).map_err(application_status)?;
             Ok(application_value(store, &prepared))
         }
         SessionOperation::PreparedForContent { conversation_id, client_id, content } => {

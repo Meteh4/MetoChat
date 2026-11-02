@@ -176,8 +176,11 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   mark_membership_acknowledged / mark_membership_activated: conversation_id,commit_id.
  *     Mark only after authenticated native processing + matching server ACK/activation.
  *   prepare_content: conversation_id,client_id,content (Base64 bound-v2 plaintext),
- *     enabled,group_id,epoch,membership_revision. The host MUST independently check live
- *     server state and verify-before-send; `enabled` is not cryptographic evidence.
+ *     enabled,group_id,epoch,membership_revision,roster[] (complete live signer roster).
+ *     Native compares every untrusted roster row to its signed current tree inside the SAME
+ *     SQLCipher ratchet transaction, BEFORE generating any application wire. The host MUST
+ *     independently check the live server state and verify-before-send; a matching roster or
+ *     `enabled` flag alone is NOT independent identity verification or send authorization.
  *   prepared_for_content: conversation_id,client_id,content. load_content: client_id.
  *   pending: no other fields. acknowledge: client_id,message_id,created_at_us.
  *   cursor: conversation_id. stage / complete: row, with fields from the application DTO,

@@ -102,6 +102,22 @@ internal class MlsApplicationDeliveryTest {
     }
 
     @Test
+    fun changedOrMissingRosterAtTheSameEpochOnlyConfirmsExactOldWire() = runTest {
+        remote.current = remote.current?.copy(roster = prepared.roster.map { member ->
+            member.copy(signatureKey = "substituted-key")
+        })
+        assertEquals(MlsDeliveryOutcome.StaleEpoch, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        remote.current = remote.current?.copy(roster = emptyList())
+        assertEquals(MlsDeliveryOutcome.StaleEpoch, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        remote.confirmed = remote.reply()
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(listOf(clientId to messageId), outbox.acknowledgements)
+    }
+
+    @Test
     fun dishonestOrMismatchedRelayResponseCannotConfirmOutbox() = runTest {
         remote.response = remote.reply().copy(wire = "different-wire")
         assertEquals(MlsDeliveryOutcome.ConfirmationUnknown, delivery.sendCommitted(clientId))
@@ -134,7 +150,8 @@ internal class MlsApplicationDeliveryTest {
     }
 
     private inner class FakeRemote : MlsApplicationRemoteDataSource {
-        var current: MlsConversationStateDto? = MlsConversationStateDto(true, prepared.groupId, 4, 6)
+        var current: MlsConversationStateDto? = MlsConversationStateDto(true, prepared.groupId, 4, 6,
+            prepared.roster)
         var stateError = false
         var sendError = false
         var confirmError = false

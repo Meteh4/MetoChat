@@ -579,12 +579,33 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
 
     let client = [0xa1; 16];
     let content = bound_content(CONVERSATION, client, "from v2 ABI");
-    let (code, prepared) = execute(&fixture.alice.store, ALICE, json!({
+    let request = json!({
         "operation":"prepare_content", "conversation_id":crate::format_uuid(CONVERSATION),
         "client_id":crate::format_uuid(client), "content":STANDARD.encode(&content),
         "enabled":true, "group_id":STANDARD.encode(welcome.group_id),
         "epoch":1, "membership_revision":REVISION,
-    }));
+        "roster":saved_welcome["prepared"]["roster"].clone(),
+    });
+    let mut missing = request.clone();
+    missing.as_object_mut().unwrap().remove("roster");
+    assert_eq!(execute(&fixture.alice.store, ALICE, missing).0, 1);
+    let mut omitted = request.clone();
+    omitted["roster"].as_array_mut().unwrap().pop();
+    assert_eq!(execute(&fixture.alice.store, ALICE, omitted).0, 7);
+    let mut substituted = request.clone();
+    substituted["roster"][1]["signature_key"] = json!(STANDARD.encode([0x75; 32]));
+    assert_eq!(execute(&fixture.alice.store, ALICE, substituted).0, 7);
+    let mut duplicate = request.clone();
+    let repeated = duplicate["roster"][1].clone();
+    duplicate["roster"][2] = repeated;
+    assert_eq!(execute(&fixture.alice.store, ALICE, duplicate).0, 7);
+    let mut reordered = request.clone();
+    reordered["roster"].as_array_mut().unwrap().swap(1, 2);
+    assert_eq!(execute(&fixture.alice.store, ALICE, reordered).0, 7);
+    assert_eq!(execute(&fixture.alice.reopen(), ALICE, json!({
+        "operation":"load_content", "client_id":crate::format_uuid(client),
+    })), (0, Value::Null), "no rejected roster may commit a sender generation");
+    let (code, prepared) = execute(&fixture.alice.store, ALICE, request);
     assert_eq!(code, 0);
     let wire = prepared["prepared"]["wire"].as_str().unwrap();
     assert!(!wire.is_empty());

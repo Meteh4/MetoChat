@@ -83,10 +83,11 @@ internal class MlsApplicationDelivery(
         if (owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
         if (state?.enabled != true) return MlsDeliveryOutcome.NotEnabled
 
-        // The group/epoch/roster cannot be retargeted after the native ratchet advanced. If the
-        // server rotated meanwhile, only confirm a previously accepted EXACT wire by client ID.
+        // The group/epoch/FULL signer roster cannot be retargeted after the native ratchet
+        // advanced. A changed or missing roster under the SAME epoch is also stale; only read
+        // back an exact already-committed wire by client ID, never post it a second time.
         if (state.groupId != prepared.groupId || state.epoch != prepared.epoch ||
-            state.membershipRevision != prepared.membershipRevision
+            state.membershipRevision != prepared.membershipRevision || state.roster != prepared.roster
         ) {
             return when (val confirmed = confirm(prepared)) {
                 is Confirmation.Found -> acknowledgeIfExact(userId, attempt, confirmed.message)
