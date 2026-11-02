@@ -167,6 +167,9 @@ independent device identity proof. The native verification gate still blocks sen
 - `20270103120000_mls_atomic_group_multi_add.sql`: the authenticated admin can plan a
   canonical set of two or more accepted friends with every enrolled installation, then use ONE
   owner-bound native Commit reservation and ONE atomic participant mutation to add all of them.
+  The planner refuses a known-depleted or nearly expired target KeyPackage, and the mutation
+  rechecks before inserting participants. This avoids one predictable group-wide stall but is
+  NOT a package claim or a concurrency guarantee: another chat can claim a package afterward.
   The single-target route stays available. The existing protected addition ledger binds the
   sorted account IDs, old/new rosters, epoch, author/device and revision increment by target
   count; the KeyPackage claim guard admits only the frozen target devices for the same Commit.

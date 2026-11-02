@@ -91,6 +91,11 @@ try {
   assert.deepEqual(await roster(), before);
   await as(dave, daveSession);
   await db.query("select register_mls_device($1,$2)", [daveDevice, key(4)]);
+  await as(alice, aliceSession);
+  await fails(plan([carol, dave]), "ML005",
+    "one enrolled but package-depleted target must not freeze all group participants");
+  assert.deepEqual(await roster(), before);
+  await as(dave, daveSession);
   await publishPackage(daveDevice, key(14));
   await as(alice, aliceSession);
   await fails(plan([dave, carol]), "ML017", "canonical target order is mandatory");

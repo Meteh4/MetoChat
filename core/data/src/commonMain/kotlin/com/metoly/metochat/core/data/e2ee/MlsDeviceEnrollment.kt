@@ -38,6 +38,12 @@ internal interface MlsDeviceOnboarding {
     suspend fun afterRegisteredDeviceSession(ownerId: String, deviceId: String, now: Instant): MlsEnrollmentOutcome
 }
 
+/** Foreground replenishment of an ALREADY enrolled installation. It never provisions a signer;
+ * the server rechecks that this exact authenticated device session still owns its public key. */
+internal interface MlsExistingDevicePackageSupply {
+    suspend fun refreshExisting(ownerId: String, deviceId: String, now: Instant): MlsEnrollmentOutcome
+}
+
 internal sealed interface MlsEnrollmentOutcome {
     /** Supply is an advisory server count, NOT a proof of recipient trust or a send permit. */
     data class Available(val packageCount: Int) : MlsEnrollmentOutcome
@@ -61,8 +67,17 @@ internal class MlsDeviceEnrollment(
     private val native: MlsNativeEnrollmentStore,
     private val remote: MlsKeyPackageRemoteDataSource,
     private val owner: LocalDataOwner,
-) {
+) : MlsExistingDevicePackageSupply {
     private val lock = Mutex()
+
+    override suspend fun refreshExisting(ownerId: String, deviceId: String, now: Instant): MlsEnrollmentOutcome {
+        if (owner.userId.value != ownerId) return MlsEnrollmentOutcome.SessionChanged
+        // Unlike post-registration onboarding, this path NEVER provisions a missing identity.
+        // ensurePackages reads its existing signer and the server verifies the live device session
+        // before any committed KeyPackage is published or a new one generated.
+        val outcome = ensurePackages(deviceId, now, now + 7.days)
+        return if (owner.userId.value == ownerId) outcome else MlsEnrollmentOutcome.SessionChanged
+    }
 
     suspend fun ensurePackages(deviceId: String, now: Instant, expiresAt: Instant): MlsEnrollmentOutcome =
         lock.withLock {

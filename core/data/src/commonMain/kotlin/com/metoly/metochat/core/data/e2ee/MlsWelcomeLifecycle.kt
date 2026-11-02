@@ -6,6 +6,8 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -48,7 +52,45 @@ internal class MlsWelcomeLifecycle(
     private val directChats: MlsConversationProvisioner? = null,
     private val pendingCommits: MlsPendingEpochCommitReceiver? = null,
     private val pendingMessages: MlsApplicationMessages? = null,
+    private val packageSupply: MlsExistingDevicePackageSupply? = null,
+    private val clock: Clock = Clock.System,
 ) {
+    private data class SupplyAttempt(
+        val ownerId: String, val deviceId: String, val at: Instant, val healthy: Boolean,
+    )
+
+    private val supplyLock = Mutex()
+    private var lastSupplyAttempt: SupplyAttempt? = null
+
+    /** A long-lived installation consumes one-time packages as other users add it to chats.
+     * Replenish without re-enrolling its signer. Failure cannot starve other independent chat
+     * joins/Commit receipts; the next foreground pass retries the SAME native package outbox. */
+    private suspend fun refreshExistingPackages(ownerId: String, deviceId: String): Boolean {
+        val supply = packageSupply ?: return true
+        return supplyLock.withLock {
+            val now = clock.now()
+            val previous = lastSupplyAttempt
+            if (previous != null && previous.ownerId == ownerId && previous.deviceId == deviceId &&
+                now >= previous.at &&
+                now - previous.at < (if (previous.healthy) 15.minutes else 1.minutes)
+            ) return@withLock previous.healthy
+            val outcome = try {
+                supply.refreshExisting(ownerId, deviceId, now)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MlsEnrollmentOutcome.RemoteUnavailable
+            }
+            if (owner.userId.value != ownerId) {
+                lastSupplyAttempt = null
+                return@withLock false
+            }
+            val healthy = outcome is MlsEnrollmentOutcome.Available && outcome.packageCount > 0
+            lastSupplyAttempt = SupplyAttempt(ownerId, deviceId, now, healthy)
+            healthy
+        }
+    }
+
     fun start(scope: CoroutineScope) {
         scope.launch {
             combine(owner.userId, network.isOnline, liveUpdates.isAppInForeground) { userId, online, foreground ->
@@ -91,6 +133,8 @@ internal class MlsWelcomeLifecycle(
             return false
         }
         if (!enrolled || owner.userId.value != userId) return false
+        val supplyHealthy = refreshExistingPackages(userId, deviceId)
+        if (owner.userId.value != userId) return false
 
         var beforeCreatedAt: Instant? = null
         var beforeConversationId: String? = null
@@ -240,7 +284,7 @@ internal class MlsWelcomeLifecycle(
         }
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or verification must not look like a titled group.
-        return inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
+        return supplyHealthy && inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
             namedResult == MlsNamedGroupReplay.Complete &&
             directResult == MlsDirectBirthReplay.Complete && bootstrapHealthy &&
             owner.userId.value == userId

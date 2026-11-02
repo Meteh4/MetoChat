@@ -162,6 +162,17 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       `MlsDeviceEnrollment` path; only a wholly new
       vault can create a signer. Pending KeyPackages are replayed without new signer generation.
       The real Desktop app/server flow and missing-OS-store behavior still need validation.
+    - [x] **Code written (new Kotlin tests NOT compiled/run):** the actual foreground MLS
+      lifecycle now refills one-time KeyPackages for an ALREADY enrolled installation instead of
+      running only once at device-session registration. Every Android/iOS/Desktop product host
+      shares its existing SQLCipher/OS-vault-bound `MlsDeviceEnrollment`; the refill reads the
+      same signer, rechecks the active server device session and resumes exact unpublished native
+      package bytes before generating replacements. A healthy supply is checked at most every
+      15 minutes while foreground/online; failures retry after a minute without starving another
+      chat's Welcome, Commit or pending outbox. An unopenable vault never creates a replacement
+      signer in this path; account switches, offline state and revoked sessions fail closed.
+      Source and fake regressions were added but NOT compiled or exercised with a live account.
+      T05 acceptance and independent sender verification remain open.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
       locally; detect changed keys, device-set changes, stale directory revisions, and
       split/rollback observations. Implement independently checked per-device MLS identity before
@@ -514,8 +525,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written (isolated SQL suite 22/22; new Kotlin tests NOT compiled/run):**
       `20270103120000_mls_atomic_group_multi_add.sql` extends the protected addition ledger
       for a sorted, distinct batch of 2–99 friends. The admin-only planner validates every
-      enrolled target device, and the apply RPC inserts ALL participants in one transaction,
-      advancing the revision by the exact account count. It binds one native-reserved Commit ID,
+      enrolled target device and refuses an already depleted/near-expiry target KeyPackage before
+      changing participants; the apply RPC rechecks that preflight under its group lock and
+      inserts ALL participants in one transaction, advancing the revision by the exact account
+      count. Another conversation can still consume a package later: this check is not an atomic
+      KeyPackage claim or a concurrency guarantee. The ledger binds one native-reserved Commit ID,
       complete old/new signer rosters and the exact target set; a lost reply retries that SAME
       reservation, never a partial add. The updated KeyPackage guard allows only those target
       devices for that author/Commit. The existing one-account RPC remains supported. The group

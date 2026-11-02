@@ -71,6 +71,19 @@ begin
         (select pg_catalog.count(*) from public.conversation_participants cp
          where cp.conversation_id = p_conversation_id) + count_targets > 100
     then raise exception 'mls_roster_changed' using errcode = 'ML017'; end if;
+    -- A known-empty package supply must not freeze the whole group after participant INSERT.
+    -- The apply RPC rechecks this planner under its conversation lock. Other conversations may
+    -- still consume a package later: this is a preflight, NOT a claim or concurrency guarantee.
+    if exists (
+        select 1 from pg_catalog.jsonb_array_elements(new_devices) member
+        where not exists (
+            select 1 from public.mls_key_packages kp
+            where kp.user_id = (member ->> 'user_id')::uuid
+              and kp.device_id = member ->> 'device_id'
+              and kp.claimed_at is null
+              and kp.expires_at > pg_catalog.now() + interval '1 minute'
+        )
+    ) then raise exception 'mls_key_package_unavailable' using errcode = 'ML005'; end if;
     select pg_catalog.jsonb_agg(value order by value ->> 'user_id', value ->> 'device_id')
     into proposed from pg_catalog.jsonb_array_elements(first_plan.from_roster || new_devices) value;
     return query select first_plan.group_id::text, first_plan.from_epoch::bigint,

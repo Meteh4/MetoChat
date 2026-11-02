@@ -17,6 +17,9 @@ import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +60,8 @@ internal class MlsWelcomeLifecycleTest {
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         intentStore: MlsBootstrapIntentStore = intents,
         directChats: MlsConversationProvisioner? = null,
+        packageSupply: MlsExistingDevicePackageSupply? = null,
+        clock: Clock = Clock.System,
     ) = MlsWelcomeLifecycle(
         native = store,
         receiver = MlsInitialWelcomeReceiver(remote, store, owner),
@@ -64,6 +69,7 @@ internal class MlsWelcomeLifecycleTest {
         intents = intentStore, owner = owner, identity = identity, network = network,
         liveUpdates = foreground, ioDispatcher = dispatcher,
         pendingMessages = pendingMessages, directChats = directChats,
+        packageSupply = packageSupply, clock = clock,
     )
 
     @Test
@@ -243,6 +249,90 @@ internal class MlsWelcomeLifecycleTest {
         assertEquals(1, messagesNative.prepareCalls, "a tick must NEVER stage another native wire")
         assertEquals(2, messagesRemote.sent.size)
         assertEquals(messagesRemote.sent.first(), messagesRemote.sent.last(), "the exact wire is retried")
+    }
+
+    @Test
+    fun foregroundReplenishesSpentPackagesWithoutStarvingIncomingWelcomes() = runTest {
+        val store = native
+        val clock = object : Clock {
+            var current = Instant.parse("2026-12-04T12:00:00Z")
+            override fun now(): Instant = current
+        }
+        val calls = mutableListOf<Instant>()
+        var result: MlsEnrollmentOutcome = MlsEnrollmentOutcome.Available(25)
+        val supply = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome {
+                assertEquals(fixture.bob, ownerId)
+                assertEquals(fixture.bobDevice, deviceId)
+                calls += now
+                return result
+            }
+        }
+        val coordinator = lifecycle(store, packageSupply = supply, clock = clock)
+        assertEquals(true, coordinator.synchronizeOnce())
+        assertEquals(1, calls.size)
+        clock.current += 14.minutes
+        assertEquals(true, coordinator.synchronizeOnce())
+        assertEquals(1, calls.size, "a healthy supply is not polled on each 15-second tick")
+
+        // A lost publication response keeps exact native packages pending. Its one-minute
+        // retry must not prevent this installation from joining a different valid chat.
+        result = MlsEnrollmentOutcome.RetryExactPackages
+        clock.current += 1.minutes
+        val prepared = fixture.prepared()
+        remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last()))
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements)
+        assertEquals(1, initial.acceptCalls)
+        assertEquals(2, calls.size)
+        result = MlsEnrollmentOutcome.Available(25)
+        clock.current += 30.seconds
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(2, calls.size, "do not spin on a failed package publication")
+        clock.current += 30.seconds
+        assertEquals(true, coordinator.synchronizeOnce())
+        assertEquals(3, calls.size)
+        assertEquals(1, initial.acceptCalls, "a package retry never replays an ACKed Welcome")
+
+        network.isOnline.value = false
+        clock.current += 15.minutes
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(3, calls.size)
+        network.isOnline.value = true
+        store.enrolled = false
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(3, calls.size, "an absent vault never triggers signer enrollment")
+    }
+
+    @Test
+    fun replenishmentExceptionDoesNotStarveInboxButAnAccountSwitchStopsIt() = runTest {
+        val prepared = fixture.prepared()
+        remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last()))
+        val unavailable = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome = error("Network failed while publishing packages")
+        }
+        assertEquals(false, lifecycle(native, packageSupply = unavailable).synchronizeOnce())
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements,
+            "package publication failure must not starve a different Welcome")
+
+        val nextConversation = "22222222-2222-2222-2222-222222222222"
+        remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last())
+            .copy(conversationId = nextConversation))
+        val switching = object : MlsExistingDevicePackageSupply {
+            override suspend fun refreshExisting(
+                ownerId: String, deviceId: String, now: Instant,
+            ): MlsEnrollmentOutcome {
+                owner.userId.value = fixture.alice
+                return MlsEnrollmentOutcome.Available(25)
+            }
+        }
+        assertEquals(false, lifecycle(native, packageSupply = switching).synchronizeOnce())
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements,
+            "account switching between enrollment and inbox must not read the previous owner's chat")
     }
 
     @Test

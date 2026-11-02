@@ -26,6 +26,7 @@ import com.metoly.metochat.core.data.e2ee.MlsApplicationRuntime
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
+import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.MlsInitialActivation
 import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
@@ -273,6 +274,7 @@ public val dataModule: Module = module {
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
                 namedGroups = get<MlsNamedGroupCreation>(), directChats = provisioner,
+                packageSupply = get<MlsDeviceEnrollment>(), clock = get(),
                 pendingMessages = pendingMessages,
                 pendingCommits = pendingMessages?.let { receiver ->
                     MlsPendingEpochCommitReceiver(remote = get(), messages = receiver, owner = get())
