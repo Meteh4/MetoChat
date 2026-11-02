@@ -5,11 +5,11 @@ import { readFile } from "node:fs/promises";
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
-  withCommits = false, withGroupRemovals = false,
+  withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
-  const includeCommits = withCommits || withGroupRemovals;
+  const includeCommits = withCommits || withGroupRemovals || withGroupAdditions;
   const includeActivation = withActivation || includeNotifications || includeCommits;
   await db.exec(`
 create role anon;
@@ -124,7 +124,7 @@ create trigger conversation_participants_after_insert_notify
     for each row execute function public.handle_group_membership_notification();
     `);
   }
-  if (withGroupRemovals) {
+  if (withGroupRemovals || withGroupAdditions) {
     await db.exec("alter table public.conversation_participants add column group_key_membership_token uuid not null default gen_random_uuid()");
     // Reuse the REAL earlier membership-version trigger. The isolated fixture omits the older
     // sender-key delivery tables, so it cannot apply that entire legacy migration verbatim.
@@ -154,7 +154,8 @@ create trigger conversation_participants_after_insert_notify
       "20261218120000_mls_epoch_commit_transport.sql",
       "20261219120000_mls_membership_state_roster.sql",
     ] : []),
-    ...(withGroupRemovals ? ["20261220120000_mls_group_removal.sql"] : []),
+    ...(withGroupRemovals || withGroupAdditions ? ["20261220120000_mls_group_removal.sql"] : []),
+    ...(withGroupAdditions ? ["20261221120000_mls_group_addition.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

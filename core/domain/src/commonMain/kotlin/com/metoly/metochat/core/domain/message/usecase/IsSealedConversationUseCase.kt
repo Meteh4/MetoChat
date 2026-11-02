@@ -13,14 +13,16 @@ import com.metoly.metochat.core.model.conversation.ConversationId
  * must not hand anything to the server — the composer does not unfurl its links there and search
  * stays on this device. This policy is NOT proof of active encryption: a pending MLS-only chat or
  * an unavailable mode answer also returns true. The header uses [hasActiveGroupEncryption] for
- * group lock status instead. The server-side guard independently refuses plaintext writes.
+ * a locally established legacy sealed group or a locally opened AND server-activated native MLS
+ * cipher. Neither lock status independently verifies a person's identity or enables sending.
+ * The server-side guard independently refuses plaintext writes.
  */
 public class IsSealedConversationUseCase(private val repository: MessageRepository) {
 
     public suspend operator fun invoke(conversationId: ConversationId): Boolean =
         repository.requiresSealedSend(conversationId)
 
-    /** A lock icon needs proof of an active group cipher, not just a fail-closed send requirement. */
+    /** A lock icon needs a locally opened, active cipher, not just a fail-closed send requirement. */
     public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
         repository.hasActiveGroupEncryption(conversationId)
 }

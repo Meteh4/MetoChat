@@ -478,6 +478,7 @@ public val dataModule: Module = module {
                 membershipNative = store as? com.metoly.metochat.core.data.e2ee.MlsNativeMembershipStore,
                 directoryRemote = get<com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource>(),
                 groupRemovalRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource>(),
+                groupAdditionRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource>(),
             )
         })
     }

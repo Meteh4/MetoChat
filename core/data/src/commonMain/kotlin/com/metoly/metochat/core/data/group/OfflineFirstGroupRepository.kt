@@ -260,10 +260,42 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
-    // New account additions still need verified per-device identity and a recipient Welcome.
-    // Never call the plaintext group RPC or treat a roster mutation as an MLS proof.
-    override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> =
-        AppResult.Failure(GroupError.EncryptionUnavailable)
+    // One account per durable MLS Commit. Do not partially apply a multi-selection: an
+    // unverified or missing recipient installation must block the entire proposed change.
+    // The server sees no plaintext member-added system message, and the native Welcome remains
+    // an unverified first contact until an independent out-of-band trust ceremony exists.
+    override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        if (memberIds.size != 1 || memberIds.single().value == userId) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        val coordinator = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        val role = try {
+            remote.fetchGroup(conversationId.value)?.currentUserRole
+                ?: return AppResult.Failure(GroupError.NotFound)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return AppResult.Failure(error.toGroupError())
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        if (role != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
+        return when (coordinator.addGroupMember(conversationId.value, memberIds.single().value)) {
+            is MlsEpochRotationOutcome.Activated -> {
+                refreshCachedGroup(conversationId.value)
+                AppResult.Success(Unit)
+            }
+            MlsEpochRotationOutcome.AwaitingReceipts,
+            MlsEpochRotationOutcome.RetryExactCommit -> AppResult.Failure(GroupError.Network)
+            MlsEpochRotationOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
+            MlsEpochRotationOutcome.Conflict,
+            MlsEpochRotationOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+    }
 
     override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> {
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)

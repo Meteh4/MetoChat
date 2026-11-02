@@ -2,8 +2,9 @@
 //!
 //! Uses the *same* owner/installation-bound SQLCipher connection, OpenMLS provider and signer as
 //! `initial`/`epoch`. No plaintext SQLite fallback, relay trust or legacy message fallback. Only
-//! same-roster epoch rotations are supported; membership changes and verified first contact are NOT.
-//! The caller must recheck the live relay state and the independent verify-before-send policy.
+//! signed membership transitions share this store with same-roster rotations; first-observed
+//! identities are NOT independently verified. The caller must recheck the live relay state and
+//! the independent verify-before-send policy before publishing application content.
 
 use std::collections::HashSet;
 

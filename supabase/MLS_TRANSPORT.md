@@ -112,10 +112,11 @@ loop joins and ACKs recipient Welcomes and retries durable sender activation whe
 is installed. MLS text send, including replay of a previously committed wire, requires an
 independent native `isVerifiedForSend` check while the verify-before-send policy remains in force.
 The group repository refuses a new group with a plaintext title instead of silently dropping
-its name or using a legacy RPC. An admin removal (only) now reserves a native Commit intent
-before the role-checked, no-plaintext removal RPC and uses the common feed/ACK/activation retry.
-Adds, leaves, roles, old group mutation, unencrypted group-photo upload and metadata writes
-remain blocked. This is **not a usable first-public-release group experience**.
+its name or using a legacy RPC. An admin removal or single-friend addition now reserves a native
+Commit intent before the role-checked, no-plaintext mutation RPC and uses the common feed/ACK/
+activation retry. Multi-selection, leaves, roles, old group mutation, unencrypted group-photo
+upload and metadata writes remain blocked. This is **not a usable first-public-release group
+experience**; the native verification gate still blocks sends.
 
 - `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
   participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
@@ -130,7 +131,24 @@ remain blocked. This is **not a usable first-public-release group experience**.
   **cannot** attest that the author actually reserved a native intent or signed the Commit.
   The Kotlin caller stores the intent FIRST, retries it on reconnect, and sends no unverified
   application content. Isolated authorization, guard, replay, no-plaintext and ACK/activation
-  regression passed. Adds/leaves are still blocked; live migration and native builds NOT run.
+  regression passed. Live migration and native builds NOT run.
+- `20261221120000_mls_group_addition.sql`: an admin can request an authorization-checked,
+  read-only prospective roster for exactly one accepted friend; every target installation must
+  have a live enrolled directory key. The group-add RPC takes a native-reserved Commit ID and
+  the exact prospect, locks/rechecks the friend and complete current roster, then inserts the
+  participant without a plaintext system message. A protected ledger binds author/device,
+  target, old epoch, revision and rosters. Only that ID can claim the target's one-time packages
+  or publish the corresponding Commit; a failed rival claim rolls back without consuming a key.
+  The old unbound package-claim RPC is no longer granted to authenticated clients. A new
+  initial-Welcome claim after a published Welcome or MLS session is blocked as well, so a
+  fabricated bootstrap ID cannot drain the participant's packages. The security-definer
+  initial/epoch claim wrappers retain the helper's owner-side execution privileges. Lost RPC
+  replies retry the *same* ID, never plan/insert a second addition. The 17-case isolated
+  PGlite suite passed, including the two-installation target, permission denial, exact retry,
+  rival claim, Welcome/ACK/activation and pre-join access boundary. SQL cannot verify the
+  opaque bytes are a signed OpenMLS Commit or attest the local reservation/real human identity.
+  The Kotlin group UI allows exactly one friend via that reservation; it has NOT been compiled
+  or exercised on a device. This migration has NOT been deployed.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application

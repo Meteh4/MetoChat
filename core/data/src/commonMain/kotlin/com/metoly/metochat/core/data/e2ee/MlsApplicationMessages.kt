@@ -29,6 +29,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
@@ -99,6 +100,7 @@ internal class MlsApplicationMessages(
     private val membershipNative: MlsNativeMembershipStore? = null,
     private val directoryRemote: MlsKeyPackageRemoteDataSource? = null,
     private val groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
+    private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -133,6 +135,25 @@ internal class MlsApplicationMessages(
             throw cancelled
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** For the chat's encryption icon only, NOT a send/identity-verification decision. Require
+     * both a locally reopened, owner-bound MLS tree AND a live enabled server session. A pending
+     * Welcome, missing native vault, revoked account, offline server or unconfirmed activation
+     * must not turn a fail-closed MLS route into an apparently established cipher. */
+    suspend fun hasActiveGroupEncryption(conversationId: String): Boolean {
+        val userId = owner.userId.value ?: return false
+        if (conversationId.isBlank()) return false
+        return try {
+            val local = native.hasLocalGroup(userId, conversationId)
+            val state = if (local && owner.userId.value == userId) remote.state(conversationId) else null
+            owner.userId.value == userId && local && state != null && state.enabled &&
+                state.epoch > 0 && state.roster.size in 2..256
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -844,11 +865,87 @@ internal class MlsApplicationMessages(
         return reconcileMembership(conversationId, onlyPending = true)
     }
 
+    /** Add ONE account with every enrolled installation. The read-only prospective roster is
+     * rechecked on the server after this owner's native SQLCipher reservation, BEFORE any
+     * package is consumed. Its first-observed identities remain UNVERIFIED: this operation
+     * never weakens the independent verify-before-send policy. */
+    suspend fun addGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome {
+        val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
+        val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
+        val addition = groupAdditionRemote ?: return MlsEpochRotationOutcome.Unavailable
+        val directory = directoryRemote ?: return MlsEpochRotationOutcome.Unavailable
+        if (epochRemote == null || targetUserId.isBlank() || targetUserId == userId ||
+            conversationId.isBlank()) return MlsEpochRotationOutcome.Unavailable
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsEpochRotationOutcome.Unavailable
+        val reserved = lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                synchronize(userId, conversationId)
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE ||
+                    state.membershipRevision <= 0 || state.membershipRevision == Int.MAX_VALUE ||
+                    state.roster.size !in 2..255 || state.roster.any { it.userId == targetUserId }
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val pending = membership.pendingMemberships(userId)
+                    .filter { it.intent.conversationId == conversationId }
+                if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                if (pending.isNotEmpty()) {
+                    val intent = pending.single().intent
+                    if (intent.groupId != state.groupId || intent.fromEpoch != state.epoch ||
+                        intent.fromMembershipRevision != state.membershipRevision ||
+                        intent.toMembershipRevision != state.membershipRevision + 1 ||
+                        intent.toRoster.filterNot { it.userId == targetUserId } != state.roster ||
+                        intent.toRoster.none { it.userId == targetUserId }
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                } else {
+                    val live = completeMembershipRoster(directory.fetchDirectory(conversationId), userId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    if (live.first != state.roster || live.second != state.membershipRevision) {
+                        return@withLock MlsEpochRotationOutcome.Conflict
+                    }
+                    val planned = addition.plan(device, conversationId, targetUserId)
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    val next = planned.toRoster
+                    val newMembers = next.filter { it.userId == targetUserId }
+                    if (planned.groupId != state.groupId || planned.fromEpoch != state.epoch ||
+                        planned.fromMembershipRevision != state.membershipRevision ||
+                        planned.toMembershipRevision != state.membershipRevision + 1 ||
+                        planned.fromRoster != state.roster || next.size !in 3..256 ||
+                        next.filterNot { it.userId == targetUserId } != state.roster ||
+                        newMembers.isEmpty() || newMembers.map { it.revision }.distinct().size != 1 ||
+                        newMembers.any { it.revision <= 0 || it.deviceId.isNullOrBlank() ||
+                            it.signatureKey.isNullOrBlank() ||
+                            it.credentialIdentity != "metochat:mls:v1:${it.userId}:${it.deviceId}" } ||
+                        next != next.sortedWith(compareBy(MlsWireRecipientDto::userId,
+                            MlsWireRecipientDto::deviceId)) ||
+                        next.map { it.userId to it.deviceId }.distinct().size != next.size
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                    membership.reserveMembership(userId, conversationId, Uuid.random().toString(),
+                        state, planned.toMembershipRevision, next)
+                }
+                MlsEpochRotationOutcome.RetryExactCommit
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // An unknown result after reserve is never permission for a different ID.
+                MlsEpochRotationOutcome.RetryExactCommit
+            }
+        }
+        if (reserved != MlsEpochRotationOutcome.RetryExactCommit) return reserved
+        return reconcileMembership(conversationId, onlyPending = true)
+    }
+
     /** Explicitly reconcile a user-authorized roster change. Never interpret a server directory
      * update or a successful ACK as independent identity verification. The native Commit intent
      * is stored BEFORE any server KeyPackage claim; interrupted partial claims resume by the same
-     * Commit ID. Only an already reserved exact admin-removal intent can run the separate
-     * server member-removal RPC. Device updates, additions and leaves are NOT auto-authorized;
+     * Commit ID. Only an already reserved exact admin group-mutation intent can run the
+     * separate add/remove-account RPC. Device updates and leaves are NOT auto-authorized;
      * none of these receipts weakens verify-before-send. */
     suspend fun reconcileMembership(conversationId: String): MlsEpochRotationOutcome =
         reconcileMembership(conversationId, onlyPending = false)
@@ -936,6 +1033,18 @@ internal class MlsApplicationMessages(
                     if (!mutation.removeMember(device, conversationId, intent.commitId,
                             intent.fromEpoch, intent.fromMembershipRevision,
                             removedAccounts.single(), intent.toRoster)
+                    ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                val addedAccounts = intent.toRoster.map { it.userId }.toSet() -
+                    state.roster.map { it.userId }.toSet()
+                if (addedAccounts.size == 1 && intent.toMembershipRevision == state.membershipRevision + 1 &&
+                    intent.toRoster.filterNot { it.userId == addedAccounts.single() } == state.roster
+                ) {
+                    val mutation = groupAdditionRemote ?: return@withLock MlsEpochRotationOutcome.Unavailable
+                    if (!mutation.addMember(device, conversationId, intent.commitId,
+                            intent.fromEpoch, intent.fromMembershipRevision,
+                            addedAccounts.single(), intent.toRoster)
                     ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 }

@@ -29,6 +29,8 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionPlanDto
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
@@ -75,6 +77,7 @@ internal class MlsApplicationMessagesTest {
         membershipNative: MlsNativeMembershipStore? = null,
         directoryRemote: MlsKeyPackageRemoteDataSource? = null,
         groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
+        groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
@@ -84,6 +87,7 @@ internal class MlsApplicationMessagesTest {
         membershipNative = membershipNative,
         directoryRemote = directoryRemote,
         groupRemovalRemote = groupRemovalRemote,
+        groupAdditionRemote = groupAdditionRemote,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -767,6 +771,124 @@ internal class MlsApplicationMessagesTest {
         assertEquals(listOf(id), membership.applied, "An ACK retry must not merge a Commit again")
         assertEquals(listOf(first.id, next.id), native.completed)
         assertEquals(3, native.receiveCursor(alice, conversation)?.deliveryOrder)
+    }
+
+    @Test
+    fun encryptionIconRequiresBothAnOwnerBoundNativeTreeAndAnActivatedSession() = runTest {
+        val service = service()
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        ))
+        val activated = remote.current
+        assertTrue(service.hasActiveGroupEncryption(conversation))
+        remote.current = remote.current?.copy(enabled = false)
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a pending Welcome is not active")
+        remote.current = remote.current?.copy(enabled = true)
+        native.localGroup = false
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a remote flag alone is not a local cipher")
+        native.localGroup = true
+        native.localGroupError = true
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a locked vault cannot show a cipher lock")
+        native.localGroupError = false
+        remote.current = null
+        assertFalse(service.hasActiveGroupEncryption(conversation), "missing relay state is not activation")
+        remote.current = activated
+        owner.userId.value = bob
+        assertFalse(service.hasActiveGroupEncryption(conversation), "another account cannot inherit the lock")
+    }
+
+    @Test
+    fun groupAdditionReservesExactPlanBeforeRpcAndRetriesAfterLostReply() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val carolDevice = "carol-phone-01"
+        val carolTablet = "carol-tablet-02"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        val next = old + listOf(
+            MlsWireRecipientDto(carol, 1, carolDevice, "key-three", "metochat:mls:v1:$carol:$carolDevice"),
+            MlsWireRecipientDto(carol, 1, carolTablet, "key-four", "metochat:mls:v1:$carol:$carolTablet"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val commits = mutableListOf<String>()
+        var plans = 0
+        val addition = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun plan(senderDeviceId: String, conversationId: String,
+                targetUserId: String): MlsGroupAdditionPlanDto {
+                assertEquals(carol, targetUserId)
+                assertEquals(null, membership.reserved, "planning MUST NOT reserve before validation")
+                plans++
+                return MlsGroupAdditionPlanDto(groupId, 1, 1, 2, old, next)
+            }
+            override suspend fun addMember(
+                senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+                fromRevision: Int, targetUserId: String, toRoster: List<MlsWireRecipientDto>,
+            ): Boolean {
+                assertEquals(membership.reserved?.intent?.commitId, commitId,
+                    "SQLCipher reservation MUST exist before the server adds any participant")
+                assertEquals(carol, targetUserId)
+                assertEquals(next, toRoster)
+                assertEquals(1L, fromEpoch)
+                assertEquals(1, fromRevision)
+                commits += commitId
+                if (commits.size == 1) {
+                    directory.rows = next.map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                        it.deviceId, it.signatureKey, it.credentialIdentity, 2) }
+                    error("simulated lost response AFTER the account joined")
+                }
+                return true
+            }
+        }
+        val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory,
+            groupAdditionRemote = addition)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMember(conversation, carol))
+        assertEquals(1, plans)
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMember(conversation, carol))
+        assertEquals(1, plans, "a resumed intent must not ask for a second prospective roster")
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(listOf(commits.first(), commits.first()), commits)
+    }
+
+    @Test
+    fun groupAdditionRejectsAPlanThatReplacesAnExistingSignerBeforeAnyReservation() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val fakePlan = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun plan(senderDeviceId: String, conversationId: String,
+                targetUserId: String): MlsGroupAdditionPlanDto = MlsGroupAdditionPlanDto(
+                groupId, 1, 1, 2, old, listOf(old.first(),
+                    old.last().copy(signatureKey = "substituted"),
+                    MlsWireRecipientDto(carol, 1, "carol-phone-01", "key-three",
+                        "metochat:mls:v1:$carol:carol-phone-01")))
+            override suspend fun addMember(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int, targetUserId: String,
+                toRoster: List<MlsWireRecipientDto>): Boolean = error("no mutation after a dishonest plan")
+        }
+        assertEquals(MlsEpochRotationOutcome.Conflict, service(
+            epochRemote = FakeMlsEpochEventRemote(emptyList()), membershipNative = membership,
+            directoryRemote = directory, groupAdditionRemote = fakePlan,
+        ).addGroupMember(conversation, carol))
+        assertEquals(0, membership.reservationCalls)
     }
 
     @Test

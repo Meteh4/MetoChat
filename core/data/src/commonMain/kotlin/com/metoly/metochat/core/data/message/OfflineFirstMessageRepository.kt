@@ -719,8 +719,12 @@ internal class OfflineFirstMessageRepository(
         mlsMessages?.readBoundary(conversationId.value, messageId.value) ?: MlsReadBoundary.Unavailable
 
     override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
-        groupSession != null && mlsMode(conversationId.value) == MlsRoutingMode.Legacy &&
-            groupGate?.sendMode(conversationId.value) == GroupSendMode.SealedGroup
+        when (mlsMode(conversationId.value)) {
+            MlsRoutingMode.MlsOnly -> mlsMessages?.hasActiveGroupEncryption(conversationId.value) == true
+            MlsRoutingMode.Legacy -> groupSession != null &&
+                groupGate?.sendMode(conversationId.value) == GroupSendMode.SealedGroup
+            MlsRoutingMode.Unavailable -> false
+        }
 
     /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.

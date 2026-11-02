@@ -218,7 +218,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       application-feed, Welcome and private media access; joins/rejoins record the Commit order.
       The old application-only receive RPC is disabled after publication even with a cursor
       beyond the Commit. The KMP RPC transport and
-      product application reader fetches the unified event feed. The isolated suite is **16/16**
+      product application reader fetches the unified event feed. The isolated suite is **17/17**
       including additions, removals, account joins/rejoins, replay, stale writers, roles and targets.
       PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
       these migrations are not deployed. Never treat SQL receipts as native verification or lift
@@ -265,9 +265,27 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       plaintext messages. The Kotlin group repository now routes **removeMember** through the
       native reservation BEFORE this RPC and the common Commit/feed/ACK/reconnect coordinator;
       no activation is claimed from an RPC reply alone. If the native host, group role, directory
-      or transport is missing, it fails closed. Group add/leave, role and encrypted metadata
-      editing remain disabled; this code has not been compiled or run on a product device and
-      the migration has NOT been deployed.
+      or transport is missing, it fails closed. This code has not been compiled or run on a product
+      device and the migration has NOT been deployed.
+    - [x] **Code written (isolated SQL suite 17/17; Kotlin/native builds NOT run):**
+      `20261221120000_mls_group_addition.sql` returns an authorized read-only prospective roster
+      for ONE accepted friend including every enrolled installation. After the author durably
+      reserves a native Commit ID and validates the plan, the exact-ID, admin-only RPC adds the
+      account, binds the old/new roster and participant revision, and retries without adding
+      again or emitting plaintext activity. A rival Commit cannot claim the new member's
+      single-use packages. The exposed unbound claim RPC is revoked and a fresh initial-Welcome
+      claim after publication/activation is rejected; otherwise either older route could drain
+      the new member's packages around the Commit-ID guard. SQL regression covers the
+      two-device target, all three bypass attempts, retries, Welcome/ACK/activation,
+      prior-epoch isolation and unchanged plaintext feed.
+      The group repository's **addMembers** handles exactly one person via this native/SQL/feed
+      path; multi-selection fails without partial adds. A Kotlin fake tests the durable
+      reservation and lost-RPC-response retry with the same ID; it has NOT been compiled here.
+      The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
+      creation, self-leave, account/device reconciliation under concurrency, role changes and
+      encrypted group title/photo editing remain blocked; native build, real multi-device
+      interoperability, independent identity approval and live migration remain outstanding.
+      `isVerifiedForSend` remains false. Do not mark T09 accepted.
 
 ## 3. Connect the engine to the actual apps — blocking
 
@@ -429,6 +447,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       repository also vetoes a false legacy routing answer when a native MLS group is present;
       a locked native store blocks new Room drafts and legacy uploads. Actual device storage,
       backup/log/export/widget inspection and product app acceptance remain open.
+    - [x] **Code written (Kotlin tests not run):** the chat header now shows an MLS encryption
+      lock only when the correct owner's native tree reopens AND a live session is enabled with
+      a roster; a pending Welcome, absent/locked vault, missing server state or owner switch
+      shows no active lock. This is not an identity-verification badge or permission to send.
+      Kotlin fake regressions were added, not compiled or device-tested here.
     - [x] **Code written (Kotlin tests not run):** the widget publisher now clears the previous
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar

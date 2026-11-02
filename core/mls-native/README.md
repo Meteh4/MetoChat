@@ -45,8 +45,9 @@ cursor. A chain of SQLCipher membership and same-roster rows preserves old-epoch
 without pinning removed/new devices as though they belonged to that earlier epoch. Kotlin's
 single product feed dispatches both Commit kinds, retries local ACKs and resumed sender intents,
 and compares the activated server state with the exact native attempt. A group admin's
-**remove-member** UI action now reserves the native intent before the participant-removal RPC;
-add, leave and metadata UI remain blocked. The server cannot prove that reservation or native
+**remove-member** and single-friend **add-member** UI actions now reserve the native intent before
+separate role-checked participant-mutation RPCs; multi-add, leave and encrypted metadata UI remain
+blocked. The server cannot prove that reservation or native
 Commit signature, and first-observed pins still do not count as independent identity verification. No existing sender/receiver may send under an
 unverified device: `isVerifiedForSend` remains `false`. Rust/Kotlin membership and existing
 rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier
@@ -86,7 +87,7 @@ this is NOT iOS product validation.
 Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
 tested. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
 Desktop product execution, complete offline/reconnect lifecycle and membership Commit builds,
-member-edit UI integration, independent identity verification, full-database rollback detection and cross-installation
+remaining member-edit/metadata UI integration, independent identity verification, full-database rollback detection and cross-installation
 validation of the newly written MLS ciphertext-media app path remain open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
 probe (which also supports plaintext storage). `verify_before_send` stays in force and product
 adapters reject every unverified send; the isolated smoke tests use synthetic accounts and never
