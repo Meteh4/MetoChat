@@ -201,6 +201,25 @@ internal class NativeMlsSessionAdapter(
         return intent
     }
 
+    override suspend fun renewRejectedGroupTitle(
+        ownerId: String, conversationId: String, rejectedClientId: String, newClientId: String,
+    ): MlsGroupTitleIntent {
+        ensureOwner(ownerId)
+        require(canonical(conversationId) && canonical(rejectedClientId) && canonical(newClientId) &&
+            newClientId != rejectedClientId && newClientId != conversationId)
+        val result = request(ownerId, "renew_rejected_group_title") {
+            put("conversation_id", conversationId)
+            put("rejected_client_id", rejectedClientId)
+            put("new_client_id", newClientId)
+        }
+        val intent = json.decodeFromJsonElement(NativeGroupTitleIntent.serializer(), result).toIntent()
+        require(intent.conversationId == conversationId && intent.clientId == newClientId &&
+            intent.memberIds.size in 1..99 && intent.memberIds == intent.memberIds.distinct().sorted() &&
+            intent.memberIds.all { canonical(it) && it != ownerId })
+        ensureOwner(ownerId)
+        return intent
+    }
+
     override suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean {
         ensureOwner(ownerId)
         require(canonical(conversationId))

@@ -33,6 +33,7 @@ import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
 import com.metoly.metochat.core.data.e2ee.MlsNamedGroupCreation
 import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
+import com.metoly.metochat.core.data.e2ee.MlsTitleReadbackOutcome
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsSendPolicy
@@ -217,6 +218,10 @@ public val dataModule: Module = module {
                     group.conversationId == id && group.conversationKind == ConversationKind.Group.value &&
                         group.currentUserRole == ConversationRole.Admin.value
                 } == true && owner.userId.value == userId
+            },
+            confirmTitle = { intent, userId ->
+                sender?.confirmGroupTitle(intent, userId)
+                    ?: MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
             },
             sendTitle = { intent, userId ->
                 sender?.sendGroupTitle(intent.conversationId, intent.title, userId, intent.clientId)

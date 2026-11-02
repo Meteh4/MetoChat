@@ -61,6 +61,16 @@ import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 
 @Serializable
+internal sealed interface MlsTitleReadbackOutcome {
+    @Serializable data object NotPrepared : MlsTitleReadbackOutcome
+    /** Relay returned no row for an existing native attempt; the normal sender may retry
+     * ONLY these already persisted bytes after a fresh role and independent trust check. */
+    @Serializable data object RetryExisting : MlsTitleReadbackOutcome
+    @Serializable data class Confirmed(val messageId: String) : MlsTitleReadbackOutcome
+    @Serializable data class Failed(val reason: MessageError) : MlsTitleReadbackOutcome
+}
+
+@Serializable
 internal sealed interface MlsTextSendOutcome {
     @Serializable data class Confirmed(val messageId: String) : MlsTextSendOutcome
     @Serializable data class Failed(val reason: MessageError) : MlsTextSendOutcome
@@ -307,6 +317,58 @@ internal class MlsApplicationMessages(
         ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupTitle = true)
     }
 
+    /** Recover a title whose immutable wire reached the relay but whose ACK was lost locally.
+     * No call on this path can prepare or transmit a wire. In particular, a later demotion or
+     * unverified current roster cannot retroactively invalidate a previously authorized send. */
+    suspend fun confirmGroupTitle(intent: MlsGroupTitleIntent, expectedOwnerId: String): MlsTitleReadbackOutcome {
+        val userId = owner.userId.value ?: return MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
+        if (userId != expectedOwnerId) return MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
+        if (intent.conversationId.isBlank() || intent.clientId.isBlank() ||
+            normalizedMlsGroupTitle(intent.title) != intent.title
+        ) return MlsTitleReadbackOutcome.Failed(MessageError.ActionNotAllowed)
+        val expected = MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", intent.title,
+        ))
+        val content = try {
+            SealedContent.encodeMls(expected, SealedContent.Context(intent.conversationId, intent.clientId))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
+        }
+        return try {
+            lockFor(userId, intent.conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
+                val existing = try {
+                    native.preparedForContent(userId, intent.conversationId, intent.clientId, content)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withLock MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
+                } ?: return@withLock MlsTitleReadbackOutcome.NotPrepared
+                if (existing.ownerId != userId || existing.prepared.conversationId != intent.conversationId ||
+                    existing.prepared.clientId != intent.clientId
+                ) return@withLock MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
+                when (val result = delivery.confirmCommitted(intent.clientId)) {
+                    is MlsDeliveryOutcome.Confirmed -> {
+                        titleAckError(userId, intent.conversationId, intent.clientId, result.messageId, expected)
+                            ?.let { return@withLock MlsTitleReadbackOutcome.Failed(it) }
+                        MlsTitleReadbackOutcome.Confirmed(result.messageId)
+                    }
+                    MlsDeliveryOutcome.SessionChanged -> MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
+                    MlsDeliveryOutcome.ReadbackMissing -> MlsTitleReadbackOutcome.RetryExisting
+                    MlsDeliveryOutcome.RetryExactWire -> MlsTitleReadbackOutcome.Failed(MessageError.Network)
+                    MlsDeliveryOutcome.NoPreparedWire, MlsDeliveryOutcome.NotEnabled,
+                    MlsDeliveryOutcome.ProtectedStoreUnavailable, MlsDeliveryOutcome.VerificationRequired,
+                    MlsDeliveryOutcome.StaleEpoch, MlsDeliveryOutcome.ConfirmationUnknown ->
+                        MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
+                }
+            }
+        } finally {
+            content.fill(0)
+        }
+    }
+
     /** Check the native trust policy *before* preparing or uploading a single media byte.
      * The final send repeats these checks after the upload; this is not an authorization token. */
     suspend fun preflightMediaUpload(conversationId: String, clientId: String): MessageError? {
@@ -493,28 +555,8 @@ internal class MlsApplicationMessages(
                             // A demotion between the preflight and SQL's serialized send may
                             // commit the exact wire without authorizing its title. Never report
                             // a named group as ready or clear its native intent on that ACK.
-                            val acknowledged = try {
-                                native.authenticatedRecord(userId, conversationId, result.messageId)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-                            }
-                            if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-                            if (acknowledged == null || acknowledged.messageId != result.messageId ||
-                                acknowledged.senderId != userId || acknowledged.clientId != clientId
-                            ) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
-                            if (!acknowledged.senderWasGroupAdmin) {
-                                return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
-                            }
-                            val exactTitle = try {
-                                acknowledged.toMessage(conversationId).content == supported
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                false
-                            }
-                            if (!exactTitle) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                            titleAckError(userId, conversationId, clientId, result.messageId, supported)
+                                ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
                         // The native acknowledgment has durably attached the server ID/time to local
                         // sealed history. A receive-feed cursor is advanced only on later native open.
@@ -533,7 +575,8 @@ internal class MlsApplicationMessages(
                     MlsDeliveryOutcome.RetryExactWire -> MlsTextSendOutcome.Failed(MessageError.Network)
                     MlsDeliveryOutcome.NotEnabled, MlsDeliveryOutcome.ProtectedStoreUnavailable ->
                         MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-                    MlsDeliveryOutcome.NoPreparedWire, MlsDeliveryOutcome.ConfirmationUnknown ->
+                    MlsDeliveryOutcome.NoPreparedWire, MlsDeliveryOutcome.ReadbackMissing,
+                    MlsDeliveryOutcome.ConfirmationUnknown ->
                         MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
                 }
             }
@@ -1674,6 +1717,34 @@ internal class MlsApplicationMessages(
         // Suppress an unauthorized *title* only AFTER validating the exact MLS inner content.
         // Its valid sender ratchet still needs to advance so later messages can be received.
         opened.toVisibleMessage(conversationId)
+    }
+
+    /** Historical role is the SQL snapshot bound to this exact native ACK, never today's role. */
+    private suspend fun titleAckError(
+        userId: String, conversationId: String, clientId: String, messageId: String,
+        expected: MessageContent,
+    ): MessageError? {
+        val acknowledged = try {
+            native.authenticatedRecord(userId, conversationId, messageId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MessageError.ConfirmationUnknown
+        }
+        if (owner.userId.value != userId) return MessageError.SessionExpired
+        if (acknowledged == null || acknowledged.messageId != messageId ||
+            acknowledged.conversationId != conversationId ||
+            acknowledged.senderId != userId || acknowledged.clientId != clientId
+        ) return MessageError.ConfirmationUnknown
+        if (!acknowledged.senderWasGroupAdmin) return MessageError.ActionNotAllowed
+        val exactTitle = try {
+            acknowledged.toMessage(conversationId).content == expected
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        return if (exactTitle && owner.userId.value == userId) null else MessageError.ConfirmationUnknown
     }
 
     private fun sameAttempt(

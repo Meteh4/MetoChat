@@ -281,6 +281,99 @@ fn delivery<'a>(prepared: &'a PreparedApplication, sender: &'a Member,
 }
 
 #[test]
+fn non_admin_title_ack_can_only_renew_the_private_intent_after_exact_native_confirmation() {
+    use crate::title_intent::TitleIntentError;
+    let fixture = Fixture::new();
+    let mut conversation = CONVERSATION;
+    conversation[6] = 0x41;
+    conversation[8] = 0x81;
+    let mut rejected = [0x31; 16];
+    rejected[6] = 0x41;
+    rejected[8] = 0x81;
+    let mut replacement = [0x32; 16];
+    replacement[6] = 0x42;
+    replacement[8] = 0x82;
+    let prepared = fixture.alice.store.prepare_initial(conversation, BOOTSTRAP, REVISION,
+        &fixture.members, &fixture.claimed()).unwrap();
+    let title_content = |client| {
+        let mut sealed = vec![2u8];
+        sealed.extend_from_slice(&serde_json::to_vec(&serde_json::json!({
+            "conversationId":format_uuid(conversation), "clientId":format_uuid(client),
+            "content": {"type":"com.metoly.metochat.core.model.message.MessageContent.System",
+                "event":{"kind":"TitleChanged","actorName":"","memberName":"","newTitle":"Family"}}
+        })).unwrap());
+        sealed
+    };
+    let original = fixture.alice.store.reserve_group_title(conversation, rejected,
+        "Family", &[BOB]).unwrap();
+    assert_eq!(fixture.alice.store.renew_rejected_group_title(conversation, rejected, replacement),
+        Err(TitleIntentError::Conflict)); // No committed ciphertext or ACK exists yet.
+    let first = fixture.alice.store.prepare_application(conversation, rejected,
+        &title_content(rejected), prepared.group_id, 1, REVISION).unwrap();
+    assert_eq!(fixture.alice.store.renew_rejected_group_title(conversation, rejected, replacement),
+        Err(TitleIntentError::Conflict)); // Prepared is NOT a server ACK.
+    assert_eq!(fixture.alice.store.complete_group_title(conversation), Ok(false));
+    let old_message = [0x61; 16];
+    fixture.alice.store.acknowledge_application(rejected, old_message,
+        1_700_000_000_000_000, false).unwrap();
+    assert_eq!(fixture.alice.store.complete_group_title(conversation), Ok(false));
+    let renewed = fixture.alice.store.renew_rejected_group_title(conversation, rejected,
+        replacement).unwrap();
+    assert_eq!(renewed.conversation_id, original.conversation_id);
+    assert_eq!(renewed.members, original.members);
+    assert_eq!(renewed.title, original.title);
+    assert_eq!(renewed.client_id, replacement);
+    assert_eq!(fixture.alice.store.renew_rejected_group_title(conversation, rejected, replacement),
+        Ok(renewed.clone())); // Lost native reply cannot rotate twice.
+    assert_eq!(fixture.alice.store.load_application(rejected), Ok(Some(first.clone())));
+    assert!(!fixture.alice.store.application_record(conversation, old_message).unwrap().unwrap()
+        .sender_was_group_admin);
+    let reopened = fixture.alice.reopen();
+    assert_eq!(reopened.pending_group_title(), Ok(Some(renewed.clone())));
+    let second = reopened.prepare_application(conversation, replacement,
+        &title_content(replacement), prepared.group_id, 1, REVISION).unwrap();
+    assert_ne!(second.wire, first.wire);
+    assert_eq!(reopened.complete_group_title(conversation), Ok(false));
+    reopened.acknowledge_application(replacement, [0x62; 16],
+        1_700_000_000_000_001, true).unwrap();
+    assert_eq!(reopened.complete_group_title(conversation), Ok(true));
+    assert_eq!(reopened.pending_group_title(), Ok(None));
+    assert_eq!(reopened.load_application(rejected), Ok(Some(first)));
+}
+
+#[test]
+fn an_authorized_old_title_ack_cannot_be_reclassified_for_renewal() {
+    use crate::title_intent::TitleIntentError;
+    let fixture = Fixture::new();
+    let mut conversation = CONVERSATION;
+    conversation[6] = 0x41;
+    conversation[8] = 0x81;
+    let mut client = [0x31; 16];
+    client[6] = 0x41;
+    client[8] = 0x81;
+    let mut next = [0x32; 16];
+    next[6] = 0x42;
+    next[8] = 0x82;
+    let prepared = fixture.alice.store.prepare_initial(conversation, BOOTSTRAP, REVISION,
+        &fixture.members, &fixture.claimed()).unwrap();
+    fixture.alice.store.reserve_group_title(conversation, client, "Family", &[BOB]).unwrap();
+    let mut sealed = vec![2u8];
+    sealed.extend_from_slice(&serde_json::to_vec(&serde_json::json!({
+        "conversationId":format_uuid(conversation), "clientId":format_uuid(client),
+        "content":{"type":"com.metoly.metochat.core.model.message.MessageContent.System",
+            "event":{"kind":"TitleChanged","actorName":"","memberName":"","newTitle":"Family"}}
+    })).unwrap());
+    fixture.alice.store.prepare_application(conversation, client, &sealed,
+        prepared.group_id, 1, REVISION).unwrap();
+    fixture.alice.store.acknowledge_application(client, [0x63; 16],
+        1_700_000_000_000_000, true).unwrap();
+    assert_eq!(fixture.alice.store.renew_rejected_group_title(conversation, client, next),
+        Err(TitleIntentError::Conflict));
+    assert_eq!(fixture.alice.store.pending_group_title().unwrap().unwrap().client_id, client);
+    assert_eq!(fixture.alice.store.complete_group_title(conversation), Ok(true));
+}
+
+#[test]
 fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
     let fixture = Fixture::new();
     let welcome = fixture.prepare().unwrap();

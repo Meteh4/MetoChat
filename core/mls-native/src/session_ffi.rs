@@ -117,6 +117,8 @@ enum SessionOperation {
         member_ids: Vec<String> },
     PendingGroupTitle,
     CompleteGroupTitle { conversation_id: String },
+    RenewRejectedGroupTitle { conversation_id: String, rejected_client_id: String,
+        new_client_id: String },
     PrepareRotation { conversation_id: String, commit_id: String, enabled: bool,
         group_id: String, from_epoch: u64, membership_revision: u32 },
     LoadRotation { commit_id: String },
@@ -400,6 +402,13 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::CompleteGroupTitle { conversation_id } =>
             Ok(json!(store.complete_group_title(uuid(&conversation_id)?)
                 .map_err(title_intent_status)?)),
+        SessionOperation::RenewRejectedGroupTitle { conversation_id, rejected_client_id,
+            new_client_id } => {
+            let renewed = store.renew_rejected_group_title(uuid(&conversation_id)?,
+                uuid(&rejected_client_id)?, uuid(&new_client_id)?)
+                .map_err(title_intent_status)?;
+            Ok(group_title_intent_value(&renewed))
+        }
         SessionOperation::PrepareRotation { conversation_id, commit_id, enabled, group_id,
             from_epoch, membership_revision } => {
             if !enabled { return Err(STALE); }

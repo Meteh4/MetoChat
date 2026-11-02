@@ -52,6 +52,33 @@ internal class MlsApplicationDeliveryTest {
     }
 
     @Test
+    fun aDemotedAuthorCanReadBackAnOldExactAckWithoutAnyNewSend() = runTest {
+        verified = false
+        remote.current = null // The group may have advanced since this historical send.
+        remote.confirmed = remote.reply().copy(senderWasGroupAdmin = true)
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.confirmCommitted(clientId))
+        assertEquals(true, outbox.lastAdminAtSend)
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun missingRelayRowIsDistinctFromAnInexactAckAndReadbackNeverSends() = runTest {
+        assertEquals(MlsDeliveryOutcome.ReadbackMissing, delivery.confirmCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(emptyList(), outbox.acknowledgements)
+    }
+
+    @Test
+    fun readOnlyRecoveryNeedsAnExactNativeOutboxAndWire() = runTest {
+        remote.confirmed = remote.reply().copy(wire = "different-wire")
+        assertEquals(MlsDeliveryOutcome.ConfirmationUnknown, delivery.confirmCommitted(clientId))
+        assertEquals(emptyList(), outbox.acknowledgements)
+        outbox.attempt = null
+        assertEquals(MlsDeliveryOutcome.NoPreparedWire, delivery.confirmCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
     fun missingNativeOutboxNeverConstructsWireFromPlaintext() = runTest {
         outbox.attempt = null
         assertEquals(MlsDeliveryOutcome.NoPreparedWire, delivery.sendCommitted(clientId))

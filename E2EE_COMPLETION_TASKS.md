@@ -285,7 +285,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Recipients suppress a member's title without blocking later valid messages; exact ACK alone
       cannot clear the name intent if the sender was demoted at send time. This relies on the
       server as role authority, NOT as an MLS signer or independent device identity check.
-      T07/T12 acceptance remains open and the independent send gate stays closed.
+    - [x] **Code written (new Rust/Kotlin tests NOT run):** named-group resume now checks
+      native authenticated history first; after a lost native ACK it can read the existing
+      immutable wire back from the relay, bind every field, persist the original send-time role
+      bit, and complete a historically authorized title after the author is demoted, without
+      preparing or transmitting another wire. An exact ACK with a false role bit keeps the
+      intent pending and its title suppressed. Once a fresh admin check permits another attempt,
+      SQLCipher atomically proves that rejected ACK's own exact bound title and false role before
+      renewing ONLY the intent's client ID. Old outbox/history/ratchet remain unchanged; an
+      unconfirmed or authorized old send cannot be renewed. A missing relay row is distinct from
+      a mismatched ACK: only the normal, currently authorized/verified sender may retry its exact
+      previously persisted wire and client ID, never advance a new ratchet on readback. The
+      replacement title still goes through independent verification and the ordinary MLS sender/
+      server role snapshot; a lost
+      renewal response resumes the native ID rather than guessing another. Kotlin/Rust regression
+      tests were added but have NOT been compiled or run in this sandbox. T07/T12 acceptance,
+      live multi-device interoperability and the independent send gate remain open.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same

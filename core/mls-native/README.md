@@ -11,10 +11,15 @@ private-title-intent/role-snapshot migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided. A single outstanding named
-MLS group now reserves its title, random conversation UUID, sorted members and immutable
-message-client UUID in this owner-bound SQLCipher vault **before** the idempotent group RPC.
-The v2 ABI returns the same reservation after restart; only the exact ACKed, bound own MLS
-system event in authenticated local history can clear it. The relay and Room receive no title.
+MLS group now reserves its title, random conversation UUID, sorted members and an initially
+immutable message-client UUID in this owner-bound SQLCipher vault **before** the idempotent group
+RPC. The v2 ABI returns the same reservation after restart; only the exact ACKed, bound own MLS
+system event with the send-time admin bit in authenticated local history can clear it. A lost
+native ACK can be recovered by reading back the exact old relay wire without sending again.
+An exact ACK with a false admin bit instead leaves the title hidden and the intent pending;
+only the native vault can atomically renew its client ID after proving that historical rejection.
+The old outbox/history/ratchet stay intact and the new attempt still requires independent device
+verification and a fresh administrator check. The relay and Room receive no title.
 This v11 code and its Rust/Kotlin tests have NOT been compiled or device-tested here. The
 server snapshots each sender's group-admin role while serializing the exact opaque send, and
 SQLCipher preserves that bit beside the MLS-authenticated sender across restart. Recipients

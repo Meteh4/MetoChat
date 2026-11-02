@@ -50,6 +50,7 @@ internal class MlsNamedGroupCreation(
     private val identity: DeviceIdentity,
     private val ioDispatcher: CoroutineDispatcher,
     private val isCurrentAdmin: suspend (String, String) -> Boolean,
+    private val confirmTitle: suspend (MlsGroupTitleIntent, String) -> MlsTitleReadbackOutcome,
     private val sendTitle: suspend (MlsGroupTitleIntent, String) -> MlsTextSendOutcome,
 ) {
     private val mutex = Mutex()
@@ -234,6 +235,42 @@ internal class MlsNamedGroupCreation(
             if (!cleared) return MlsNamedGroupOutcome.Unavailable
         }
         if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        // A title that was already ACKed while this author was an administrator remains valid
+        // after a later demotion. Native completion requires the exact sealed event and the
+        // server's immutable send-time admin bit; it does NOT prepare or publish a new wire.
+        val alreadyAcknowledged = try {
+            titleStore.completeGroupTitle(userId, intent.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        if (alreadyAcknowledged) return MlsNamedGroupOutcome.Ready(intent.conversationId)
+        // An ACK might have reached the relay immediately before the process died. Check ONLY
+        // the exact native outbox and server row before today's role check: a demotion does not
+        // invalidate a title legitimately sent while the author was an administrator.
+        val readback = try {
+            confirmTitle(intent, userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        when (readback) {
+            is MlsTitleReadbackOutcome.Confirmed ->
+                return completeConfirmedTitle(userId, titleStore, intent)
+            is MlsTitleReadbackOutcome.Failed -> if (readback.reason != MessageError.ActionNotAllowed) {
+                return when (readback.reason) {
+                    MessageError.SessionExpired -> MlsNamedGroupOutcome.SessionChanged
+                    MessageError.Network -> MlsNamedGroupOutcome.RemoteUnavailable
+                    else -> MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+                }
+            }
+            MlsTitleReadbackOutcome.NotPrepared, MlsTitleReadbackOutcome.RetryExisting -> Unit
+        }
+        val historicallyRejected = readback == MlsTitleReadbackOutcome.Failed(MessageError.ActionNotAllowed)
         val admin = try {
             isCurrentAdmin(userId, intent.conversationId)
         } catch (cancelled: CancellationException) {
@@ -243,8 +280,27 @@ internal class MlsNamedGroupCreation(
         }
         if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
         if (!admin) return MlsNamedGroupOutcome.PermissionDenied
+        val titleToSend = if (historicallyRejected) {
+            // Native reopens the exact old ACK and verifies its FALSE send-time role in the
+            // same SQLCipher transaction that changes ONLY the pending intent's client ID.
+            // No Kotlin/relay role claim is permitted to erase or authorize the old event.
+            val replacementId = Uuid.random().toString()
+            val renewed = try {
+                titleStore.renewRejectedGroupTitle(userId, intent.conversationId,
+                    intent.clientId, replacementId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+            }
+            if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+            if (renewed.conversationId != intent.conversationId || renewed.clientId != replacementId ||
+                renewed.memberIds != intent.memberIds || renewed.title != intent.title
+            ) return MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+            renewed
+        } else intent
         val result = try {
-            sendTitle(intent, userId)
+            sendTitle(titleToSend, userId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -252,17 +308,7 @@ internal class MlsNamedGroupCreation(
         }
         if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
         return when (result) {
-            is MlsTextSendOutcome.Confirmed -> {
-                val completed = try {
-                    titleStore.completeGroupTitle(userId, intent.conversationId)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    false
-                }
-                if (completed && owner.userId.value == userId) MlsNamedGroupOutcome.Ready(intent.conversationId)
-                else MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
-            }
+            is MlsTextSendOutcome.Confirmed -> completeConfirmedTitle(userId, titleStore, titleToSend)
             is MlsTextSendOutcome.Failed -> when (result.reason) {
                 MessageError.VerificationRequired -> MlsNamedGroupOutcome.VerificationRequired(intent.conversationId)
                 MessageError.ConfirmationUnknown -> MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
@@ -272,6 +318,21 @@ internal class MlsNamedGroupCreation(
                 else -> MlsNamedGroupOutcome.Unavailable
             }
         }
+    }
+
+    private suspend fun completeConfirmedTitle(
+        userId: String, titleStore: MlsNativeGroupTitleStore, intent: MlsGroupTitleIntent,
+    ): MlsNamedGroupOutcome {
+        val completed = try {
+            titleStore.completeGroupTitle(userId, intent.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        return if (completed) MlsNamedGroupOutcome.Ready(intent.conversationId)
+        else MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
     }
 
     private fun canonicalUuid(value: String): Boolean =

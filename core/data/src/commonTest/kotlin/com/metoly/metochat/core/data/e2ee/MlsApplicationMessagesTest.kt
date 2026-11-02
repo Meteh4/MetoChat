@@ -130,6 +130,67 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun committedTitleIsRecoveredByExactReadbackAfterDemotionWithoutASend() = runTest {
+        val title = "Family plans"
+        val intent = MlsGroupTitleIntent(conversation, client, listOf(bob), title)
+        val plaintext = SealedContent.encodeMls(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", title,
+        )), SealedContent.Context(conversation, client))
+        val wire = native.prepareContent(alice, conversation, client, plaintext, requireNotNull(remote.current)).prepared
+        remote.rows += remote.row("99999999-9999-9999-9999-999999999999", client, conversation, alice,
+            senderDeviceId = device, wire = wire.wire, senderWasGroupAdmin = true).copy(roster = wire.roster)
+        verified = false
+        remote.current = null
+        val service = service()
+        assertEquals(MlsTitleReadbackOutcome.Confirmed(remote.rows.single().id), service.confirmGroupTitle(intent, alice))
+        assertEquals(1, native.prepareCalls) // Only the manually committed previous attempt.
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(true, native.authenticatedRecord(alice, conversation, remote.rows.single().id)?.senderWasGroupAdmin)
+        assertEquals(MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown),
+            service.confirmGroupTitle(intent.copy(title = "Other family"), alice))
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun absentRelayAckRetriesOnlyTheOriginalWireThroughTheVerifiedSender() = runTest {
+        val intent = MlsGroupTitleIntent(conversation, client, listOf(bob), "Family plans")
+        val content = SealedContent.encodeMls(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", intent.title,
+        )), SealedContent.Context(conversation, client))
+        val original = native.prepareContent(alice, conversation, client, content,
+            requireNotNull(remote.current)).prepared
+        val service = service()
+        assertEquals(MlsTitleReadbackOutcome.RetryExisting, service.confirmGroupTitle(intent, alice))
+        assertEquals(emptyList(), remote.sent)
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendGroupTitle(conversation, intent.title, alice, client))
+        assertEquals(emptyList(), remote.sent)
+        verified = true
+        remote.senderWasGroupAdmin = true
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendGroupTitle(conversation, intent.title, alice, client))
+        assertEquals(listOf(original), remote.sent)
+        assertEquals(1, native.prepareCalls)
+    }
+
+    @Test
+    fun unauthorizedTitleReadbackStaysHiddenAndDoesNotPrepareAnotherWire() = runTest {
+        val intent = MlsGroupTitleIntent(conversation, client, listOf(bob), "Family plans")
+        assertEquals(MlsTitleReadbackOutcome.NotPrepared, service().confirmGroupTitle(intent, alice))
+        val content = SealedContent.encodeMls(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", intent.title,
+        )), SealedContent.Context(conversation, client))
+        val wire = native.prepareContent(alice, conversation, client, content, requireNotNull(remote.current)).prepared
+        remote.rows += remote.row("99999999-9999-9999-9999-999999999999", client, conversation, alice,
+            senderDeviceId = device, wire = wire.wire, senderWasGroupAdmin = false).copy(roster = wire.roster)
+        assertEquals(MlsTitleReadbackOutcome.Failed(MessageError.ActionNotAllowed),
+            service().confirmGroupTitle(intent, alice))
+        assertNull(native.authenticatedRecord(alice, conversation, remote.rows.single().id)?.toVisibleMessage(conversation))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
     fun demotionAtSendDoesNotAcknowledgeANamedTitleAsReady() = runTest {
         val outcome = service().sendGroupTitle(conversation, "Family plans", alice)
         assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), outcome)

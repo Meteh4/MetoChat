@@ -39,6 +39,8 @@ internal class MlsNamedGroupCreationTest {
     }
     private var admin = true
     private var sendResult: MlsTextSendOutcome = MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+    private var readbackResult: MlsTitleReadbackOutcome = MlsTitleReadbackOutcome.NotPrepared
+    private val readbacks = mutableListOf<MlsGroupTitleIntent>()
     private val sent = mutableListOf<MlsGroupTitleIntent>()
 
     private fun coordinator(store: MlsNativeSessionStore? = native) = MlsNamedGroupCreation(
@@ -47,6 +49,22 @@ internal class MlsNamedGroupCreationTest {
         activation = store?.let { MlsInitialActivation(welcome, application, it, owner) },
         intents = intents, owner = owner, identity = identity, ioDispatcher = Dispatchers.Default,
         isCurrentAdmin = { user, _ -> admin && user == owner.userId.value },
+        confirmTitle = { intent, user ->
+            check(user == fixture.alice)
+            readbacks += intent
+            when (readbackResult) {
+                is MlsTitleReadbackOutcome.Confirmed -> {
+                    native.acked = true
+                    native.adminAtSend = true
+                }
+                MlsTitleReadbackOutcome.Failed(MessageError.ActionNotAllowed) -> {
+                    native.acked = true
+                    native.adminAtSend = false
+                }
+                else -> Unit
+            }
+            readbackResult
+        },
         sendTitle = { intent, user ->
             check(user == fixture.alice)
             sent += intent
@@ -183,6 +201,115 @@ internal class MlsNamedGroupCreationTest {
     }
 
     @Test
+    fun demotionAfterAnAuthorizedAckCanFinishTheSameTitleWithoutResending() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        val first = coordinator()
+        val pendingOutcome = first.create("Family", listOf(fixture.bob))
+        val pending = requireNotNull(native.intent)
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(pending.conversationId), pendingOutcome)
+        assertEquals(listOf(pending), sent)
+        // An exact send was durably acknowledged just before the process stopped. The author
+        // was an admin THEN but has since lost that role; a retry must not transmit anything.
+        native.acked = true
+        admin = false
+        assertEquals(MlsNamedGroupOutcome.Ready(pending.conversationId), coordinator().resumePending())
+        assertNull(native.intent)
+        assertEquals(listOf(pending), sent)
+        assertEquals(1, native.completions)
+    }
+
+    @Test
+    fun lostNativeAckCanBeReadBackAfterDemotionWithoutResendingTheWire() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        val first = coordinator()
+        val pendingOutcome = first.create("Family", listOf(fixture.bob))
+        val pending = requireNotNull(native.intent)
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(pending.conversationId), pendingOutcome)
+        assertEquals(listOf(pending), sent)
+        assertEquals(false, native.acked)
+        // The relay did commit this exact wire with the old admin bit, but the native ACK
+        // response vanished. Readback is not a second send, even if today's role is different.
+        readbackResult = MlsTitleReadbackOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        admin = false
+        assertEquals(MlsNamedGroupOutcome.Ready(pending.conversationId), coordinator().resumePending())
+        assertEquals(listOf(pending, pending), readbacks)
+        assertEquals(listOf(pending), sent)
+        assertNull(native.intent)
+        assertEquals(1, native.completions)
+    }
+
+    @Test
+    fun inexactOrUnavailableReadbackNeverResendsOrRotatesAnUncertainWire() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        coordinator().create("Family", listOf(fixture.bob))
+        val pending = requireNotNull(native.intent)
+        readbackResult = MlsTitleReadbackOutcome.Failed(MessageError.ConfirmationUnknown)
+        admin = true
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(pending.conversationId),
+            coordinator().resumePending())
+        assertEquals(listOf(pending), sent)
+        assertEquals(pending, native.intent)
+        assertTrue(native.renewedFrom.isEmpty())
+    }
+
+    @Test
+    fun uncommittedRelayWireMayOnlyRetryItsSameIdAfterTheCurrentAdminAndTrustChecks() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        coordinator().create("Family", listOf(fixture.bob))
+        val pending = requireNotNull(native.intent)
+        readbackResult = MlsTitleReadbackOutcome.RetryExisting
+        admin = false
+        assertEquals(MlsNamedGroupOutcome.PermissionDenied, coordinator().resumePending())
+        assertEquals(listOf(pending), sent)
+        admin = true
+        sendResult = MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+        assertEquals(MlsNamedGroupOutcome.VerificationRequired(pending.conversationId),
+            coordinator().resumePending())
+        assertEquals(listOf(pending, pending), sent)
+        assertTrue(native.renewedFrom.isEmpty())
+        sendResult = MlsTextSendOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        assertEquals(MlsNamedGroupOutcome.Ready(pending.conversationId), coordinator().resumePending())
+        assertEquals(listOf(pending.clientId, pending.clientId, pending.clientId), sent.map { it.clientId })
+        assertTrue(native.renewedFrom.isEmpty())
+    }
+
+    @Test
+    fun rejectedAckWaitsForAdminThenReservesANewClientWithoutAuthorizingTheOldEvent() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+        coordinator().create("Family", listOf(fixture.bob))
+        val rejected = requireNotNull(native.intent)
+        readbackResult = MlsTitleReadbackOutcome.Failed(MessageError.ActionNotAllowed)
+        admin = false
+        assertEquals(MlsNamedGroupOutcome.PermissionDenied, coordinator().resumePending())
+        assertEquals(rejected, native.intent)
+        assertTrue(native.renewedFrom.isEmpty())
+        admin = true
+        sendResult = MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+        assertEquals(MlsNamedGroupOutcome.VerificationRequired(rejected.conversationId), coordinator().resumePending())
+        val renewed = requireNotNull(native.intent)
+        assertTrue(renewed.clientId != rejected.clientId)
+        assertEquals(rejected.copy(clientId = renewed.clientId), renewed)
+        assertEquals(listOf(rejected.clientId), native.renewedFrom)
+        assertEquals(listOf(rejected, renewed), sent)
+        assertEquals(0, native.completions)
+        // The new attempt still needs independent verification, and after restart retains its
+        // new client ID rather than legitimizing or resending the historically rejected one.
+        readbackResult = MlsTitleReadbackOutcome.NotPrepared
+        native.adminAtSend = true
+        sendResult = MlsTextSendOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        assertEquals(MlsNamedGroupOutcome.Ready(rejected.conversationId), coordinator().resumePending())
+        assertEquals(listOf(rejected, renewed, renewed), sent)
+        assertEquals(listOf(rejected.clientId), native.renewedFrom)
+        assertEquals(1, native.completions)
+        assertNull(native.intent)
+    }
+
+    @Test
     fun changedOwnerAfterRemoteCommitStopsBeforeWelcomeOrTitle() = runTest {
         creation.onRequest = { owner.userId.value = fixture.bob }
         assertEquals(MlsNamedGroupOutcome.SessionChanged,
@@ -216,6 +343,7 @@ internal class MlsNamedGroupCreationTest {
         var intent: MlsGroupTitleIntent? = null
         var reservations = 0
         var completions = 0
+        val renewedFrom = mutableListOf<String>()
         var acked = false
         var adminAtSend = true
         var enrolled: Boolean
@@ -233,6 +361,16 @@ internal class MlsNamedGroupCreationTest {
         override suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent? {
             check(ownerId == owner && enrolled)
             return intent
+        }
+        override suspend fun renewRejectedGroupTitle(
+            ownerId: String, conversationId: String, rejectedClientId: String, newClientId: String,
+        ): MlsGroupTitleIntent {
+            check(ownerId == owner && intent?.conversationId == conversationId &&
+                intent?.clientId == rejectedClientId && newClientId != rejectedClientId &&
+                acked && !adminAtSend)
+            renewedFrom += rejectedClientId
+            acked = false
+            return requireNotNull(intent).copy(clientId = newClientId).also { intent = it }
         }
         override suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean {
             check(ownerId == owner)

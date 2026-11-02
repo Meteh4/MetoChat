@@ -157,8 +157,15 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   pending_group_title: no other fields; returns that reservation or null after a restart.
  *   complete_group_title: conversation_id; true ONLY if the exact reserved client ID has a
  *     server-ACKed, locally authenticated own MLS TitleChanged event with the reserved name
- *     AND the immutable send-time server administrator bit set in SQLCipher.
+ *     AND the immutable send-time server administrator bit set in SQLCipher. An exact ACK with
+ *     a false admin bit returns false, preserving the pending intent and old history.
  *     A Kotlin/network acknowledgment by itself cannot erase the private retry state.
+ *   renew_rejected_group_title: conversation_id,rejected_client_id,new_client_id (fresh v4 UUID).
+ *     In one SQLCipher transaction, reopen the exact old native ACK and canonical title,
+ *     require its historical admin bit FALSE, then change ONLY the pending intent's client ID.
+ *     A missing/unconfirmed/authorized/different old wire cannot be renewed. The old outbox,
+ *     MLS sender ratchet and sealed history remain untouched. This does NOT authorize a send;
+ *     the host must independently verify the current device roster and role before any new wire.
  *   prepare_rotation: conversation_id,commit_id,enabled,group_id,from_epoch,
  *     membership_revision. Only unchanged, already pinned roster; previous group state and exact
  *     Commit wire are persisted together before returning. No membership edit/Welcome support.
@@ -203,9 +210,10 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     content (Base64). read_draft / clear_draft: conversation_id.
  *
  * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
- * `reserve_group_title` / `pending_group_title` yield {conversation_id,client_id,
- * member_ids:[uuid],title:"Base64 UTF-8"} or null for pending; `complete_group_title`
- * yields a boolean. These private results are NEVER sent to the Supabase relay or Room.
+ * `reserve_group_title` / `pending_group_title` / `renew_rejected_group_title` yield
+ * {conversation_id,client_id,member_ids:[uuid],title:"Base64 UTF-8"} or null for pending;
+ * `complete_group_title` yields a boolean. These private results are NEVER sent to the
+ * Supabase relay or Room.
  * `prepare_initial` / `load_initial` yield {ownerId,prepared:MlsPreparedWelcomeDto} or null;
  * `prepare_rotation` / `load_rotation` yield {ownerId,prepared:MlsPreparedEpochCommitDto}
  * or null; `pending_rotations` yields an array of these. `unacked_rotations` yields an array of

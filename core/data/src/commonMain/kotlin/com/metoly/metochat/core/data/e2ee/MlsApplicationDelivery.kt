@@ -39,6 +39,9 @@ internal sealed interface MlsDeliveryOutcome {
     @Serializable data object VerificationRequired : MlsDeliveryOutcome
     @Serializable data object StaleEpoch : MlsDeliveryOutcome
     @Serializable data object RetryExactWire : MlsDeliveryOutcome
+    /** Read-only lookup found no committed row; only the normal verified sender may retry its
+     * already persisted wire. This is NOT evidence the wire can be re-encrypted or discarded. */
+    @Serializable data object ReadbackMissing : MlsDeliveryOutcome
     @Serializable data object ConfirmationUnknown : MlsDeliveryOutcome
 }
 
@@ -57,6 +60,33 @@ internal class MlsApplicationDelivery(
     private val owner: LocalDataOwner,
     private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
 ) {
+    /** Read-only recovery of a PREVIOUSLY persisted wire. A demoted group author may confirm
+     * their historical authorized title, but cannot use this method to prepare or send a new one.
+     * No relay-state read or verification callback is a substitute for the exact native outbox. */
+    suspend fun confirmCommitted(clientId: String): MlsDeliveryOutcome {
+        val userId = owner.userId.value ?: return MlsDeliveryOutcome.SessionChanged
+        if (clientId.isBlank()) return MlsDeliveryOutcome.NoPreparedWire
+        val attempt = try {
+            outbox.load(clientId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsDeliveryOutcome.ProtectedStoreUnavailable
+        } ?: return MlsDeliveryOutcome.NoPreparedWire
+        val prepared = attempt.prepared
+        if (attempt.ownerId != userId || owner.userId.value != userId) return MlsDeliveryOutcome.SessionChanged
+        if (prepared.clientId != clientId || prepared.conversationId.isBlank() ||
+            prepared.groupId.isBlank() || prepared.senderDeviceId.isBlank() ||
+            prepared.epoch <= 0 || prepared.membershipRevision <= 0 ||
+            prepared.wireVersion != 1 || prepared.wire.isBlank() || prepared.roster.isEmpty()
+        ) return MlsDeliveryOutcome.ConfirmationUnknown
+        return when (val found = confirm(prepared)) {
+            is Confirmation.Found -> acknowledgeIfExact(userId, attempt, found.message)
+            Confirmation.Missing -> MlsDeliveryOutcome.ReadbackMissing
+            Confirmation.Unavailable -> MlsDeliveryOutcome.RetryExactWire
+        }
+    }
+
     suspend fun sendCommitted(clientId: String): MlsDeliveryOutcome {
         val userId = owner.userId.value ?: return MlsDeliveryOutcome.SessionChanged
         val attempt = try {

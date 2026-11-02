@@ -1,6 +1,7 @@
 //! A named group's owner-bound, SQLCipher-only creation intent. The title is persisted BEFORE
-//! requesting a group ID from the relay. Both the requested conversation ID and title-client ID
-//! are immutable across retries; no title, draft, or key goes into Room or an RPC argument.
+//! requesting a group ID from the relay. A committed title-client ID is immutable; only an
+//! exact, historically unauthorized ACK can atomically renew the pending intent with a fresh ID.
+//! No title, draft, or key goes into Room or an RPC argument.
 
 use rusqlite::{params, OptionalExtension};
 
@@ -113,6 +114,51 @@ impl MlsDeviceStore {
         Ok(Some(GroupTitleIntent { conversation_id, client_id, members: parsed, title }))
     }
 
+    /// Retire ONLY the pending intent's client ID after its exact own title was durably ACKed
+    /// with a FALSE historical admin bit. The old outbox/history and its MLS sender ratchet
+    /// remain immutable. A lost reply observes the new intent on restart; without this atomic
+    /// proof a changed role or an unconfirmed send must never mint a replacement ciphertext.
+    pub fn renew_rejected_group_title(
+        &self, conversation: [u8; 16], rejected_client: [u8; 16], new_client: [u8; 16],
+    ) -> Result<GroupTitleIntent, TitleIntentError> {
+        if !v4(&conversation) || !v4(&rejected_client) || !v4(&new_client) ||
+            rejected_client == new_client || conversation == new_client
+        { return Err(TitleIntentError::InvalidInput); }
+        let tx = Transaction::begin(self.connection()).map_err(|_| TitleIntentError::Storage)?;
+        let intent = self.pending_group_title()?.ok_or(TitleIntentError::Conflict)?;
+        if intent.conversation_id != conversation { return Err(TitleIntentError::Conflict); }
+        if intent.client_id == new_client {
+            tx.commit().map_err(|_| TitleIntentError::Storage)?;
+            return Ok(intent); // The earlier native transaction committed before its reply was lost.
+        }
+        if intent.client_id != rejected_client { return Err(TitleIntentError::Conflict); }
+        let row: Option<Vec<u8>> = self.connection().query_row(
+            "select message_id from mls_send_outbox where client_id=?1 and conversation_id=?2
+                and message_id is not null and created_at_us is not null",
+            params![rejected_client.as_slice(), conversation.as_slice()], |r| r.get(0),
+        ).optional()?;
+        let id = row.ok_or(TitleIntentError::Conflict)?;
+        let message_id: [u8; 16] = id.try_into().map_err(|_| TitleIntentError::CorruptState)?;
+        let opened = self.application_record(conversation, message_id)?
+            .ok_or(TitleIntentError::CorruptState)?;
+        if opened.client_id != rejected_client || opened.sender_id != self.owner() ||
+            opened.sender_device_id != self.device_id() ||
+            !is_exact_group_title(&opened.content, &intent)
+        { return Err(TitleIntentError::CorruptState); }
+        if opened.sender_was_group_admin { return Err(TitleIntentError::Conflict); }
+        let used: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_send_outbox where client_id=?1)",
+            params![new_client.as_slice()], |r| r.get(0),
+        )?;
+        if used != 0 { return Err(TitleIntentError::Conflict); }
+        if self.connection().execute(
+            "update mls_group_title_intent set client_id=?1 where conversation_id=?2 and client_id=?3",
+            params![new_client.as_slice(), conversation.as_slice(), rejected_client.as_slice()],
+        )? != 1 { return Err(TitleIntentError::CorruptState); }
+        tx.commit().map_err(|_| TitleIntentError::Storage)?;
+        Ok(GroupTitleIntent { client_id: new_client, ..intent })
+    }
+
     /// A Kotlin success is not sufficient to erase the intent: reopen the exact committed own
     /// MLS record, require a sealed canonical title event with the reserved client ID, and only
     /// then remove the recovery data. A lost reply retries the *same* ID and ratchet outbox.
@@ -132,9 +178,12 @@ impl MlsDeviceStore {
         let opened = self.application_record(conversation, message_id)?
             .ok_or(TitleIntentError::CorruptState)?;
         if opened.client_id != intent.client_id || opened.sender_id != self.owner() ||
-            opened.sender_device_id != self.device_id() || !opened.sender_was_group_admin ||
+            opened.sender_device_id != self.device_id() ||
             !is_exact_group_title(&opened.content, &intent)
         { return Err(TitleIntentError::CorruptState); }
+        // A real, exact non-admin send is not corrupted history. Keep this intent pending so
+        // the caller can only rotate it after fresh authorization, never erase or retry its ID.
+        if !opened.sender_was_group_admin { return Ok(false); }
         if self.connection().execute("delete from mls_group_title_intent where conversation_id=?1",
             params![conversation.as_slice()])? != 1 { return Err(TitleIntentError::CorruptState); }
         tx.commit().map_err(|_| TitleIntentError::Storage)?;

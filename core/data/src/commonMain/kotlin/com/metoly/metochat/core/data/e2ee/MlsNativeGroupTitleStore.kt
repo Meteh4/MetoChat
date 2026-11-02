@@ -26,6 +26,12 @@ internal interface MlsNativeGroupTitleStore {
 
     suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent?
 
+    /** The native vault must prove the old title's exact ACK and historical NON-admin role
+     * before atomically reserving a different client ID. Never rewrite or delete its outbox. */
+    suspend fun renewRejectedGroupTitle(
+        ownerId: String, conversationId: String, rejectedClientId: String, newClientId: String,
+    ): MlsGroupTitleIntent
+
     /** Return true ONLY if the committed, ACKed own sealed history contains the exact reserved
      * title and client ID. A Kotlin success response alone must never discard a pending intent. */
     suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean

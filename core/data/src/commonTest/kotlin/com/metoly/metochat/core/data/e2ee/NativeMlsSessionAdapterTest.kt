@@ -157,6 +157,13 @@ internal class NativeMlsSessionAdapterTest {
                     put("member_ids", command.getValue("member_ids"))
                 }.also { groupTitleIntent = it }
                 "pending_group_title" -> groupTitleIntent ?: JsonNull
+                "renew_rejected_group_title" -> buildJsonObject {
+                    val old = requireNotNull(groupTitleIntent).jsonObject
+                    check(old.getValue("conversation_id") == command.getValue("conversation_id"))
+                    check(old.getValue("client_id") == command.getValue("rejected_client_id"))
+                    old.forEach { (name, value) -> put(name, value) }
+                    put("client_id", command.getValue("new_client_id"))
+                }.also { groupTitleIntent = it }
                 "complete_group_title" -> JsonPrimitive(titleAcknowledged && groupTitleIntent != null).also {
                     if (titleAcknowledged) groupTitleIntent = null
                 }
@@ -247,6 +254,33 @@ internal class NativeMlsSessionAdapterTest {
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> {
             adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), title)
+        }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun rejectedTitleRenewalUsesOnlyTheOwnerBoundNativeAbiAndNewClientId() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val reserved = adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), "Family")
+        val nextId = "66666666-6666-4666-8666-666666666666"
+        val renewed = adapter.renewRejectedGroupTitle(alice, conversation, client, nextId)
+        assertEquals(reserved.copy(clientId = nextId), renewed)
+        assertEquals(renewed, adapter.pendingGroupTitle(alice))
+        val request = bridge.requests.first { it.jsonObject["operation"]?.jsonPrimitive?.content ==
+            "renew_rejected_group_title" }.jsonObject
+        assertEquals(alice, request.getValue("owner_id").jsonPrimitive.content)
+        assertEquals(client, request.getValue("rejected_client_id").jsonPrimitive.content)
+        assertEquals(nextId, request.getValue("new_client_id").jsonPrimitive.content)
+        assertFalse(request.containsKey("title"))
+        assertFailsWith<IllegalArgumentException> {
+            adapter.renewRejectedGroupTitle(alice, conversation, nextId, nextId)
+        }
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> {
+            adapter.renewRejectedGroupTitle(alice, conversation, client,
+                "77777777-7777-4777-8777-777777777777")
         }
         assertEquals(calls, bridge.requests.size)
     }
