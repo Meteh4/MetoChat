@@ -13,6 +13,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsNativeIdentityCode
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
@@ -380,6 +381,43 @@ class OfflineFirstMessageRepositoryTest {
         assertTrue(outboxDao.rows.value.isEmpty(), "An MLS draft cannot enter Room before routing")
         assertTrue(repository.requiresSealedSend(conversationId))
         assertFalse(repository.hasActiveGroupEncryption(conversationId))
+    }
+
+    @Test
+    fun `MLS device comparison uses the native owner tree only on the MLS route`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val phoneCode = "54321 ".repeat(8).trim()
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply {
+            identityCodes = listOf(
+                MlsNativeIdentityCode(ME, "alice-phone-01", "12345 ".repeat(8).trim(), false, true),
+                MlsNativeIdentityCode(PEER, "bob-phone-01", phoneCode, false, false),
+                MlsNativeIdentityCode(PEER, "bob-tablet-02", "67890 ".repeat(8).trim(), false, false),
+            )
+        }
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
+            owner, backgroundScope, verifiedForSend = { _, _ -> false },
+        )
+        val mlsRepository = repository(mlsMessages = mls)
+        assertEquals(3, mlsRepository.mlsDeviceIdentities(conversationId)?.size)
+        assertTrue(mlsRepository.compareMlsDeviceIdentity(conversationId, UserId(PEER),
+            "bob-phone-01", phoneCode))
+        val after = mlsRepository.mlsDeviceIdentities(conversationId)!!
+        assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
+        assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
+        assertTrue(mlsRepository.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"))
+        assertTrue(mlsRepository.mlsDeviceIdentities(conversationId)!!.none { it.independentlyChecked })
+
+        mlsRemote.protectedConversations.clear()
+        native.localGroup = false
+        val legacy = repository(mlsMessages = mls)
+        assertNull(legacy.mlsDeviceIdentities(conversationId))
+        assertFalse(legacy.compareMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01", phoneCode))
+        assertFalse(legacy.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"))
+        assertEquals(1, native.comparedIdentities.size)
+        assertEquals(1, native.revokedIdentities.size)
     }
 
     @Test

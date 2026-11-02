@@ -182,6 +182,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       draft. Kotlin regressions cover those cases, but were not compiled here. This is protocol
       isolation, **not** the independent MLS identity ceremony or a send permit;
       `isVerifiedForSend` remains false.
+    - [x] **Code written (Rust/Kotlin builds and devices NOT run):** native SQLCipher v9 adds a
+      separate, additive per-(account, installation, signer) independent-comparison receipt
+      without elevating first-observed pins. The v2 ABI derives an eight-group, 128-bit
+      domain-separated signer code from the current installation and from the *signed current*
+      tree, refuses missing/changed/pending groups and self-approval, stores only an exact code
+      comparison, revokes an earlier receipt on mismatch, and permits explicit local revocation.
+      The KMP adapter, real MLS-only message repository route and chat direct/group menu expose a
+      distinct MLS device dialog. It shows this installation's code to a person checking it out
+      of band, but deliberately does NOT reveal the peer's expected code next to the entry field.
+      Each installation—including another device of the same account—must be checked separately.
+      A signed device-removal or signer-change Commit also revokes that device's stored approval
+      in the native transaction, so re-adding it never inherits an old local comparison.
+      Native three-installation/ABI/migration and Kotlin adapter/repository/ViewModel regressions
+      were added but NOT executed. A local receipt is NOT end-to-end enrollment review, complete
+      live roster reconciliation, cross-platform proof or send authorization: the UI/native
+      `isVerifiedForSend` gates stay closed even after all visible devices are compared.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

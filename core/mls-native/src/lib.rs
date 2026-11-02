@@ -18,6 +18,7 @@ pub mod initial;
 pub mod media;
 pub mod membership;
 pub mod session_ffi;
+pub mod verification;
 
 use std::{collections::BTreeSet, fmt::Write as _, path::Path, rc::Rc};
 
@@ -29,9 +30,17 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only additive local preference/media/epoch-ledger/join/membership migrations (v2…v7→v8).
-// Unknown formats stop before writes; never replace an identity, pin or MLS ratchet.
-const STORE_FORMAT: i64 = 8;
+// Only additive local migrations (v2…v8→v9). An independent device comparison is
+// separate from first-observed pins; neither replaces an MLS signer or ratchet.
+const STORE_FORMAT: i64 = 9;
+const LOCAL_VERIFICATION_SCHEMA: &str = "
+    create table mls_device_verification (
+        user_id blob not null check (length(user_id)=16),
+        device_id text not null check (length(device_id) between 8 and 128),
+        signature_key blob not null check (length(signature_key)=32),
+        primary key(user_id,device_id)
+    );
+";
 const LOCAL_MEMBERSHIP_SCHEMA: &str = "
     create table mls_membership_intent (
         commit_id blob primary key not null check (length(commit_id)=16),
@@ -374,6 +383,7 @@ impl MlsDeviceStore {
         store.connection.execute_batch(LOCAL_EPOCH_SCHEMA)?;
         store.connection.execute_batch(LOCAL_EPOCH_JOIN_SCHEMA)?;
         store.connection.execute_batch(LOCAL_MEMBERSHIP_SCHEMA)?;
+        store.connection.execute_batch(LOCAL_VERIFICATION_SCHEMA)?;
         store.connection.pragma_update(None, "user_version", STORE_FORMAT)?;
         signer.store(store.storage()).map_err(|_| StoreError::Storage)?;
         store.connection.execute(
@@ -393,7 +403,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && !matches!(version, 2..=7) {
+        if version != STORE_FORMAT && !matches!(version, 2..=8) {
             return Err(StoreError::IncompleteIdentity);
         }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
@@ -413,7 +423,7 @@ impl MlsDeviceStore {
             return Err(StoreError::IncompleteIdentity);
         }
         // Existing personal tables must already be intact BEFORE any upgrade. A missing table in
-        // a marked v3/v4/v5/v6/v7/v8 database is corruption, not an opportunity to reconstruct its data.
+        // a marked v3/v4/v5/v6/v7/v8/v9 database is corruption, not an opportunity to reconstruct its data.
         if version >= 3 {
             connection.prepare("select message_id,conversation_id,created_at_us from mls_message_star limit 1")
                 .map_err(|_| StoreError::IncompleteIdentity)?;
@@ -443,6 +453,10 @@ impl MlsDeviceStore {
                 connection.prepare(sql).map_err(|_| StoreError::IncompleteIdentity)?;
             }
         }
+        if version >= 9 {
+            connection.prepare("select user_id,device_id,signature_key from mls_device_verification limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+        }
         // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
         // older file. The only upgrades are additive: no ciphertext, ratchet or pin is rewritten.
         if version != STORE_FORMAT {
@@ -453,6 +467,7 @@ impl MlsDeviceStore {
             if version < 6 { connection.execute_batch(LOCAL_EPOCH_SCHEMA)?; }
             if version < 7 { connection.execute_batch(LOCAL_EPOCH_JOIN_SCHEMA)?; }
             if version < 8 { connection.execute_batch(LOCAL_MEMBERSHIP_SCHEMA)?; }
+            if version < 9 { connection.execute_batch(LOCAL_VERIFICATION_SCHEMA)?; }
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
@@ -467,6 +482,8 @@ impl MlsDeviceStore {
         connection.prepare("select commit_id,from_epoch,receipt_acked from mls_rotation_inbox limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         connection.prepare("select commit_id,own_package_ref,receipt_acked from mls_epoch_welcome_inbox limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
+        connection.prepare("select user_id,device_id,signature_key from mls_device_verification limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         for sql in ["select commit_id,to_roster from mls_membership_intent limit 1",
             "select commit_id,wire from mls_membership_outbox limit 1",
@@ -827,7 +844,7 @@ mod tests {
              drop table mls_rotation_outbox; drop table mls_rotation_inbox;
              drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; pragma user_version=2;"
+             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=2;"
         ).unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
@@ -858,7 +875,7 @@ mod tests {
             drop table mls_rotation_outbox; drop table mls_rotation_inbox;
             drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; pragma user_version=3;").unwrap();
+             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=3;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, "other-phone-02", &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -884,7 +901,7 @@ mod tests {
             drop table mls_rotation_outbox; drop table mls_rotation_inbox;
             drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; pragma user_version=4;").unwrap();
+             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=4;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -908,7 +925,7 @@ mod tests {
         store.connection().execute_batch("drop table mls_rotation_outbox;
             drop table mls_rotation_inbox; drop table mls_epoch_welcome_inbox;
             drop table mls_membership_outbox; drop table mls_membership_inbox;
-            drop table mls_membership_intent; pragma user_version=5;").unwrap();
+            drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=5;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
@@ -931,7 +948,7 @@ mod tests {
         let signer = store.signature_key();
         store.connection().execute_batch("drop table mls_epoch_welcome_inbox;
             drop table mls_membership_outbox; drop table mls_membership_inbox;
-            drop table mls_membership_intent; pragma user_version=6;").unwrap();
+            drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=6;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
@@ -954,18 +971,42 @@ mod tests {
         let signer = store.signature_key();
         store.connection().execute_batch("drop table mls_membership_outbox;
             drop table mls_membership_inbox; drop table mls_membership_intent;
-            pragma user_version=7;").unwrap();
+            drop table mls_device_verification; pragma user_version=7;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
         let upgraded = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
         assert_eq!(upgraded.signature_key(), signer);
         assert_eq!(upgraded.pending_memberships().unwrap(), Vec::new());
-        assert_eq!(upgraded.connection().pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 8);
+        assert_eq!(upgraded.connection().pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), STORE_FORMAT);
         upgraded.connection().execute_batch("drop table mls_membership_inbox").unwrap();
         drop(upgraded);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
             Err(StoreError::IncompleteIdentity)), "a damaged v8 ledger is never recreated");
+    }
+
+    #[test]
+    fn v8_owner_bound_store_adds_empty_independent_checks_without_resetting_signer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v8.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let signer = store.signature_key();
+        store.connection().execute_batch("drop table mls_device_verification; pragma user_version=8;").unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
+            Err(StoreError::WrongOwnerOrInstallation)));
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
+            Err(StoreError::LockedOrCorrupt)));
+        let upgraded = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(upgraded.signature_key(), signer);
+        assert_eq!(upgraded.connection().query_row("select count(*) from mls_device_verification",
+            [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(upgraded.connection().pragma_query_value(None, "user_version",
+            |row| row.get::<_, i64>(0)).unwrap(), STORE_FORMAT);
+        upgraded.connection().execute_batch("drop table mls_device_verification").unwrap();
+        drop(upgraded);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
+            Err(StoreError::IncompleteIdentity)), "a damaged v9 comparison table is never repaired");
     }
 
     #[test]

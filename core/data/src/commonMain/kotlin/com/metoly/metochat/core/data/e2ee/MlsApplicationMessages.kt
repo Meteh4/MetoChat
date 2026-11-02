@@ -168,6 +168,41 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** Native SQLCipher/MLS signer fingerprints, never a server directory's "verified" flag.
+     * The routing repository first checks the explicit MLS route. An absent native provider or
+     * account change cannot make an empty device list look fully checked. */
+    suspend fun deviceCodes(conversationId: String): List<MlsNativeIdentityCode>? {
+        val userId = owner.userId.value ?: return null
+        val identity = native as? MlsNativeIdentityStore ?: return null
+        val result = identity.groupDeviceCodes(userId, conversationId)
+        return result.takeIf { owner.userId.value == userId && result.size in 2..256 &&
+            result.count(MlsNativeIdentityCode::isCurrentInstallation) == 1 &&
+            result.any { it.isCurrentInstallation && it.userId == userId } &&
+            result.map { it.userId to it.deviceId }.distinct().size == result.size }
+    }
+
+    suspend fun ownDeviceCode(): MlsNativeIdentityCode? {
+        val userId = owner.userId.value ?: return null
+        val identity = native as? MlsNativeIdentityStore ?: return null
+        val result = identity.ownDeviceCode(userId)
+        return result.takeIf { owner.userId.value == userId }
+    }
+
+    suspend fun compareDeviceCode(conversationId: String, targetUser: String,
+        targetDevice: String, code: String): Boolean {
+        val userId = owner.userId.value ?: return false
+        val identity = native as? MlsNativeIdentityStore ?: return false
+        val matched = identity.compareGroupDeviceCode(userId, conversationId, targetUser, targetDevice, code)
+        return owner.userId.value == userId && matched
+    }
+
+    suspend fun revokeDeviceCode(conversationId: String, targetUser: String, targetDevice: String): Boolean {
+        val userId = owner.userId.value ?: return false
+        val identity = native as? MlsNativeIdentityStore ?: return false
+        identity.revokeGroupDeviceCode(userId, conversationId, targetUser, targetDevice)
+        return owner.userId.value == userId
+    }
+
     /** No untrusted server field is displayed as message content. Keep the text-only entrypoint
      * for callers that have no reply/mentions; both paths enter the same protected outbox. */
     suspend fun sendText(conversationId: String, clientId: String, text: String): MlsTextSendOutcome =

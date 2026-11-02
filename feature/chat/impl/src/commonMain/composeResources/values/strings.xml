@@ -235,7 +235,7 @@
     <string name="chat_forward_archived_supporting">%1$s · Archived</string>
     <string name="chat_message_starred">Starred</string>
     <string name="chat_menu_starred">Starred messages</string>
-    <string name="chat_menu_security">Safety number</string>
+    <string name="chat_menu_security">Encryption identities</string>
     <string name="chat_menu_mute">Mute notifications</string>
     <string name="chat_menu_unmute">Turn notifications back on</string>
     <string name="chat_muted">Notifications are muted</string>
@@ -635,7 +635,7 @@
     <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
     <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
-    <string name="chat_error_verification_required">Verify this chat\'s safety number with the other person before sending. Nothing was sent.</string>
+    <string name="chat_error_verification_required">Verify the current encryption identities independently before sending. Nothing was sent.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
     <string name="chat_error_key_untrusted">The sender key does not match this chat\'s saved key, or the key is unavailable.</string>
@@ -643,6 +643,21 @@
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Encrypted, identity not verified</string>
     <string name="chat_e2ee_unverified_label">Unverified</string>
+    <!-- MLS installation identity comparison; independent of legacy safety numbers. -->
+    <string name="chat_mls_identity_title">MLS device identities</string>
+    <string name="chat_mls_identity_hint">Compare each installation\'s code directly on that device, in person or on a separately trusted call. A code delivered by this chat or the server is not proof. Sending stays disabled in this dev build while the multi-device safety checks remain unvalidated.</string>
+    <string name="chat_mls_identity_loading">Loading this device\'s signed MLS roster…</string>
+    <string name="chat_mls_identity_select">Select an installation to inspect its code.</string>
+    <string name="chat_mls_identity_current">This installation · show this code to the other person</string>
+    <string name="chat_mls_identity_checked">Compared on this device</string>
+    <string name="chat_mls_identity_progress">%1$d of %2$d other installations compared locally; sending remains unavailable in this dev build.</string>
+    <string name="chat_mls_identity_unchecked">Not independently checked</string>
+    <string name="chat_mls_identity_code">Code for this installation</string>
+    <string name="chat_mls_identity_enter">Enter the code seen on that installation</string>
+    <string name="chat_mls_identity_wrong">The codes did not match. An earlier local approval was removed. Check the other installation out of band.</string>
+    <string name="chat_mls_identity_confirm">Compare this installation</string>
+    <string name="chat_mls_identity_revoke">Remove local comparison</string>
+    <string name="chat_mls_identity_close">Close</string>
     <!-- E2EE safety number verification (ADR 0048) -->
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
     <string name="chat_e2ee_verify_hint">The first key came from the server and is unverified. Compare this full number with the other person in person or on a separately trusted call before sharing sensitive information.</string>

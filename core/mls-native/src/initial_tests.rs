@@ -905,3 +905,7 @@ mod epoch_join_tests {
 // These are native tests, not a substitute for Android/iOS/Desktop integration.
 #[path = "membership_tests.rs"]
 mod membership_tests;
+
+// The same three independent SQLCipher stores verify every MLS signer separately.
+#[path = "verification_tests.rs"]
+mod verification_tests;

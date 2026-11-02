@@ -15,7 +15,34 @@ internal class FakeMlsApplicationStore(
     private val userId: String,
     private val deviceId: String,
     val groupId: String,
-) : MlsNativeApplicationStore {
+) : MlsNativeApplicationStore, MlsNativeIdentityStore {
+    var identityCodes: List<MlsNativeIdentityCode> = emptyList()
+    val comparedIdentities = mutableListOf<Pair<String, String>>()
+    val revokedIdentities = mutableListOf<Pair<String, String>>()
+    override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
+        identityCodes.single { ownerId == userId && it.isCurrentInstallation }
+    override suspend fun groupDeviceCodes(ownerId: String, conversationId: String): List<MlsNativeIdentityCode> {
+        check(hasLocalGroup(ownerId, conversationId))
+        return identityCodes
+    }
+    override suspend fun compareGroupDeviceCode(ownerId: String, conversationId: String,
+        userId: String, deviceId: String, code: String): Boolean {
+        check(hasLocalGroup(ownerId, conversationId))
+        val current = identityCodes.single { it.userId == userId && it.deviceId == deviceId &&
+            !it.isCurrentInstallation }
+        comparedIdentities += userId to deviceId
+        val matched = current.comparisonCode.filter(Char::isDigit) == code.filter(Char::isDigit)
+        identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
+            it.copy(independentlyChecked = matched) else it }
+        return matched
+    }
+    override suspend fun revokeGroupDeviceCode(ownerId: String, conversationId: String,
+        userId: String, deviceId: String) {
+        check(hasLocalGroup(ownerId, conversationId))
+        revokedIdentities += userId to deviceId
+        identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
+            it.copy(independentlyChecked = false) else it }
+    }
     private val prepared = mutableMapOf<String, MlsProtectedAttempt>()
     private val content = mutableMapOf<String, ByteArray>()
     private val history = mutableMapOf<String, MlsOpenedApplicationMessage>()

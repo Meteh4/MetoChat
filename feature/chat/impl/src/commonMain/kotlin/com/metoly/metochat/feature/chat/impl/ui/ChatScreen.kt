@@ -766,9 +766,13 @@ internal fun ChatScreen(
                                 isEncrypted = state.isEncrypted,
                                 isVerified = !state.isNativeMls && state.security?.isVerified == true,
                                 isNativeMls = state.isNativeMls,
-                                onOpenSecurity = if (state.isEncrypted && !state.isNativeMls && state.peer?.isGroup != true) {
-                                    { onAction(ChatAction.OpenSecurityDialog) }
-                                } else null,
+                                onOpenSecurity = when {
+                                    state.isNativeMls -> { { onAction(ChatAction.OpenMlsIdentityDialog) } }
+                                    state.isEncrypted && state.peer?.isGroup != true -> {
+                                        { onAction(ChatAction.OpenSecurityDialog) }
+                                    }
+                                    else -> null
+                                },
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -977,6 +981,9 @@ internal fun ChatScreen(
                 ),
             )
         }
+    }
+    if (state.isNativeMls && state.isMlsIdentityDialogVisible) {
+        MlsDeviceIdentityDialog(state = state, onAction = onAction)
     }
     state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
         // A first-use number is only marked verified after the other screen was compared.

@@ -3,7 +3,9 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 
 /**
  * Whether everything sent to a chat travels sealed: an E2EE direct chat (ADR 0048), or a group the
@@ -30,4 +32,16 @@ public class IsSealedConversationUseCase(private val repository: MessageReposito
      * Legacy safety numbers belong to a different protocol and must never verify an MLS chat. */
     public suspend fun nativeMlsRoute(conversationId: ConversationId): Boolean? =
         repository.isNativeMlsConversation(conversationId)
+
+    /** Only native locally signed MLS tree identities, never the server's own "verified" claim. */
+    public suspend fun mlsDeviceIdentities(conversationId: ConversationId): List<MlsDeviceIdentity>? =
+        repository.mlsDeviceIdentities(conversationId)
+
+    public suspend fun compareMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String, code: String,
+    ): Boolean = repository.compareMlsDeviceIdentity(conversationId, userId, deviceId, code)
+
+    public suspend fun revokeMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String,
+    ): Boolean = repository.revokeMlsDeviceIdentity(conversationId, userId, deviceId)
 }

@@ -56,6 +56,16 @@ internal class NativeMlsSessionAdapterTest {
         var prepared: JsonElement = JsonNull
         var starred = false
         var hidden = false
+        val checkedDevices = mutableSetOf<String>()
+        val bobCode = "54321 ".repeat(8).trim()
+        val tabletCode = "67890 ".repeat(8).trim()
+        private fun device(user: String, id: String, code: String, isCurrent: Boolean) = buildJsonObject {
+            put("user_id", user)
+            put("device_id", id)
+            put("comparison_code", code)
+            put("independently_checked", !isCurrent && id in checkedDevices)
+            put("is_current_installation", isCurrent)
+        }
         private fun opened(): JsonElement = buildJsonObject {
             put("message_id", "55555555-5555-5555-5555-555555555555")
             put("conversation_id", "11111111-1111-1111-1111-111111111111")
@@ -92,6 +102,23 @@ internal class NativeMlsSessionAdapterTest {
                 "verify_directory" -> buildJsonObject {
                     put("matches_first_observed", true)
                     put("independently_verified", false)
+                }
+                "own_device_code" -> device(ownerId, "alice-phone-01", "12345 ".repeat(8).trim(), true)
+                "group_device_codes" -> buildJsonArray {
+                    add(device(ownerId, "alice-phone-01", "12345 ".repeat(8).trim(), true))
+                    add(device("44444444-4444-4444-4444-444444444444", "bob-phone-01", bobCode, false))
+                    add(device("44444444-4444-4444-4444-444444444444", "bob-tablet-02", tabletCode, false))
+                }
+                "compare_group_device_code" -> buildJsonObject {
+                    val id = command.getValue("device_id").jsonPrimitive.content
+                    val expected = if (id == "bob-phone-01") bobCode else tabletCode
+                    val matched = command.getValue("code").jsonPrimitive.content.filter(Char::isDigit) ==
+                        expected.filter(Char::isDigit)
+                    if (matched) checkedDevices += id else checkedDevices -= id
+                    put("matched", matched)
+                }
+                "revoke_group_device_code" -> JsonPrimitive(true).also {
+                    checkedDevices -= command.getValue("device_id").jsonPrimitive.content
                 }
                 "has_group" -> JsonPrimitive(true)
                 "prepare_rotation" -> buildJsonObject {
@@ -152,6 +179,34 @@ internal class NativeMlsSessionAdapterTest {
                 else -> error("Unexpected fake operation")
             }
             return result.toString().encodeToByteArray()
+        }
+    }
+
+    @Test
+    fun independentMlsCodesAreOwnerBoundPerInstallationAndStillDoNotPermitSending() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val own = adapter.ownDeviceCode(alice)
+        assertEquals(alice, own.userId)
+        assertTrue(own.isCurrentInstallation)
+        assertFalse(own.independentlyChecked)
+        val first = adapter.groupDeviceCodes(alice, conversation)
+        assertEquals(3, first.size)
+        assertTrue(first.none { it.independentlyChecked })
+        assertFalse(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01",
+            "12345 ".repeat(8).trim()))
+        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01", bridge.bobCode))
+        val after = adapter.groupDeviceCodes(alice, conversation)
+        assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
+        assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
+        assertFalse(adapter.isVerifiedForSend(alice, conversation))
+        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
+        assertTrue(adapter.groupDeviceCodes(alice, conversation).none { it.independentlyChecked })
+        owner.userId.value = bob
+        try {
+            assertFailsWith<IllegalStateException> { adapter.groupDeviceCodes(alice, conversation) }
+        } finally {
+            owner.userId.value = alice
         }
     }
 

@@ -32,6 +32,9 @@ fn removal<'a>(fixture: &'a Fixture, group: [u8; 32], commit: &'a [u8],
 fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     let fixture = Fixture::new();
     let group = initial_group(&fixture).group_id;
+    let tablet_code = fixture.tablet.store.own_device_code().unwrap().comparison_code;
+    assert_eq!(fixture.bob.store.compare_group_device_code(CONVERSATION, BOB,
+        &fixture.tablet.member.device_id, &tablet_code), Ok(true));
     let intent = remove_intent(&fixture, group);
     assert_eq!(fixture.alice.store.reserve_membership(&intent), Ok(intent.clone()));
     // A crash before any package claim cannot produce a different Commit ID.
@@ -57,6 +60,11 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
     assert_eq!(fixture.bob.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
     assert_eq!(fixture.bob.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    let old_approval: i64 = fixture.bob.store.connection().query_row(
+        "select count(*) from mls_device_verification where user_id=?1 and device_id=?2",
+        rusqlite::params![BOB.as_slice(), &fixture.tablet.member.device_id], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(old_approval, 0, "a removed installation cannot regain its old local approval");
     assert_eq!(reopened.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
     assert_eq!(reopened.accept_membership_commit(&row), Ok(MembershipOutcome::AlreadyStored));
     assert_eq!(fixture.bob.store.unacknowledged_memberships(), Ok(vec![(CONVERSATION, REMOVE)]));
@@ -77,6 +85,9 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
 fn failed_inbox_insert_rolls_back_mls_merge_pins_and_cursor() {
     let fixture = Fixture::new();
     let group = initial_group(&fixture).group_id;
+    let tablet_code = fixture.tablet.store.own_device_code().unwrap().comparison_code;
+    assert_eq!(fixture.bob.store.compare_group_device_code(CONVERSATION, BOB,
+        &fixture.tablet.member.device_id, &tablet_code), Ok(true));
     let intent = remove_intent(&fixture, group);
     fixture.alice.store.reserve_membership(&intent).unwrap();
     let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[]).unwrap();
@@ -85,6 +96,11 @@ fn failed_inbox_insert_rolls_back_mls_merge_pins_and_cursor() {
         before insert on mls_membership_inbox
         begin select raise(abort, 'simulated interrupted membership'); end;").unwrap();
     assert_eq!(fixture.bob.store.accept_membership_commit(&row), Err(MembershipError::Storage));
+    let retained_approval: i64 = fixture.bob.store.connection().query_row(
+        "select count(*) from mls_device_verification where user_id=?1 and device_id=?2",
+        rusqlite::params![BOB.as_slice(), &fixture.tablet.member.device_id], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(retained_approval, 1, "a failed Commit must not revoke an earlier comparison");
     assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
     assert_eq!(fixture.bob.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
     assert_eq!(fixture.bob.store.check_roster(&fixture.members).unwrap(),

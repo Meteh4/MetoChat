@@ -45,6 +45,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
@@ -714,6 +715,24 @@ internal class OfflineFirstMessageRepository(
             MlsRoutingMode.Legacy -> false
             MlsRoutingMode.Unavailable -> null
         }
+
+    override suspend fun mlsDeviceIdentities(conversationId: ConversationId): List<MlsDeviceIdentity>? {
+        if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) return null
+        return mlsMessages?.deviceCodes(conversationId.value)?.map { native ->
+            MlsDeviceIdentity(UserId(native.userId), native.deviceId, native.comparisonCode,
+                native.independentlyChecked, native.isCurrentInstallation)
+        }
+    }
+
+    override suspend fun compareMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String, code: String,
+    ): Boolean = mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
+        mlsMessages?.compareDeviceCode(conversationId.value, userId.value, deviceId, code) == true
+
+    override suspend fun revokeMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String,
+    ): Boolean = mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
+        mlsMessages?.revokeDeviceCode(conversationId.value, userId.value, deviceId) == true
 
     override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
         mlsMessages?.readBoundary(conversationId.value, messageId.value) ?: MlsReadBoundary.Unavailable

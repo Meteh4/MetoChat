@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -132,6 +133,22 @@ public interface MessageRepository {
      * never guess a legacy path. The native sender still verifies its local group and trust policy.
      */
     public suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = null
+
+    /** Local native signers in the current signed MLS group; null if routing/store/tree is
+     * unknown. An empty list must NEVER mean every installation is verified. */
+    public suspend fun mlsDeviceIdentities(conversationId: ConversationId): List<MlsDeviceIdentity>? = null
+
+    /** The other installation's code was compared OUTSIDE this conversation and the native
+     * owner-bound store persisted an exact (account, device, signer) receipt. This is not a
+     * permission to send until the full roster/epoch/server policy is implemented and tested. */
+    public suspend fun compareMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String, code: String,
+    ): Boolean = false
+
+    /** A mismatch or user decision withdraws an earlier local receipt, not the signed MLS pin. */
+    public suspend fun revokeMlsDeviceIdentity(
+        conversationId: ConversationId, userId: UserId, deviceId: String,
+    ): Boolean = false
 
     /**
      * Authenticate the UI-requested MLS read ID against native history, then return the latest

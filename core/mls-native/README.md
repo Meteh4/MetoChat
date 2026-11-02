@@ -5,8 +5,8 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 8 are checked on restart.
-Known v2–v7 files get only additive personal-index/epoch-ledger/join/membership migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 9 are checked on restart.
+Known v2–v8 files get only additive personal-index/epoch-ledger/join/membership/verification migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided.
@@ -48,8 +48,16 @@ and compares the activated server state with the exact native attempt. A group a
 **remove-member** and single-friend **add-member** UI actions now reserve the native intent before
 separate role-checked participant-mutation RPCs; multi-add, leave and encrypted metadata UI remain
 blocked. The server cannot prove that reservation or native
-Commit signature, and first-observed pins still do not count as independent identity verification. No existing sender/receiver may send under an
-unverified device: `isVerifiedForSend` remains `false`. Rust/Kotlin membership and existing
+Commit signature, and first-observed pins still do not count as independent identity verification.
+Format 9 now adds a separate local per-device signer comparison, derived from the own SQLCipher
+identity or the currently signed MLS tree (not a server directory). The v2 ABI exposes the own
+comparison code and an exact per-installation out-of-band compare/revoke command; the app's MLS
+identity dialog never displays the peer's expected code beside the input. A signed device-removal
+Commit deletes that installation's local approval so re-addition does not inherit a receipt.
+These new Rust/Kotlin paths and their three-device/migration/ABI/UI tests are **written but not
+compiled or run**; a local comparison is not a reviewed enrollment/reconciliation policy.
+No existing sender/receiver may send under an unverified device: `isVerifiedForSend` remains
+`false`. Rust/Kotlin membership and existing
 rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier
 smoke runs do not validate these changes.
 

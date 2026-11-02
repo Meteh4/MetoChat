@@ -41,6 +41,7 @@ import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
+import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -501,6 +502,72 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())
         assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
+    }
+
+    @Test
+    fun `MLS identity dialog compares each device separately and cannot enable an unreviewed send`() = runTest(dispatcher) {
+        val ownCode = "12345 ".repeat(8).trim()
+        val phoneCode = "54321 ".repeat(8).trim()
+        val tabletCode = "67890 ".repeat(8).trim()
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", ownCode, false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", phoneCode, false, false),
+            MlsDeviceIdentity(jane.id, "jane-tablet-02", tabletCode, false, false),
+        )
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertEquals(3, viewModel.state.value.mlsDeviceIdentities.size)
+        assertEquals(1, viewModel.state.value.mlsDeviceIdentities.count { it.isCurrentInstallation })
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
+        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-phone-01", ownCode))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
+
+        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-phone-01", phoneCode))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityMismatch)
+        assertEquals(1, viewModel.state.value.mlsDeviceIdentities.count { it.independentlyChecked })
+        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-tablet-02" }
+            .independentlyChecked, "a checked phone cannot verify the tablet")
+        viewModel.onAction(ChatAction.SendMessage("Still wait for multi-device validation"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+        viewModel.onAction(ChatAction.RevokeMlsIdentityDevice(jane.id.value, "jane-phone-01"))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
+        assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
+    }
+
+    @Test
+    fun `MLS identity dialog closes when its route becomes unknown`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        messages.unavailableMlsConversations += conversationId.value
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isNativeMls)
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
     }
 
     @Test

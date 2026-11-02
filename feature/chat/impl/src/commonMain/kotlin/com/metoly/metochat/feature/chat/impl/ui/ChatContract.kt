@@ -123,6 +123,19 @@ internal data class ChatSecurityUi(
     val canScanSafetyNumber: Boolean = false,
 )
 
+/** One signer from the current owner-bound MLS tree, never an older safety-number record. */
+@Immutable
+@Serializable
+internal data class MlsDeviceIdentityUi(
+    val userId: String,
+    val deviceId: String,
+    /** A contact label from the chat, not an authenticated identity assertion. */
+    val displayName: String? = null,
+    val comparisonCode: String,
+    val independentlyChecked: Boolean,
+    val isCurrentInstallation: Boolean,
+)
+
 /**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
@@ -214,6 +227,12 @@ internal data class ChatUiState(
     /** MLS identity approval is separate from the older one-to-one safety-number store. */
     val isNativeMls: Boolean = false,
     val isEncrypted: Boolean = false,
+    val mlsDeviceIdentities: ImmutableList<MlsDeviceIdentityUi> = persistentListOf(),
+    val isMlsIdentityDialogVisible: Boolean = false,
+    val isMlsIdentityLoading: Boolean = false,
+    val selectedMlsIdentityUserId: String? = null,
+    val selectedMlsIdentityDeviceId: String? = null,
+    val isMlsIdentityMismatch: Boolean = false,
 )
 
 @Serializable
@@ -473,6 +492,22 @@ internal sealed interface ChatAction {
 
     @Serializable
     data object DismissSecurityDialog : ChatAction
+
+    /** Native MLS per-installation code comparison; NOT the legacy safety-number ceremony. */
+    @Serializable
+    data object OpenMlsIdentityDialog : ChatAction
+
+    @Serializable
+    data object DismissMlsIdentityDialog : ChatAction
+
+    @Serializable
+    data class SelectMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
+
+    @Serializable
+    data class CompareMlsIdentityDevice(val userId: String, val deviceId: String, val entered: String) : ChatAction
+
+    @Serializable
+    data class RevokeMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
 
     data object ReportSafetyNumberMismatch : ChatAction
 

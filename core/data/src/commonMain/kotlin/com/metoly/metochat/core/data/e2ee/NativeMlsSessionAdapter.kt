@@ -85,6 +85,19 @@ private data class NativeOpened(
 }
 
 @Serializable
+private data class NativeDeviceVerification(
+    @kotlinx.serialization.SerialName("user_id") val userId: String,
+    @kotlinx.serialization.SerialName("device_id") val deviceId: String,
+    @kotlinx.serialization.SerialName("comparison_code") val comparisonCode: String,
+    @kotlinx.serialization.SerialName("independently_checked") val independentlyChecked: Boolean,
+    @kotlinx.serialization.SerialName("is_current_installation") val isCurrentInstallation: Boolean,
+) {
+    fun toCode(): MlsNativeIdentityCode = MlsNativeIdentityCode(
+        userId, deviceId, comparisonCode, independentlyChecked, isCurrentInstallation,
+    )
+}
+
+@Serializable
 private data class NativeCursor(
     @kotlinx.serialization.SerialName("delivery_order") val deliveryOrder: Long,
     @kotlinx.serialization.SerialName("message_id") val messageId: String,
@@ -122,9 +135,65 @@ internal class NativeMlsSessionAdapter(
             ?.let { it.size == 32 && it.any { byte -> byte != 0.toByte() } } == true &&
             owner.userId.value == ownerId
 
+    override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
+        json.decodeFromJsonElement(NativeDeviceVerification.serializer(),
+            request(ownerId, "own_device_code") {}).toCode().also { code ->
+            require(code.userId == ownerId && code.isCurrentInstallation && !code.independentlyChecked)
+            validateCode(code)
+            ensureOwner(ownerId)
+        }
+
+    override suspend fun groupDeviceCodes(ownerId: String, conversationId: String): List<MlsNativeIdentityCode> {
+        check(canonical(conversationId))
+        val codes = json.decodeFromJsonElement(
+            ListSerializer(NativeDeviceVerification.serializer()),
+            request(ownerId, "group_device_codes") { put("conversation_id", conversationId) },
+        ).map(NativeDeviceVerification::toCode)
+        require(codes.size in 2..256 && codes.count { it.isCurrentInstallation } == 1 &&
+            codes.any { it.isCurrentInstallation && it.userId == ownerId } &&
+            codes.map { it.userId to it.deviceId }.distinct().size == codes.size)
+        codes.forEach(::validateCode)
+        ensureOwner(ownerId)
+        return codes
+    }
+
+    override suspend fun compareGroupDeviceCode(
+        ownerId: String, conversationId: String, userId: String, deviceId: String, code: String,
+    ): Boolean {
+        check(canonical(conversationId) && canonical(userId) && this.deviceId(deviceId) &&
+            code.length in 40..80 && code.all { it in '0'..'9' || it == ' ' })
+        val matched = request(ownerId, "compare_group_device_code") {
+            put("conversation_id", conversationId)
+            put("user_id", userId)
+            put("device_id", deviceId)
+            put("code", code)
+        }.jsonObject["matched"]?.jsonPrimitive?.content == "true"
+        ensureOwner(ownerId)
+        return matched
+    }
+
+    override suspend fun revokeGroupDeviceCode(
+        ownerId: String, conversationId: String, userId: String, deviceId: String,
+    ) {
+        check(canonical(conversationId) && canonical(userId) && this.deviceId(deviceId))
+        check(request(ownerId, "revoke_group_device_code") {
+            put("conversation_id", conversationId)
+            put("user_id", userId)
+            put("device_id", deviceId)
+        }.jsonPrimitive.content == "true")
+        ensureOwner(ownerId)
+    }
+
+    private fun validateCode(code: MlsNativeIdentityCode) {
+        val groups = code.comparisonCode.split(' ')
+        require(canonical(code.userId) && deviceId(code.deviceId) && groups.size == 8 &&
+            groups.all { group -> group.length == 5 && group.all { it in '0'..'9' } } &&
+            (!code.isCurrentInstallation || !code.independentlyChecked))
+    }
+
     override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean {
-        // A first-observed key is not independent authentication. Until a native confirmation
-        // ceremony and the security review exist, keep the existing verify-before-send gate.
+        // A locally compared code is not yet a complete multi-installation/server policy. The
+        // send gate stays closed until all roster and race tests pass on actual target devices.
         return false
     }
 

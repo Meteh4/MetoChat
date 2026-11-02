@@ -15,7 +15,7 @@ use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationErr
     membership::{MembershipDelivery, MembershipError, MembershipIntent, MembershipOutcome,
         PreparedMembership}, ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
-    valid_device_id, MlsDeviceStore};
+    valid_device_id, verification::{DeviceVerification, IdentityCheckError}, MlsDeviceStore};
 
 const OK: i32 = 0;
 const INVALID: i32 = 1;
@@ -99,6 +99,10 @@ pub unsafe extern "C" fn metochat_mls_v2_free_private_buffer(data: *mut u8, leng
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum SessionOperation {
     VerifyDirectory { roster: Vec<WireMember> },
+    OwnDeviceCode,
+    GroupDeviceCodes { conversation_id: String },
+    CompareGroupDeviceCode { conversation_id: String, user_id: String, device_id: String, code: String },
+    RevokeGroupDeviceCode { conversation_id: String, user_id: String, device_id: String },
     PrepareInitial { conversation_id: String, bootstrap_id: String, membership_revision: u32,
         roster: Vec<WireMember>, claimed: Vec<ClaimedWire> },
     LoadInitial { conversation_id: String },
@@ -274,6 +278,23 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
             store.own_member(&roster).map_err(bootstrap_status)?;
             // This is merely a match against first-observed pins. No QR/independent label.
             Ok(json!({"matches_first_observed":true,"independently_verified":false}))
+        }
+        SessionOperation::OwnDeviceCode => Ok(device_verification_value(
+            store.own_device_code().map_err(identity_status)?)),
+        SessionOperation::GroupDeviceCodes { conversation_id } => Ok(Value::Array(
+            store.group_device_codes(uuid(&conversation_id)?).map_err(identity_status)?
+                .into_iter().map(device_verification_value).collect(),
+        )),
+        SessionOperation::CompareGroupDeviceCode { conversation_id, user_id, device_id, code } => {
+            let checked = store.compare_group_device_code(
+                uuid(&conversation_id)?, uuid(&user_id)?, &device_id, &code,
+            ).map_err(identity_status)?;
+            Ok(json!({"matched": checked}))
+        }
+        SessionOperation::RevokeGroupDeviceCode { conversation_id, user_id, device_id } => {
+            store.revoke_group_device_code(uuid(&conversation_id)?, uuid(&user_id)?, &device_id)
+                .map_err(identity_status)?;
+            Ok(json!(true))
         }
         SessionOperation::PrepareInitial { conversation_id, bootstrap_id,
             membership_revision, roster, claimed } => {
@@ -726,6 +747,13 @@ fn cursor_value(cursor: ApplicationCursor) -> Value {
     json!({"delivery_order":cursor.delivery_order,"message_id":format_uuid(cursor.message_id)})
 }
 
+fn device_verification_value(item: DeviceVerification) -> Value {
+    json!({"user_id":format_uuid(item.user_id), "device_id":item.device_id,
+        "comparison_code":item.comparison_code,
+        "independently_checked":item.independently_checked,
+        "is_current_installation":item.is_current_installation})
+}
+
 fn uuid(value: &str) -> Result<[u8; 16], i32> {
     if value.len() != 36 || ![8, 13, 18, 23].iter().all(|index| value.as_bytes()[*index] == b'-') {
         return Err(INVALID);
@@ -807,6 +835,17 @@ fn membership_status(error: MembershipError) -> i32 {
         MembershipError::StaleEpoch => STALE,
         MembershipError::CorruptState => LOCKED,
         MembershipError::Storage => INTERNAL,
+    }
+}
+
+fn identity_status(error: IdentityCheckError) -> i32 {
+    match error {
+        IdentityCheckError::InvalidInput => INVALID,
+        IdentityCheckError::MissingGroup => NO_GROUP,
+        IdentityCheckError::UntrustedRoster => UNTRUSTED,
+        IdentityCheckError::WrongSigner => WRONG_OWNER,
+        IdentityCheckError::Conflict => CONFLICT,
+        IdentityCheckError::Storage => LOCKED,
     }
 }
 

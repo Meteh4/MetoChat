@@ -547,6 +547,18 @@ impl MlsDeviceStore {
     /// unrelated conversations and no recipient gains independent identity assurance here.
     fn pin_signed_transition(&self, from: &[Member], to: &[Member])
         -> Result<(), MembershipError> {
+        // A removed installation or changed signer loses its independent local approval in
+        // this SQLCipher transaction. Re-adding it requires a fresh out-of-band comparison;
+        // no historical receipt silently follows an authorized membership change. This may
+        // conservatively require rechecking it in another conversation too.
+        for departed in from.iter().filter(|old| !to.iter().any(|next|
+            next.user_id == old.user_id && next.device_id == old.device_id &&
+                next.signature_key == old.signature_key)) {
+            self.connection().execute(
+                "delete from mls_device_verification where user_id=?1 and device_id=?2",
+                params![departed.user_id.as_slice(), &departed.device_id],
+            )?;
+        }
         let mut accounts = BTreeMap::<[u8; 16], Vec<&Member>>::new();
         for member in to { accounts.entry(member.user_id).or_default().push(member); }
         for (user, members) in accounts {

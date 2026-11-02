@@ -124,7 +124,14 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * never omitted. Roster order matches the directory's stable (user,device) order.
  *
  * Commands (other fields named as in the KMP/Supabase DTO, snake_case):
- *   verify_directory: roster.
+ *   verify_directory: roster. This is ONLY first-observed pin equality, never human verification.
+ *   own_device_code: no fields; the owner's native signer code for out-of-band comparison.
+ *   group_device_codes: conversation_id; the CURRENT signed/locally pinned complete tree,
+ *     or a typed failure on a pending Commit, wrong owner, unavailable/changed group or vault.
+ *   compare_group_device_code: conversation_id, user_id, device_id, code. Requires an explicit
+ *     comparison with that other installation's OWN native device code over a trusted channel;
+ *     a mismatched code revokes any old local receipt. A server/chat-delivered code is NOT proof.
+ *   revoke_group_device_code: conversation_id, user_id, device_id. Never clears the MLS pin.
  *   prepare_initial: conversation_id, bootstrap_id, membership_revision, roster, claimed[].
  *     claimed[] is in roster-without-own-device order; each element is
  *     {package_ref,key_package,expires_at,signature_key,credential_identity,revision}.
@@ -186,7 +193,13 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us and Base64 content.
  * `cursor` yields {delivery_order,message_id} or null. Draft read returns Base64 or null.
  * `verify_directory` returns {matches_first_observed,independently_verified:false} and DOES
- * NOT mean a human verified the identity. Group/roster/last server state are still checked.
+ * NOT mean a human verified the identity. `own_device_code` returns {user_id,device_id,
+ * comparison_code,independently_checked:false,is_current_installation:true};
+ * `group_device_codes` returns an array of those records for each signed tree member, with
+ * checked=true ONLY for an exact locally confirmed non-self signer. The code has eight five-digit
+ * groups (128 SHA-256 bits, domain-separated over account, device ID and Ed25519 public key).
+ * `compare_group_device_code` returns {matched:boolean}; `revoke_group_device_code` returns true.
+ * A local receipt is NOT a send permit. Group/roster/last server state are still checked.
  * Errors leave `out` {NULL,0}. A failed/unknown prepare MUST load the exact committed attempt;
  * NEVER re-encrypt with a new ID or silently fall back to plaintext. Cap: request <=2 MiB,
  * response <=16 MiB. No OS key, private signing key or private KeyPackage exits this ABI.

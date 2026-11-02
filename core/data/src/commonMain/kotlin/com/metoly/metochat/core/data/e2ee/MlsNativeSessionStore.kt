@@ -10,7 +10,7 @@ package com.metoly.metochat.core.data.e2ee
  * the unencrypted experimental SQLite store or a fake.
  */
 internal interface MlsNativeSessionStore : MlsNativeInitialGroupStore, MlsNativeApplicationStore,
-    MlsNativeDraftStore, MlsNativeEnrollmentStore {
+    MlsNativeDraftStore, MlsNativeEnrollmentStore, MlsNativeIdentityStore {
     /** Only true if this installation's OS-protected database key, local MLS signing identity
      * and owner/device enrollment record are usable. A missing key, changed account or wrong
      * device MUST return false; the remote RPCs separately check live server revocation. */
