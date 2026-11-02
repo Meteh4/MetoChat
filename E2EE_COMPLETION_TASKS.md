@@ -278,6 +278,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       validates/decrypts each recipient's Welcome before a local receipt. Rust multi-device,
       tamper and interrupted-write tests were added but have not run here; the signed iOS
       `core:data` suite passed, not a real live-server Welcome transaction.
+    - [x] **Code written (isolated SQL 21/21; new Kotlin tests NOT run):**
+      `20270101120000_mls_initial_welcome_inbox_recovery.sql` excludes acknowledged historical
+      and stale-roster/revision initial Welcomes BEFORE pagination; the exact device-bound read
+      remains available and still rejects stale rosters. The foreground receiver checks an
+      entire keyset page before a native join and tries independent chats after a bad invitation,
+      without ACKing it or persisting a cursor past it; the next tick retries the failed ID.
+      An unrelated pending sender bootstrap intent can now activate its own already-prepared
+      group despite a different chat's missing/conflicting native record, while wrong-account
+      native state and session changes stop the pass. This is retry code, not an identity
+      approval or a new KeyPackage claim. SQL fixture regressions and the full isolated suite
+      passed; Kotlin syntax parsed, but Kotlin/native tests and product-device joins have NOT
+      run, and the migration has NOT been deployed. T07 remains open.
     - [x] **Code written (isolated SQL 19/19; new Rust/Kotlin tests NOT run):**
       `20261226120000_mls_idempotent_named_group_birth.sql` accepts a client-selected random
       group UUID and member IDs, but no name, draft, client-message ID or legacy system event.
@@ -431,6 +443,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       revocation, per-device ACK and new-join separation. Kotlin/native builds, live migrations,
       concurrent PostgreSQL, actual multi-device recovery and self-leave remain OPEN; T09 is not
       accepted. No live or Storage data was removed.
+    - [x] **Code written (isolated SQL 21/21; new Kotlin tests NOT run):**
+      `20270102120000_mls_epoch_welcome_inbox_recovery.sql` excludes an unacknowledged successor
+      Welcome whose frozen predecessor or live target roster/revision no longer matches BEFORE
+      pagination; the exact target-only read and its ML017 stale-roster refusal are unchanged.
+      The recipient now handles independently failing native joins/receipts across chats and
+      keyset pages in one foreground pass; the next pass starts from the first still-pending
+      Welcome. A replacement installation can join without growing the total roster, but a
+      substituted sender key still fails before native. An account change, unordered page or
+      missing native receipt blocks a server ACK.
+      The real SQL migration, stale-row regression and full isolated suite passed. Kotlin source
+      syntax parsed; Kotlin/Rust builds, real devices, live deployment and concurrency have NOT
+      been verified. No sender-verification gate was changed; T09 remains open.
     - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
       `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
       without a plaintext system event. The production participant-version trigger advances the

@@ -74,17 +74,77 @@ internal class MlsInitialWelcomeReceiverTest {
     }
 
     @Test
-    fun offlineInboxPaginatesOnlySuccessfulNativeJoinsAndNeverSkipsAFailure() = runTest {
-        remote.inbox = listOf(bobWelcome)
+    fun failedChatDoesNotStarveLaterChatAndIsRetriedFromStartOnNextPass() = runTest {
+        val failed = bobWelcome.copy(
+            conversationId = "22222222-2222-2222-2222-222222222222", packageRef = "tampered",
+        )
+        val independent = bobWelcome.copy(
+            conversationId = "11111111-1111-1111-1111-111111111111",
+        )
+        remote.inbox = listOf(failed, independent)
+        val first = receiver.receiveInboxPage(fixture.bobDevice, limit = 1)
         assertEquals(MlsWelcomeInboxPage(
-            acknowledged = 1, nextCreatedAt = bobWelcome.createdAt,
-            nextConversationId = fixture.conversation,
-        ), receiver.receiveInboxPage(fixture.bobDevice, limit = 1))
-        remote.inbox = listOf(bobWelcome, bobWelcome.copy(packageRef = "tampered"))
+            acknowledged = 0, nextCreatedAt = failed.createdAt,
+            nextConversationId = failed.conversationId, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope,
+        ), first)
+        assertEquals(emptyList(), remote.acknowledgements)
+
         assertEquals(MlsWelcomeInboxPage(
-            acknowledged = 1, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope,
-        ), receiver.receiveInboxPage(fixture.bobDevice, limit = 2))
-        assertEquals(2, native.acceptCalls)
-        assertEquals(2, remote.acknowledgements.size)
+            acknowledged = 1, nextCreatedAt = independent.createdAt,
+            nextConversationId = independent.conversationId,
+        ), receiver.receiveInboxPage(
+            fixture.bobDevice, first.nextCreatedAt, first.nextConversationId, limit = 1,
+        ))
+        assertEquals(1, native.acceptCalls)
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements)
+
+        // Nothing persisted the cursor: a new foreground pass sees the bad Welcome again.
+        assertEquals(MlsInitialJoinOutcome.InvalidEnvelope,
+            receiver.receiveInboxPage(fixture.bobDevice, limit = 1).stoppedOn)
+        assertEquals(1, remote.acknowledgements.size)
     }
+
+    @Test
+    fun failureInOneChatStillProcessesTheRestOfTheSamePage() = runTest {
+        val failed = bobWelcome.copy(
+            conversationId = "22222222-2222-2222-2222-222222222222", packageRef = "tampered",
+        )
+        val independent = bobWelcome.copy(conversationId = fixture.conversation)
+        remote.inbox = listOf(failed, independent)
+        assertEquals(MlsWelcomeInboxPage(
+            acknowledged = 1, nextCreatedAt = independent.createdAt,
+            nextConversationId = independent.conversationId, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope,
+        ), receiver.receiveInboxPage(fixture.bobDevice, limit = 2))
+        assertEquals(1, native.acceptCalls)
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements)
+    }
+
+    @Test
+    fun unorderedOrDuplicatePageIsRejectedBeforeAnyNativeJoin() = runTest {
+        remote.inbox = listOf(bobWelcome, bobWelcome)
+        assertEquals(MlsWelcomeInboxPage(stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope),
+            receiver.receiveInboxPage(fixture.bobDevice, limit = 2))
+        remote.inbox = listOf(
+            bobWelcome.copy(conversationId = "00000000-0000-0000-0000-000000000000"),
+            bobWelcome,
+        )
+        assertEquals(MlsWelcomeInboxPage(stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope),
+            receiver.receiveInboxPage(fixture.bobDevice, limit = 2))
+        assertEquals(0, native.acceptCalls)
+        assertEquals(emptyList(), remote.acknowledgements)
+    }
+
+    @Test
+    fun accountSwitchDuringInboxJoinStopsBeforeAcknowledgingOrTryingAnotherChat() = runTest {
+        remote.inbox = listOf(
+            bobWelcome.copy(conversationId = "22222222-2222-2222-2222-222222222222"),
+            bobWelcome,
+        )
+        native.onAccept = { owner.userId.value = fixture.alice }
+        assertEquals(MlsWelcomeInboxPage(stoppedOn = MlsInitialJoinOutcome.SessionChanged),
+            receiver.receiveInboxPage(fixture.bobDevice, limit = 2))
+        assertEquals(1, native.acceptCalls)
+        assertEquals(emptyList(), remote.acknowledgements)
+    }
+
 }

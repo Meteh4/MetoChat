@@ -226,6 +226,20 @@ independent device identity proof. The native verification gate still blocks sen
   now processes closed chats and retries immutable outbox/receipt IDs every 15 seconds while
   online. Both isolated SQL Commit suites passed (21/21 SQL groups overall); Kotlin/native builds,
   live migration and multi-device product recovery have NOT run. This is not send authorization.
+- `20270101120000_mls_initial_welcome_inbox_recovery.sql`: a pending-only initial Welcome
+  inbox. It excludes ACKed historical envelopes and stale live-roster/revision invitations
+  BEFORE the keyset limit, without deleting any row or weakening the exact device-only read.
+  The foreground receiver verifies the whole page order before native joins, continues to
+  independent chats after one bad Welcome and restarts from the failed, unacknowledged envelope
+  on its next tick. A different sender's durable bootstrap ID can still resume independently.
+- `20270102120000_mls_epoch_welcome_inbox_recovery.sql`: the corresponding successor Welcome
+  inbox excludes stale predecessor/live-target rosters or revisions BEFORE page limiting;
+  the direct target read still rejects ML017. The recipient processes other chats' native joins
+  and exact receipt ACKs even if one target fails; it never marks the failed target complete.
+  Both read-only routing migrations passed the isolated real-migration SQL suite (21/21 total).
+  Kotlin syntax was parsed, but Kotlin/Rust tests, device behavior, live PostgreSQL concurrency
+  and deployment have NOT been verified. Neither migration grants sender verification or
+  changes any existing user, message, Storage object or previously stored envelope.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application

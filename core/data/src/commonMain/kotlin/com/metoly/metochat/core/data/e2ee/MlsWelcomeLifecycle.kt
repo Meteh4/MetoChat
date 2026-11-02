@@ -27,9 +27,9 @@ import kotlinx.coroutines.withContext
  * sender retries only its durable bootstrap/Commit IDs until server activation and native state
  * agree. Neither a server hint nor a retry independently verifies a signer.
  *
- * The server inbox is keyset paginated; a failed native join stops on that exact envelope rather
- * than skipping to later Welcomes. The periodic foreground pass is a fallback for missed realtime
- * events, not a guarantee of background execution. No work runs without a native provider.
+ * The server inbox is keyset paginated; failed native joins remain unacknowledged for the next
+ * pass while other chats can progress now. The periodic foreground pass is a fallback for
+ * missed realtime events, not a guarantee of background execution. No work runs without native.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MlsWelcomeLifecycle(
@@ -69,7 +69,7 @@ internal class MlsWelcomeLifecycle(
         }
     }
 
-    /** One catch-up pass. Never advance an inbox cursor across a failed native join. */
+    /** One catch-up pass. Only native success advances a durable join/ACK; cursors here are local. */
     suspend fun synchronizeOnce(): Boolean {
         val userId = owner.userId.value ?: return false
         if (!network.isOnline.value) return false
@@ -96,10 +96,10 @@ internal class MlsWelcomeLifecycle(
         do {
             val page = receiver.receiveInboxPage(deviceId, beforeCreatedAt, beforeConversationId)
             if (owner.userId.value != userId) return false
-            if (page.stoppedOn != null) {
-                inboxHealthy = false // Keep this cursor; retry on the next tick.
-                break
-            }
+            if (page.stoppedOn == MlsInitialJoinOutcome.SessionChanged) return false
+            if (page.stoppedOn != null) inboxHealthy = false
+            // A full page can continue over another chat's bad Welcome, but this cursor is
+            // never persisted: the failed invitation returns on the NEXT foreground tick.
             if (page.nextCreatedAt == null) break
             // A malformed server cursor must not cause an infinite acknowledgement loop.
             if (page.nextCreatedAt == beforeCreatedAt && page.nextConversationId == beforeConversationId) {
@@ -150,14 +150,18 @@ internal class MlsWelcomeLifecycle(
         // A named group may have reserved a Room bootstrap ID and crashed BEFORE preparing a
         // native Welcome. Resume its private intent FIRST: the general activation loop below
         // cannot activate an outbox that does not exist yet. Never invent a new group/claim ID.
+        var namedHealthy = true
         val namedResult = try {
             namedGroups?.resumePending()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            namedHealthy = false
+            null
+        }
+        if (owner.userId.value != userId || namedResult == MlsNamedGroupOutcome.SessionChanged) {
             return false
         }
-        if (owner.userId.value != userId) return false
 
         // A bad inbound envelope must not prevent *other* conversations' sender activation.
         val pending = try {
@@ -167,6 +171,7 @@ internal class MlsWelcomeLifecycle(
         } catch (_: Exception) {
             return false
         }
+        var bootstrapHealthy = true
         for (intent in pending) {
             if (owner.userId.value != userId || !network.isOnline.value) return false
             val prepared = try {
@@ -174,12 +179,34 @@ internal class MlsWelcomeLifecycle(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return false
-            } ?: return false
-            if (prepared.ownerId != userId || prepared.prepared.bootstrapId != intent.bootstrapId ||
+                bootstrapHealthy = false
+                continue
+            }
+            if (owner.userId.value != userId) return false
+            if (prepared == null) {
+                bootstrapHealthy = false
+                continue
+            }
+            // A native record from another account signals an owner-boundary failure, not
+            // an ordinary bad chat that the foreground retry may ignore.
+            if (prepared.ownerId != userId) return false
+            if (prepared.prepared.bootstrapId != intent.bootstrapId ||
+                prepared.prepared.conversationId != intent.conversationId ||
                 prepared.prepared.senderDeviceId != deviceId
-            ) return false
-            when (activation.activate(intent.conversationId, deviceId)) {
+            ) {
+                bootstrapHealthy = false
+                continue
+            }
+            val outcome = try {
+                activation.activate(intent.conversationId, deviceId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                bootstrapHealthy = false
+                continue
+            }
+            if (owner.userId.value != userId) return false
+            when (outcome) {
                 is MlsInitialActivationOutcome.Enabled -> {
                     val cleared = try {
                         intents.complete(userId, intent.conversationId, deviceId, intent.bootstrapId)
@@ -188,17 +215,19 @@ internal class MlsWelcomeLifecycle(
                     } catch (_: Exception) {
                         false
                     }
-                    if (!cleared || owner.userId.value != userId) return false
+                    if (owner.userId.value != userId) return false
+                    if (!cleared) bootstrapHealthy = false
                 }
                 MlsInitialActivationOutcome.RetryActivation,
-                MlsInitialActivationOutcome.PublicationUnconfirmed -> Unit // Retry on next tick.
-                else -> return false // Conflict or missing native state: never make a new Welcome.
+                MlsInitialActivationOutcome.PublicationUnconfirmed -> Unit // Retry the SAME ID next tick.
+                MlsInitialActivationOutcome.SessionChanged -> return false
+                else -> bootstrapHealthy = false // No fresh Welcome/KeyPackage is prepared here.
             }
         }
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or verification must not look like a titled group.
         return inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
-            owner.userId.value == userId &&
+            namedHealthy && bootstrapHealthy && owner.userId.value == userId &&
             (namedResult == null || namedResult is MlsNamedGroupOutcome.Ready)
     }
 }

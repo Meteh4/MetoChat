@@ -6,7 +6,8 @@ import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
-/** Stop on a failed native join without skipping that Welcome's keyset cursor. */
+/** The first failed join keeps this pass unhealthy; only an ephemeral cursor may advance
+ * to independent chats. The next foreground pass starts again at the pending Welcome. */
 @Serializable
 internal data class MlsWelcomeInboxPage(
     val acknowledged: Int,

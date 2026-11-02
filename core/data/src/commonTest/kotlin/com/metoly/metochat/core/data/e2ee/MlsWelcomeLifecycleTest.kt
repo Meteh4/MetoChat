@@ -54,11 +54,12 @@ internal class MlsWelcomeLifecycleTest {
     private fun lifecycle(store: MlsNativeSessionStore,
         pendingMessages: MlsApplicationMessages? = null,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        intentStore: MlsBootstrapIntentStore = intents,
     ) = MlsWelcomeLifecycle(
         native = store,
         receiver = MlsInitialWelcomeReceiver(remote, store, owner),
         activation = MlsInitialActivation(remote, application, store, owner),
-        intents = intents, owner = owner, identity = identity, network = network,
+        intents = intentStore, owner = owner, identity = identity, network = network,
         liveUpdates = foreground, ioDispatcher = dispatcher,
         pendingMessages = pendingMessages,
     )
@@ -75,6 +76,52 @@ internal class MlsWelcomeLifecycleTest {
         assertEquals(true, coordinator.synchronizeOnce())
         assertEquals(listOf(fixture.bobDevice, fixture.bobDevice), remote.acknowledgements)
         assertEquals(2, initial.acceptCalls)
+    }
+
+    @Test
+    fun failedInvitationOnFirstPageDoesNotStarveTheNextPageOrGetDurablySkipped() = runTest {
+        val prepared = fixture.prepared()
+        val invitations = (51 downTo 1).map { index ->
+            fixture.received(prepared, prepared.recipients.last()).copy(
+                conversationId = "${index.toString().padStart(8, '0')}-1111-1111-1111-111111111111",
+                packageRef = if (index == 51) "invalid-ref" else "ref-bob",
+            )
+        }
+        remote.inbox = invitations
+        val coordinator = lifecycle(native)
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(50, initial.acceptCalls) // Including the one beyond the bad Welcome's page.
+        assertEquals(50, remote.acknowledgements.size)
+        assertEquals(false, coordinator.synchronizeOnce()) // Retry the unacknowledged first chat.
+        assertEquals(50, initial.acceptCalls) // Successful chats are gone from the server inbox.
+        assertEquals(50, remote.acknowledgements.size)
+    }
+
+    @Test
+    fun aMissingSenderIntentDoesNotPreventAnIndependentPreparedGroupFromActivating() = runTest {
+        owner.userId.value = fixture.alice
+        val prepared = fixture.prepared()
+        initial.existing = MlsProtectedWelcome(fixture.alice, prepared)
+        remote.confirmed = remote.row(prepared)
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, prepared.roster)
+        val missingConversation = "22222222-2222-2222-2222-222222222222"
+        var completed = false
+        val twoIntents = object : MlsBootstrapIntentStore by intents {
+            override suspend fun pending(ownerId: String, senderDeviceId: String) = listOf(
+                MlsPendingBootstrap(missingConversation, fixture.bootstrap),
+                MlsPendingBootstrap(fixture.conversation, fixture.bootstrap),
+            )
+            override suspend fun complete(
+                ownerId: String, conversationId: String, senderDeviceId: String, bootstrapId: String,
+            ): Boolean {
+                completed = conversationId == fixture.conversation && bootstrapId == fixture.bootstrap
+                return completed
+            }
+        }
+        assertEquals(false, lifecycle(native, intentStore = twoIntents).synchronizeOnce())
+        assertEquals(true, completed)
+        assertEquals(listOf(fixture.aliceDevice), remote.activated)
+        assertEquals(emptyList(), remote.claims) // A bad intent cannot start a NEW KeyPackage claim.
     }
 
     @Test

@@ -195,6 +195,8 @@ await fails(db.query("select ack_mls_initial_welcome($1,$2,$3)", [group, thirdId
 assert.equal((await db.query("select ack_mls_initial_welcome($1,$2,$3) as ack", [group, bootstrapId, bobDevice])).rows[0].ack, true);
 assert.equal((await db.query("select ack_mls_initial_welcome($1,$2,$3) as ack", [group, bootstrapId, bobDevice])).rows[0].ack, true);
 assert.ok((await db.query("select * from get_mls_initial_welcome($1,$2)", [group, bobDevice])).rows[0].acknowledged_at);
+assert.deepEqual((await inbox(bobDevice)).rows, [],
+  "an ACKed Welcome remains available by exact ID but cannot poison the foreground inbox");
 await as(alice, aliceSecondSession);
 assert.equal((await db.query("select * from get_mls_initial_welcome($1,$2)", [group, aliceTablet])).rows[0].package_ref, packageRef(3));
 assert.equal((await db.query("select ack_mls_initial_welcome($1,$2,$3) as ack", [group, bootstrapId, aliceTablet])).rows[0].ack, true);
@@ -255,12 +257,12 @@ await as(bob, bobSession);
 const firstPage = (await inbox(bobDevice, null, null, 1)).rows;
 assert.deepEqual(firstPage.map((row) => row.conversation_id), [secondGroup]);
 assert.equal(firstPage[0].welcome_wire, nextWelcome.welcome_wire);
-assert.deepEqual((await inbox(bobDevice, firstPage[0].created_at, secondGroup, 1)).rows
-  .map((row) => row.conversation_id), [group]);
+assert.deepEqual((await inbox(bobDevice, firstPage[0].created_at, secondGroup, 1)).rows, [],
+  "ACKed historical rows never consume a pending-page slot");
 assert.deepEqual((await inbox(bobDevice, bobWelcome.created_at, group, 1)).rows, []);
 await as(alice, aliceSecondSession);
 assert.deepEqual((await inbox(aliceTablet)).rows.map((row) => row.conversation_id),
-  [secondGroup, group]);
+  [secondGroup]);
 await as(outsider, outsiderSession);
 assert.deepEqual((await inbox("outsider-01")).rows, []);
 await as(alice, aliceSession);
@@ -270,6 +272,8 @@ await db.query("insert into auth.sessions(id,user_id) values($1,$2)", [secondId,
 await fails(post({ bootstrap: thirdId }), "ML024");
 await as(bob, bobSession);
 await fails(db.query("select * from get_mls_initial_welcome($1,$2)", [group, bobDevice]), "ML017");
+assert.deepEqual((await inbox(bobDevice)).rows, [],
+  "one stale unacknowledged Welcome must not abort the entire device inbox");
 await db.query("update device_sessions set revoked_at=now() where auth_session_id=$1", [bobSession]);
 await fails(db.query("select * from get_mls_initial_welcome($1,$2)", [group, bobDevice]), "ML002");
 await as(alice, aliceSession);

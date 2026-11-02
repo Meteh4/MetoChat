@@ -222,6 +222,7 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     var fetched: MlsReceivedWelcomeDto? = null
     var inbox = emptyList<MlsReceivedWelcomeDto>()
     var acknowledgements = mutableListOf<String>()
+    private val acknowledgedConversations = mutableSetOf<String>()
     var rejectAck = false
     var activated = mutableListOf<String>()
     var rejectActivation = false
@@ -254,9 +255,14 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     override suspend fun fetch(conversationId: String, recipientDeviceId: String): MlsReceivedWelcomeDto? = fetched
     override suspend fun fetchInbox(
         recipientDeviceId: String, beforeCreatedAt: Instant?, beforeConversationId: String?, limit: Int,
-    ): List<MlsReceivedWelcomeDto> = inbox
+    ): List<MlsReceivedWelcomeDto> = inbox.filter { row ->
+        row.conversationId !in acknowledgedConversations &&
+            (beforeCreatedAt == null || row.createdAt < beforeCreatedAt ||
+                row.createdAt == beforeCreatedAt && row.conversationId < beforeConversationId.orEmpty())
+    }.take(limit)
     override suspend fun acknowledge(conversationId: String, bootstrapId: String, recipientDeviceId: String): Boolean {
         acknowledgements += recipientDeviceId
+        if (!rejectAck) acknowledgedConversations += conversationId
         return !rejectAck
     }
     override suspend fun activate(conversationId: String, bootstrapId: String, senderDeviceId: String): Boolean {

@@ -84,20 +84,115 @@ internal class MlsEpochWelcomeReceiverTest {
         assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
         assertEquals(emptyList(), remote.acked)
     }
+
+    @Test
+    fun replacementInstallationCanJoinEvenWhenTotalRosterSizeDoesNotGrow() = runTest {
+        val original = row()
+        remote.rows += original.copy(toRoster = listOf(original.fromRoster.first(),
+            original.toRoster.last())) // Bob's old phone leaves when the new desktop joins.
+        assertTrue(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit), remote.acked)
+    }
+
+    @Test
+    fun successorSenderKeySubstitutionNeverReachesNativeOrGetsAnAck() = runTest {
+        val original = row()
+        remote.rows += original.copy(toRoster = original.toRoster.map { member ->
+            if (member.userId == alice) member.copy(signatureKey = "changed-sender-key") else member
+        })
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), native.stored)
+        assertEquals(emptyList(), remote.acked)
+    }
+
+    @Test
+    fun failedChatDoesNotStarveOtherChatsOrTheNextInboxPage() = runTest {
+        // First page: one malformed target and 49 independent chats. Second page: one more.
+        remote.rows += (51 downTo 1).map { index ->
+            row().copy(
+                conversationId = "${index.toString().padStart(8, '0')}-3333-3333-3333-333333333333",
+                commitId = "${index.toString().padStart(8, '0')}-4444-4444-4444-444444444444",
+                toRoster = if (index == 51) row().toRoster.dropLast(1) else row().toRoster,
+            )
+        }
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        assertFalse(receiver.synchronize(bob, device))
+        assertEquals(50, native.stored.size)
+        assertEquals(50, remote.acked.size)
+        assertEquals(emptyList(), native.pending)
+        assertFalse(receiver.synchronize(bob, device)) // Cursor did not permanently skip the bad chat.
+        assertEquals(50, native.stored.size)
+        assertEquals(50, remote.acked.size)
+    }
+
+    @Test
+    fun oneLostNativeReceiptAckStillAllowsOtherReceiptsAndRetainsExactRetry() = runTest {
+        val missing = MlsRotationReceipt(conversation, commit)
+        val independent = MlsRotationReceipt(
+            "55555555-5555-5555-5555-555555555555",
+            "66666666-6666-6666-6666-666666666666",
+        )
+        native.pending += listOf(missing, independent)
+        remote.failAckIds += missing.commitId
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        assertFalse(receiver.synchronize(bob, device))
+        assertEquals(listOf(independent.commitId), remote.acked)
+        assertEquals(listOf(missing), native.pending)
+        remote.failAckIds.clear()
+        assertTrue(receiver.synchronize(bob, device))
+        assertEquals(listOf(independent.commitId, missing.commitId), remote.acked)
+        assertEquals(emptyList(), native.pending)
+    }
+
+    @Test
+    fun nativeJoinWithoutDurableRetryReceiptCannotAuthorizeServerAck() = runTest {
+        remote.rows += row()
+        native.omitReceipt = true
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(emptyList(), native.pending)
+        assertEquals(emptyList(), remote.acked)
+    }
+
+    @Test
+    fun unorderedSuccessorPageCannotConsumeNativeKeyPackages() = runTest {
+        remote.rows += listOf(
+            row().copy(commitId = "33333333-3333-3333-3333-333333333333"),
+            row().copy(commitId = "55555555-5555-5555-5555-555555555555"),
+        )
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), native.stored)
+        assertEquals(emptyList(), remote.acked)
+    }
+
+    @Test
+    fun ownerSwitchAfterSuccessorJoinStopsBeforeAnyServerAckOrSecondChat() = runTest {
+        remote.rows += listOf(
+            row().copy(commitId = "55555555-5555-5555-5555-555555555555"), row(),
+        )
+        native.onAccept = { owner.userId.value = alice }
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(1, native.stored.size)
+        assertEquals(emptyList(), remote.acked)
+    }
 }
 
 private class FakeEpochWelcomeStore(private val account: String) : MlsNativeEpochWelcomeStore {
     val stored = mutableListOf<String>()
     val pending = mutableListOf<MlsRotationReceipt>()
     var reject = false
+    var omitReceipt = false
+    var onAccept: () -> Unit = {}
     override suspend fun acceptEpochWelcome(ownerId: String, recipientDeviceId: String,
         welcome: MlsEpochWelcomeDto): Boolean {
         check(ownerId == account && recipientDeviceId == "bob-desktop-03")
         if (reject) return false
         if (welcome.commitId !in stored) {
             stored += welcome.commitId
-            pending += MlsRotationReceipt(welcome.conversationId, welcome.commitId)
+            if (!omitReceipt) pending += MlsRotationReceipt(welcome.conversationId, welcome.commitId)
         }
+        onAccept()
         return true
     }
     override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> {
@@ -113,20 +208,23 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     val rows = mutableListOf<MlsEpochWelcomeDto>()
     val acked = mutableListOf<String>()
     var failAck = false
+    val failAckIds = mutableSetOf<String>()
     var onFetch: () -> Unit = {}
     override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
         check(recipientDeviceId == "bob-desktop-03")
         onFetch()
-        return rows.filter { beforeCreatedAt == null || it.createdAt < beforeCreatedAt ||
-            it.createdAt == beforeCreatedAt && it.commitId < beforeCommitId.orEmpty() }.take(limit)
+        return rows.filter { row -> row.commitId !in acked &&
+            (beforeCreatedAt == null || row.createdAt < beforeCreatedAt ||
+                row.createdAt == beforeCreatedAt && row.commitId < beforeCommitId.orEmpty())
+        }.take(limit)
     }
     override suspend fun pendingCommitInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsPendingCommitInboxDto> = error("Unused")
     override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean {
         check(recipientDeviceId == "bob-desktop-03")
-        if (failAck) return false
+        if (failAck || commitId in failAckIds) return false
         acked += commitId
         return true
     }

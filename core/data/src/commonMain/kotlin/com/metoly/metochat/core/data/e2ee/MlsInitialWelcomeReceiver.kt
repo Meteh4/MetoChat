@@ -11,7 +11,7 @@ import kotlinx.coroutines.CancellationException
 /**
  * A server Welcome is *not* a joined group. Only a native, owner-bound, independently pinned,
  * durably re-opened MLS group can produce an ack. No unverified bytes enter the message cache.
- * Not bound to the app until every platform has a real native store and Commit handling.
+ * Missing native enrollment fails closed; a receipt never independently authorizes sends.
  */
 internal class MlsInitialWelcomeReceiver(
     private val remote: MlsInitialWelcomeRemoteDataSource,
@@ -30,7 +30,9 @@ internal class MlsInitialWelcomeReceiver(
         return accept(userId, recipientDeviceId, welcome, conversationId)
     }
 
-    /** One bounded offline page. On any failure keep the caller's old cursor and retry this page. */
+    /** One bounded, untrusted server page. A failed Welcome stays unacknowledged and will
+     * reappear on the NEXT pass (whose cursor always starts at null); independent chats on
+     * this pass can still join. Reject malformed page order BEFORE any native side effects. */
     suspend fun receiveInboxPage(
         recipientDeviceId: String,
         beforeCreatedAt: Instant? = null,
@@ -38,6 +40,9 @@ internal class MlsInitialWelcomeReceiver(
         limit: Int = 50,
     ): MlsWelcomeInboxPage {
         val userId = owner.userId.value ?: return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.SessionChanged)
+        if (limit !in 1..100 || (beforeCreatedAt == null) != (beforeConversationId == null)) {
+            return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope)
+        }
         val rows = try {
             remote.fetchInbox(recipientDeviceId, beforeCreatedAt, beforeConversationId, limit)
         } catch (cancelled: CancellationException) {
@@ -45,16 +50,38 @@ internal class MlsInitialWelcomeReceiver(
         } catch (_: Exception) {
             return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.RemoteUnavailable)
         }
+        if (owner.userId.value != userId) {
+            return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.SessionChanged)
+        }
+        if (rows.size > limit) return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope)
+        var lastTime = beforeCreatedAt
+        var lastId = beforeConversationId
+        for (row in rows) {
+            if (row.conversationId.isBlank() || lastTime != null &&
+                (row.createdAt > lastTime || row.createdAt == lastTime &&
+                    row.conversationId >= lastId.orEmpty())) {
+                return MlsWelcomeInboxPage(0, stoppedOn = MlsInitialJoinOutcome.InvalidEnvelope)
+            }
+            lastTime = row.createdAt
+            lastId = row.conversationId
+        }
         var acknowledged = 0
+        var firstFailure: MlsInitialJoinOutcome? = null
         for (row in rows) {
             when (val outcome = accept(userId, recipientDeviceId, row, row.conversationId)) {
                 is MlsInitialJoinOutcome.Acknowledged -> acknowledged++
-                else -> return MlsWelcomeInboxPage(acknowledged, stoppedOn = outcome)
+                MlsInitialJoinOutcome.SessionChanged ->
+                    return MlsWelcomeInboxPage(acknowledged, stoppedOn = outcome)
+                else -> if (firstFailure == null) firstFailure = outcome
+            }
+            if (owner.userId.value != userId) {
+                return MlsWelcomeInboxPage(acknowledged, stoppedOn = MlsInitialJoinOutcome.SessionChanged)
             }
         }
-        // A full page can be continued with the last processed row. Short pages are exhausted.
+        // A full page's cursor is EPHEMERAL for this foreground pass. It advances past a bad
+        // row only to try other chats now; the next pass restarts at the first unacknowledged row.
         val last = rows.lastOrNull()?.takeIf { rows.size == limit }
-        return MlsWelcomeInboxPage(acknowledged, last?.createdAt, last?.conversationId)
+        return MlsWelcomeInboxPage(acknowledged, last?.createdAt, last?.conversationId, firstFailure)
     }
 
     private suspend fun accept(

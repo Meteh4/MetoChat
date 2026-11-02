@@ -285,6 +285,20 @@ try {
   await ack(epochFour, aliceDevice);
   await activate(epochFour);
   assert.deepEqual((await state()).roster, removedRoster);
+  // Fixture-only simulation of an unacknowledged epoch-three target after its roster became
+  // stale. The exact read must STILL reject ML017; the inbox must skip it before pagination.
+  // Production ACKs are never reset and no real recipient/Storage data is touched here.
+  await db.query("update mls_epoch_welcome_recipients set acknowledged_at=null where conversation_id=$1 and from_epoch=2 and user_id=$2 and device_id=$3",
+    [group, bob, bobTablet]);
+  await as(bob, bobTabletSession);
+  await fails(welcome(epochThree, bobTablet), "ML017");
+  assert.deepEqual((await db.query(
+    "select * from get_mls_epoch_welcome_inbox($1,null::timestamptz,null::uuid,50)",
+    [bobTablet],
+  )).rows, []);
+  await db.query("update mls_epoch_welcome_recipients set acknowledged_at=now() where conversation_id=$1 and from_epoch=2 and user_id=$2 and device_id=$3",
+    [group, bob, bobTablet]);
+  await as(alice, aliceSession);
   const app4 = (await send("00000000-0000-0000-0000-000000000008", 4, removedRoster, 29)).rows[0];
   assert.ok(app4.delivery_order > removed.delivery_order);
   await db.query("insert into auth.sessions(id,user_id) values($1,$2)", [bobSession, bob]);

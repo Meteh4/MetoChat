@@ -1,82 +1,169 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Foreground/reconnect catch-up for a newly added installation. No ACK precedes an
- * authenticated, durable OpenMLS successor join; no server receipt confers send verification. */
+/** Successor Welcome recovery for a new installation, even when its chat is not open.
+ * A bad chat keeps its native receipt/remote envelope for the NEXT foreground pass, but does
+ * not prevent independent chats from joining in this pass. This is not identity verification. */
 internal class MlsEpochWelcomeReceiver(
     private val remote: MlsEpochCommitRemoteDataSource,
     private val native: MlsNativeEpochWelcomeStore,
     private val owner: LocalDataOwner,
 ) {
-    suspend fun synchronize(ownerId: String, deviceId: String): Boolean {
-        if (owner.userId.value != ownerId || deviceId.isBlank()) return false
-        // A lost server response is retried from the native SQLCipher inbox, even if the row has
-        // fallen off the current paginated server page. Each native query reopens the MLS group.
+    suspend fun synchronize(ownerId: String, recipientDeviceId: String): Boolean {
+        if (owner.userId.value != ownerId || recipientDeviceId.isBlank()) return false
+        var healthy = true
+        val failedReceipts = mutableSetOf<MlsRotationReceipt>()
+        // A timeout AFTER server ACK must not discard the durable native receipt. One failed
+        // conversation must not strand receipts from another conversation or its later inbox.
         for (receipt in native.unacknowledgedEpochWelcomes(ownerId)) {
-            if (!ack(ownerId, deviceId, receipt)) return false
+            currentCoroutineContext().ensureActive()
+            if (owner.userId.value != ownerId) return false
+            if (receipt.conversationId.isBlank() || receipt.commitId.isBlank()) {
+                healthy = false
+                continue
+            }
+            val acked = try {
+                remote.acknowledgeWelcome(receipt.conversationId, receipt.commitId, recipientDeviceId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (owner.userId.value != ownerId) return false
+            if (!acked) {
+                healthy = false
+                failedReceipts += receipt
+                continue
+            }
+            try {
+                native.markEpochWelcomeAcknowledged(ownerId, receipt)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                healthy = false
+                failedReceipts += receipt
+            }
+            if (owner.userId.value != ownerId) return false
         }
         var beforeTime: Instant? = null
         var beforeId: String? = null
-        do {
+        while (true) {
             currentCoroutineContext().ensureActive()
             if (owner.userId.value != ownerId) return false
-            val page = remote.welcomeInbox(deviceId, beforeTime, beforeId, 50)
-            if (owner.userId.value != ownerId || page.size > 50) return false
-            var previousTime = beforeTime
-            var previousId = beforeId
+            val page = remote.welcomeInbox(recipientDeviceId, beforeTime, beforeId, PAGE_SIZE)
+            if (owner.userId.value != ownerId) return false
+            // Validate the ENTIRE untrusted keyset page before consuming a single-use package.
+            if (page.size > PAGE_SIZE) return false
+            var lastTime = beforeTime
+            var lastId = beforeId
             for (row in page) {
-                if (previousTime != null && (row.createdAt > previousTime ||
-                    row.createdAt == previousTime && row.commitId >= previousId.orEmpty())) return false
-                previousTime = row.createdAt
-                previousId = row.commitId
-                if (!valid(row, ownerId, deviceId) || owner.userId.value != ownerId ||
-                    !native.acceptEpochWelcome(ownerId, deviceId, row) ||
-                    owner.userId.value != ownerId
+                if (row.conversationId.isBlank() || row.commitId.isBlank() ||
+                    row.acknowledgedAt != null ||
+                    lastTime != null && (row.createdAt > lastTime ||
+                        row.createdAt == lastTime && (lastId == null || row.commitId >= lastId))
                 ) return false
-                val receipt = MlsRotationReceipt(row.conversationId, row.commitId)
-                // Exact stored replays are not ACKed again every 15 seconds. A crash after a
-                // server ACK but before the local marker is handled by the pending-receipt path.
-                if (receipt in native.unacknowledgedEpochWelcomes(ownerId) &&
-                    !ack(ownerId, deviceId, receipt)) return false
+                lastTime = row.createdAt
+                lastId = row.commitId
             }
-            if (page.size < 50) return owner.userId.value == ownerId
-            val last = page.last()
-            if (last.createdAt == beforeTime && last.commitId == beforeId) return false
-            beforeTime = last.createdAt
-            beforeId = last.commitId
-        } while (true)
+            for (row in page) {
+                currentCoroutineContext().ensureActive()
+                if (owner.userId.value != ownerId) return false
+                val receipt = MlsRotationReceipt(row.conversationId, row.commitId)
+                if (receipt in failedReceipts) continue // Do not retry a failed ACK twice in one pass.
+                val joined = try {
+                    isValid(row, ownerId, recipientDeviceId) &&
+                        native.acceptEpochWelcome(ownerId, recipientDeviceId, row)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!joined) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
+                // Native must have committed both the MLS group AND the exact retry receipt.
+                // A server ACK or successful reopen alone is not durable join proof.
+                val pending = try {
+                    native.unacknowledgedEpochWelcomes(ownerId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
+                if (owner.userId.value != ownerId) return false
+                if (receipt !in pending) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
+                val acked = try {
+                    remote.acknowledgeWelcome(row.conversationId, row.commitId, recipientDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!acked) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
+                try {
+                    native.markEpochWelcomeAcknowledged(ownerId, receipt)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    healthy = false
+                    failedReceipts += receipt
+                }
+                if (owner.userId.value != ownerId) return false
+            }
+            if (page.size < PAGE_SIZE) return healthy
+            // Cursor is only local to this pass. A failed native join/ACK is NOT persisted as
+            // completed: a new foreground tick starts again from the first unacked envelope.
+            beforeTime = lastTime
+            beforeId = lastId
+        }
     }
 
-    private suspend fun ack(ownerId: String, deviceId: String, receipt: MlsRotationReceipt): Boolean {
-        if (owner.userId.value != ownerId ||
-            !remote.acknowledgeWelcome(receipt.conversationId, receipt.commitId, deviceId) ||
-            owner.userId.value != ownerId) return false
-        native.markEpochWelcomeAcknowledged(ownerId, receipt)
-        return owner.userId.value == ownerId
-    }
-
-    private fun valid(row: MlsEpochWelcomeDto, ownerId: String, deviceId: String): Boolean {
+    private fun isValid(row: MlsEpochWelcomeDto, userId: String, deviceId: String): Boolean {
         if (row.commitId.isBlank() || row.conversationId.isBlank() || row.groupId.isBlank() ||
             row.packageRef.isBlank() || row.welcomeWire.isBlank() || row.deliveryOrder <= 0 ||
             row.fromEpoch < 1 || row.toEpoch != row.fromEpoch + 1 ||
+            row.fromMembershipRevision <= 0 ||
             row.toMembershipRevision < row.fromMembershipRevision || row.wireVersion != 1 ||
             row.fromRoster.size !in 2..256 || row.toRoster.size !in 2..256 ||
-            row.toRoster.count { it.userId == ownerId && it.deviceId == deviceId } != 1 ||
-            row.fromRoster.any { it.userId == ownerId && it.deviceId == deviceId }
+            row.toRoster.count { it.userId == userId && it.deviceId == deviceId } != 1 ||
+            row.fromRoster.any { it.userId == userId && it.deviceId == deviceId }
         ) return false
         val sender = row.fromRoster.singleOrNull {
             it.userId == row.senderId && it.deviceId == row.senderDeviceId
         } ?: return false
+        // A device replacement can have the SAME or even a smaller total roster. Require an
+        // actually added installation and an unchanged sender key, not a larger member count.
         return row.toRoster.any { it.userId == sender.userId && it.deviceId == sender.deviceId &&
             it.signatureKey == sender.signatureKey } &&
             row.toRoster.any { added -> row.fromRoster.none { previous ->
                 previous.userId == added.userId && previous.deviceId == added.deviceId
             } }
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 50
     }
 }
