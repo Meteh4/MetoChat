@@ -148,7 +148,10 @@ independent device identity proof. The native verification gate still blocks sen
   regression passed. Live migration and native builds NOT run.
 - `20261221120000_mls_group_addition.sql`: an admin can request an authorization-checked,
   read-only prospective roster for exactly one accepted friend; every target installation must
-  have a live enrolled directory key. The group-add RPC takes a native-reserved Commit ID and
+  have a live enrolled directory key and an unclaimed KeyPackage that stays valid for at least
+  one minute. Planning and locked application refuse known-depleted devices without mutating
+  participants; another conversation can still claim a package afterward. The group-add RPC
+  takes a native-reserved Commit ID and
   the exact prospect, locks/rechecks the friend and complete current roster, then inserts the
   participant without a plaintext system message. A protected ledger binds author/device,
   target, old epoch, revision and rosters. Only that ID can claim the target's one-time packages

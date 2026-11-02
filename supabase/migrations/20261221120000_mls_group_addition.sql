@@ -133,6 +133,18 @@ begin
         v_targets @> '[{"revision":0}]'::jsonb or
         jsonb_array_length(v_state.roster) + jsonb_array_length(v_targets) > 256
     then raise exception 'mls_directory_changed' using errcode = 'ML007'; end if;
+    -- An enrolled target without one-time packages cannot join this Commit yet. This is only
+    -- a preflight: the apply RPC rechecks under its conversation lock, but another chat can
+    -- consume a package after the roster is frozen. Never treat this as a reservation.
+    if exists (
+        select 1 from pg_catalog.jsonb_array_elements(v_targets) device
+        where not exists (
+            select 1 from public.mls_key_packages kp
+            where kp.user_id = p_target_id and kp.device_id = device ->> 'device_id'
+              and kp.claimed_at is null
+              and kp.expires_at > pg_catalog.now() + interval '1 minute'
+        )
+    ) then raise exception 'mls_key_package_unavailable' using errcode = 'ML005'; end if;
     select jsonb_agg(value order by value ->> 'user_id', value ->> 'device_id') into v_roster
     from jsonb_array_elements(v_state.roster || v_targets) value;
     return query select v_state.group_id, v_state.epoch, v_state.membership_revision,

@@ -504,8 +504,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       for ONE accepted friend including every enrolled installation. After the author durably
       reserves a native Commit ID and validates the plan, the exact-ID, admin-only RPC adds the
       account, binds the old/new roster and participant revision, and retries without adding
-      again or emitting plaintext activity. A rival Commit cannot claim the new member's
-      single-use packages. The exposed unbound claim RPC is revoked and a fresh initial-Welcome
+      again or emitting plaintext activity. The planner and locked apply now refuse a target
+      installation with no usable KeyPackage before changing membership (not an atomic claim).
+      A rival Commit cannot claim the new member's single-use packages. The exposed unbound claim RPC is revoked and a fresh initial-Welcome
       claim after publication/activation is rejected; otherwise either older route could drain
       the new member's packages around the Commit-ID guard. SQL regression covers the
       two-device target, all three bypass attempts, retries, Welcome/ACK/activation,

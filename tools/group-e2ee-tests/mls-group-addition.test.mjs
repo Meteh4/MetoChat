@@ -88,6 +88,10 @@ try {
   await fails(plan(), "ML007", "an unregistered second GoTrue installation cannot be dropped");
   await as(carol, tabletSession);
   await db.query("select register_mls_device($1,$2)", [tabletDevice, key(4)]);
+  await as(alice, aliceSession);
+  await fails(plan(), "ML005", "an enrolled target tablet without packages must block the addition");
+  assert.deepEqual(await roster(), oldRoster, "failed planning must not change group membership");
+  await as(carol, tabletSession);
   await packageFor(tabletDevice, key(14));
   await as(alice, aliceSession);
   const planned = (await plan()).rows[0];
