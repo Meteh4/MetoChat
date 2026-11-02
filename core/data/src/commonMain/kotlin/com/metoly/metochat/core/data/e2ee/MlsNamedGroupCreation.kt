@@ -238,8 +238,8 @@ internal class MlsNamedGroupCreation(
                 MlsInitialGroupOutcome.SessionChanged -> return MlsNamedGroupOutcome.SessionChanged
                 MlsInitialGroupOutcome.UntrustedDirectory -> return MlsNamedGroupOutcome.UntrustedDirectory
                 MlsInitialGroupOutcome.PublicationConflict -> return MlsNamedGroupOutcome.Conflict
-                MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable ->
-                    return MlsNamedGroupOutcome.RemoteUnavailable
+                MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable,
+                MlsInitialGroupOutcome.RemoteUnavailable -> return MlsNamedGroupOutcome.RemoteUnavailable
                 MlsInitialGroupOutcome.IncompleteRoster, MlsInitialGroupOutcome.NativeStoreUnavailable ->
                     return MlsNamedGroupOutcome.Unavailable
             }

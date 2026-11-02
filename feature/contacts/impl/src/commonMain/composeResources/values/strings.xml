@@ -85,7 +85,7 @@
     <string name="create_chat_no_results_hint">Try a different name or username.</string>
     <string name="create_chat_error_not_friends">You can only start chats with your friends</string>
     <string name="create_chat_error_encryption_unavailable">Secure chat couldn't be created safely. No unencrypted chat was created.</string>
-    <string name="create_chat_error_encryption_pending">Waiting for the other devices to join securely. Please try again shortly.</string>
+    <string name="create_chat_error_encryption_pending">Secure chat setup is still in progress. Please try again shortly.</string>
 
     <!-- Errors -->
     <string name="contacts_error_user_not_found">User not found</string>
@@ -94,6 +94,6 @@
     <string name="contacts_error_request_already_sent">You've already sent a request to this user</string>
     <string name="contacts_error_request_not_found">This request is no longer available</string>
     <string name="contacts_error_session_expired">Your session has expired. Please sign in again.</string>
-    <string name="contacts_error_network">No internet connection. Please try again.</string>
+    <string name="contacts_error_network">Could not reach the service. Please try again.</string>
     <string name="contacts_error_unknown">Something went wrong. Please try again.</string>
 </resources>

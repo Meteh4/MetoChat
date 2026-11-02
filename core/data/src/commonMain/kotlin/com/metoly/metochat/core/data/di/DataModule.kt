@@ -143,6 +143,7 @@ import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.network.di.networkModule
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
@@ -253,6 +254,9 @@ public val dataModule: Module = module {
         val activation = native?.let { store ->
             MlsInitialActivation(welcome = get(), application = get(), native = store, owner = get())
         }
+        val initialReceiver = native?.let { store ->
+            MlsInitialWelcomeReceiver(remote = get(), native = store, owner = get())
+        }
         val provisioner = MlsConversationProvisioner(
             creation = get(),
             native = native,
@@ -264,6 +268,8 @@ public val dataModule: Module = module {
             intents = get(), owner = get(), identity = get(),
             ioDispatcher = get(named(IO_DISPATCHER)), directBirths = get(),
             registeredDevice = getOrNull<MlsRegisteredDeviceSetup>(),
+            application = native?.let { get<MlsApplicationRemoteDataSource>() },
+            incoming = initialReceiver,
         )
         if (native != null && activation != null) {
             // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
@@ -272,7 +278,7 @@ public val dataModule: Module = module {
             val pendingMessages = get<MlsApplicationRuntime>().messages
             MlsWelcomeLifecycle(
                 native = native,
-                receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
+                receiver = requireNotNull(initialReceiver),
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
                 namedGroups = get<MlsNamedGroupCreation>(), directChats = provisioner,

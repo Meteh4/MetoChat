@@ -8,7 +8,9 @@ import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,7 +24,10 @@ internal sealed interface MlsCreationOutcome {
     @Serializable data class Ready(val conversationId: String) : MlsCreationOutcome
     @Serializable data class WaitingForOtherDevices(val conversationId: String) : MlsCreationOutcome
     @Serializable data object Unavailable : MlsCreationOutcome
+    /** An unconfirmed server/package/setup result, not proof of lost internet connectivity. */
     @Serializable data object RemoteUnavailable : MlsCreationOutcome
+    /** A transport exception from an actual authenticated RPC. */
+    @Serializable data object NetworkUnavailable : MlsCreationOutcome
     @Serializable data object UntrustedDirectory : MlsCreationOutcome
     /** The MLS RPC hides blocked and non-friend targets behind the same ML006 refusal. */
     @Serializable data object PeerUnavailable : MlsCreationOutcome
@@ -46,6 +51,8 @@ internal class MlsConversationProvisioner(
     private val ioDispatcher: CoroutineDispatcher,
     private val directBirths: MlsDirectBirthIntentStore? = null,
     private val registeredDevice: MlsRegisteredDeviceSetup? = null,
+    private val application: MlsApplicationRemoteDataSource? = null,
+    private val incoming: MlsInitialWelcomeReceiver? = null,
 ) {
     private val mutex = Mutex()
     private val log = Logger.withTag("MlsDirectSetup")
@@ -60,6 +67,8 @@ internal class MlsConversationProvisioner(
         val bootstrap = creator ?: return@withLock MlsCreationOutcome.Unavailable
         val activate = activation ?: return@withLock MlsCreationOutcome.Unavailable
         val births = directBirths ?: return@withLock MlsCreationOutcome.Unavailable
+        val state = application ?: return@withLock MlsCreationOutcome.Unavailable
+        val receiver = incoming ?: return@withLock MlsCreationOutcome.Unavailable
         var deviceId = enrolledDevice(userId, store)
         if (owner.userId.value != userId) return@withLock MlsCreationOutcome.SessionChanged
         if (deviceId == null) {
@@ -111,7 +120,7 @@ internal class MlsConversationProvisioner(
             log.w { "MLS direct setup: local birth reservation unavailable" }
             return@withLock MlsCreationOutcome.Unavailable
         }
-        continueDirect(userId, readyDeviceId, friendId, bootstrap, activate, births)
+        continueDirect(userId, readyDeviceId, friendId, store, bootstrap, activate, births, state, receiver)
     }
 
     /** Foreground/reconnect replay of all initiator-owned requests, including one whose RPC
@@ -123,6 +132,8 @@ internal class MlsConversationProvisioner(
         val bootstrap = creator ?: return@withLock MlsDirectBirthReplay.Incomplete
         val activate = activation ?: return@withLock MlsDirectBirthReplay.Incomplete
         val births = directBirths ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val state = application ?: return@withLock MlsDirectBirthReplay.Incomplete
+        val receiver = incoming ?: return@withLock MlsDirectBirthReplay.Incomplete
         val deviceId = enrolledDevice(userId, store)
             ?: return@withLock if (owner.userId.value != userId) MlsDirectBirthReplay.SessionChanged
                 else MlsDirectBirthReplay.Incomplete
@@ -142,7 +153,7 @@ internal class MlsConversationProvisioner(
                 continue
             }
             val outcome = try {
-                continueDirect(userId, deviceId, peerId, bootstrap, activate, births)
+                continueDirect(userId, deviceId, peerId, store, bootstrap, activate, births, state, receiver)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -177,8 +188,9 @@ internal class MlsConversationProvisioner(
 
     private suspend fun continueDirect(
         userId: String, deviceId: String, friendId: String,
-        bootstrap: MlsInitialGroupCreator, activate: MlsInitialActivation,
-        births: MlsDirectBirthIntentStore,
+        store: MlsNativeSessionStore, bootstrap: MlsInitialGroupCreator,
+        activate: MlsInitialActivation, births: MlsDirectBirthIntentStore,
+        state: MlsApplicationRemoteDataSource, receiver: MlsInitialWelcomeReceiver,
     ): MlsCreationOutcome {
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
         val conversationId = try {
@@ -199,11 +211,37 @@ internal class MlsConversationProvisioner(
                     }
                 }
                 RemoteFailure.SessionExpired -> MlsCreationOutcome.SessionChanged
-                RemoteFailure.Network, RemoteFailure.Unknown -> MlsCreationOutcome.RemoteUnavailable
+                RemoteFailure.Network -> {
+                    log.w { "MLS direct setup: birth RPC transport unavailable" }
+                    MlsCreationOutcome.NetworkUnavailable
+                }
+                RemoteFailure.Unknown -> {
+                    log.w { "MLS direct setup: birth RPC failed without a transport error" }
+                    MlsCreationOutcome.RemoteUnavailable
+                }
             }
         }
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
         if (!canonical(conversationId)) return MlsCreationOutcome.Unavailable
+        // The direct-birth RPC is idempotent across BOTH people. If the peer has already
+        // published a Welcome, never consume another KeyPackage or build a competing group.
+        // Own committed native attempts take precedence: only their exact wire may be retried.
+        val prepared = try {
+            store.loadPrepared(userId, conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsCreationOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        if (prepared == null) {
+            when (val existing = openExisting(userId, deviceId, friendId, conversationId, store, state, receiver)) {
+                is MlsCreationOutcome.Ready ->
+                    return completeExistingBirth(userId, deviceId, friendId, conversationId, births)
+                null -> Unit
+                else -> return existing
+            }
+        }
         return when (val started = bootstrap.start(conversationId, deviceId, setOf(friendId))) {
             is MlsInitialGroupOutcome.Published -> when (activate.activate(conversationId, deviceId)) {
                 is MlsInitialActivationOutcome.Enabled -> {
@@ -242,8 +280,8 @@ internal class MlsConversationProvisioner(
                 log.w { "MLS direct setup: device directory differs from first-observed pins" }
                 MlsCreationOutcome.UntrustedDirectory
             }
-            MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable ->
-                MlsCreationOutcome.RemoteUnavailable
+            MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable,
+            MlsInitialGroupOutcome.RemoteUnavailable -> MlsCreationOutcome.RemoteUnavailable
             MlsInitialGroupOutcome.PublicationConflict -> {
                 log.w { "MLS direct setup: prepared Welcome conflicts with the relay" }
                 MlsCreationOutcome.Unavailable
@@ -258,6 +296,157 @@ internal class MlsConversationProvisioner(
             }
         }
     }
+
+    /** A previously published peer Welcome must be accepted on THIS installation before a
+     * second direct-chat tap can open the existing conversation. A server enabled flag is never
+     * enough on its own: the native signed tree and pinned roster must match exactly. */
+    private suspend fun openExisting(
+        userId: String, deviceId: String, friendId: String, conversationId: String,
+        store: MlsNativeSessionStore, state: MlsApplicationRemoteDataSource,
+        receiver: MlsInitialWelcomeReceiver,
+    ): MlsCreationOutcome? {
+        val live = try {
+            state.state(conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return remoteError(error, "existing session lookup")
+        }
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        if (live?.enabled == true) {
+            if (matchesExisting(userId, deviceId, friendId, conversationId, store, live)) {
+                log.i { "MLS direct setup: existing native group matches the enabled relay" }
+                return MlsCreationOutcome.Ready(conversationId)
+            }
+            // A conflicting local group cannot be replaced with a server-provided Welcome.
+            val localGroup = try {
+                store.hasLocalGroup(userId, conversationId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return MlsCreationOutcome.Unavailable
+            }
+            if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+            if (localGroup) {
+                log.w { "MLS direct setup: existing native group differs from enabled relay" }
+                return MlsCreationOutcome.UntrustedDirectory
+            }
+        }
+        // A disabled session, when present, is still protected. Try to accept its Welcome,
+        // but never start a second group if the recipient has not received it yet.
+        val received = receiver.receive(conversationId, deviceId)
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        return when (received) {
+            is MlsInitialJoinOutcome.Acknowledged, is MlsInitialJoinOutcome.ReceiptPending -> {
+                val activated = try {
+                    state.state(conversationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return remoteError(error, "joined session lookup")
+                }
+                if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                else if (activated?.enabled == true) {
+                    if (matchesExisting(userId, deviceId, friendId, conversationId, store, activated)) {
+                        MlsCreationOutcome.Ready(conversationId)
+                    } else MlsCreationOutcome.UntrustedDirectory
+                } else MlsCreationOutcome.WaitingForOtherDevices(conversationId)
+            }
+            MlsInitialJoinOutcome.NoWelcome -> {
+                if (live?.enabled == true) MlsCreationOutcome.Unavailable
+                else if (live != null) MlsCreationOutcome.WaitingForOtherDevices(conversationId)
+                else {
+                    val localGroup = try {
+                        store.hasLocalGroup(userId, conversationId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        return MlsCreationOutcome.Unavailable
+                    }
+                    if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                    else if (localGroup) MlsCreationOutcome.WaitingForOtherDevices(conversationId)
+                    else null
+                }
+            }
+            MlsInitialJoinOutcome.SessionChanged -> MlsCreationOutcome.SessionChanged
+            MlsInitialJoinOutcome.RemoteUnavailable -> MlsCreationOutcome.RemoteUnavailable
+            MlsInitialJoinOutcome.InvalidEnvelope, MlsInitialJoinOutcome.NativeRejected ->
+                MlsCreationOutcome.UntrustedDirectory
+            MlsInitialJoinOutcome.NativeStoreUnavailable -> MlsCreationOutcome.Unavailable
+        }
+    }
+
+    private suspend fun matchesExisting(
+        userId: String, deviceId: String, friendId: String, conversationId: String,
+        store: MlsNativeSessionStore, live: MlsConversationStateDto,
+    ): Boolean {
+        if (!live.enabled || live.transitionPending || owner.userId.value != userId) return false
+        return try {
+            val local = store.localComparisonSnapshot(userId, conversationId)
+            local.ownDeviceId == deviceId && local.roster.map { it.userId }.toSet() == setOf(userId, friendId) &&
+                local.roster == live.roster &&
+                MlsDeviceRosterComparison.compare(userId, local, live) != null &&
+                store.hasLocalGroup(userId, conversationId) && owner.userId.value == userId
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Remove only public Room retry IDs after a native-authenticated joined group matches the
+     * enabled server epoch. This does not independently verify identity or allow sending.
+     * No native attempt, pins or protected history are deleted here. */
+    private suspend fun completeExistingBirth(
+        userId: String, deviceId: String, friendId: String, conversationId: String,
+        births: MlsDirectBirthIntentStore,
+    ): MlsCreationOutcome {
+        val pending = try {
+            intents.pending(userId, deviceId).singleOrNull { it.conversationId == conversationId }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsCreationOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        if (pending != null) {
+            val cleared = try {
+                intents.complete(userId, conversationId, deviceId, pending.bootstrapId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+            if (!cleared) return MlsCreationOutcome.Unavailable
+        }
+        val cleared = try {
+            births.complete(userId, deviceId, friendId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        return if (cleared) MlsCreationOutcome.Ready(conversationId) else MlsCreationOutcome.Unavailable
+    }
+
+    private fun remoteError(error: Exception, stage: String): MlsCreationOutcome =
+        when (val failure = error.toRemoteFailure()) {
+            RemoteFailure.Network -> {
+                log.w { "MLS direct setup: $stage transport unavailable" }
+                MlsCreationOutcome.NetworkUnavailable
+            }
+            RemoteFailure.SessionExpired -> MlsCreationOutcome.SessionChanged
+            is RemoteFailure.Domain -> {
+                log.w { "MLS direct setup: $stage refused (${failure.code})" }
+                MlsCreationOutcome.RemoteUnavailable
+            }
+            RemoteFailure.Unknown -> {
+                log.w { "MLS direct setup: $stage failed without a transport error" }
+                MlsCreationOutcome.RemoteUnavailable
+            }
+        }
 
     private fun canonical(value: String): Boolean =
         runCatching { Uuid.parse(value).toString() == value }.getOrDefault(false)

@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
+import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
@@ -69,6 +71,20 @@ internal class MlsInitialGroupCreatorTest {
             creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
         assertEquals(emptyList(), remote.claims)
         assertEquals(emptyList(), remote.published)
+    }
+
+    @Test
+    fun failedDirectoryRpcIsNotMistakenForAnUnenrolledPeer() = runTest {
+        val failingDirectory = object : MlsKeyPackageRemoteDataSource by directory {
+            override suspend fun fetchDirectory(conversationId: String): List<MlsDeviceDirectoryRowDto> =
+                error("the directory service failed")
+        }
+        val failingCreator = MlsInitialGroupCreator(failingDirectory, remote, native, intents, owner)
+
+        assertEquals(MlsInitialGroupOutcome.RemoteUnavailable,
+            failingCreator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
+        assertEquals(emptyList(), remote.claims)
+        assertEquals(0, native.prepareCalls)
     }
 
     @Test

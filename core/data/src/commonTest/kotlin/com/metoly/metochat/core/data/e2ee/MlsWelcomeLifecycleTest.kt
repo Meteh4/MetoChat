@@ -137,7 +137,9 @@ internal class MlsWelcomeLifecycleTest {
     @Test
     fun foregroundRecoversDirectBirthWhoseRpcReplyWasLostBeforeRoomBootstrap() = runTest {
         owner.userId.value = fixture.alice
-        val store = native
+        val local = FakeMlsApplicationStore(fixture.alice, fixture.aliceDevice, fixture.groupId)
+            .apply { localGroup = false }
+        val store = FakeMlsSessionStore(initial, local, fixture.alice, fixture.aliceDevice)
         val births = object : MlsDirectBirthIntentStore {
             var peer: String? = null
             override suspend fun reserve(ownerId: String, senderDeviceId: String, peerId: String): Boolean {
@@ -171,7 +173,8 @@ internal class MlsWelcomeLifecycleTest {
         val provisioner = MlsConversationProvisioner(creation, store,
             MlsInitialGroupCreator(FakeMlsDirectory(), remote, store, intents, owner),
             MlsInitialActivation(remote, application, store, owner), intents, owner, identity,
-            Dispatchers.Default, births)
+            Dispatchers.Default, births, application = application,
+            incoming = MlsInitialWelcomeReceiver(remote, store, owner))
         assertEquals(MlsCreationOutcome.RemoteUnavailable, provisioner.createDirect(fixture.bob))
         assertEquals(fixture.bob, births.peer)
         assertEquals(null, intents.saved)

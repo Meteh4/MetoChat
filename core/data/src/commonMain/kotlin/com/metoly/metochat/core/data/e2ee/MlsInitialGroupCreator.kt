@@ -2,6 +2,9 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeDto
@@ -28,6 +31,8 @@ internal class MlsInitialGroupCreator(
     private val intents: MlsBootstrapIntentStore,
     private val owner: LocalDataOwner,
 ) {
+    private val log = Logger.withTag("MlsInitialSetup")
+
     suspend fun start(
         conversationId: String, senderDeviceId: String, expectedUserIds: Set<String>,
     ): MlsInitialGroupOutcome {
@@ -64,8 +69,9 @@ internal class MlsInitialGroupCreator(
             directory.fetchDirectory(conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            return MlsInitialGroupOutcome.IncompleteRoster
+        } catch (error: Exception) {
+            log.w { "MLS initial setup: directory lookup failed (${remoteTag(error)})" }
+            return MlsInitialGroupOutcome.RemoteUnavailable
         }
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
         if (rows.map { it.userId }.toSet() != expectedUserIds + userId) {
@@ -94,8 +100,9 @@ internal class MlsInitialGroupCreator(
             } else welcome.claimInitialPackages(senderDeviceId, conversationId, bootstrapId, targets)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
+            log.w { "MLS initial setup: KeyPackage claim failed (${remoteTag(error)})" }
             return MlsInitialGroupOutcome.PackageUnavailable
         }
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
@@ -107,7 +114,10 @@ internal class MlsInitialGroupCreator(
                     packageRow.credentialIdentity != recipient.credentialIdentity ||
                     packageRow.packageRef.isBlank() || packageRow.keyPackage.isBlank()
             }
-        ) return MlsInitialGroupOutcome.PackageUnavailable
+        ) {
+            log.w { "MLS initial setup: KeyPackage claim did not match the pinned roster" }
+            return MlsInitialGroupOutcome.PackageUnavailable
+        }
         val recipients = targets.zip(claimed).map { (recipient, packageRow) ->
             MlsWelcomeRecipientDto(recipient.userId, requireNotNull(recipient.deviceId),
                 packageRow.packageRef)
@@ -167,13 +177,26 @@ internal class MlsInitialGroupCreator(
             welcome.publish(prepared)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            val failure = error.toRemoteFailure()
+            // A competing initializer may already own this direct chat. Retrying our distinct
+            // native Welcome forever would never succeed; do not erase or replace its ratchet.
+            if (failure is RemoteFailure.Domain && failure.code in setOf("ML024", "ML022")) {
+                log.w { "MLS initial setup: conflicting Welcome already owns the relay" }
+                return MlsInitialGroupOutcome.PublicationConflict
+            }
+            if (failure is RemoteFailure.Domain && failure.code in setOf("ML017", "ML015", "ML007")) {
+                log.w { "MLS initial setup: directory changed before Welcome publication" }
+                return MlsInitialGroupOutcome.UntrustedDirectory
+            }
+            log.w { "MLS initial setup: Welcome publication unconfirmed (${remoteTag(error)})" }
             // The server may have accepted the EXACT wire. Confirm by owner/ID before deciding.
             val confirmed = try {
                 welcome.confirm(prepared.conversationId, prepared.bootstrapId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (confirmError: Exception) {
+                log.w { "MLS initial setup: Welcome confirmation failed (${remoteTag(confirmError)})" }
                 return MlsInitialGroupOutcome.RetryExactWire
             }
             if (confirmed == null) return MlsInitialGroupOutcome.RetryExactWire
@@ -190,6 +213,14 @@ internal class MlsInitialGroupCreator(
         } else {
             MlsInitialGroupOutcome.PublicationConflict
         }
+    }
+
+    /** Domain code or transport category only; never log a URL, token, device ID or MLS wire. */
+    private fun remoteTag(error: Exception): String = when (val failure = error.toRemoteFailure()) {
+        is RemoteFailure.Domain -> failure.code
+        RemoteFailure.Network -> "transport"
+        RemoteFailure.SessionExpired -> "session"
+        RemoteFailure.Unknown -> "unknown"
     }
 
     private fun matches(userId: String, prepared: MlsPreparedWelcomeDto, row: MlsInitialWelcomeDto): Boolean =

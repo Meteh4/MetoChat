@@ -191,8 +191,13 @@ internal class FakeMlsSessionStore(
     MlsNativeApplicationStore by application {
     var enrolled = true
     var verified = false
+    var comparisonSnapshot: MlsNativeComparisonSnapshot? = null
     var onEnrollment: () -> Unit = {}
     val draftRows = mutableMapOf<Pair<String, String>, ComposerDraft>()
+    override suspend fun localComparisonSnapshot(ownerId: String, conversationId: String): MlsNativeComparisonSnapshot {
+        check(enrolled && ownerId == this.ownerId && conversationId.isNotBlank())
+        return requireNotNull(comparisonSnapshot)
+    }
     override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray? = error("unused")
     override suspend fun unpublishedPackages(
         ownerId: String, deviceId: String, now: Instant,

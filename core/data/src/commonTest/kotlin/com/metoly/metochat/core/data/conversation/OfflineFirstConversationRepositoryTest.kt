@@ -436,11 +436,13 @@ class OfflineFirstConversationRepositoryTest {
     }
 
     @Test
-    fun offlineNewChatCannotAccidentallyUseLegacyCreation() = runTest {
+    fun offlineHintCannotHideMissingMlsProviderOrAllowLegacyCreation() = runTest {
         isOnline.isOnline.value = false
         val result = repository().createDirectConversation(UserId(PEER))
 
-        assertEquals(AppResult.Failure(ConversationError.Network), result)
+        // Connectivity polling is only a hint. Without native MLS the real request still
+        // fails closed locally, never creating a legacy conversation or claiming no internet.
+        assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable), result)
         assertEquals(emptyList(), remote.createDirectCalls)
     }
 

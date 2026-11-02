@@ -11,6 +11,7 @@ import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import com.metoly.metochat.core.network.e2ee.MlsWelcomeRecipientDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -24,8 +25,10 @@ internal class MlsConversationProvisionerTest {
     private val directory = FakeMlsDirectory()
     private val welcome = FakeMlsWelcomeRemote()
     private val initial = FakeMlsNativeStore()
-    private val native = FakeMlsSessionStore(initial,
-        FakeMlsApplicationStore(fixture.alice, fixture.aliceDevice, fixture.groupId))
+    private val localMessages = FakeMlsApplicationStore(
+        fixture.alice, fixture.aliceDevice, fixture.groupId,
+    ).apply { localGroup = false }
+    private val native = FakeMlsSessionStore(initial, localMessages)
     private val application = FakeActivationState()
     private val intents = FakeMlsBootstrapIntentStore()
     private val births = FakeDirectBirths()
@@ -51,6 +54,8 @@ internal class MlsConversationProvisionerTest {
         intents = intents, owner = owner, identity = identity,
         ioDispatcher = kotlinx.coroutines.Dispatchers.Default, directBirths = births,
         registeredDevice = setup,
+        application = application,
+        incoming = if (store != null && withCoordinators) MlsInitialWelcomeReceiver(welcome, store, owner) else null,
     )
 
     @Test
@@ -131,10 +136,77 @@ internal class MlsConversationProvisionerTest {
         }
         assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
             provisioner().createDirect(fixture.bob))
-        assertEquals(3, initial.loadCalls) // Creation, activation, and post-activation reopen.
+        assertEquals(4, initial.loadCalls) // Existing check, creation, activation, and post-activation reopen.
         assertEquals(2, welcome.claims.size)
         assertEquals(1, initial.prepareCalls)
         assertEquals(null, intents.saved) // No redundant activation attempts on cold start.
+    }
+
+    @Test
+    fun anAlreadyActivatedNativeRecipientReopensTheSameDirectChatWithoutAnotherClaim() = runTest {
+        val roster = fixture.prepared().roster
+        localMessages.localGroup = true
+        native.comparisonSnapshot = MlsNativeComparisonSnapshot(
+            fixture.groupId, 1, 4, fixture.aliceDevice, roster, List(roster.size) { false },
+        )
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, roster)
+        // The other installation won after our first attempt reserved only public Room IDs.
+        intents.saved = MlsBootstrapIntent(fixture.alice, fixture.aliceDevice, fixture.bootstrap)
+
+        assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
+            provisioner().createDirect(fixture.bob))
+        assertEquals(null, intents.saved)
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(0, directory.fetches)
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.claims)
+        assertEquals(emptyList(), welcome.acknowledgements)
+        assertEquals(false, native.isVerifiedForSend(fixture.alice, fixture.conversation))
+    }
+
+    @Test
+    fun anotherInitiatorsWelcomeIsAcceptedBeforeTryingToCreateACompetingGroup() = runTest {
+        val prepared = fixture.prepared()
+        val peerRecipients = listOf(
+            MlsWelcomeRecipientDto(fixture.alice, fixture.aliceDevice, "ref-alice-phone"),
+            MlsWelcomeRecipientDto(fixture.alice, fixture.tablet, "ref-alice-tablet"),
+        )
+        welcome.fetched = fixture.received(prepared, prepared.recipients.last()).copy(
+            senderId = fixture.bob, senderDeviceId = fixture.bobDevice,
+            recipients = peerRecipients, packageRef = "ref-alice-phone",
+        )
+        initial.onAccept = { localMessages.localGroup = true }
+
+        assertEquals(MlsCreationOutcome.WaitingForOtherDevices(fixture.conversation),
+            provisioner().createDirect(fixture.bob))
+        assertEquals(1, initial.acceptCalls)
+        assertEquals(listOf(fixture.aliceDevice), welcome.acknowledgements)
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.claims)
+        val roster = prepared.roster
+        native.comparisonSnapshot = MlsNativeComparisonSnapshot(
+            fixture.groupId, 1, 4, fixture.aliceDevice, roster, List(roster.size) { false },
+        )
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, roster)
+        assertEquals(MlsDirectBirthReplay.Complete, provisioner().resumeAllPending())
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.claims)
+    }
+
+    @Test
+    fun aMismatchedLocalGroupCannotOpenOrOverwriteTheActiveRelay() = runTest {
+        val roster = fixture.prepared().roster
+        localMessages.localGroup = true
+        native.comparisonSnapshot = MlsNativeComparisonSnapshot(
+            "different-native-group", 1, 4, fixture.aliceDevice, roster, List(roster.size) { false },
+        )
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, roster)
+
+        assertEquals(MlsCreationOutcome.UntrustedDirectory, provisioner().createDirect(fixture.bob))
+        assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.claims)
     }
 
     @Test

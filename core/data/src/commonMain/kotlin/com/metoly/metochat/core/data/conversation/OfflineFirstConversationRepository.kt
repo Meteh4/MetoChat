@@ -427,7 +427,9 @@ internal class OfflineFirstConversationRepository(
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
-        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+        // Network-interface polling is a hint, not proof that the Supabase request will fail.
+        // Let the idempotent MLS path try the real RPC, even if a desktop VPN or virtual adapter
+        // was classified as offline. Actual transport failures remain typed as Network.
         // The old create_direct_conversation RPC creates a legacy chat even if the client later
         // writes an E2EE designation. Never use it for a new conversation. A missing native MLS
         // installation cannot be fixed by requiring a QR or silently falling back to that RPC.
@@ -436,9 +438,10 @@ internal class OfflineFirstConversationRepository(
             is MlsCreationOutcome.Ready -> AppResult.Success(ConversationId(result.conversationId))
             is MlsCreationOutcome.WaitingForOtherDevices ->
                 AppResult.Failure(ConversationError.EncryptionSetupPending)
-            MlsCreationOutcome.Unavailable, MlsCreationOutcome.UntrustedDirectory ->
+            MlsCreationOutcome.Unavailable, MlsCreationOutcome.UntrustedDirectory,
+            MlsCreationOutcome.RemoteUnavailable ->
                 AppResult.Failure(ConversationError.EncryptionUnavailable)
-            MlsCreationOutcome.RemoteUnavailable -> AppResult.Failure(ConversationError.Network)
+            MlsCreationOutcome.NetworkUnavailable -> AppResult.Failure(ConversationError.Network)
             // ML006 intentionally merges blocked and non-friend peers. Never reveal a block.
             MlsCreationOutcome.PeerUnavailable -> AppResult.Failure(ConversationError.Unknown)
             MlsCreationOutcome.SessionChanged -> AppResult.Failure(ConversationError.SessionExpired)
