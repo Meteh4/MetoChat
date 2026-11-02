@@ -216,6 +216,10 @@ public val dataModule: Module = module {
                 receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
+                epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
+                    ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
+                        remote = get(), native = store, owner = get(),
+                    ) },
             ).start(get(named(APPLICATION_SCOPE)))
         }
         provisioner

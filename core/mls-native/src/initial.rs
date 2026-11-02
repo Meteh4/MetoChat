@@ -441,6 +441,15 @@ impl MlsDeviceStore {
 
     pub(crate) fn check_members(&self, actual: impl Iterator<Item = OpenMlsMember>, expected: &[Member])
         -> Result<(), BootstrapError> {
+        Self::check_members_unpinned(actual, expected)?;
+        self.check_roster(expected)?;
+        Ok(())
+    }
+
+    /// Compare the signed MLS tree to the *whole* claimed roster before first-observed pins are
+    /// written for a new installation. Calling this alone NEVER authorizes a send or an ACK.
+    pub(crate) fn check_members_unpinned(actual: impl Iterator<Item = OpenMlsMember>, expected: &[Member])
+        -> Result<(), BootstrapError> {
         let mut opened = actual.map(|member| {
             if member.credential.credential_type() != CredentialType::Basic {
                 return Err(BootstrapError::IncompleteRoster);
@@ -457,7 +466,6 @@ impl MlsDeviceStore {
         opened.sort_by_key(Member::credential);
         canonical.sort_by_key(Member::credential);
         if opened != canonical { return Err(BootstrapError::IncompleteRoster); }
-        self.check_roster(expected)?;
         Ok(())
     }
 
@@ -497,7 +505,7 @@ impl MlsDeviceStore {
     }
 }
 
-fn leaf_matches(leaf: &LeafNode, expected: &Member) -> bool {
+pub(crate) fn leaf_matches(leaf: &LeafNode, expected: &Member) -> bool {
     leaf.credential().credential_type() == CredentialType::Basic &&
         leaf.credential().serialized_content() == expected.credential().as_slice() &&
         leaf.signature_key().as_slice() == expected.signature_key.as_slice()
@@ -531,7 +539,7 @@ fn validate_targets(expected: &[Member], sender: &Member, targets: &[PackageTarg
     Ok(())
 }
 
-fn parse_welcome(wire: &[u8]) -> Result<Welcome, BootstrapError> {
+pub(crate) fn parse_welcome(wire: &[u8]) -> Result<Welcome, BootstrapError> {
     match MlsMessageIn::tls_deserialize_exact(wire)
         .map_err(|_| BootstrapError::WrongWelcome)?.extract() {
         MlsMessageBodyIn::Welcome(welcome) => Ok(welcome),

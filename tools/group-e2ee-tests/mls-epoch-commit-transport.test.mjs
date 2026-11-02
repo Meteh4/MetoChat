@@ -212,6 +212,8 @@ try {
   await fails(ack(epochThree, bobTablet, true), "ML002");
   await as(bob, bobTabletSession);
   await ack(epochThree, bobTablet, true);
+  assert.equal((await db.query("select * from get_mls_epoch_welcome_inbox($1,null::timestamptz,null::uuid,50)",
+    [bobTablet])).rows.length, 0, "an acknowledged Welcome must leave the target inbox");
   await as(bob, bobSession);
   await ack(epochThree, bobDevice);
   await as(alice, aliceTabletSession);

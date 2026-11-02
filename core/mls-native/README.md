@@ -5,8 +5,8 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 6 are checked on restart.
-Known v2–v5 files get only additive personal-index/epoch-ledger migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 7 are checked on restart.
+Known v2–v6 files get only additive personal-index/epoch-ledger/join migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided.
@@ -32,8 +32,14 @@ cursor atomically. A recipient ACK is sent only after native merge, and its lost
 retried from the local inbox. Sender activation is retried from the same outbox and independently
 checked against the relay state; it never unlocks `verify_before_send`. Existing first-observed
 pins, initial Welcomes and prior application history remain bound to the unchanged roster across
-rotations. **Device additions, removals, changed pins and successor Welcomes still fail closed.**
-These new rotation/epoch-2 tests are written but **not compiled or run** in this sandbox; earlier
+rotations. Separately, `epoch_join.rs` allows a NEW installation to validate and durably open a
+KeyPackage-backed successor Welcome at epoch N: the signed tree, own private package, exact
+sender/group/epoch, first-observed (still unverified) pins and application cursor are committed in
+one SQLCipher transaction before a target-specific ACK. It cannot access pre-join ciphertext.
+The product's foreground/reconnect Welcome inbox retries native joins and lost ACKs. **Existing
+members' changed-roster Commits, sender additions/removals and independent verification remain
+unimplemented and fail closed**; this receiver alone cannot make the server publish such a Commit.
+These new rotation/successor-join tests are written but **not compiled or run** in this sandbox; earlier
 smoke runs do not validate this change.
 
 The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the

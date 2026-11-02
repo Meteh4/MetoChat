@@ -224,16 +224,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       these migrations are not deployed. Never treat SQL receipts as native verification or lift
       `verify_before_send` because a server epoch advanced.
     - [x] **Code written (native/Kotlin builds and device tests not run):** for an **unchanged
-      pinned roster only**, a new SQLCipher v6 ledger and OpenMLS self-update stage the exact
-      Commit outbox; retained devices verify the previous-epoch signed wire (or byte-for-byte own
-      pending Commit), merge its ratchet and advance the application/Commit cursor atomically.
+      pinned roster only**, a SQLCipher epoch ledger (format v7 after the successor-join upgrade)
+      and an OpenMLS self-update stage the exact Commit outbox; retained devices verify the
+      previous-epoch signed wire (or byte-for-byte own pending Commit), merge its ratchet and
+      advance the application/Commit cursor atomically.
       Kotlin now consumes a Commit in the real product feed, ACKs only after native persistence,
       retries lost ACKs and sender activation from the same durable attempt, and validates the
       exact relay state. An explicit same-roster sender entry point is available internally; group
       edit UI and membership actions are not wired. Epoch-2 application send/receive/history and three-device tamper, restart,
       replay, interrupted-transaction and second-rotation tests are written. The Rust/Kotlin tests
-      have **not run** in this sandbox, and this is NOT complete membership support: changed
-      device/account rosters, KeyPackage-backed successor Welcomes, independent trust decisions,
+      have **not run** in this sandbox. A new **v7 fresh-installation successor-join** path also
+      validates the private KeyPackage, signed MLS Welcome sender/tree/group/epoch, full new roster
+      and first-observed (unverified) pins atomically before a durable cursor/target ACK. Kotlin's
+      foreground/reconnect inbox retries an exact native join and lost Welcome ACK; new devices
+      cannot access pre-join history. Native and Kotlin tests for this path are written but not run.
+      This is NOT complete membership support: existing members' changed-roster Commits, sender
+      KeyPackage claims/additions/removals, authorized pin updates, independent trust decisions,
       concurrent Commit resolution and live multi-installation validation remain open.
 
 ## 3. Connect the engine to the actual apps — blocking
@@ -455,10 +461,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - **Acceptance:** PostgreSQL concurrency and RLS tests reject stale writers, unauthorized
       package/Welcome/message access, replay, and improperly advanced epochs.
     - [x] **Code written (SQL 15/15; native/Kotlin builds not run):** the opaque ordered relay and
-      device-targeted Welcome transport are in place; see T09. This pass connects **only
-      unchanged-roster** native epoch rotations to the product's unified feed and receipt/activation
-      retries. The server cannot authenticate the MLS Commit. Adding/removing devices and people,
-      new-device Welcome join, live PostgreSQL concurrency/RLS, independent identity verification
+      device-targeted Welcome transport are in place; see T09. This pass connects unchanged-roster
+      native epoch rotations to the product's unified feed and receipt/activation retries, and
+      adds a fresh-installation successor Welcome join/target ACK (native test code not run).
+      The server cannot authenticate the MLS Commit. Sender additions/removals, existing-member
+      changed-roster merges, live PostgreSQL concurrency/RLS, independent identity verification
       and cross-platform product tests remain open; T15 acceptance is not complete.
 - [ ] **T16 — Close *all* plaintext and old-client bypasses.** Audit and test direct/group creation,
       edits, media/upload references, group metadata, system rows, URL unfurl, Storage policies,

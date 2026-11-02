@@ -1,8 +1,9 @@
-/* MetoChat native MLS ABI: v1 enrollment and v2 session/unchanged-roster epoch operations.
- * Android Keystore/JNI, iOS Keychain/C interop and Desktop OS-vault/JNI hosts are wired in
- * source. Earlier Android/iOS smoke ran before the epoch changes below. Desktop artifacts,
- * product execution and changed-membership Commits remain unverified/unimplemented. Never ship
- * this incomplete engine. Every operation is single-threaded per handle; do not use an unguarded
+/* MetoChat native MLS ABI: v1 enrollment, v2 session/unchanged-roster epoch operations and
+ * fresh-installation successor Welcome. Android Keystore/JNI, iOS Keychain/C interop and Desktop
+ * OS-vault/JNI hosts are wired in source. Earlier Android/iOS smoke ran before the epoch changes
+ * below. Desktop artifacts, product execution and existing-group membership Commits remain
+ * unverified/unimplemented. Never ship this incomplete engine. Every operation is
+ * single-threaded per handle; do not use an unguarded
  * handle concurrently.
  */
 #ifndef METOCHAT_MLS_NATIVE_H
@@ -130,6 +131,12 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     {package_ref,key_package,expires_at,signature_key,credential_identity,revision}.
  *   load_initial: conversation_id. accept_initial: welcome, with all fields from the received
  *     Welcome DTO (including recipient package_ref and timestamps).
+ *   accept_epoch_welcome: welcome, with ALL fields of MlsEpochWelcomeDto (including own
+ *     package_ref, both rosters/epochs/revisions, delivery_order and timestamps). Only a fresh
+ *     installation without a bound group may join. First-observed pins, private KeyPackage,
+ *     signed successor tree, group and cursor commit atomically; this does not grant send trust.
+ *   unacked_epoch_welcomes: no other fields; returns [{conversation_id,commit_id}].
+ *   mark_epoch_welcome_acknowledged: conversation_id,commit_id, ONLY after a server ACK.
  *   has_group: conversation_id.
  *   prepare_rotation: conversation_id,commit_id,enabled,group_id,from_epoch,
  *     membership_revision. Only unchanged, already pinned roster; previous group state and exact

@@ -453,6 +453,7 @@ begin
         join public.mls_epoch_commits c on c.conversation_id = r.conversation_id and c.from_epoch = r.from_epoch
         join public.conversation_participants cp on cp.conversation_id = c.conversation_id and cp.user_id = me
         where r.user_id = me and r.device_id = p_recipient_device_id and
+            r.acknowledged_at is null and
             (p_before_created_at is null or
                 (c.created_at, c.commit_id) < (p_before_created_at, p_before_commit_id))
         order by c.created_at desc, c.commit_id desc limit p_limit

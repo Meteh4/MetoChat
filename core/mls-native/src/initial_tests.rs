@@ -896,3 +896,7 @@ fn session_abi_roundtrips_same_roster_commit_and_native_receipt_without_trust_up
     assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"pending_rotations"})),
         (0, json!([])));
 }
+
+mod epoch_join_tests {
+    include!("epoch_join_tests.rs");
+}

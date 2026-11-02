@@ -326,6 +326,8 @@ impl MlsDeviceStore {
                 "select exists(select 1 from mls_receive_inbox where message_id=?1
                     and conversation_id=?2 and delivery_order=?3 and completed=1) +
                     exists(select 1 from mls_rotation_inbox where commit_id=?1
+                    and conversation_id=?2 and delivery_order=?3) +
+                    exists(select 1 from mls_epoch_welcome_inbox where commit_id=?1
                     and conversation_id=?2 and delivery_order=?3)",
                 params![id, conversation.as_slice(), delivery_order], |row| row.get(0),
             )?;
@@ -728,26 +730,34 @@ impl MlsDeviceStore {
         Ok(())
     }
 
-    fn initial_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
+    fn base_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
         -> Result<Snapshot, ApplicationError> {
         self.check_binding(conversation, group)?;
+        // Exactly one origin per conversation. A new installation may start at epoch N via an
+        // authenticated successor Welcome and must never claim access to pre-join history.
         let mut stmt = self.connection().prepare(
-            "select membership_revision,roster from mls_initial_welcome_outbox
+            "select membership_revision,roster,1 from mls_initial_welcome_outbox
                 where conversation_id=?1 and group_id=?2
              union all
-             select membership_revision,roster from mls_initial_welcome_inbox
+             select membership_revision,roster,1 from mls_initial_welcome_inbox
+                where conversation_id=?1 and group_id=?2
+             union all
+             select to_revision,to_roster,to_epoch from mls_epoch_welcome_inbox
                 where conversation_id=?1 and group_id=?2")?;
         let rows = stmt.query_map(params![conversation.as_slice(), group.as_slice()],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)?)))?
             .collect::<Result<Vec<_>, _>>()?;
-        let [(revision, encoded)] = rows.as_slice() else { return Err(ApplicationError::CorruptState); };
+        let [(revision, encoded, epoch)] = rows.as_slice() else { return Err(ApplicationError::CorruptState); };
         let revision = u32::try_from(*revision).map_err(|_| ApplicationError::CorruptState)?;
-        if revision == 0 { return Err(ApplicationError::CorruptState); }
+        let epoch = u64::try_from(*epoch).map_err(|_| ApplicationError::CorruptState)?;
+        if revision == 0 || epoch == 0 || epoch >= i64::MAX as u64 {
+            return Err(ApplicationError::CorruptState);
+        }
         let members: Vec<Member> = serde_json::from_slice(encoded)
             .map_err(|_| ApplicationError::CorruptState)?;
         if self.check_roster(&members)? != *encoded { return Err(ApplicationError::CorruptState); }
         self.own_member(&members)?;
-        Ok(Snapshot { members, encoded: encoded.clone(), revision, epoch: 1 })
+        Ok(Snapshot { members, encoded: encoded.clone(), revision, epoch })
     }
 
     /// Same-roster rotations append one authenticated, durable ledger row per epoch. A gap or
@@ -755,16 +765,19 @@ impl MlsDeviceStore {
     pub(crate) fn epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32], epoch: u64)
         -> Result<Snapshot, ApplicationError> {
         if epoch == 0 || epoch >= i64::MAX as u64 { return Err(ApplicationError::StaleEpoch); }
-        let mut snapshot = self.initial_snapshot(conversation, group)?;
-        if epoch > 1 {
+        let mut snapshot = self.base_snapshot(conversation, group)?;
+        if epoch < snapshot.epoch { return Err(ApplicationError::StaleEpoch); }
+        if epoch > snapshot.epoch {
             let (total, matching): (i64, i64) = self.connection().query_row(
                 "select count(*), coalesce(sum(case when group_id=?2 and
                     membership_revision=?3 and roster=?4 then 1 else 0 end),0)
-                 from mls_rotation_inbox where conversation_id=?1 and from_epoch<?5",
+                 from mls_rotation_inbox where conversation_id=?1 and
+                    from_epoch>=?5 and from_epoch<?6",
                 params![conversation.as_slice(), group.as_slice(), i64::from(snapshot.revision),
-                    &snapshot.encoded, epoch as i64], |r| Ok((r.get(0)?, r.get(1)?)),
+                    &snapshot.encoded, snapshot.epoch as i64, epoch as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            if total != (epoch - 1) as i64 || matching != total {
+            if total != (epoch - snapshot.epoch) as i64 || matching != total {
                 return Err(ApplicationError::CorruptState);
             }
         }
@@ -774,12 +787,16 @@ impl MlsDeviceStore {
 
     pub(crate) fn current_epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
         -> Result<Snapshot, ApplicationError> {
+        let base = self.base_snapshot(conversation, group)?;
         let last: Option<i64> = self.connection().query_row(
             "select max(from_epoch) from mls_rotation_inbox where conversation_id=?1",
             params![conversation.as_slice()], |r| r.get(0),
         )?;
-        let epoch = match last { Some(from) if from > 0 && from < i64::MAX - 1 =>
-            from as u64 + 1, None => 1, _ => return Err(ApplicationError::CorruptState) };
+        let epoch = match last {
+            Some(from) if from >= base.epoch as i64 && from < i64::MAX - 1 => from as u64 + 1,
+            None => base.epoch,
+            _ => return Err(ApplicationError::CorruptState),
+        };
         self.epoch_snapshot(conversation, group, epoch)
     }
 

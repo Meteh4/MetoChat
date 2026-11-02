@@ -11,6 +11,7 @@ import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
@@ -41,7 +42,7 @@ import kotlinx.serialization.json.put
  * The v1 methods MUST use the very same native handle and refuse revoked installations.
  *
  * Android registers Keystore/JNI, iOS registers Keychain/C interop, and Desktop registers an
- * OS-credential/JNI bridge for post-registration enrollment. Changed-membership Commit/Welcome,
+ * OS-credential/JNI bridge for post-registration enrollment. Existing-group membership changes,
  * native release audit and independent identity verification are still missing. The independent
  * verify-before-send gate remains closed on this provider.
  */
@@ -105,13 +106,14 @@ private data class NativeRetainedMedia(
 /**
  * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
  * writes native content to Room, treats a server directory as independently verified, or falls
- * back to a legacy sender. Ordered Commits, full lifecycle, Desktop native artifact packaging,
- * multi-platform testing and independent review are still release gates.
+ * back to a legacy sender. It maps same-roster Commits and a fresh-device successor Welcome;
+ * changed-roster authors/retained peers, Desktop artifact packaging, multi-platform testing and
+ * independent verification remain incomplete.
  */
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,
     private val owner: LocalDataOwner,
-) : MlsNativeSessionStore, MlsNativeEpochStore, MlsProtectedMediaIndex {
+) : MlsNativeSessionStore, MlsNativeEpochStore, MlsNativeEpochWelcomeStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
@@ -228,6 +230,32 @@ internal class NativeMlsSessionAdapter(
             put("welcome", json.encodeToJsonElement(MlsReceivedWelcomeDto.serializer(), welcome))
         }
         return result.jsonObject["joined"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun acceptEpochWelcome(
+        ownerId: String, recipientDeviceId: String, welcome: MlsEpochWelcomeDto,
+    ): Boolean {
+        ensureOwner(ownerId)
+        if (welcome.toRoster.count { it.userId == ownerId && it.deviceId == recipientDeviceId } != 1 ||
+            welcome.fromRoster.any { it.userId == ownerId && it.deviceId == recipientDeviceId }
+        ) return false
+        val result = request(ownerId, "accept_epoch_welcome") {
+            put("welcome", json.encodeToJsonElement(MlsEpochWelcomeDto.serializer(), welcome))
+        }
+        return result.jsonObject["joined"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> =
+        json.decodeFromJsonElement(ListSerializer(MlsRotationReceipt.serializer()),
+            request(ownerId, "unacked_epoch_welcomes") {}).also { rows ->
+            require(rows.all { canonical(it.conversationId) && canonical(it.commitId) })
+        }
+
+    override suspend fun markEpochWelcomeAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+        check(request(ownerId, "mark_epoch_welcome_acknowledged") {
+            put("conversation_id", receipt.conversationId)
+            put("commit_id", receipt.commitId)
+        }.jsonPrimitive.content == "true")
     }
 
     override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean =

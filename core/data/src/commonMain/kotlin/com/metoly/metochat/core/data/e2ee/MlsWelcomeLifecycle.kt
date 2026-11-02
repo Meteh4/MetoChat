@@ -40,6 +40,7 @@ internal class MlsWelcomeLifecycle(
     private val network: NetworkMonitor,
     private val liveUpdates: LiveUpdatesRepository,
     private val ioDispatcher: CoroutineDispatcher,
+    private val epochReceiver: MlsEpochWelcomeReceiver? = null,
 ) {
     fun start(scope: CoroutineScope) {
         scope.launch {
@@ -109,6 +110,17 @@ internal class MlsWelcomeLifecycle(
             beforeConversationId = nextId
         } while (currentCoroutineContext().isActive)
 
+        // A malformed initial Welcome must not block other groups' successor Welcome or sender
+        // activation. A new installation validates its KeyPackage and successor MLS tree natively.
+        val epochHealthy = try {
+            epochReceiver?.synchronize(userId, deviceId) ?: true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return false
+
         // A bad inbound envelope must not prevent *other* conversations' sender activation.
         val pending = try {
             intents.pending(userId, deviceId)
@@ -145,6 +157,6 @@ internal class MlsWelcomeLifecycle(
                 else -> return false // Conflict or missing native state: never make a new Welcome.
             }
         }
-        return inboxHealthy && owner.userId.value == userId
+        return inboxHealthy && epochHealthy && owner.userId.value == userId
     }
 }

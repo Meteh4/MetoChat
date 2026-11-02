@@ -93,12 +93,13 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   Commit or message position; changed or revoked installations cannot use the app feed or
   private-media policy to fetch later wires. RPC grants and private tables require the exact
   active installation. Neither the SQL receipt nor the opaque wire is proof that OpenMLS
-  performed a transition. The product Kotlin receiver now requests the unified event feed but
-  **stops before a Commit**: the native SQLCipher engine cannot yet process successor epochs,
-  prepare an authenticated Commit/Welcome or maintain a mixed-event cursor. Do not call its ACK
-  RPCs or activate a real conversation based only on server state. PGlite tests cover the relay
-  and role stubs; live PostgreSQL concurrency, native processing, Kotlin builds and device
-  acceptance remain open. This migration has NOT been deployed.
+  performed a transition. The product now consumes **unchanged-roster** signed Commits on the
+  unified feed, merging the ratchet and cursor before an ACK; a fresh installation can validate
+  and ACK its own KeyPackage-backed successor Welcome. Existing installations still reject
+  changed-roster Commits; no product sender can yet prepare a membership-changing Commit or its
+  Welcome. Server state alone must never justify an ACK or activation. PGlite tests cover the
+  relay and role stubs; live PostgreSQL concurrency, changed-roster native processing, Kotlin
+  builds and device acceptance remain open. This migration has NOT been deployed.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -114,8 +115,9 @@ its name or using a legacy RPC; old group mutation and unencrypted group-photo u
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
-protected draft/outbox/history and native application send/receive. Additive v2–v5→v6 local
-schema upgrades store per-installation personal stars, hide flags, the rotation ledger and retained
+protected draft/outbox/history, new-installation successor Welcome receive and native application
+send/receive. Additive v2–v6→v7 local schema upgrades store per-installation personal stars, hide
+flags, the rotation ledger, successor-join inbox and retained
 ciphertext index in SQLCipher only after checking the owner, device and signer. A native star or single-chat hide revalidates completed
 history and current pins; the hide masks the message from visible history/search/preview/widgets,
 removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
@@ -137,7 +139,9 @@ independent identity verification. For **unchanged first-observed pins only**, t
 now stages an MLS self-update and exact SQLCipher outbox, processes each signed previous-epoch
 Commit (or matching own pending Commit), and commits the successor ratchet with the shared feed
 cursor. Product KMP retries lost recipient ACKs and sender activation without creating a new
-Commit. Changed-device membership Commits/Welcome joins, concurrent Commit recovery, independent
+Commit. A fresh installation's successor Welcome can now be opened on the same native store,
+with rollback-safe first-observed pins, a shared cursor and retryable target ACK. Existing-group
+changed-device Commits, sender additions/removals, concurrent Commit recovery, independent
 identity verification and cross-platform build/device tests remain missing. `verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.

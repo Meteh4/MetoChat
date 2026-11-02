@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 
 use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationError,
     OpenedApplication, PreparedApplication}, epoch::{EpochError, PreparedRotation, RotationDelivery,
-    RotationOutcome}, ffi::MlsPublicBuffer, format_uuid,
+    RotationOutcome}, epoch_join::{EpochJoinError, EpochWelcomeDelivery},
+    ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
     valid_device_id, MlsDeviceStore};
 
@@ -101,6 +102,9 @@ enum SessionOperation {
         roster: Vec<WireMember>, claimed: Vec<ClaimedWire> },
     LoadInitial { conversation_id: String },
     AcceptInitial { welcome: ReceivedWelcome },
+    AcceptEpochWelcome { welcome: ReceivedEpochWelcome },
+    UnackedEpochWelcomes,
+    MarkEpochWelcomeAcknowledged { conversation_id: String, commit_id: String },
     HasGroup { conversation_id: String },
     PrepareRotation { conversation_id: String, commit_id: String, enabled: bool,
         group_id: String, from_epoch: u64, membership_revision: u32 },
@@ -166,6 +170,17 @@ struct ReceivedWelcome {
     group_id: String, epoch: u64, membership_revision: u32, roster: Vec<WireMember>,
     recipients: Vec<WireTarget>, welcome_wire: String, wire_version: u32, package_ref: String,
     // Transport timestamps are untrusted and not cryptographic input to joining a group.
+    created_at: String, acknowledged_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceivedEpochWelcome {
+    conversation_id: String, commit_id: String, sender_id: String, sender_device_id: String,
+    group_id: String, from_epoch: u64, to_epoch: u64,
+    from_membership_revision: u32, to_membership_revision: u32,
+    from_roster: Vec<WireMember>, to_roster: Vec<WireMember>,
+    welcome_wire: String, wire_version: u32, package_ref: String, delivery_order: i64,
     created_at: String, acknowledged_at: Option<String>,
 }
 
@@ -278,6 +293,37 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
                 welcome.membership_revision, sender, &members, &targets, own_ref,
                 &b64(&welcome.welcome_wire, 262_144)?).map_err(bootstrap_status)?;
             Ok(json!({"joined":true,"already_stored":applied == crate::initial::JoinOutcome::AlreadyStored}))
+        }
+        SessionOperation::AcceptEpochWelcome { welcome } => {
+            if welcome.created_at.is_empty() || welcome.acknowledged_at.as_deref() == Some("") {
+                return Err(INVALID);
+            }
+            let from_roster = parse_roster(welcome.from_roster)?;
+            let to_roster = parse_roster(welcome.to_roster)?;
+            let wire = b64(&welcome.welcome_wire, 262_144)?;
+            let row = EpochWelcomeDelivery {
+                conversation_id: uuid(&welcome.conversation_id)?,
+                commit_id: uuid(&welcome.commit_id)?, group_id: b64_fixed(&welcome.group_id)?,
+                sender_id: uuid(&welcome.sender_id)?,
+                sender_device_id: &welcome.sender_device_id,
+                from_epoch: welcome.from_epoch, to_epoch: welcome.to_epoch,
+                from_revision: welcome.from_membership_revision,
+                to_revision: welcome.to_membership_revision,
+                from_roster: &from_roster, to_roster: &to_roster,
+                own_package_ref: b64_fixed(&welcome.package_ref)?, welcome_wire: &wire,
+                wire_version: welcome.wire_version, delivery_order: welcome.delivery_order,
+            };
+            let joined = store.accept_epoch_welcome(&row).map_err(epoch_join_status)?;
+            Ok(json!({"joined":true,"already_stored":joined == crate::initial::JoinOutcome::AlreadyStored}))
+        }
+        SessionOperation::UnackedEpochWelcomes => Ok(Value::Array(store.unacked_epoch_welcomes()
+            .map_err(epoch_join_status)?.iter().map(|(conversation, id)| json!({
+                "conversation_id":format_uuid(*conversation), "commit_id":format_uuid(*id)
+            })).collect())),
+        SessionOperation::MarkEpochWelcomeAcknowledged { conversation_id, commit_id } => {
+            store.mark_epoch_welcome_acknowledged(uuid(&conversation_id)?, uuid(&commit_id)?)
+                .map_err(epoch_join_status)?;
+            Ok(json!(true))
         }
         SessionOperation::HasGroup { conversation_id } =>
             Ok(json!(store.has_initial_group(uuid(&conversation_id)?).map_err(application_status)?)),
@@ -610,6 +656,19 @@ fn bootstrap_status(error: BootstrapError) -> i32 {
             BootstrapError::WrongWelcome | BootstrapError::Protocol => REJECTED,
         BootstrapError::Conflict => CONFLICT,
         BootstrapError::Storage => INTERNAL,
+    }
+}
+
+fn epoch_join_status(error: EpochJoinError) -> i32 {
+    match error {
+        EpochJoinError::InvalidInput => INVALID,
+        EpochJoinError::IncompleteRoster | EpochJoinError::UntrustedRoster => UNTRUSTED,
+        EpochJoinError::WrongSigner => WRONG_OWNER,
+        EpochJoinError::InvalidKeyPackage | EpochJoinError::WrongWelcome |
+            EpochJoinError::Protocol => REJECTED,
+        EpochJoinError::Conflict => CONFLICT,
+        EpochJoinError::CorruptState => LOCKED,
+        EpochJoinError::Storage => INTERNAL,
     }
 }
 
