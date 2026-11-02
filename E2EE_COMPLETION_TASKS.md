@@ -557,6 +557,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       signatures. The migration is NOT deployed; no native build, multi-installation product
       test or concurrency acceptance was performed. Independent
       `verify_before_send` and self-leave remain closed.
+    - [x] **Code written (isolated real-migration PGlite chain 23/23; Kotlin tests written,
+      NOT compiled/run; migrations NOT deployed):** `20270104120000_mls_atomic_epoch_package_claims.sql`
+      claims the COMPLETE sorted set of new devices for one reserved Commit in one server
+      transaction; `20270105120000_mls_atomic_initial_package_claims.sql` does the same for
+      every non-sender installation at initial direct/group birth. A late `ML009` rolls back
+      earlier one-time claims. The KMP transport and both product coordinators now call the
+      appropriate batch RPC for 2+ target devices, never fall back to sequential single claims,
+      reject missing/reordered/duplicate/changed package responses before native staging, and
+      retain the SAME durable Commit/bootstrap ID on retry. Existing single-target RPCs remain
+      for one device and old clients, so this is not a server-wide old-client cutover. Planning
+      and participant mutation still precede epoch claims: another chat can deplete stock
+      between preflight and claim; the coordinator reports the missing package without staging
+      a partial native Commit. The initial and epoch batch regressions check rollback, exact
+      retry and authorization in isolated PostgreSQL. Kotlin source syntax parsed only;
+      there was NO Kotlin/native build, live database migration, concurrency proof or real
+      multi-installation product test. `isVerifiedForSend` and self-leave remain closed.
     - [x] **Code written (isolated SQL suite 18/18; Kotlin/native builds and devices NOT run):**
       `20261222120000_mls_group_roles.sql` permits an admin-only, role-only metadata change
       **without** an MLS roster mutation, plaintext system message or group title. Its separate

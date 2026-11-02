@@ -38,6 +38,19 @@ internal class SupabaseMlsInitialWelcomeRemoteDataSource(
             put("p_expected_signature_key", expectedSignatureKey)
         }).decodeList<MlsClaimedKeyPackageDto>().single()
 
+    override suspend fun claimInitialPackages(
+        senderDeviceId: String, conversationId: String, bootstrapId: String,
+        targets: List<MlsWireRecipientDto>,
+    ): List<MlsClaimedKeyPackageDto> =
+        supabase.postgrest.rpc("claim_mls_initial_key_packages", buildJsonObject {
+            put("p_sender_device_id", senderDeviceId)
+            put("p_conversation_id", conversationId)
+            put("p_bootstrap_id", bootstrapId)
+            put("p_targets", SupabaseJson.encodeToJsonElement(
+                ListSerializer(MlsWireRecipientDto.serializer()), targets,
+            ))
+        }).decodeList<MlsClaimedKeyPackageDto>()
+
     override suspend fun publish(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto {
         val response = supabase.postgrest.rpc("publish_mls_initial_welcome", buildJsonObject {
             put("p_sender_device_id", prepared.senderDeviceId)

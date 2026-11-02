@@ -35,6 +35,20 @@ internal class SupabaseMlsEpochCommitRemoteDataSource(
             put("p_expected_signature_key", expectedSignatureKey)
         }).decodeList<MlsClaimedKeyPackageDto>().single()
 
+    override suspend fun claimPackages(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        targets: List<MlsWireRecipientDto>,
+    ): List<MlsClaimedKeyPackageDto> =
+        supabase.postgrest.rpc("claim_mls_epoch_key_packages", buildJsonObject {
+            put("p_sender_device_id", senderDeviceId)
+            put("p_conversation_id", conversationId)
+            put("p_commit_id", commitId)
+            put("p_from_epoch", fromEpoch)
+            put("p_targets", SupabaseJson.encodeToJsonElement(
+                ListSerializer(MlsWireRecipientDto.serializer()), targets,
+            ))
+        }).decodeList<MlsClaimedKeyPackageDto>()
+
     override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto {
         val response = supabase.postgrest.rpc("publish_mls_epoch_commit", buildJsonObject {
             put("p_sender_device_id", prepared.senderDeviceId)

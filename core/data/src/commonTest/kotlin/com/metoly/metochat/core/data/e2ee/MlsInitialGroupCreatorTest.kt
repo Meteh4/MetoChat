@@ -21,6 +21,9 @@ internal class MlsInitialGroupCreatorTest {
         assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
             creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
         assertEquals(listOf(fixture.tablet, fixture.bobDevice), remote.claims)
+        assertEquals(listOf(listOf(fixture.tablet, fixture.bobDevice)),
+            remote.claimBatches.map { batch -> batch.map { it.deviceId } })
+        assertEquals(listOf(fixture.bootstrap), remote.claimBatchBootstrapIds)
         assertEquals(1, native.verifyCalls)
         assertEquals(1, native.prepareCalls)
         val prepared = remote.published.single()
@@ -84,17 +87,42 @@ internal class MlsInitialGroupCreatorTest {
     }
 
     @Test
-    fun interruptedPartialClaimRetriesWithTheSameDurableBootstrapId() = runTest {
+    fun depletedLastDeviceRollsBackBatchAndRetriesWithSameDurableBootstrapId() = runTest {
         remote.failClaimDevice = fixture.bobDevice
         assertEquals(MlsInitialGroupOutcome.PackageUnavailable,
             creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
         assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), remote.claims, "a failed batch cannot consume the tablet package")
         assertEquals(fixture.bootstrap, intents.saved?.bootstrapId)
         remote.failClaimDevice = null
         assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
             creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
-        assertEquals(listOf(fixture.bootstrap, fixture.bootstrap, fixture.bootstrap, fixture.bootstrap),
-            remote.claimBootstrapIds)
+        assertEquals(listOf(fixture.bootstrap, fixture.bootstrap), remote.claimBatchBootstrapIds)
+        assertEquals(listOf(fixture.tablet, fixture.bobDevice), remote.claims)
+        assertEquals(1, native.prepareCalls)
+    }
+
+    @Test
+    fun reorderedBatchResponseCannotStageANativeWelcome() = runTest {
+        remote.reorderBatchResponse = true
+        assertEquals(MlsInitialGroupOutcome.PackageUnavailable,
+            creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), remote.published)
+        remote.reorderBatchResponse = false
+        assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
+            creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
+        assertEquals(listOf(fixture.bootstrap, fixture.bootstrap), remote.claimBatchBootstrapIds)
+        assertEquals(1, native.prepareCalls)
+    }
+
+    @Test
+    fun oneTargetStillUsesTheExistingSingleClaimRpc() = runTest {
+        directory.rows = fixture.rows.filterNot { it.deviceId == fixture.tablet }
+        assertEquals(MlsInitialGroupOutcome.Published(fixture.bootstrap),
+            creator.start(fixture.conversation, fixture.aliceDevice, setOf(fixture.bob)))
+        assertEquals(emptyList(), remote.claimBatches)
+        assertEquals(listOf(fixture.bobDevice), remote.claims)
         assertEquals(1, native.prepareCalls)
     }
 

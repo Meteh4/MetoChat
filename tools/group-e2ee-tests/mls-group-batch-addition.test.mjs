@@ -6,6 +6,8 @@ import { createMlsDb } from "./mls-test-fixture.mjs";
 const db = await createMlsDb({ withGroupAdditions: true, withPendingState: true });
 const migration = await readFile(new URL(
   "../../supabase/migrations/20270103120000_mls_atomic_group_multi_add.sql", import.meta.url), "utf8");
+const atomicClaims = await readFile(new URL(
+  "../../supabase/migrations/20270104120000_mls_atomic_epoch_package_claims.sql", import.meta.url), "utf8");
 const alice = "11111111-1111-1111-1111-111111111111";
 const bob = "22222222-2222-2222-2222-222222222222";
 const carol = "33333333-3333-3333-3333-333333333333";
@@ -48,6 +50,7 @@ const publishPackage = (device, ref) => db.query("select publish_mls_key_package
 
 try {
   await db.exec(migration);
+  await db.exec(atomicClaims);
   await db.query("insert into profiles(id) values($1),($2),($3),($4)", [alice, bob, carol, dave]);
   await db.query("insert into auth.sessions(id,user_id) values($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)",
     [aliceSession, alice, bobSession, bob, carolSession, carol,
@@ -154,13 +157,36 @@ try {
   assert.equal((await db.query("select count(*)::integer as n from messages where conversation_id=$1", [group])).rows[0].n, 0,
     "no old plaintext member-added system event is written");
 
-  const targets = [];
-  for (const item of planned.to_roster.filter((row) => [carol, dave].includes(row.user_id))) {
-    const claimed = (await db.query("select * from claim_mls_epoch_key_package($1,$2,$3,1::bigint,$4,$5,$6,$7)",
-      [aliceDevice, group, addition, item.user_id, item.device_id, item.revision,
-        item.signature_key])).rows[0];
-    targets.push({ user_id: item.user_id, device_id: item.device_id, package_ref: claimed.package_ref });
-  }
+  const newDevices = planned.to_roster.filter((row) => [carol, dave].includes(row.user_id));
+  const claimBatch = (senderDevice = aliceDevice, devices = newDevices) => db.query(
+    "select * from claim_mls_epoch_key_packages($1,$2,$3,1::bigint,$4::jsonb)",
+    [senderDevice, group, addition, JSON.stringify(devices)]);
+  await fails(claimBatch(aliceDevice, newDevices.slice().reverse()), "ML017",
+    "an inverted target order cannot silently exchange device packages");
+  await fails(claimBatch(aliceDevice, newDevices.slice(1)), "ML017",
+    "a missing installation cannot become a partial group Commit");
+  await as(bob, bobSession);
+  await fails(claimBatch(bobDevice), "ML032", "a rival member cannot take the author's packages");
+  await as(alice, aliceSession);
+  assert.equal((await db.query("select count(*)::integer as n from mls_key_packages where claimed_commit_id=$1",
+    [addition])).rows[0].n, 0);
+
+  // The last target becomes unavailable AFTER participants were atomically added. Neither of
+  // Carol's earlier packages may remain claimed by this failed multi-target RPC.
+  await db.query("update mls_key_packages set expires_at=now()-interval '2 seconds' where package_ref=$1", [key(14)]);
+  await fails(claimBatch(), "ML009", "one depleted installation rolls every earlier claim back");
+  assert.equal((await db.query("select count(*)::integer as n from mls_key_packages where claimed_commit_id=$1",
+    [addition])).rows[0].n, 0);
+  await as(dave, daveSession);
+  await publishPackage(daveDevice, key(16));
+  await as(alice, aliceSession);
+  const claimedBatch = (await claimBatch()).rows;
+  assert.deepEqual(claimedBatch.map((row) => row.package_ref), [key(13), key(15), key(16)]);
+  assert.deepEqual((await claimBatch()).rows, claimedBatch,
+    "lost response returns the same complete public package set and Commit ID");
+  const targets = newDevices.map((item, index) => ({
+    user_id: item.user_id, device_id: item.device_id, package_ref: claimedBatch[index].package_ref,
+  }));
   const published = (await db.query(
     "select * from publish_mls_epoch_commit($1,$2,$3,1::bigint,$4,$5,$6::jsonb,$7,$8::jsonb,$9,1::smallint)",
     [aliceDevice, group, addition, groupId, revision + 2, JSON.stringify(planned.to_roster),

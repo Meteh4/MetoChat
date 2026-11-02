@@ -17,6 +17,14 @@ public interface MlsEpochCommitRemoteDataSource {
         expectedSignatureKey: String,
     ): MlsClaimedKeyPackageDto
 
+    /** Claim the COMPLETE sorted target installation set in ONE PostgreSQL transaction.
+     * A failed later device rolls back earlier claims; there is no sequential fallback.
+     * The caller checks each response against its signed target roster before native staging. */
+    public suspend fun claimPackages(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        targets: List<MlsWireRecipientDto>,
+    ): List<MlsClaimedKeyPackageDto>
+
     /** Native must persist its pending Commit, Welcome and outbox before publication. */
     public suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto
 

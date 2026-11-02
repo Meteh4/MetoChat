@@ -21,6 +21,13 @@ public interface MlsInitialWelcomeRemoteDataSource {
         expectedSignatureKey: String,
     ): MlsClaimedKeyPackageDto
 
+    /** Claim the COMPLETE canonical non-sender device set in one transaction. No sequential
+     * fallback: a missing last recipient rolls back all previous single-use claims. */
+    public suspend fun claimInitialPackages(
+        senderDeviceId: String, conversationId: String, bootstrapId: String,
+        targets: List<MlsWireRecipientDto>,
+    ): List<MlsClaimedKeyPackageDto>
+
     /** Persist EXACT, already committed native Welcome bytes. Never manufacture one in Kotlin. */
     public suspend fun publish(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto
 

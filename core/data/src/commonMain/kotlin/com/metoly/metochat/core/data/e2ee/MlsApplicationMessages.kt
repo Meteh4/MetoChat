@@ -38,7 +38,6 @@ import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
-import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.time.Instant
@@ -1841,34 +1840,50 @@ internal class MlsApplicationMessages(
                     if (target == null || target.first != intent.toRoster ||
                         target.second != intent.toMembershipRevision
                     ) return@withLock MlsEpochRotationOutcome.Conflict
-                    val claimed = mutableListOf<MlsClaimedKeyPackageDto>()
-                    for (added in intent.toRoster) {
-                        if (state.roster.any { it.userId == added.userId && it.deviceId == added.deviceId }) continue
-                        val packageRow = try {
-                            transport.claimPackage(device, conversationId,
-                                intent.commitId, intent.fromEpoch, added.userId,
-                                added.deviceId ?: return@withLock MlsEpochRotationOutcome.Conflict,
-                                added.revision,
-                                added.signatureKey ?: return@withLock MlsEpochRotationOutcome.Conflict)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
-                            if (remoteCodeOf(error) == RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE) {
-                                // Another chat consumed the last package after the atomic
-                                // participant mutation. The reserved Commit remains recoverable.
-                                return@withLock MlsEpochRotationOutcome.RecipientPackagesUnavailable
-                            }
-                            throw error
-                        }
-                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
-                        if (packageRow.revision != added.revision ||
-                            packageRow.signatureKey != added.signatureKey ||
-                            packageRow.credentialIdentity != added.credentialIdentity ||
-                            packageRow.keyPackage.isBlank() || packageRow.packageRef.isBlank()
-                        ) return@withLock MlsEpochRotationOutcome.Conflict
-                        claimed += packageRow
+                    val newDevices = intent.toRoster.filterNot { added ->
+                        state.roster.any { it.userId == added.userId && it.deviceId == added.deviceId }
                     }
+                    if (newDevices.any { it.deviceId.isNullOrBlank() || it.signatureKey.isNullOrBlank() }) {
+                        return@withLock MlsEpochRotationOutcome.Conflict
+                    }
+                    // Claim ALL new installations in one server transaction, or none. A later
+                    // missing package must not strand an earlier consumed one until it expires.
+                    // Native stages a Commit only AFTER checking every returned target row.
+                    val claimed = try {
+                        when (newDevices.size) {
+                            0 -> emptyList()
+                            1 -> {
+                                val added = newDevices.single()
+                                listOf(transport.claimPackage(device, conversationId,
+                                    intent.commitId, intent.fromEpoch, added.userId,
+                                    requireNotNull(added.deviceId), added.revision,
+                                    requireNotNull(added.signatureKey)))
+                            }
+                            else -> transport.claimPackages(device, conversationId,
+                                intent.commitId, intent.fromEpoch, newDevices)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                        if (remoteCodeOf(error) in setOf(RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE,
+                                RemoteErrorCodes.MLS_NO_PACKAGES)) {
+                            // Preserve the SAME native reservation. The server rolled back an
+                            // incomplete batch; foreground retry can use replenished packages.
+                            return@withLock MlsEpochRotationOutcome.RecipientPackagesUnavailable
+                        }
+                        throw error
+                    }
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    if (claimed.size != newDevices.size ||
+                        claimed.map { it.packageRef }.distinct().size != claimed.size ||
+                        newDevices.zip(claimed).any { (added, packageRow) ->
+                            packageRow.revision != added.revision ||
+                                packageRow.signatureKey != added.signatureKey ||
+                                packageRow.credentialIdentity != added.credentialIdentity ||
+                                packageRow.keyPackage.isBlank() || packageRow.packageRef.isBlank()
+                        }
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
                     membership.prepareMembership(userId, conversationId, claimed).prepared
                 }
                 if (owner.userId.value != userId || prepared.conversationId != conversationId ||

@@ -134,6 +134,9 @@ internal object RemoteErrorCodes {
      * Group-add plans use this ONLY as an availability refusal, never as identity proof. */
     const val MLS_PACKAGE_UNAVAILABLE: String = "ML005"
 
+    /** Claiming an MLS KeyPackage found no unclaimed, unexpired row (ML009). */
+    const val MLS_NO_PACKAGES: String = "ML009"
+
     /** An MLS writer has no live registered installation for the current GoTrue session. */
     const val MLS_DEVICE_SESSION_REQUIRED: String = "ML002"
 

@@ -231,6 +231,9 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     override suspend fun claimPackage(senderDeviceId: String, conversationId: String,
         commitId: String, fromEpoch: Long, recipientUserId: String, recipientDeviceId: String,
         expectedRevision: Long, expectedSignatureKey: String): MlsClaimedKeyPackageDto = error("Unused")
+    override suspend fun claimPackages(senderDeviceId: String, conversationId: String,
+        commitId: String, fromEpoch: Long, targets: List<MlsWireRecipientDto>):
+        List<MlsClaimedKeyPackageDto> = error("Unused")
     override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto = error("Unused")
     override suspend fun confirm(conversationId: String, commitId: String,
         senderDeviceId: String): MlsEpochCommitDto? = error("Unused")

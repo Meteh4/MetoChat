@@ -3,7 +3,6 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.local.LocalDataOwner
-import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
@@ -16,11 +15,11 @@ import kotlinx.coroutines.CancellationException
 /**
  * FIRST direct/group bootstrap only. On a retry it loads an already committed native Welcome
  * instead of consuming another KeyPackage or advancing MLS again. The caller MUST persist the
- * bootstrap ID before the first claim for an interrupted partial-claim retry to be recoverable;
- * [MlsBootstrapIntentStore] provides that durable owner/device-bound reservation. Neither a
- * directory reply nor a publication result is permission to bypass verify_before_send. New
- * chat creation only calls this coordinator when a single native session store is installed;
- * platform implementations and the subsequent membership Commit path are not yet available.
+ * bootstrap ID before any claim for an unknown-response retry to be recoverable;
+ * [MlsBootstrapIntentStore] provides that durable owner/device-bound reservation. Multiple
+ * recipients are claimed in one transaction; a single recipient still uses the original RPC.
+ * Neither a directory reply nor a publication result bypasses verify_before_send. New chat
+ * creation calls this coordinator only with an installed owner-bound native session store.
  */
 internal class MlsInitialGroupCreator(
     private val directory: MlsKeyPackageRemoteDataSource,
@@ -83,29 +82,35 @@ internal class MlsInitialGroupCreator(
         }
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
         if (!trusted) return MlsInitialGroupOutcome.UntrustedDirectory
-        val claimed = mutableListOf<MlsClaimedKeyPackageDto>()
-        val recipients = mutableListOf<MlsWelcomeRecipientDto>()
-        for (recipient in roster) {
-            if (recipient.userId == userId && recipient.deviceId == senderDeviceId) continue
-            val deviceId = recipient.deviceId ?: return MlsInitialGroupOutcome.IncompleteRoster
-            val signature = recipient.signatureKey ?: return MlsInitialGroupOutcome.IncompleteRoster
-            val packageRow = try {
-                welcome.claimInitialPackage(
-                    senderDeviceId, conversationId, bootstrapId, recipient.userId, deviceId,
-                    recipient.revision, signature,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                return MlsInitialGroupOutcome.PackageUnavailable
-            }
+        val targets = roster.filterNot { it.userId == userId && it.deviceId == senderDeviceId }
+        // Do not consume a first device's one-time KeyPackage if a later target is depleted.
+        // The exact bootstrap ID is durable; the server rolls back the whole target batch.
+        val claimed = try {
+            if (targets.size == 1) {
+                val recipient = targets.single()
+                listOf(welcome.claimInitialPackage(senderDeviceId, conversationId, bootstrapId,
+                    recipient.userId, requireNotNull(recipient.deviceId), recipient.revision,
+                    requireNotNull(recipient.signatureKey)))
+            } else welcome.claimInitialPackages(senderDeviceId, conversationId, bootstrapId, targets)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
-            if (packageRow.revision != recipient.revision || packageRow.signatureKey != signature ||
-                packageRow.credentialIdentity != recipient.credentialIdentity ||
-                packageRow.packageRef.isBlank() || packageRow.keyPackage.isBlank()
-            ) return MlsInitialGroupOutcome.PackageUnavailable
-            claimed += packageRow
-            recipients += MlsWelcomeRecipientDto(recipient.userId, deviceId, packageRow.packageRef)
+            return MlsInitialGroupOutcome.PackageUnavailable
+        }
+        if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
+        if (claimed.size != targets.size ||
+            claimed.map { it.packageRef }.distinct().size != claimed.size ||
+            targets.zip(claimed).any { (recipient, packageRow) ->
+                packageRow.revision != recipient.revision ||
+                    packageRow.signatureKey != recipient.signatureKey ||
+                    packageRow.credentialIdentity != recipient.credentialIdentity ||
+                    packageRow.packageRef.isBlank() || packageRow.keyPackage.isBlank()
+            }
+        ) return MlsInitialGroupOutcome.PackageUnavailable
+        val recipients = targets.zip(claimed).map { (recipient, packageRow) ->
+            MlsWelcomeRecipientDto(recipient.userId, requireNotNull(recipient.deviceId),
+                packageRow.packageRef)
         }
         val prepared = try {
             native.prepareInitial(

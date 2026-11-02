@@ -227,7 +227,10 @@ internal class FakeMlsSessionStore(
 internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     val claims = mutableListOf<String>()
     val claimBootstrapIds = mutableListOf<String>()
+    val claimBatches = mutableListOf<List<MlsWireRecipientDto>>()
+    val claimBatchBootstrapIds = mutableListOf<String>()
     var failClaimDevice: String? = null
+    var reorderBatchResponse = false
     val published = mutableListOf<MlsPreparedWelcomeDto>()
     var failPublish = false
     var onPublish: () -> Unit = {}
@@ -250,14 +253,34 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
         claims += recipientDeviceId
         claimBootstrapIds += bootstrapId
         if (failClaimDevice == recipientDeviceId) error("Lost KeyPackage claim response")
-        return MlsClaimedKeyPackageDto(
+        return claimedRow(recipientUserId, recipientDeviceId, expectedRevision, expectedSignatureKey)
+    }
+
+    override suspend fun claimInitialPackages(senderDeviceId: String, conversationId: String,
+        bootstrapId: String, targets: List<MlsWireRecipientDto>): List<MlsClaimedKeyPackageDto> {
+        claimBatches += targets
+        claimBatchBootstrapIds += bootstrapId
+        // Fake one transaction: on a later failure, record NO consumed packages.
+        if (targets.any { it.deviceId == failClaimDevice }) error("Missing batch KeyPackage")
+        val rows = targets.map { recipient ->
+            val deviceId = requireNotNull(recipient.deviceId)
+            claims += deviceId
+            claimBootstrapIds += bootstrapId
+            claimedRow(recipient.userId, deviceId, recipient.revision,
+                requireNotNull(recipient.signatureKey))
+        }
+        return if (reorderBatchResponse) rows.reversed() else rows
+    }
+
+    private fun claimedRow(recipientUserId: String, recipientDeviceId: String,
+        expectedRevision: Long, expectedSignatureKey: String): MlsClaimedKeyPackageDto =
+        MlsClaimedKeyPackageDto(
             packageRef = "ref-$recipientDeviceId", keyPackage = "key-package-$recipientDeviceId",
             expiresAt = "2027-01-01T00:00:00Z",
             signatureKey = if (changedPackage) "different-signature" else expectedSignatureKey,
             credentialIdentity = "metochat:mls:v1:$recipientUserId:$recipientDeviceId",
             revision = expectedRevision,
         )
-    }
 
     override suspend fun publish(prepared: MlsPreparedWelcomeDto): MlsInitialWelcomeDto {
         published += prepared

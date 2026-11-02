@@ -183,6 +183,23 @@ independent device identity proof. The native verification gate still blocks sen
   manual PGlite chain passed 22/22 groups; this does NOT attest MLS signatures or live
   PostgreSQL concurrency. This migration has NOT been deployed. `verify_before_send` remains
   closed; no plaintext group system event or independent device approval is introduced.
+- `20270104120000_mls_atomic_epoch_package_claims.sql`: the complete, canonical set of new
+  installations for ONE reserved changed-roster Commit is claimed in ONE PostgreSQL transaction.
+  The function checks the active sender, frozen predecessor, complete live target roster and
+  exact device/revision/signer JSON before delegating each claim to the existing bound RPC. A
+  missing last target (`ML009`) rolls back every earlier claim, including its Commit-ID binding.
+  The KMP author sends one batch for 2+ new devices, checks result count/order/credential and
+  stages no native Commit on a malformed or incomplete result. The one-device RPC remains; old
+  clients can still partially claim sequentially, so this is not a global protocol cutover.
+- `20270105120000_mls_atomic_initial_package_claims.sql`: the analogous initial Welcome RPC
+  checks the exact current non-sender device set and holds the conversation lock across all
+  bootstrap-bound claims. Last-device depletion rolls back the first device; refill and exact
+  bootstrap-ID retry return the original rows. The product creator uses this batch for 2+
+  recipients, validates all rows before creating a native Welcome, and keeps the single-target
+  route for a one-device direct chat. Neither SQL wrapper proves MLS signatures or independently
+  approves a human identity. The real-migration PGlite tests and full chain passed 23/23; these
+  migrations were NOT deployed and Kotlin/native/device or live-concurrency tests were NOT run.
+  The independent send gate and self-leave are unchanged.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
@@ -334,7 +351,12 @@ receipt-gated successor epochs, pending-send/media stops, add/remove/rejoin boun
 role denial. It cannot prove native OpenMLS verification or live PostgreSQL concurrency.
 The `mls-initial-welcomes.test.mjs` suite checks multiple installations, cross-conversation and
 unbound KeyPackage rejection, exact retry, target permissions, inbox pagination, stale roster,
-revocation and **non-activation before the cutover RPC**. `mls-initial-activation.test.mjs` checks
+revocation and **non-activation before the cutover RPC**. `mls-atomic-initial-claims.test.mjs`
+loads the actual batch migration and checks complete-target binding, authorization, last-device
+rollback, inventory refill and immutable bootstrap-ID retry. `mls-group-batch-addition.test.mjs`
+loads the actual epoch batch-claim migration and checks malformed target sets, exhausted final
+installation rollback, exact Commit-ID retry and the existing membership/Welcome boundary.
+`mls-initial-activation.test.mjs` checks
 all-device receipts, account/session permissions, directory changes, idempotent activation,
 application-wire acceptance after cutover and plaintext refusal. `mls-only-conversation-creation.test.mjs` checks new direct/group
 creation, immutable birth mode, plaintext rejection before a Welcome and refusal to convert a

@@ -2447,6 +2447,7 @@ internal class MlsApplicationMessagesTest {
         }
         val membership = FakeMlsMembershipStore(native, alice)
         val depleted = IllegalStateException("recipient package supply was depleted")
+        val depletedClaim = IllegalStateException("no unclaimed MLS package remains")
         var phase = 0
         var plans = 0
         val commits = mutableListOf<String>()
@@ -2477,19 +2478,64 @@ internal class MlsApplicationMessagesTest {
             }
         }
         val claimed = mutableListOf<String>()
+        val publications = mutableListOf<MlsPreparedEpochCommitDto>()
         val epoch = object : FakeMlsEpochEventRemote(emptyList()) {
             override suspend fun claimPackage(
                 senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
                 recipientUserId: String, recipientDeviceId: String, expectedRevision: Long,
                 expectedSignatureKey: String,
-            ): MlsClaimedKeyPackageDto {
+            ): MlsClaimedKeyPackageDto = error("Never partially claim a multi-device Commit")
+
+            override suspend fun claimPackages(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, targets: List<MlsWireRecipientDto>):
+                List<MlsClaimedKeyPackageDto> {
+                assertEquals(device, senderDeviceId)
+                assertEquals(this@MlsApplicationMessagesTest.conversation, conversationId)
+                assertEquals(1L, fromEpoch)
+                assertEquals(next.drop(old.size), targets)
+                assertEquals(membership.reserved?.intent?.commitId, commitId)
                 claimed += commitId
-                throw depleted // Another chat took the package after participant mutation.
+                if (phase == 2) throw depletedClaim // ML009 rolls back every target.
+                val packages = next.drop(old.size).mapIndexed { index, recipient ->
+                    MlsClaimedKeyPackageDto("ref-$index", "opaque-key-$index",
+                        "2027-01-05T00:00:00Z", requireNotNull(recipient.signatureKey),
+                        requireNotNull(recipient.credentialIdentity), recipient.revision)
+                }
+                return if (phase == 3) packages.reversed() else packages
+            }
+            override suspend fun confirm(conversationId: String, commitId: String,
+                senderDeviceId: String): MlsEpochCommitDto? = null
+            override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto {
+                publications += prepared
+                error("simulated lost publish response")
             }
         }
-        val service = service(epochRemote = epoch, membershipNative = membership,
+        val staged = mutableListOf<List<MlsClaimedKeyPackageDto>>()
+        val nativeStage = object : MlsNativeMembershipStore by membership {
+            override suspend fun prepareMembership(ownerId: String, conversationId: String,
+                claimed: List<MlsClaimedKeyPackageDto>): MlsProtectedMembership {
+                staged += claimed
+                val intent = requireNotNull(membership.reserved).intent
+                val prepared = MlsPreparedEpochCommitDto(conversationId, intent.commitId, device,
+                    intent.fromEpoch, groupId, intent.toMembershipRevision, intent.toRoster,
+                    fromMembershipRevision = intent.fromMembershipRevision, fromRoster = old,
+                    commitWire = "opaque-test-commit",
+                    welcomeRecipients = next.drop(old.size).mapIndexed { index, recipient ->
+                        com.metoly.metochat.core.network.e2ee.MlsWelcomeRecipientDto(
+                            recipient.userId, requireNotNull(recipient.deviceId), claimed[index].packageRef)
+                    }, welcomeWire = "opaque-test-welcome")
+                return MlsProtectedMembership(ownerId, prepared).also {
+                    membership.preparedForRecovery = it // Simulated durable native outbox.
+                }
+            }
+        }
+        val service = service(epochRemote = epoch, membershipNative = nativeStage,
             directoryRemote = directory, groupAdditionRemote = addition,
-            remoteCodeOf = { if (it === depleted) RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE else null })
+            remoteCodeOf = { error -> when (error) {
+                depleted -> RemoteErrorCodes.MLS_PACKAGE_UNAVAILABLE
+                depletedClaim -> RemoteErrorCodes.MLS_NO_PACKAGES
+                else -> null
+            } })
         assertEquals(MlsEpochRotationOutcome.RecipientPackagesUnavailable,
             service.addGroupMembers(conversation, targets))
         assertEquals(0, membership.reservationCalls)
@@ -2513,6 +2559,26 @@ internal class MlsApplicationMessagesTest {
             service.addGroupMembers(conversation, listOf(carol, "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")))
         assertEquals(1, membership.reservationCalls)
         assertEquals(listOf(reservedId, reservedId), commits)
+
+        phase = 3 // A full but reordered response must not be staged natively.
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(emptyList(), staged)
+        assertEquals(emptyList(), publications)
+        assertEquals(listOf(reservedId, reservedId), claimed)
+        phase = 4 // Replenished, canonical batch: stage one protected native Commit.
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(1, staged.size)
+        assertEquals(listOf("ref-0", "ref-1"), staged.single().map { it.packageRef })
+        assertEquals(listOf(reservedId), publications.map { it.commitId })
+        assertEquals(1, membership.reservationCalls)
+        val claimsBeforeRetry = claimed.toList()
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMembers(conversation, targets))
+        assertEquals(claimsBeforeRetry, claimed, "reuse native outbox, never claim a second batch")
+        assertEquals(1, staged.size)
+        assertEquals(listOf(reservedId, reservedId), publications.map { it.commitId })
     }
 
     @Test
@@ -3200,6 +3266,10 @@ private open class FakeMlsEpochEventRemote(
         recipientUserId: String, recipientDeviceId: String, expectedRevision: Long,
         expectedSignatureKey: String,
     ): MlsClaimedKeyPackageDto = error("Unused")
+
+    override suspend fun claimPackages(senderDeviceId: String, conversationId: String,
+        commitId: String, fromEpoch: Long, targets: List<MlsWireRecipientDto>):
+        List<MlsClaimedKeyPackageDto> = error("Unused")
 
     override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto = error("Unused")
     override suspend fun confirm(conversationId: String, commitId: String,

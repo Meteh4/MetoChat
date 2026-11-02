@@ -15,6 +15,14 @@ full schema or RPC suite. These tests are
 not a substitute for Supabase integration, RLS, concurrent-writer tests, load tests or a security
 review. The migration is not a complete or enabled group-encryption implementation.
 
+`mls-atomic-initial-claims.test.mjs` loads the real initial-Welcome batch RPC and checks
+complete, canonical recipient sets, installation authorization, all-or-nothing claims on
+last-target package depletion, refill and exact bootstrap-ID retry. The existing
+`mls-group-batch-addition.test.mjs` also loads the real epoch-Commit batch claim RPC and checks
+that a depleted final device cannot consume an earlier device's package before a subsequent
+exact Commit-ID retry. These SQL fixtures use placeholder public MLS wires; they cannot
+validate native cryptography, live PostgreSQL concurrency or real device behavior.
+
 `mls-opaque-export.test.mjs` runs the service-role-only DSAR wire RPC in isolated PostgreSQL:
 revoked membership, join/clear/rejoin order, wrong conversation, pagination and role denial.
 The Edge worker's separate `supabase/functions/export-user-data/{mls-export,export-worker}.test.mjs`
