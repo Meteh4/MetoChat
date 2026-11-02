@@ -165,6 +165,7 @@ internal fun buildChatItems(
                     event = systemEvent.event,
                     time = entry.time,
                     isMine = entry.isMine,
+                    photoWasSet = systemEvent.photoWasSet,
                 )
             } else {
                 items += MessageItemUi(

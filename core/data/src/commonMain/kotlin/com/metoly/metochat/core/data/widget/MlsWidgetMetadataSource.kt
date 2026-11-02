@@ -4,6 +4,8 @@ package com.metoly.metochat.core.data.widget
 
 import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.toVisibleMessage
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import kotlinx.coroutines.CancellationException
 
@@ -55,10 +57,12 @@ internal class NativeMlsWidgetMetadataSource(
                                 row.createdAt == prior.createdAt && row.messageId >= prior.messageId)
                         ) error("Invalid native widget history")
                         prior = MlsHistoryCursor(row.createdAt, row.messageId)
-                        val entry = MlsWidgetMessage(row.messageId, conversationId, row.senderId,
+                        val opened = row.toVisibleMessage(conversationId) ?: continue
+                        if (opened.content is MessageContent.Reaction) continue
+                        val entry = MlsWidgetMessage(row.messageId, conversationId, opened.senderId.value,
                             row.createdAt.toEpochMilliseconds())
                         if (newest == null) newest = entry
-                        if (row.senderId != ownerId && incoming.size < perChat) incoming += entry
+                        if (opened.senderId.value != ownerId && incoming.size < perChat) incoming += entry
                     }
                     if (owner.userId.value != ownerId) return emptyList()
                     if (batch.size < HISTORY_PAGE_SIZE || incoming.size == perChat) break

@@ -18,6 +18,7 @@ import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
@@ -111,6 +112,101 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun boundReactionReachesNativeOutboxButCannotBeSentAsGenericInlineContent() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "respond to me")
+        val service = service()
+        watch(service)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, "55555555-5555-5555-5555-555555555555",
+            MessageContent.Reaction(MessageId(targetId), "👍"),
+        ))
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendReaction(targetId, "👍", alice, client))
+        assertEquals(0, native.prepareCalls)
+        verified = true
+        val sent = assertIs<MlsTextSendOutcome.Confirmed>(service.sendReaction(targetId, "👍", alice, client))
+        val event = assertIs<MessageContent.Reaction>(assertNotNull(native.authenticatedRecord(
+            alice, conversation, sent.messageId)).toMessage(conversation).content)
+        assertEquals(targetId, event.targetMessageId.value)
+        assertEquals("👍", event.emoji)
+        assertEquals(listOf(MessageReaction(UserId(alice), "👍")),
+            service.loadedMessage(targetId)?.reactions)
+        assertNull(service.loadedMessage(sent.messageId), "The wire is an event, not a chat bubble")
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, remote.sent.size)
+    }
+
+    @Test
+    fun peerReactionAndRemovalProjectAcrossNativeHistoryWithoutAPlaintextSidecar() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        val reactionId = "22222222-2222-3333-4444-555555555555"
+        val reactionClient = "22222222-2222-3333-4444-666666666666"
+        val removalId = "33333333-2222-3333-4444-555555555555"
+        val removalClient = "33333333-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "target")
+        remote.rows += remote.row(reactionId, reactionClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[reactionId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(targetId), "❤️"),
+            SealedContent.Context(conversation, reactionClient))
+        val service = service()
+        val observed = watch(service)
+        assertEquals(listOf(MessageReaction(UserId(bob), "❤️")),
+            assertIs<AppResult.Success<MessageTimeline>>(observed.last()).data.messages.single().reactions)
+        assertFalse(service.hasAuthenticatedMessage(conversation, reactionId) == true)
+        assertEquals(MlsReadBoundary.Ready(MessageId(reactionId), 2L),
+            service.readBoundary(conversation, targetId))
+        remote.rows += remote.row(removalId, removalClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[removalId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(targetId), null),
+            SealedContent.Context(conversation, removalClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(emptyList(), service.loadedMessage(targetId)?.reactions)
+        assertEquals(listOf(targetId, reactionId, removalId), native.completed)
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.map { it.id.value })
+        val widget = NativeMlsWidgetMetadataSource(native, owner).recent(alice, listOf(conversation), 2).single()
+        assertEquals(targetId, widget.newest?.messageId)
+        assertEquals(listOf(targetId), widget.incoming.map { it.messageId },
+            "A reaction does not count as a second incoming message")
+    }
+
+    @Test
+    fun reactionCannotTargetAnUnknownMessageOrCarryAQuoteOrInvalidEmoji() = runTest {
+        val service = service()
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendReaction(
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "👍", alice))
+        assertEquals(0, native.prepareCalls)
+        val reaction = remote.row("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", conversation, bob)
+        val invalid = listOf(
+            MessageContent.Reaction(MessageId("not-a-uuid"), "👍"),
+            MessageContent.Reaction(MessageId("11111111-2222-3333-4444-555555555555"), "🔥🔥"),
+        )
+        for (event in invalid) {
+            val row = MlsOpenedApplicationMessage(reaction.id, conversation, reaction.clientId,
+                bob, reaction.senderDeviceId, groupId, 1, reaction.createdAt,
+                SealedContent.encodeMls(event, SealedContent.Context(conversation, reaction.clientId)))
+            assertFailsWith<MlsContentRejected> { row.toMessage(conversation) }
+        }
+        val quoted = MlsOpenedApplicationMessage(reaction.id, conversation, reaction.clientId,
+            bob, reaction.senderDeviceId, groupId, 1, reaction.createdAt,
+            SealedContent.encodeMls(invalid.last().copy(emoji = "👍"),
+                SealedContent.Context(conversation, reaction.clientId),
+                ReplyPreview(MessageId("cccccccc-cccc-cccc-cccc-cccccccccccc"), UserId(bob),
+                    MessageKind.Text, "quoted")))
+        assertFailsWith<MlsContentRejected> { quoted.toMessage(conversation) }
+    }
 
     @Test
     fun titleValidationMatchesTheNativeIndexBeforeAnyWireIsPrepared() = runTest {

@@ -501,9 +501,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** MLS search pages protected native history from the actual search screen,
       not the server RPC or only the visible timeline. Local groups veto false legacy routing for
       sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
-      authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. Everyone-visible
-      edits, reactions and polls are NOT implemented over MLS. Title/photo metadata events and
-      selected membership Commits have code paths but no cross-device product acceptance.
+      authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. MLS reaction
+      events are coded below; everyone-visible edits and polls are NOT implemented over MLS.
+      Title/photo metadata events and selected membership Commits have code paths but no
+      cross-device product acceptance.
     - [x] **Code written (Kotlin tests not run):** direct/group inbox lists and their search/detail
       paths now read completed owner-bound native history, open the last MLS message through the
       same conversation/content validator as the timeline, and show the preview only in memory.
@@ -568,8 +569,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       150 suppressed newest events, older page recovery, a sparse 620-row search, multiple
       empty screen pages, cursor refusal, 501 suppressed inbox events and an unattributed
       newest sender. They have NOT been compiled or run here. This history scan is also used
-      for the newer photo event below; edits/reactions, independent identity approval and the
-      send gate remain open.
+      for the newer photo event below; edits, polls, independent send approval and device
+      acceptance remain open. MLS reactions now have a separate coded path below.
     - [x] **Code written (Kotlin/device tests not run):** an MLS-only group rename now checks the
       local native group, explicit MLS route, signed-in owner and current administrator role before
       sending a normalized 1–64 character title as a conversation/client-bound MLS application
@@ -609,11 +610,26 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       keeps it in a nonserialized UI field and suppresses untrusted relay/Room values. The Groups
       tab, management sheet, group info, Chats tab, chat header, forward target, common-group and
       starred-message avatars display the inline image with Coil disk/memory caching disabled.
-      The photo system row is generic; the PNG never enters a list preview, widget, SavedState or
+      The photo system row is generic; its serializable chat UI row now strips the PNG and keeps
+      only a set/removed flag. The PNG does not enter a list preview, widget, SavedState or
       notification. Kotlin sender/repository/preview/payload tests and a Rust four-field legacy
       title-shape regression were added but NOT compiled or run; no live recipient or device flow
       is confirmed. Missing independent installation verification continues to block sending,
       and T12 acceptance remains open.
+    - [x] **Code written (Kotlin/device tests NOT run):** setting, replacing or removing an MLS
+      message reaction now sends the canonical emoji (or null removal) and target UUID only in a
+      conversation/client-bound native MLS application event, using the existing durable outbox,
+      exact native target lookup, account check and independent send gate. Generic inline sends
+      cannot forge the event; malformed UUIDs/emojis, quotes and mentions are rejected on open.
+      Completed, signer-attributed events are projected in memory onto their target across the
+      newest/older timeline pages and starred messages, including after restart; the event itself
+      is not a bubble, chat-list preview, search match or widget message. No legacy reaction RPC,
+      plaintext Room row or reaction sidecar is used. Projection scans authenticated native
+      history from the newest row to the oldest selected target on each refresh (not yet indexed),
+      which can be slow for very old messages. Synthetic sender/receiver, projection, repository,
+      preview and boundary regressions were written but not compiled or run; real recipient
+      behavior, multiple installations, performance and server-value inspection remain open.
+      The product send gate remains closed pending independent cross-device safety validation.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,
@@ -768,9 +784,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       The server cannot authenticate the MLS Commit. The added v8 changed-roster author/receiver
       and recipient-scoped frozen state RPC are written but native/Kotlin builds remain unrun;
       server group removal is now role-checked, exact-intent-bound and exercised in isolated SQL;
-      group add/leave and title/photo metadata now have separate client paths (T09/T12), but
-      live PostgreSQL concurrency/RLS, independent identity verification, offline recipient
-      behavior and cross-platform product tests remain open. T15 acceptance is
+      group add/admin removal and title/photo metadata have separate client paths (T09/T12);
+      MLS self-leave is still fail-closed. Live PostgreSQL concurrency/RLS, independent identity
+      verification, offline recipient behavior and cross-platform product tests remain open.
+      T15 acceptance is
       not complete.
     - [x] **Code written (isolated SQL 18/18 passed; NOT deployed):** an additive INSERT trigger
       rejects new application ciphertext in a predecessor epoch with a reserved add/remove

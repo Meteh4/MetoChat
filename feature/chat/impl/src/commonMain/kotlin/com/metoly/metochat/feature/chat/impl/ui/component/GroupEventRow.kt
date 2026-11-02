@@ -51,8 +51,8 @@ internal fun GroupEventRow(event: GroupEventItemUi, modifier: Modifier = Modifie
             stringResource(Res.string.chat_group_event_title_changed, event.event.newTitle.orEmpty())
         GroupMembershipEvent.Kind.PhotoChanged ->
             stringResource(
-                if (event.event.newPhoto == null) Res.string.chat_group_event_photo_removed
-                else Res.string.chat_group_event_photo_changed,
+                if (event.photoWasSet) Res.string.chat_group_event_photo_changed
+                else Res.string.chat_group_event_photo_removed,
             )
     }
 

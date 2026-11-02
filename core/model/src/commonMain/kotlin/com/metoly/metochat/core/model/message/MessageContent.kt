@@ -6,8 +6,9 @@ import com.metoly.metochat.core.model.location.GeoPoint
 import kotlinx.serialization.Serializable
 
 /**
- * What a message carries. Each subtype matches one `public.message_kind` of the database; a new
- * kind is added as a new subtype (and older app versions show it as [Unsupported]).
+ * What a message carries. Ordinary chat subtypes match `public.message_kind` of the legacy
+ * database. [Reaction] is an MLS-only application event sealed as opaque bytes; it never enters
+ * that table or becomes a public kind/sidecar. Older MLS readers must not display unknown events.
  */
 @Serializable
 public sealed interface MessageContent {
@@ -47,6 +48,12 @@ public sealed interface MessageContent {
     /** A poll: its question is the body of the message, its options and votes are in [poll]. */
     @Serializable
     public data class Poll(val poll: MessagePoll) : MessageContent
+
+    /** An MLS-only mutation of an already authenticated message. It is never a timeline bubble,
+     * an unencrypted server reaction row, or a standalone legacy message kind. Null removes the
+     * sender's previous reaction. The receiver attributes it to the signed MLS credential. */
+    @Serializable
+    public data class Reaction(val targetMessageId: MessageId, val emoji: String?) : MessageContent
 
     /** Legacy server-authored membership activity or a native-authenticated MLS title change. */
     @Serializable
@@ -92,6 +99,8 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Location -> MessageKind.Location
         is MessageContent.Sticker -> MessageKind.Sticker
         is MessageContent.Poll -> MessageKind.Poll
+        // A protected application event, not a public reaction kind or plaintext sidecar.
+        is MessageContent.Reaction -> MessageKind.System
         is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted

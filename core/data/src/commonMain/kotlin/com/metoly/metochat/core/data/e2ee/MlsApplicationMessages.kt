@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.MessageSearchText
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
@@ -333,6 +334,46 @@ internal class MlsApplicationMessages(
         ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupPhoto = true)
     }
 
+    /** Change one reaction by sending a fresh, bound MLS application event. The target must be
+     * in this owner's completed native history, not a bare relay ID or a Room row. No emoji or
+     * target ID enters the legacy reaction RPC. The usual independent send gate still applies. */
+    suspend fun sendReaction(
+        messageId: String, emoji: String?, expectedOwnerId: String,
+        clientId: String = Uuid.random().toString(),
+    ): MlsTextSendOutcome {
+        val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        val target = loadedMessage(messageId, userId)
+            ?.takeIf(MessageActionPolicy::canReact)
+            ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        if (emoji != null && (!MessageActionPolicy.isValidReactionEmoji(emoji) ||
+                MessageActionPolicy.canonicalizeReactionEmoji(emoji) != emoji)
+        ) return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        val conversationId = target.conversationId.value
+        val authenticated = try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock false
+                }
+                val record = native.authenticatedRecord(userId, conversationId, messageId)
+                    ?.takeUnless { it.isHidden } ?: return@withLock false
+                val fresh = record.toVisibleMessage(conversationId) ?: return@withLock false
+                fresh.id == target.id && fresh.clientId == target.clientId &&
+                    fresh.senderId == target.senderId && fresh.sentAt == target.sentAt &&
+                    fresh.content == target.content && MessageActionPolicy.canReact(fresh)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (!authenticated) return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        return sendContent(conversationId, clientId,
+            MessageContent.Reaction(MessageId(messageId), emoji), null, emptyList(), media = false,
+            expectedOwnerId = userId, reaction = true)
+    }
+
     /** Recover a title whose immutable wire reached the relay but whose ACK was lost locally.
      * No call on this path can prepare or transmit a wire. In particular, a later demotion or
      * unverified current roster cannot retroactively invalidate a previously authorized send. */
@@ -445,6 +486,7 @@ internal class MlsApplicationMessages(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
         expectedOwnerId: String? = null, groupTitle: Boolean = false, groupPhoto: Boolean = false,
+        reaction: Boolean = false,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (expectedOwnerId != null && userId != expectedOwnerId) {
@@ -467,6 +509,12 @@ internal class MlsApplicationMessages(
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
+            is MessageContent.Reaction -> if (reaction && !media && !groupTitle && !groupPhoto &&
+                replyTo == null && mentions.isEmpty() &&
+                plaintext.targetMessageId.value.isNotBlank() &&
+                (plaintext.emoji == null || MessageActionPolicy.isValidReactionEmoji(plaintext.emoji) &&
+                    MessageActionPolicy.canonicalizeReactionEmoji(plaintext.emoji) == plaintext.emoji)
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.System -> if (!media && replyTo == null && mentions.isEmpty() &&
                 plaintext.event.actorName.isEmpty() && plaintext.event.memberName.isEmpty() &&
                 (groupTitle && !groupPhoto &&
@@ -697,7 +745,11 @@ internal class MlsApplicationMessages(
                     ?.takeUnless { it.isHidden } ?: return@withLock null
                 if (record.messageId != messageId) throw MlsContentRejected()
                 val fresh = record.toVisibleMessage(conversationId) ?: return@withLock null
-                fresh.takeIf { it == cached && owner.userId.value == expectedOwnerId }
+                // A reaction is a separate signed event, not a mutation of the original
+                // protected sender row. Recompute it before comparing with the UI window.
+                val projected = MlsReactionProjection.apply(native, owner, expectedOwnerId,
+                    conversationId, listOf(fresh)).single()
+                projected.takeIf { it == cached && owner.userId.value == expectedOwnerId }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -800,8 +852,15 @@ internal class MlsApplicationMessages(
                         newer.messageId <= older.messageId
                 }
             ) throw MlsContentRejected()
-            val opened = rows.mapNotNull { it.toVisibleMessage(it.conversationId) }
+            val base = rows.mapNotNull { it.toVisibleMessage(it.conversationId) }
+                .filterNot { it.content is MessageContent.Reaction }
+            val projected = mutableMapOf<String, Message>()
+            for ((conversationId, selected) in base.groupBy { it.conversationId.value }) {
+                for (message in MlsReactionProjection.apply(native, owner, userId,
+                    conversationId, selected)) projected[message.id.value] = message
+            }
             if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+            val opened = base.map { projected.getValue(it.id.value) }
             starredIndex.update { current ->
                 current + opened.associate { "$userId/${it.id.value}" to it.conversationId.value }
             }
@@ -828,8 +887,10 @@ internal class MlsApplicationMessages(
                 val record = native.authenticatedRecord(userId, conversationId, messageId)
                     ?: return@withLock if (owner.userId.value == userId) false else null
                 if (record.messageId != messageId) throw MlsContentRejected()
-                val visible = record.toVisibleMessage(conversationId) != null
-                if (owner.userId.value == userId) visible || allowSuppressedTitle else null
+                val visible = record.toVisibleMessage(conversationId)
+                if (owner.userId.value == userId) {
+                    (visible != null && visible.content !is MessageContent.Reaction) || allowSuppressedTitle
+                } else null
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -880,8 +941,10 @@ internal class MlsApplicationMessages(
                     // vault); a page made solely of suppressed events must not strand the UI.
                     val page = visibleHistoryPage(userId, conversationId, oldest, PAGE_SIZE)
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
-                    val items = (window.items + page.items).distinctBy { it.id }
+                    val base = (window.items + page.items).distinctBy { it.id }
                         .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
+                    val items = MlsReactionProjection.apply(native, owner, userId, conversationId, base)
+                    if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
                     windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
                 }
                 AppResult.Success(Unit)
@@ -1734,7 +1797,7 @@ internal class MlsApplicationMessages(
                 ) throw MlsContentRejected()
                 val message = row.toVisibleMessage(conversationId)
                 cursor = position
-                if (message != null) items += message
+                if (message != null && message.content !is MessageContent.Reaction) items += message
                 if (items.size == wanted) {
                     return VisibleHistoryPage(items, cursor, index < rows.lastIndex || rows.size == PAGE_SIZE)
                 }
@@ -1759,9 +1822,11 @@ internal class MlsApplicationMessages(
         if (owner.userId.value != userId) return
         // Reload the entire prior visible window plus one page. Never union an old in-memory
         // item: another owner-bound view may have hidden it since the last sync.
-        val items = page.items.distinctBy { it.id }
+        val base = page.items.distinctBy { it.id }
             .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
             .take(MAX_WINDOW)
+        val items = MlsReactionProjection.apply(native, owner, userId, conversationId, base)
+        if (owner.userId.value != userId) return
         windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
     }
 

@@ -44,6 +44,7 @@ internal suspend fun forwardDraftOf(
     is MessageContent.Location,
     is MessageContent.Poll,
     is MessageContent.System,
+    is MessageContent.Reaction,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Success(null)
@@ -114,6 +115,7 @@ internal suspend fun resentDraftOf(
     is MessageContent.Encrypted -> AppResult.Failure(MessageError.EncryptionFailed)
     is MessageContent.Poll,
     is MessageContent.System,
+    is MessageContent.Reaction,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Failure(MessageError.ActionNotAllowed)

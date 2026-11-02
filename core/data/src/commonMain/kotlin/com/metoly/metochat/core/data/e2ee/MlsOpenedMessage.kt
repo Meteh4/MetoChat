@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -14,6 +15,7 @@ import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.user.UserId
+import kotlin.uuid.Uuid
 
 internal class MlsContentRejected : Exception("MLS content could not be authenticated")
 /** A valid MLS wire from a non-admin still advances the ratchet, but cannot edit group metadata. */
@@ -43,6 +45,16 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
         is MessageContent.Audio, is MessageContent.AudioFile, is MessageContent.Document ->
             value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
+        is MessageContent.Reaction -> value.takeIf { reaction ->
+            opened.replyTo == null && opened.mentions.isEmpty() &&
+                reaction.targetMessageId.value != messageId &&
+                // Relay message IDs are UUIDs; no arbitrary user-supplied key can be used to
+                // reach another history table or accidentally alias a local message.
+                runCatching { Uuid.parse(reaction.targetMessageId.value).toString() ==
+                    reaction.targetMessageId.value }.getOrDefault(false) &&
+                (reaction.emoji == null || MessageActionPolicy.isValidReactionEmoji(reaction.emoji) &&
+                    MessageActionPolicy.canonicalizeReactionEmoji(reaction.emoji) == reaction.emoji)
+        }
         is MessageContent.System -> value.takeIf {
             val event = it.event
             event.actorName.isEmpty() && event.memberName.isEmpty() &&

@@ -2937,6 +2937,33 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `native MLS reactions update the shown message without touching the legacy reaction RPC`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
+            owner, backgroundScope, verifiedForSend = { _, _ -> true },
+        )
+        val repository = repository(mlsMessages = mls)
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("React through MLS"))
+        runCurrent()
+        val target = latest.messages.single().id
+        assertEquals(AppResult.Success(Unit), repository.setReaction(target, "👍"))
+        runCurrent()
+        assertEquals(listOf(MessageReaction(UserId(ME), "👍")), latest.messages.single().reactions)
+        assertEquals(AppResult.Success(Unit), repository.setReaction(target, null))
+        runCurrent()
+        assertTrue(latest.messages.single().reactions.isEmpty())
+        assertEquals(3, relay.sent.size)
+        assertTrue(remote.reactionAttempts.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
     fun reactionsAreStored() = runTest {
         remote.storeFromPeer("Look")
         val repository = repository()

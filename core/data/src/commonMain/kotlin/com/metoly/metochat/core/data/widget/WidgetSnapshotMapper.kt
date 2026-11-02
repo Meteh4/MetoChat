@@ -251,7 +251,7 @@ private fun widgetBodyOf(content: MessageContent): Pair<String?, WidgetContentKi
     is MessageContent.Unsupported -> null to WidgetContentKind.Unsupported
     is MessageContent.Encrypted -> null to WidgetContentKind.Encrypted
     // These carry no previewable content for a widget.
-    is MessageContent.System, is MessageContent.Deleted -> null
+    is MessageContent.System, is MessageContent.Reaction, is MessageContent.Deleted -> null
 }
 
 /** Fallback category of a chat-list last message (already a `MessageKind` on the preview). */

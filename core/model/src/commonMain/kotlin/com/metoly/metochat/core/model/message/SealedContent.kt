@@ -231,6 +231,7 @@ public fun MessageContent.withEditedText(text: String?): MessageContent = when (
     is MessageContent.Sticker,
     is MessageContent.Poll,
     is MessageContent.System,
+    is MessageContent.Reaction,
     is MessageContent.Encrypted,
     MessageContent.Deleted,
     MessageContent.Unsupported,
@@ -272,6 +273,7 @@ public val MessageContent.isSealableEndToEnd: Boolean
         }
 
         is MessageContent.System,
+        is MessageContent.Reaction,
         MessageContent.Unsupported,
         MessageContent.Deleted,
         is MessageContent.Encrypted,

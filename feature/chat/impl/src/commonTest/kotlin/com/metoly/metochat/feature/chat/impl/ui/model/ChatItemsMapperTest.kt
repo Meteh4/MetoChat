@@ -43,6 +43,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.json.Json
 
 class ChatItemsMapperTest {
 
@@ -152,6 +153,25 @@ class ChatItemsMapperTest {
         assertEquals("Sana", eventItem.event.memberName)
         assertTrue(eventItem.isMine)
         assertFalse(items.any { it is MessageItemUi })
+    }
+
+    @Test
+    fun groupPhotoEventCannotPersistPngInSerializableChatRows() {
+        val secret = "PRIVATE_PNG_BASE64_NOT_A_UI_VALUE"
+        val updated = message(1, "me", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.System(GroupMembershipEvent(
+                GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = secret,
+            )),
+        )
+        val row = build(listOf(updated)).filterIsInstance<GroupEventItemUi>().single()
+        assertTrue(row.photoWasSet)
+        assertNull(row.event.newPhoto)
+        assertFalse(Json.encodeToString(GroupEventItemUi.serializer(), row).contains(secret))
+        val removed = build(listOf(updated.copy(content = MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", ""),
+        )))).filterIsInstance<GroupEventItemUi>().single()
+        assertFalse(removed.photoWasSet)
+        assertNull(removed.event.newPhoto)
     }
 
     @Test

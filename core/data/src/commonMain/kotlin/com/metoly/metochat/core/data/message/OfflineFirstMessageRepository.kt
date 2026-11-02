@@ -1026,6 +1026,26 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val native = mlsMessages
+        val opened = native?.loadedMessage(messageId.value)
+        if (opened != null) {
+            if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+            // A native message is never a legacy reaction RPC, even if a stale Room row or a
+            // false relay route refers to the same chat. Sender reopens the exact protected ID.
+            if (mlsMode(opened.conversationId.value) != MlsRoutingMode.MlsOnly) {
+                return AppResult.Failure(MessageError.EncryptionFailed)
+            }
+            return when (val outcome = native.sendReaction(messageId.value, emoji, viewerId)) {
+                is MlsTextSendOutcome.Confirmed -> {
+                    if (emoji != null && owner.userId.value == viewerId) {
+                        suspendRunCatching { recordRecentReaction(viewerId, emoji) }
+                            .onFailure { log.w(it) { "Remembering an MLS reaction failed" } }
+                    }
+                    AppResult.Success(Unit)
+                }
+                is MlsTextSendOutcome.Failed -> AppResult.Failure(outcome.reason)
+            }
+        }
         if (!legacyWriteFixturesEnabled) return AppResult.Failure(MessageError.EncryptionFailed)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         // The old RPC sends the emoji in plaintext and takes only a message ID. An MLS message

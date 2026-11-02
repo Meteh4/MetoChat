@@ -107,7 +107,8 @@ internal class MlsNativePreviewOpener(
                 ) throw IllegalStateException("Native preview history did not advance")
                 val visible = row.toVisibleMessage(conversation.id.value)
                 cursor = position
-                if (visible != null && senderBelongsToConversation(visible, conversation, userId)) {
+                if (visible != null && visible.content !is MessageContent.Reaction &&
+                    senderBelongsToConversation(visible, conversation, userId)) {
                     ensureOwner(userId)
                     return visible
                 }
