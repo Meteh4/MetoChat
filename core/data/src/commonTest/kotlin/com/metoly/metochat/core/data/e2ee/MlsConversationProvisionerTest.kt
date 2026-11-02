@@ -94,6 +94,16 @@ internal class MlsConversationProvisionerTest {
     }
 
     @Test
+    fun directWelcomeCannotIncludeAnUnrequestedThirdPerson() = runTest {
+        val third = "55555555-5555-5555-5555-555555555555"
+        directory.rows = fixture.rows + fixture.row(third, "third-phone-01", 1)
+        assertEquals(MlsCreationOutcome.Unavailable, provisioner().createDirect(fixture.bob))
+        assertEquals(emptyList(), welcome.claims)
+        assertEquals(0, initial.prepareCalls)
+        assertEquals(1, intents.reservations) // Only a public retry ID; no package was claimed.
+    }
+
+    @Test
     fun untrustedDevicePinsPreventAnyKeyPackageClaim() = runTest {
         native.enrolled = true
         initial.trusted = false
@@ -119,6 +129,8 @@ internal class MlsConversationProvisionerTest {
             return fixture.conversation
         }
         override suspend fun createGroup(memberIds: List<String>): String = error("Not used by direct creation")
+        override suspend fun createNamedGroup(conversationId: String, memberIds: List<String>): String =
+            error("Not used by direct creation")
     }
 
     private class FakeActivationState : MlsApplicationRemoteDataSource {

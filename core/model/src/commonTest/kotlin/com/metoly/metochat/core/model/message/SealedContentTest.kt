@@ -14,6 +14,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The inside of a sealed message (ADR 0048 §2.3): the whole content travels in the envelope, and
@@ -77,6 +79,26 @@ class SealedContentTest {
         assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(legacy, CONTEXT))
         val missingId = SealedContent.encode(content, SealedContent.Context(CHAT))
         assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(missingId, CONTEXT))
+    }
+
+    @Test
+    fun mlsGroupTitleHasTheCanonicalBoundShapeRequiredForNativeCompletion() {
+        val title = MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Family 💬",
+        ))
+        val payload = SealedContent.encodeMls(title, CONTEXT)
+        assertEquals(2, payload[0].toInt())
+        val bound = Json.parseToJsonElement(payload.decodeToString(startIndex = 1)).jsonObject
+        assertEquals(CHAT, bound.getValue("conversationId").jsonPrimitive.content)
+        assertEquals(CLIENT, bound.getValue("clientId").jsonPrimitive.content)
+        val content = bound.getValue("content").jsonObject
+        assertEquals("com.metoly.metochat.core.model.message.MessageContent.System",
+            content.getValue("type").jsonPrimitive.content)
+        val event = content.getValue("event").jsonObject
+        assertEquals("TitleChanged", event.getValue("kind").jsonPrimitive.content)
+        assertEquals("Family 💬", event.getValue("newTitle").jsonPrimitive.content)
+        assertEquals("", event.getValue("actorName").jsonPrimitive.content)
+        assertEquals("", event.getValue("memberName").jsonPrimitive.content)
     }
 
     @Test

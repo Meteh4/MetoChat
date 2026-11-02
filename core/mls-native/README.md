@@ -5,11 +5,23 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 9 are checked on restart.
-Known v2–v8 files get only additive personal-index/epoch-ledger/join/membership/verification migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 11 are checked on restart.
+Known v2–v10 files get only additive personal-index/epoch-ledger/join/membership/verification/
+private-title-intent/role-snapshot migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
-plaintext-database feature or unkeyed open/create API is provided.
+plaintext-database feature or unkeyed open/create API is provided. A single outstanding named
+MLS group now reserves its title, random conversation UUID, sorted members and immutable
+message-client UUID in this owner-bound SQLCipher vault **before** the idempotent group RPC.
+The v2 ABI returns the same reservation after restart; only the exact ACKed, bound own MLS
+system event in authenticated local history can clear it. The relay and Room receive no title.
+This v11 code and its Rust/Kotlin tests have NOT been compiled or device-tested here. The
+server snapshots each sender's group-admin role while serializing the exact opaque send, and
+SQLCipher preserves that bit beside the MLS-authenticated sender across restart. Recipients
+suppress a title with no send-time admin bit without blocking subsequent MLS ratchets; the
+sender cannot clear a named-title intent with such an ACK. This trusts the server as the role
+authority, NOT as an MLS signer or independent device verifier. The independent MLS
+send-verification gate remains closed.
 
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
 devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted

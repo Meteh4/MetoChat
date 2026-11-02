@@ -65,6 +65,7 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
     var saved: MlsBootstrapIntent? = null
     var unavailable = false
     var reservations = 0
+    var reservedConversation: String? = null
 
     override suspend fun reserve(
         ownerId: String, conversationId: String, senderDeviceId: String,
@@ -72,6 +73,8 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
     ): String? {
         reservations++
         if (unavailable) error("Bootstrap intent storage unavailable")
+        if (reservedConversation != null && reservedConversation != conversationId) return null
+        reservedConversation = conversationId
         saved?.let { existing ->
             if (existing.ownerId != ownerId || existing.senderDeviceId != senderDeviceId ||
                 preparedBootstrapId != null && existing.bootstrapId != preparedBootstrapId
@@ -85,7 +88,7 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
 
     override suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap> =
         saved?.takeIf { it.ownerId == ownerId && it.senderDeviceId == senderDeviceId }
-            ?.let { listOf(MlsPendingBootstrap(MlsWelcomeTestFixture.conversation, it.bootstrapId)) }
+            ?.let { listOf(MlsPendingBootstrap(reservedConversation ?: MlsWelcomeTestFixture.conversation, it.bootstrapId)) }
             ?: emptyList()
 
     override suspend fun complete(
@@ -93,9 +96,10 @@ internal class FakeMlsBootstrapIntentStore : MlsBootstrapIntentStore {
     ): Boolean {
         val attempt = saved ?: return true
         if (attempt != MlsBootstrapIntent(ownerId, senderDeviceId, bootstrapId) ||
-            conversationId != MlsWelcomeTestFixture.conversation
+            conversationId != (reservedConversation ?: MlsWelcomeTestFixture.conversation)
         ) return false
         saved = null
+        reservedConversation = null
         return true
     }
 }

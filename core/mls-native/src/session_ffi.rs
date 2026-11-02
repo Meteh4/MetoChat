@@ -15,7 +15,8 @@ use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationErr
     membership::{MembershipDelivery, MembershipError, MembershipIntent, MembershipOutcome,
         PreparedMembership}, ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
-    valid_device_id, verification::{DeviceVerification, IdentityCheckError}, MlsDeviceStore};
+    title_intent::{GroupTitleIntent, TitleIntentError}, valid_device_id,
+    verification::{DeviceVerification, IdentityCheckError}, MlsDeviceStore};
 
 const OK: i32 = 0;
 const INVALID: i32 = 1;
@@ -112,6 +113,10 @@ enum SessionOperation {
     UnackedEpochWelcomes,
     MarkEpochWelcomeAcknowledged { conversation_id: String, commit_id: String },
     HasGroup { conversation_id: String },
+    ReserveGroupTitle { conversation_id: String, client_id: String, title: String,
+        member_ids: Vec<String> },
+    PendingGroupTitle,
+    CompleteGroupTitle { conversation_id: String },
     PrepareRotation { conversation_id: String, commit_id: String, enabled: bool,
         group_id: String, from_epoch: u64, membership_revision: u32 },
     LoadRotation { commit_id: String },
@@ -136,7 +141,8 @@ enum SessionOperation {
     PreparedForContent { conversation_id: String, client_id: String, content: String },
     LoadContent { client_id: String },
     Pending,
-    Acknowledge { client_id: String, message_id: String, created_at_us: i64 },
+    Acknowledge { client_id: String, message_id: String, created_at_us: i64,
+        sender_was_group_admin: bool },
     Cursor { conversation_id: String },
     Stage { row: WireDelivery },
     Complete { row: WireDelivery },
@@ -218,14 +224,14 @@ struct WireDelivery {
     id: String, conversation_id: String, sender_id: String, sender_device_id: String,
     client_id: String, group_id: String, epoch: u64, membership_revision: u32,
     wire_version: u32, wire: String, roster: Vec<WireMember>,
-    created_at_us: i64, delivery_order: i64,
+    created_at_us: i64, delivery_order: i64, sender_was_group_admin: bool,
 }
 
 struct ParsedDelivery {
     message_id: [u8; 16], conversation_id: [u8; 16], client_id: [u8; 16],
     group_id: [u8; 32], epoch: u64, revision: u32, version: u32,
     sender_id: [u8; 16], sender_device_id: String, roster: Vec<Member>, wire: Vec<u8>,
-    created_at_us: i64, order: i64,
+    created_at_us: i64, order: i64, sender_was_group_admin: bool,
 }
 
 struct ParsedRotation {
@@ -268,6 +274,7 @@ impl ParsedDelivery {
             sender_id: self.sender_id, sender_device_id: &self.sender_device_id,
             roster: &self.roster, wire: &self.wire,
             delivery_order: self.order, created_at_us: self.created_at_us,
+            sender_was_group_admin: self.sender_was_group_admin,
         }
     }
 }
@@ -380,6 +387,19 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         }
         SessionOperation::HasGroup { conversation_id } =>
             Ok(json!(store.has_initial_group(uuid(&conversation_id)?).map_err(application_status)?)),
+        SessionOperation::ReserveGroupTitle { conversation_id, client_id, title, member_ids } => {
+            if member_ids.len() > 99 { return Err(INVALID); }
+            let title = String::from_utf8(b64(&title, 256)?).map_err(|_| INVALID)?;
+            let members = member_ids.iter().map(|id| uuid(id)).collect::<Result<Vec<_>, _>>()?;
+            let intent = store.reserve_group_title(uuid(&conversation_id)?, uuid(&client_id)?,
+                &title, &members).map_err(title_intent_status)?;
+            Ok(group_title_intent_value(&intent))
+        }
+        SessionOperation::PendingGroupTitle => Ok(store.pending_group_title()
+            .map_err(title_intent_status)?.as_ref().map(group_title_intent_value).unwrap_or(Value::Null)),
+        SessionOperation::CompleteGroupTitle { conversation_id } =>
+            Ok(json!(store.complete_group_title(uuid(&conversation_id)?)
+                .map_err(title_intent_status)?)),
         SessionOperation::PrepareRotation { conversation_id, commit_id, enabled, group_id,
             from_epoch, membership_revision } => {
             if !enabled { return Err(STALE); }
@@ -485,8 +505,10 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
                 .map(|item| application_value(store, item)).unwrap_or(Value::Null)),
         SessionOperation::Pending => Ok(Value::Array(store.pending_applications()
             .map_err(application_status)?.iter().map(|item| application_value(store, item)).collect())),
-        SessionOperation::Acknowledge { client_id, message_id, created_at_us } => {
-            store.acknowledge_application(uuid(&client_id)?, uuid(&message_id)?, created_at_us)
+        SessionOperation::Acknowledge { client_id, message_id, created_at_us,
+            sender_was_group_admin } => {
+            store.acknowledge_application(uuid(&client_id)?, uuid(&message_id)?, created_at_us,
+                sender_was_group_admin)
                 .map_err(application_status)?;
             Ok(json!(true))
         }
@@ -613,6 +635,7 @@ fn parse_delivery(row: WireDelivery) -> Result<ParsedDelivery, i32> {
         sender_id: uuid(&row.sender_id)?, sender_device_id: row.sender_device_id,
         roster: parse_roster(row.roster)?, wire: b64(&row.wire, 262_144)?,
         created_at_us: row.created_at_us, order: row.delivery_order,
+        sender_was_group_admin: row.sender_was_group_admin,
     })
 }
 
@@ -751,7 +774,15 @@ fn opened_value(opened: OpenedApplication) -> Value {
         "group_id": STANDARD.encode(opened.group_id), "epoch": opened.epoch,
         "created_at_us": opened.created_at_us, "content": STANDARD.encode(opened.content),
         "is_starred": opened.is_starred, "is_hidden": opened.is_hidden,
+        "sender_was_group_admin": opened.sender_was_group_admin,
     })
+}
+
+fn group_title_intent_value(intent: &GroupTitleIntent) -> Value {
+    json!({"conversation_id":format_uuid(intent.conversation_id),
+        "client_id":format_uuid(intent.client_id),
+        "title":STANDARD.encode(intent.title.as_bytes()),
+        "member_ids":intent.members.iter().map(|id| format_uuid(*id)).collect::<Vec<_>>()})
 }
 
 fn cursor_value(cursor: ApplicationCursor) -> Value {
@@ -857,6 +888,15 @@ fn identity_status(error: IdentityCheckError) -> i32 {
         IdentityCheckError::WrongSigner => WRONG_OWNER,
         IdentityCheckError::Conflict => CONFLICT,
         IdentityCheckError::Storage => LOCKED,
+    }
+}
+
+fn title_intent_status(error: TitleIntentError) -> i32 {
+    match error {
+        TitleIntentError::InvalidInput => INVALID,
+        TitleIntentError::Conflict => CONFLICT,
+        TitleIntentError::CorruptState => LOCKED,
+        TitleIntentError::Storage => INTERNAL,
     }
 }
 

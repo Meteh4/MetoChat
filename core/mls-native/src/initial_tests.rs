@@ -276,6 +276,7 @@ fn delivery<'a>(prepared: &'a PreparedApplication, sender: &'a Member,
         sender_id: sender.user_id, sender_device_id: &sender.device_id,
         roster: &prepared.roster, wire: &prepared.wire,
         delivery_order: order, created_at_us: 1_700_000_000_000_000 + order,
+        sender_was_group_admin: false,
     }
 }
 
@@ -321,13 +322,13 @@ fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
     assert_eq!(fixture.alice.store.stage_application(&row).unwrap().content, content);
     assert_eq!(fixture.alice.store.complete_application(&row).unwrap().content, content);
     assert!(fixture.alice.store.pending_applications().unwrap().is_empty());
-    fixture.alice.store.acknowledge_application(client, row.message_id, row.created_at_us).unwrap();
+    fixture.alice.store.acknowledge_application(client, row.message_id, row.created_at_us, false).unwrap();
     assert_eq!(fixture.alice.store.application_history(CONVERSATION, None, 10).unwrap().len(), 1);
     assert_eq!(fixture.alice.reopen().application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 8);
     let newer = fixture.alice.store.prepare_application(CONVERSATION, next_id,
         &bound_content(CONVERSATION, next_id, "later"), welcome.group_id, 1, REVISION).unwrap();
     assert_ne!(newer.wire, sent.wire);
-    fixture.alice.store.acknowledge_application(next_id, [0x52; 16], 1_700_000_000_000_010).unwrap();
+    fixture.alice.store.acknowledge_application(next_id, [0x52; 16], 1_700_000_000_000_010, false).unwrap();
     let later = delivery(&newer, &fixture.alice.member, [0x52; 16], 10);
     fixture.bob.store.stage_application(&later).unwrap();
     fixture.bob.store.complete_application(&later).unwrap();
@@ -339,6 +340,38 @@ fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
         Some((recent[0].created_at_us, recent[0].message_id)), 10).unwrap();
     assert_eq!(older.len(), 1);
     assert_eq!(older[0].message_id, [0x51; 16]);
+}
+
+#[test]
+fn server_role_snapshot_survives_reopen_and_replay_cannot_change_it() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let client = [0x91; 16];
+    let content = bound_content(CONVERSATION, client, "protected title placeholder");
+    let prepared = fixture.alice.store.prepare_application(CONVERSATION, client, &content,
+        welcome.group_id, 1, REVISION).unwrap();
+    let mut row = delivery(&prepared, &fixture.alice.member, [0x92; 16], 41);
+    row.sender_was_group_admin = true;
+    assert!(fixture.bob.store.stage_application(&row).unwrap().sender_was_group_admin);
+    let changed_before_completion = ApplicationDelivery { sender_was_group_admin: false,
+        ..delivery(&prepared, &fixture.alice.member, [0x92; 16], 41) };
+    assert_eq!(fixture.bob.store.complete_application(&changed_before_completion),
+        Err(ApplicationError::ReplayConflict));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap(), None);
+    assert!(fixture.bob.store.complete_application(&row).unwrap().sender_was_group_admin);
+    assert!(fixture.bob.reopen().application_record(CONVERSATION, row.message_id)
+        .unwrap().unwrap().sender_was_group_admin);
+    fixture.alice.store.acknowledge_application(client, row.message_id,
+        row.created_at_us, true).unwrap();
+    assert!(fixture.alice.reopen().application_record(CONVERSATION, row.message_id)
+        .unwrap().unwrap().sender_was_group_admin);
+    fixture.alice.store.stage_application(&row).unwrap();
+    fixture.alice.store.complete_application(&row).unwrap();
+    let changed = ApplicationDelivery { sender_was_group_admin: false, ..row };
+    assert_eq!(fixture.bob.store.stage_application(&changed), Err(ApplicationError::ReplayConflict));
+    assert_eq!(fixture.alice.store.acknowledge_application(client, changed.message_id,
+        changed.created_at_us, false), Err(ApplicationError::ReplayConflict));
 }
 
 #[test]
@@ -388,7 +421,7 @@ fn native_star_keyset_pages_equal_timestamp_ids_without_skipping() {
         ..delivery(&first, &fixture.alice.member, first_id, 20) };
     fixture.bob.store.stage_application(&first_row).unwrap();
     fixture.bob.store.complete_application(&first_row).unwrap();
-    fixture.alice.store.acknowledge_application(first_client, first_id, time).unwrap();
+    fixture.alice.store.acknowledge_application(first_client, first_id, time, false).unwrap();
     let next_client = [0x72; 16];
     let next_id = [0x73; 16];
     let next = fixture.alice.store.prepare_application(CONVERSATION, next_client,
@@ -500,9 +533,9 @@ fn confirmed_sender_history_and_sqlcipher_draft_are_read_only_after_restart() {
     assert_eq!(fixture.alice.reopen().read_application_draft(CONVERSATION).unwrap(),
         Some(b"local unsent draft".to_vec()));
     let message = [0x82; 16];
-    fixture.alice.store.acknowledge_application(client, message, 1_700_000_000_000_001).unwrap();
+    fixture.alice.store.acknowledge_application(client, message, 1_700_000_000_000_001, false).unwrap();
     assert_eq!(fixture.alice.store.acknowledge_application(client, [0x83; 16],
-        1_700_000_000_000_001), Err(ApplicationError::ReplayConflict));
+        1_700_000_000_000_001, false), Err(ApplicationError::ReplayConflict));
     assert!(fixture.alice.store.pending_applications().unwrap().is_empty());
     assert_eq!(fixture.alice.reopen().load_application(client).unwrap(), Some(sent));
     let history = fixture.alice.store.application_history(CONVERSATION, None, 10).unwrap();
@@ -722,7 +755,7 @@ fn authenticated_rotation_reopens_three_devices_and_preserves_old_and_new_epoch_
         &bound_content(CONVERSATION, old_client, "old epoch"), welcome.group_id, 1, REVISION).unwrap();
     let old_row = delivery(&old, &fixture.alice.member, [0x71; 16], 1);
     fixture.alice.store.acknowledge_application(old_client, old_row.message_id,
-        old_row.created_at_us).unwrap();
+        old_row.created_at_us, false).unwrap();
     for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
         device.store.stage_application(&old_row).unwrap();
         device.store.complete_application(&old_row).unwrap();
@@ -756,7 +789,7 @@ fn authenticated_rotation_reopens_three_devices_and_preserves_old_and_new_epoch_
     assert_eq!(next.epoch, 2);
     let next_row = delivery(&next, &fixture.alice.member, [0x75; 16], 3);
     fixture.alice.store.acknowledge_application(next_client, next_row.message_id,
-        next_row.created_at_us).unwrap();
+        next_row.created_at_us, false).unwrap();
     for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
         assert_eq!(device.store.stage_application(&next_row).unwrap().epoch, 2);
         device.store.complete_application(&next_row).unwrap();

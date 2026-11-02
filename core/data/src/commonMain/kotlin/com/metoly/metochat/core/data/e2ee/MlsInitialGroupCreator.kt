@@ -29,11 +29,14 @@ internal class MlsInitialGroupCreator(
     private val intents: MlsBootstrapIntentStore,
     private val owner: LocalDataOwner,
 ) {
-    suspend fun start(conversationId: String, senderDeviceId: String): MlsInitialGroupOutcome {
+    suspend fun start(
+        conversationId: String, senderDeviceId: String, expectedUserIds: Set<String>,
+    ): MlsInitialGroupOutcome {
         val userId = owner.userId.value ?: return MlsInitialGroupOutcome.SessionChanged
-        if (conversationId.isBlank() || senderDeviceId.isBlank()) {
-            return MlsInitialGroupOutcome.IncompleteRoster
-        }
+        if (conversationId.isBlank() || senderDeviceId.isBlank() ||
+            expectedUserIds.isEmpty() || userId in expectedUserIds ||
+            expectedUserIds.any { it.isBlank() }
+        ) return MlsInitialGroupOutcome.IncompleteRoster
         val existing = try {
             native.loadPrepared(userId, conversationId)
         } catch (cancelled: CancellationException) {
@@ -44,7 +47,8 @@ internal class MlsInitialGroupCreator(
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
         if (existing != null && (existing.ownerId != userId ||
                 existing.prepared.conversationId != conversationId ||
-                existing.prepared.senderDeviceId != senderDeviceId)
+                existing.prepared.senderDeviceId != senderDeviceId ||
+                existing.prepared.roster.map { it.userId }.toSet() != expectedUserIds + userId)
         ) return MlsInitialGroupOutcome.PublicationConflict
         val bootstrapId = try {
             intents.reserve(userId, conversationId, senderDeviceId, existing?.prepared?.bootstrapId)
@@ -65,6 +69,9 @@ internal class MlsInitialGroupCreator(
             return MlsInitialGroupOutcome.IncompleteRoster
         }
         if (owner.userId.value != userId) return MlsInitialGroupOutcome.SessionChanged
+        if (rows.map { it.userId }.toSet() != expectedUserIds + userId) {
+            return MlsInitialGroupOutcome.IncompleteRoster
+        }
         val roster = completeRoster(rows, userId, senderDeviceId)
             ?: return MlsInitialGroupOutcome.IncompleteRoster
         val trusted = try {

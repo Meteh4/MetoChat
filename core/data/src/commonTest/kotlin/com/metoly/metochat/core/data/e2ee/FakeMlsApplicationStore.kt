@@ -112,12 +112,14 @@ internal class FakeMlsApplicationStore(
         return prepared[clientId]
     }
 
-    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
+    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
+        senderWasGroupAdmin: Boolean) {
         val attempt = prepared.getValue(clientId)
         val wire = attempt.prepared
         history[messageId] = MlsOpenedApplicationMessage(
             messageId, wire.conversationId, clientId, userId, deviceId,
             groupId, wire.epoch, createdAt, content.getValue(clientId).copyOf(),
+            senderWasGroupAdmin = senderWasGroupAdmin,
         )
     }
 
@@ -144,6 +146,7 @@ internal class FakeMlsApplicationStore(
             authenticatedSenders[row.id] ?: row.senderId, row.senderDeviceId,
             row.groupId, row.epoch, row.createdAt,
             (incomingContent[row.id] ?: content[row.clientId] ?: error("no test plaintext")).copyOf(),
+            senderWasGroupAdmin = row.senderWasGroupAdmin,
         )
         staged[row.id] = opened
         return opened
@@ -223,6 +226,7 @@ internal class FakeMlsApplicationRemote(
     var onState: () -> Unit = {}
     var onFetch: () -> Unit = {}
     var onSend: () -> Unit = {}
+    var senderWasGroupAdmin = false
     val rows = mutableListOf<MlsApplicationMessageDto>()
     val sent = mutableListOf<MlsPreparedWireDto>()
     val fetchCursors = mutableListOf<Long?>()
@@ -232,10 +236,11 @@ internal class FakeMlsApplicationRemote(
         senderDeviceId: String = "peer-phone-01", wire: String = "encrypted-test-wire-$id",
         createdAt: Instant = Instant.parse("2026-12-08T12:00:00Z"),
         deliveryOrder: Long = (rows.size + 1).toLong(),
+        senderWasGroupAdmin: Boolean = this.senderWasGroupAdmin,
     ): MlsApplicationMessageDto = MlsApplicationMessageDto(
         id, conversationId, senderId, senderDeviceId, clientId, groupId, 1, 1, 1, wire,
         listOf(MlsWireRecipientDto(senderId, 1, senderDeviceId, "test-key", "test")), createdAt,
-        deliveryOrder,
+        deliveryOrder, senderWasGroupAdmin,
     )
 
     override suspend fun state(conversationId: String): MlsConversationStateDto? = current.also { onState() }

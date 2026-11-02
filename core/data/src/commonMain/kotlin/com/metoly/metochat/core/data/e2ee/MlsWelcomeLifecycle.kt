@@ -41,6 +41,7 @@ internal class MlsWelcomeLifecycle(
     private val liveUpdates: LiveUpdatesRepository,
     private val ioDispatcher: CoroutineDispatcher,
     private val epochReceiver: MlsEpochWelcomeReceiver? = null,
+    private val namedGroups: MlsNamedGroupCreation? = null,
 ) {
     fun start(scope: CoroutineScope) {
         scope.launch {
@@ -121,6 +122,18 @@ internal class MlsWelcomeLifecycle(
         }
         if (owner.userId.value != userId) return false
 
+        // A named group may have reserved a Room bootstrap ID and crashed BEFORE preparing a
+        // native Welcome. Resume its private intent FIRST: the general activation loop below
+        // cannot activate an outbox that does not exist yet. Never invent a new group/claim ID.
+        val namedResult = try {
+            namedGroups?.resumePending()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+        if (owner.userId.value != userId) return false
+
         // A bad inbound envelope must not prevent *other* conversations' sender activation.
         val pending = try {
             intents.pending(userId, deviceId)
@@ -157,6 +170,9 @@ internal class MlsWelcomeLifecycle(
                 else -> return false // Conflict or missing native state: never make a new Welcome.
             }
         }
-        return inboxHealthy && epochHealthy && owner.userId.value == userId
+        // This pass is only completed when any reserved group title has been ACKed in native
+        // sealed history. Waiting for a peer or verification must not look like a titled group.
+        return inboxHealthy && epochHealthy && owner.userId.value == userId &&
+            (namedResult == null || namedResult is MlsNamedGroupOutcome.Ready)
     }
 }

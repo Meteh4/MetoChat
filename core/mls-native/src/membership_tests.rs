@@ -188,7 +188,7 @@ fn historical_ciphertext_remains_bound_to_old_signed_roster_after_device_removal
         &old_content, group, 1, REVISION).unwrap();
     let old_row = delivery(&old, &fixture.alice.member, [0xc2; 16], 1);
     fixture.alice.store.acknowledge_application(old_client, old_row.message_id,
-        old_row.created_at_us).unwrap();
+        old_row.created_at_us, false).unwrap();
     for device in [&fixture.alice, &fixture.bob] {
         device.store.stage_application(&old_row).unwrap();
         device.store.complete_application(&old_row).unwrap();
@@ -213,7 +213,7 @@ fn historical_ciphertext_remains_bound_to_old_signed_roster_after_device_removal
         &new_content, group, 2, REVISION).unwrap();
     let fresh = delivery(&new, &fixture.alice.member, [0xc4; 16], 3);
     fixture.alice.store.acknowledge_application(new_client, fresh.message_id,
-        fresh.created_at_us).unwrap();
+        fresh.created_at_us, false).unwrap();
     for device in [&fixture.alice, &fixture.bob] {
         device.store.stage_application(&fresh).unwrap();
         device.store.complete_application(&fresh).unwrap();

@@ -14,6 +14,7 @@ import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsNamedGroupOutcome
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
 import com.metoly.metochat.core.data.e2ee.MlsGroupRoleOutcome
@@ -79,6 +80,7 @@ internal class OfflineFirstGroupRepository(
     private val nativeGroups: MlsNativeApplicationStore? = null,
     private val nativePreviews: MlsNativePreviewOpener? = null,
     private val mlsMessages: MlsApplicationMessages? = null,
+    private val namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -249,14 +251,31 @@ internal class OfflineFirstGroupRepository(
     }
 
     override suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError> {
-        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        if (title.isBlank()) return AppResult.Failure(GroupError.InvalidTitle)
-        // The old RPC stores the chosen title and member-added events in plaintext. The MLS
-        // birth-mode RPC accepts no title, and there is no authenticated encrypted group-title
-        // event yet. Refuse creation rather than silently discard the user's title or create a
-        // legacy group that the first public release cannot securely migrate.
-        return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val normalized = normalizedMlsGroupTitle(title) ?: return AppResult.Failure(GroupError.InvalidTitle)
+        if (memberIds.isEmpty()) return AppResult.Failure(GroupError.MemberRequired)
+        if (memberIds.size > 99) return AppResult.Failure(GroupError.TooManyMembers)
+        val creator = namedGroupCreation ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        return when (val result = creator(normalized, memberIds.map { it.value })) {
+            is MlsNamedGroupOutcome.Ready -> {
+                if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+                refreshCachedGroup(result.conversationId, userId)
+                if (owner.userId.value == userId) AppResult.Success(ConversationId(result.conversationId))
+                else AppResult.Failure(GroupError.SessionExpired)
+            }
+            is MlsNamedGroupOutcome.WaitingForOtherDevices -> AppResult.Failure(GroupError.AwaitingEncryption)
+            is MlsNamedGroupOutcome.VerificationRequired -> AppResult.Failure(GroupError.VerificationRequired)
+            is MlsNamedGroupOutcome.ConfirmationUnknown -> AppResult.Failure(GroupError.ConfirmationUnknown)
+            MlsNamedGroupOutcome.PeerUnavailable -> AppResult.Failure(GroupError.MembersMustBeFriends)
+            MlsNamedGroupOutcome.UntrustedDirectory -> AppResult.Failure(GroupError.VerificationRequired)
+            MlsNamedGroupOutcome.PermissionDenied -> AppResult.Failure(GroupError.PermissionDenied)
+            MlsNamedGroupOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
+            MlsNamedGroupOutcome.RemoteUnavailable -> AppResult.Failure(GroupError.Network)
+            MlsNamedGroupOutcome.Conflict -> AppResult.Failure(GroupError.ConfirmationUnknown)
+            MlsNamedGroupOutcome.InvalidRequest -> AppResult.Failure(GroupError.MemberRequired)
+            MlsNamedGroupOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
     }
 
     /** Never write the new title to a relay group row, Room or a legacy system-message RPC.

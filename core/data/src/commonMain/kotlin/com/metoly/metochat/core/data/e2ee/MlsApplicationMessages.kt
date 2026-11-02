@@ -123,7 +123,11 @@ internal class MlsApplicationMessages(
     private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
 ) {
     @Serializable
-    private data class Window(val items: List<Message>, val hasOlder: Boolean)
+    private data class Window(
+        val items: List<Message>, val hasOlder: Boolean,
+        /** Native cursor, not the last *visible* row: suppressed titles still occupy history. */
+        val oldestNative: MlsHistoryCursor?,
+    )
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
     /** ID→chat routing from authenticated native star pages, not Room or a server star RPC. */
     private val starredIndex = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -294,10 +298,11 @@ internal class MlsApplicationMessages(
      * the same independent device verification and full-roster sender guard still apply here. */
     suspend fun sendGroupTitle(
         conversationId: String, title: String, expectedOwnerId: String,
+        clientId: String = Uuid.random().toString(),
     ): MlsTextSendOutcome {
         val normalized = normalizedMlsGroupTitle(title)
             ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
-        return sendContent(conversationId, Uuid.random().toString(), MessageContent.System(
+        return sendContent(conversationId, clientId, MessageContent.System(
             GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", normalized),
         ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupTitle = true)
     }
@@ -484,6 +489,33 @@ internal class MlsApplicationMessages(
                 if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
                 when (val result = delivery.sendCommitted(clientId)) {
                     is MlsDeliveryOutcome.Confirmed -> {
+                        if (groupTitle) {
+                            // A demotion between the preflight and SQL's serialized send may
+                            // commit the exact wire without authorizing its title. Never report
+                            // a named group as ready or clear its native intent on that ACK.
+                            val acknowledged = try {
+                                native.authenticatedRecord(userId, conversationId, result.messageId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                            }
+                            if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                            if (acknowledged == null || acknowledged.messageId != result.messageId ||
+                                acknowledged.senderId != userId || acknowledged.clientId != clientId
+                            ) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                            if (!acknowledged.senderWasGroupAdmin) {
+                                return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+                            }
+                            val exactTitle = try {
+                                acknowledged.toMessage(conversationId).content == supported
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (!exactTitle) return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                        }
                         // The native acknowledgment has durably attached the server ID/time to local
                         // sealed history. A receive-feed cursor is advanced only on later native open.
                         try {
@@ -600,7 +632,7 @@ internal class MlsApplicationMessages(
                 val record = native.authenticatedRecord(expectedOwnerId, conversationId, messageId)
                     ?.takeUnless { it.isHidden } ?: return@withLock null
                 if (record.messageId != messageId) throw MlsContentRejected()
-                val fresh = record.toMessage(conversationId)
+                val fresh = record.toVisibleMessage(conversationId) ?: return@withLock null
                 fresh.takeIf { it == cached && owner.userId.value == expectedOwnerId }
             }
         } catch (cancelled: CancellationException) {
@@ -704,7 +736,7 @@ internal class MlsApplicationMessages(
                         newer.messageId <= older.messageId
                 }
             ) throw MlsContentRejected()
-            val opened = rows.map { it.toMessage(it.conversationId) }
+            val opened = rows.mapNotNull { it.toVisibleMessage(it.conversationId) }
             if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
             starredIndex.update { current ->
                 current + opened.associate { "$userId/${it.id.value}" to it.conversationId.value }
@@ -721,7 +753,8 @@ internal class MlsApplicationMessages(
      * stale Room row. Unlike visible history, this exact authenticated lookup still includes a
      * locally hidden row: a pending read/clear boundary must survive delete-for-me and restart.
      * Null means the native vault is unavailable, false means no completed record exists. */
-    suspend fun hasAuthenticatedMessage(conversationId: String, messageId: String): Boolean? {
+    suspend fun hasAuthenticatedMessage(conversationId: String, messageId: String,
+        allowSuppressedTitle: Boolean = false): Boolean? {
         val userId = owner.userId.value ?: return null
         if (conversationId.isBlank() || messageId.isBlank()) return false
         return try {
@@ -731,8 +764,8 @@ internal class MlsApplicationMessages(
                 val record = native.authenticatedRecord(userId, conversationId, messageId)
                     ?: return@withLock if (owner.userId.value == userId) false else null
                 if (record.messageId != messageId) throw MlsContentRejected()
-                record.toMessage(conversationId)
-                if (owner.userId.value == userId) true else null
+                val visible = record.toVisibleMessage(conversationId) != null
+                if (owner.userId.value == userId) visible || allowSuppressedTitle else null
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -762,7 +795,8 @@ internal class MlsApplicationMessages(
             null
         } ?: return MlsReadBoundary.Unavailable
         if (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank() ||
-            hasAuthenticatedMessage(conversationId, cursor.messageId) != true || owner.userId.value != userId
+            hasAuthenticatedMessage(conversationId, cursor.messageId, allowSuppressedTitle = true) != true ||
+            owner.userId.value != userId
         ) return MlsReadBoundary.Unavailable
         return MlsReadBoundary.Ready(MessageId(cursor.messageId), cursor.deliveryOrder)
     }
@@ -776,15 +810,14 @@ internal class MlsApplicationMessages(
                 if (window == null) {
                     refresh(userId, conversationId)
                 } else if (window.hasOlder) {
-                    val oldest = window.items.lastOrNull() ?: throw MlsContentRejected()
-                    val rows = native.history(
-                        userId, conversationId, MlsHistoryCursor(oldest.sentAt, oldest.id.value), PAGE_SIZE,
-                    )
-                    val older = rows.map { it.toMessage(conversationId) }
+                    val oldest = window.oldestNative ?: throw MlsContentRejected()
+                    val rows = native.history(userId, conversationId, oldest, PAGE_SIZE)
+                    val older = rows.mapNotNull { it.toVisibleMessage(conversationId) }
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
                     val items = (window.items + older).distinctBy { it.id }
                         .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
-                    windows.update { it + (key to Window(items, rows.size == PAGE_SIZE)) }
+                    val next = rows.lastOrNull()?.let { MlsHistoryCursor(it.createdAt, it.messageId) }
+                    windows.update { it + (key to Window(items, rows.size == PAGE_SIZE, next)) }
                 }
                 AppResult.Success(Unit)
             }
@@ -825,9 +858,10 @@ internal class MlsApplicationMessages(
                         if (cursor != null && (position.createdAt > cursor.createdAt ||
                             position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
                         ) throw MlsContentRejected()
-                        val message = row.toMessage(conversationId)
+                        val message = row.toVisibleMessage(conversationId)
                         cursor = position
                         scanned++
+                        if (message == null) continue
                         if (MessageSearchText.matches(message, term)) matches += message
                         if (matches.size == SEARCH_PAGE_SIZE) {
                             if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
@@ -1618,24 +1652,28 @@ internal class MlsApplicationMessages(
         val key = key(userId, conversationId)
         val previous = windows.value[key]
         val limit = ((previous?.items?.size ?: 0) + PAGE_SIZE).coerceIn(PAGE_SIZE, MAX_WINDOW)
-        val recent = native.history(userId, conversationId, before = null, limit = limit)
-            .map { it.toMessage(conversationId) }
+        val rows = native.history(userId, conversationId, before = null, limit = limit)
+        val recent = rows.mapNotNull { it.toVisibleMessage(conversationId) }
         if (owner.userId.value != userId) return
         // The native query already covers the entire prior visible window plus one page. Never
         // union an old in-memory item: another owner-bound view may have hidden it since last sync.
         val items = recent.distinctBy { it.id }
             .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
             .take(MAX_WINDOW)
-        windows.update { it + (key to Window(items, recent.size == limit || items.size == MAX_WINDOW)) }
+        val oldest = rows.lastOrNull()?.let { MlsHistoryCursor(it.createdAt, it.messageId) }
+        windows.update { it + (key to Window(items, rows.size == limit || items.size == MAX_WINDOW, oldest)) }
     }
 
     private fun validate(opened: MlsOpenedApplicationMessage, row: MlsApplicationMessageDto, conversationId: String) {
         if (opened.messageId != row.id || opened.conversationId != conversationId ||
             opened.clientId != row.clientId || opened.senderId != row.senderId ||
             opened.senderDeviceId != row.senderDeviceId || opened.groupId != row.groupId ||
-            opened.epoch != row.epoch || opened.createdAt != row.createdAt || row.roster.isEmpty()
+            opened.epoch != row.epoch || opened.createdAt != row.createdAt ||
+            opened.senderWasGroupAdmin != row.senderWasGroupAdmin || row.roster.isEmpty()
         ) throw MlsContentRejected()
-        opened.toMessage(conversationId)
+        // Suppress an unauthorized *title* only AFTER validating the exact MLS inner content.
+        // Its valid sender ratchet still needs to advance so later messages can be received.
+        opened.toVisibleMessage(conversationId)
     }
 
     private fun sameAttempt(

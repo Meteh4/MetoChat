@@ -1,0 +1,32 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import kotlinx.serialization.Serializable
+
+/** One pending group creation per owner's native SQLCipher database. It is intentionally NOT a
+ * Room outbox: a group name must not leave this vault before a verified MLS application send. */
+@Serializable
+internal data class MlsGroupTitleIntent(
+    val conversationId: String,
+    val clientId: String,
+    val memberIds: List<String>,
+    val title: String,
+) {
+    // Avoid logging a name from a caught exception, test failure or state dump.
+    override fun toString(): String = "MlsGroupTitleIntent(conversationId=$conversationId, pending=true)"
+}
+
+/** Implemented by the SAME native handle as Welcome and MLS application outbox. */
+internal interface MlsNativeGroupTitleStore {
+    suspend fun reserveGroupTitle(
+        ownerId: String, conversationId: String, clientId: String,
+        memberIds: List<String>, title: String,
+    ): MlsGroupTitleIntent
+
+    suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent?
+
+    /** Return true ONLY if the committed, ACKed own sealed history contains the exact reserved
+     * title and client ID. A Kotlin success response alone must never discard a pending intent. */
+    suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean
+}

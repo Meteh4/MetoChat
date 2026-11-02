@@ -83,8 +83,10 @@ internal class MlsNativePreviewOpenerTest {
     )
 
     private suspend fun completed(content: MessageContent = MessageContent.Text("Opened only locally\nsecond line"),
-                                  sender: String = peer, boundConversation: String = chat) {
-        val row = remote.row(id, client, chat, sender, createdAt = date)
+                                  sender: String = peer, boundConversation: String = chat,
+                                  senderWasGroupAdmin: Boolean = false) {
+        val row = remote.row(id, client, chat, sender, createdAt = date,
+            senderWasGroupAdmin = senderWasGroupAdmin)
         native.incomingContent[id] = SealedContent.encodeMls(content,
             SealedContent.Context(boundConversation, client))
         native.stage(me, row)
@@ -173,7 +175,7 @@ internal class MlsNativePreviewOpenerTest {
     fun openedTitleSurvivesNewerMessagesWithoutTrustingTheRelayOrRoom() = runTest {
         completed(MessageContent.System(GroupMembershipEvent(
             GroupMembershipEvent.Kind.TitleChanged, "", "", "Private family plans",
-        )))
+        )), senderWasGroupAdmin = true)
         val nextId = "66666666-6666-6666-6666-666666666667"
         val nextClient = "55555555-5555-5555-5555-555555555557"
         val next = remote.row(nextId, nextClient, chat, peer,
@@ -189,6 +191,24 @@ internal class MlsNativePreviewOpenerTest {
         assertEquals("newer line", opened.lastMessage?.text)
         assertNull(opened.groupPhotoPath)
         assertEquals("Forged relay title", source.title)
+    }
+
+    @Test
+    fun authenticatedMemberWithoutSendTimeAdminCannotRenameThePreview() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Forged member title",
+        ))) // Valid MLS plaintext, but the server's immutable send-time admin bit is false.
+        val nextId = "66666666-6666-6666-6666-666666666668"
+        val nextClient = "55555555-5555-5555-5555-555555555558"
+        val next = remote.row(nextId, nextClient, chat, peer,
+            createdAt = Instant.parse("2026-12-08T14:01:00Z"), deliveryOrder = 2)
+        native.incomingContent[nextId] = SealedContent.encodeMls(
+            MessageContent.Text("still visible"), SealedContent.Context(chat, nextClient))
+        native.stage(me, next)
+        native.complete(me, next)
+        val opened = opener().open(preview(kind = ConversationKind.Group).copy(title = "Relay title"))
+        assertNull(opened.title)
+        assertEquals("still visible", opened.lastMessage?.text)
     }
 
     @Test

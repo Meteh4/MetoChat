@@ -53,11 +53,14 @@ internal class NativeMlsSessionAdapterTest {
         val requests = mutableListOf<JsonElement>()
         var nextObservation = MlsDirectoryObservation.FirstObservedUnverified
         var stagedSender: String? = null
+        var overrideStagedAdmin: Boolean? = null
         var draft: String? = null
         var prepared: JsonElement = JsonNull
         var starred = false
         var hidden = false
         var snapshotOverride: JsonElement? = null
+        var groupTitleIntent: JsonElement? = null
+        var titleAcknowledged = false
         val checkedDevices = mutableSetOf<String>()
         val bobCode = "54321 ".repeat(8).trim()
         val tabletCode = "67890 ".repeat(8).trim()
@@ -147,6 +150,16 @@ internal class NativeMlsSessionAdapterTest {
                     checkedDevices -= command.getValue("device_id").jsonPrimitive.content
                 }
                 "has_group" -> JsonPrimitive(true)
+                "reserve_group_title" -> groupTitleIntent ?: buildJsonObject {
+                    put("conversation_id", command.getValue("conversation_id"))
+                    put("client_id", command.getValue("client_id"))
+                    put("title", command.getValue("title"))
+                    put("member_ids", command.getValue("member_ids"))
+                }.also { groupTitleIntent = it }
+                "pending_group_title" -> groupTitleIntent ?: JsonNull
+                "complete_group_title" -> JsonPrimitive(titleAcknowledged && groupTitleIntent != null).also {
+                    if (titleAcknowledged) groupTitleIntent = null
+                }
                 "prepare_rotation" -> buildJsonObject {
                     put("ownerId", ownerId)
                     put("prepared", buildJsonObject {
@@ -199,6 +212,8 @@ internal class NativeMlsSessionAdapterTest {
                         put("group_id", row.getValue("group_id"))
                         put("epoch", row.getValue("epoch"))
                         put("created_at_us", row.getValue("created_at_us"))
+                        put("sender_was_group_admin", overrideStagedAdmin?.let { JsonPrimitive(it) }
+                            ?: row.getValue("sender_was_group_admin"))
                         put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
                     }
                 }
@@ -206,6 +221,34 @@ internal class NativeMlsSessionAdapterTest {
             }
             return result.toString().encodeToByteArray()
         }
+    }
+
+    @Test
+    fun namedGroupTitleAbiKeepsTheSameIdsAndNeverClearsAnUnacknowledgedDraft() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val title = "Family 💬"
+        val first = adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), title)
+        assertEquals(MlsGroupTitleIntent(conversation, client, listOf(bob), title), first)
+        assertEquals(first, adapter.reserveGroupTitle(alice,
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            listOf(bob), title))
+        val request = bridge.requests.first().jsonObject
+        assertEquals("reserve_group_title", request.getValue("operation").jsonPrimitive.content)
+        assertEquals(Base64.Default.encode(title.encodeToByteArray()), request.getValue("title").jsonPrimitive.content)
+        assertFalse(request.toString().contains(title), "The ABI request must not expose a raw name")
+        assertEquals(first, adapter.pendingGroupTitle(alice))
+        assertFalse(adapter.completeGroupTitle(alice, conversation))
+        assertEquals(first, adapter.pendingGroupTitle(alice))
+        bridge.titleAcknowledged = true
+        assertTrue(adapter.completeGroupTitle(alice, conversation))
+        assertEquals(null, adapter.pendingGroupTitle(alice))
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> {
+            adapter.reserveGroupTitle(alice, conversation, client, listOf(bob), title)
+        }
+        assertEquals(calls, bridge.requests.size)
     }
 
     @Test
@@ -333,6 +376,13 @@ internal class NativeMlsSessionAdapterTest {
         assertEquals("1700000000123456", bridge.requests.last().jsonObject.getValue("row")
             .jsonObject.getValue("created_at_us").jsonPrimitive.content)
         assertFalse(bridge.requests.last().jsonObject.getValue("row").jsonObject.containsKey("created_at"))
+        bridge.stagedSender = null
+        val authorizedRow = row.copy(senderWasGroupAdmin = true)
+        assertTrue(adapter.stage(alice, authorizedRow).senderWasGroupAdmin)
+        assertEquals("true", bridge.requests.last().jsonObject.getValue("row")
+            .jsonObject.getValue("sender_was_group_admin").jsonPrimitive.content)
+        bridge.overrideStagedAdmin = false
+        assertFailsWith<IllegalArgumentException> { adapter.stage(alice, authorizedRow) }
         owner.userId.value = bob
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.stage(alice, row) }

@@ -34,6 +34,13 @@ const current = async (memberId) => (await db.query(
   [group, memberId])).rows[0].role;
 const signalCount = async () => (await db.query(
   "select count(*)::integer as n from read_signals where conversation_id=$1", [group])).rows[0].n;
+const send = async (device, clientId, ciphertext) => {
+  const state = (await db.query("select * from get_mls_conversation_state($1)", [group])).rows[0];
+  return (await db.query(`select * from send_mls_application_message(
+    $1,$2,$3,$4,$5,$6,$7::jsonb,$8,1::smallint)`,
+  [device, group, clientId, groupId, state.epoch, state.membership_revision,
+    JSON.stringify(state.roster), wire(ciphertext)])).rows[0];
+};
 
 try {
   await db.query("insert into profiles(id) values($1),($2),($3)", [alice, bob, carol]);
@@ -71,6 +78,8 @@ try {
   await as(alice, aliceSession);
   await db.query("select activate_mls_initial_conversation($1,$2,$3)", [aliceDevice, group, bootstrap]);
   await as(bob, bobSession);
+  const beforePromotion = await send(bobDevice, "77777777-7777-7777-7777-777777777777", 21);
+  assert.equal(beforePromotion.sender_was_group_admin, false);
   await fails(role(alice, "member", bobDevice), "MC013", "a regular member cannot demote an admin");
   await as(carol, carolSession);
   await fails(role(bob, "admin", carolDevice), "ML017", "an outsider's signer is not in the MLS roster");
@@ -78,18 +87,29 @@ try {
   await fails(role(bob, "owner"), "MC013");
   await fails(role(carol, "admin"), "ML006");
   await fails(role(alice, "member"), "MC013", "self-demotion is not a retry-safe UI action");
-  assert.equal(await signalCount(), 0);
+  const beforeRoleSignals = await signalCount(); // The earlier application send emits one signal.
   assert.equal((await role(bob, "member")).rows[0].changed, true, "a role already held is an idempotent no-op");
-  assert.equal(await signalCount(), 0);
+  assert.equal(await signalCount(), beforeRoleSignals);
   assert.equal((await role(bob, "admin")).rows[0].changed, true);
-  assert.equal(await signalCount(), 1);
+  assert.equal(await signalCount(), beforeRoleSignals + 1);
   await as(bob, bobSession);
   assert.equal((await role(alice, "admin", bobDevice)).rows[0].changed, true,
     "a promoted admin is recognized, but a same-role update is a no-op");
   await as(alice, aliceSession);
   assert.equal((await role(bob, "admin")).rows[0].changed, true, "a lost reply cannot emit a second mutation");
-  assert.equal(await signalCount(), 1, "retry must not notify a second time");
+  assert.equal(await signalCount(), beforeRoleSignals + 1, "retry must not notify a second time");
   assert.equal(await current(bob), "admin");
+  await as(bob, bobSession);
+  const afterPromotion = await send(bobDevice, "88888888-8888-8888-8888-888888888888", 22);
+  assert.equal(afterPromotion.sender_was_group_admin, true);
+  await as(alice, aliceSession);
+  assert.equal((await send(aliceDevice, "99999999-9999-9999-9999-999999999999", 23))
+    .sender_was_group_admin, true);
+  const feed = (await db.query("select * from get_mls_epoch_events_after($1,$2)",
+    [group, aliceDevice])).rows.filter((event) => event.event_type === "application");
+  assert.equal(feed.find((event) => event.application_message.id === afterPromotion.id)
+    ?.application_message.sender_was_group_admin, true,
+  "the actual receiver feed must carry the immutable role bit, not just the send ACK");
   const state = (await db.query("select * from get_mls_conversation_state($1)", [group])).rows[0];
   assert.equal(state.epoch, 1);
   assert.equal(state.membership_revision, revision);
@@ -140,14 +160,30 @@ try {
   assert.equal(nextState.epoch, 2);
   assert.equal(nextState.transition_pending, false, "activation makes the successor epoch stable");
   const beforeDemotionSignals = await signalCount();
+  const beforeDemotionPush = (await db.query("select count(*)::integer as n from push_events")).rows[0].n;
   assert.equal((await role(bob, "member")).rows[0].changed, true);
   assert.equal(await current(bob), "member");
+  assert.equal((await db.query("select sender_was_group_admin from mls_application_messages where id=$1",
+    [afterPromotion.id])).rows[0].sender_was_group_admin, true,
+    "a later demotion must not rewrite an earlier, immutable send-time grant");
   assert.equal(await signalCount(), beforeDemotionSignals + 1,
     "a successful demotion refreshes participants exactly once");
   assert.equal((await db.query("select count(*)::integer as n from messages where conversation_id=$1", [group])).rows[0].n, 0,
     "a role change must not write plaintext system activity");
-  assert.equal((await db.query("select count(*)::integer as n from push_events")).rows[0].n, 0);
+  assert.equal((await db.query("select count(*)::integer as n from push_events")).rows[0].n,
+    beforeDemotionPush, "a role change must not dispatch message pushes");
   await as(bob, bobSession);
+  assert.equal((await send(bobDevice, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 24))
+    .sender_was_group_admin, false);
+  const forged = (await db.query(`insert into mls_application_messages(
+    conversation_id,sender_id,sender_device_id,client_id,group_id,epoch,membership_revision,
+    wire_version,wire,roster,sender_was_group_admin)
+    values($1,$2,$3,$4,$5,$6,$7,1,$8,$9::jsonb,true)
+    returning sender_was_group_admin`,
+  [group, bob, bobDevice, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", groupId, nextState.epoch,
+    nextState.membership_revision, wire(25), JSON.stringify(nextState.roster)])).rows[0];
+  assert.equal(forged.sender_was_group_admin, false,
+    "even a privileged INSERT cannot forge the server's role-at-send bit");
   await db.query("update device_sessions set revoked_at=now() where user_id=$1 and device_id=$2",
     [bob, bobDevice]);
   await fails(role(alice, "admin", bobDevice), "ML002", "a revoked installation cannot change roles");

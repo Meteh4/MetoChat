@@ -111,6 +111,7 @@ internal class MlsApplicationMessagesTest {
 
     @Test
     fun groupTitleUsesBoundNativeOutboxAndCannotBeForgedThroughInlineSystemSend() = runTest {
+        remote.senderWasGroupAdmin = true // Immutable server-side role snapshot for the test send.
         val service = service()
         assertIs<MlsTextSendOutcome.Confirmed>(service.sendGroupTitle(conversation, "  Family plans  ", alice))
         assertEquals(1, native.prepareCalls)
@@ -126,6 +127,37 @@ internal class MlsApplicationMessagesTest {
         ))
         assertEquals(1, native.prepareCalls)
         assertEquals(1, remote.sent.size)
+    }
+
+    @Test
+    fun demotionAtSendDoesNotAcknowledgeANamedTitleAsReady() = runTest {
+        val outcome = service().sendGroupTitle(conversation, "Family plans", alice)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), outcome)
+        assertEquals(1, remote.sent.size) // Exact ciphertext was committed, never re-encrypt it.
+        assertNull(native.history(alice, conversation, null, 10).single().toVisibleMessage(conversation))
+    }
+
+    @Test
+    fun nonAdminTitleIsSuppressedWithoutBlockingTheFollowingMlsRatchet() = runTest {
+        val titleId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val titleClient = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        val title = remote.row(titleId, titleClient, conversation, bob, deliveryOrder = 1)
+        remote.rows += title
+        native.incomingContent[titleId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Forged title"),
+        ), SealedContent.Context(conversation, titleClient))
+        val nextId = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val nextClient = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        val next = remote.row(nextId, nextClient, conversation, bob, deliveryOrder = 2,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        remote.rows += next
+        native.incomingContent[nextId] = SealedContent.encodeMls(MessageContent.Text("real message"),
+            SealedContent.Context(conversation, nextClient))
+        val seen = watch(service())
+        assertEquals(listOf("real message"), seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
+            .last().data.messages.map { (it.content as MessageContent.Text).body })
+        assertEquals(listOf(titleId, nextId), native.completed)
+        assertEquals(2L, native.receiveCursor(alice, conversation)?.deliveryOrder)
     }
 
     @Test

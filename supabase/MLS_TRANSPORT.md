@@ -111,17 +111,24 @@ installation, it refuses creation **before** calling any RPC. A conditional fore
 loop joins and ACKs recipient Welcomes and retries durable sender activation when a native store
 is installed. MLS text send, including replay of a previously committed wire, requires an
 independent native `isVerifiedForSend` check while the verify-before-send policy remains in force.
-The group repository refuses a new group with a plaintext title instead of silently dropping
-its name or using a legacy RPC. An admin removal or single-friend addition now reserves a native
-Commit intent before the role-checked, no-plaintext mutation RPC and uses the common feed/ACK/
-activation retry. A separate admin-authorized role-only path changes no MLS tree or content.
-Multi-selection, self-leave and plaintext group-title/photo upload remain blocked. A protected
-rename now prepares a bound MLS title event only after native group, MLS routing, admin and
-independent sender-verification checks; the opened title is projected in memory from a bounded
-SQLCipher history, never from the relay/Room title. This Kotlin path has not been compiled or
-run on devices. Named group creation, protected photo metadata, historical title indexing and
-recipient-side authenticated admin authorization are not implemented. This is **not a usable
-first-public-release group experience**; the native verification gate still blocks sends.
+The group repository now routes a chosen title through the native v11 creation intent,
+client-ID-bound MLS title sender and idempotent MLS-from-birth RPC. No UI success is returned
+until the native history contains the exact acknowledged title. It never drops the name to
+create an unnamed legacy group; an absent vault, activation/verification wait or uncertain
+confirmation leaves a retryable protected intent and reports an error. The foreground lifecycle
+retries it under the same account and installation. An admin removal or single-friend addition
+reserves a native Commit intent before the role-checked, no-plaintext mutation RPC and uses the
+common feed/ACK/activation retry. A separate admin-authorized role-only path changes no MLS
+tree or content. Multi-selection, self-leave and plaintext group-title/photo upload remain
+blocked. Protected rename likewise prepares a bound MLS event only after native group, MLS
+routing, admin and independent sender-verification checks; opened titles are projected in memory
+from bounded SQLCipher history, never relay/Room title. Kotlin/Rust for named creation and
+private-title completion have NOT been compiled or run on devices. Protected photo metadata
+and historical title indexing remain open. Recipients now require an immutable server snapshot
+of the author's ADMIN role at the exact send transaction in addition to the authenticated MLS
+sender and content; a regular member's forged title is suppressed without blocking the next MLS
+message. The snapshot is trusted server role authority, NOT a cryptographic role signature or
+independent device identity proof. The native verification gate still blocks sends.
 
 - `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
   participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
@@ -159,6 +166,27 @@ first-public-release group experience**; the native verification gate still bloc
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
   fallback. The PGlite authorization/MLS-from-birth tests passed in the isolated 18-case suite;
   this migration has NOT been deployed and Kotlin/device widget tests have NOT run.
+- `20261226120000_mls_idempotent_named_group_birth.sql`: authenticated group creation with
+  a caller-reserved v4 UUID and the exact member set. It inserts `title=NULL`, no photo and no
+  legacy message, then returns the SAME owner-created MLS-only ID on an exact retry; another
+  owner/member set or an occupied ID is refused. The earlier server-selected-ID group RPC loses
+  authenticated EXECUTE so an old client cannot strand an unnamed group on a lost response.
+  Only member IDs cross the new RPC boundary.
+  The app reserves the name and immutable group/title-client IDs first in SQLCipher v11, then
+  publishes/activates the exact Welcome and sends the title via the independently gated MLS
+  application outbox. Both direct and named client bootstraps compare the COMPLETE directory/
+  prepared-native Welcome's user set to the intended friend/invitees before a KeyPackage claim.
+  A lost answer or restart retries the same IDs. Waiting on other devices or
+  identity verification does NOT count as success. Isolated PGlite suite 19/19 passed, not live
+  PostgreSQL concurrency; Rust/Kotlin code and device tests have NOT been compiled or run here.
+  This migration has NOT been deployed.
+- `20261227120000_mls_sender_role_at_delivery.sql`: a BEFORE INSERT trigger snapshots the
+  group sender's ADMIN role while holding the same conversation lock as send/role mutation;
+  client-supplied bits are overwritten even on privileged inserts. Historical messages default
+  false rather than reinterpreting today's role. Exact application/Commit feeds and confirmations
+  return the immutable bit; the native v11 inbox/outbox binds it to the MLS-authenticated sender.
+  PGlite tests passed in the isolated 19-case suite, NOT in live PostgreSQL; the Rust/Kotlin
+  receive/projection tests have been written but NOT compiled or run. This migration is NOT live.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
@@ -192,9 +220,10 @@ historical messages bound to their OWN signed epoch roster. The common product f
 coordinator are wired, but server group mutation UI, independent identity verification,
 concurrent Commit resolution and cross-platform build/device tests remain missing. Admin
 removal, one-account addition and role-only changes have protected product triggers; self-leave,
-independent verification and named group creation/encrypted photo still fail closed. Encrypted
-rename has a Kotlin sender/read path, but cannot send with the current closed verification gate
-and does not yet authenticate historical administrator authorization to recipients.
+independent verification and encrypted photo still fail closed. Named group creation and encrypted
+rename are wired in source, but cannot send with the current closed verification gate. Recipients
+now bind historical administrator authorization to a server-frozen send-time role snapshot and
+the MLS-authenticated sender, not to independent device verification or a cryptographic role proof.
 `verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.

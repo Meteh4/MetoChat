@@ -1,0 +1,279 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.common.RemoteErrorCodes
+import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.common.toRemoteFailure
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+
+/** Never report success until BOTH MLS activation and the exact encrypted title's native
+ * acknowledgment. Waiting for other devices or independent verification is NOT a created,
+ * titled group. Its native intent remains recoverable after a process restart. */
+@Serializable
+internal sealed interface MlsNamedGroupOutcome {
+    @Serializable data class Ready(val conversationId: String) : MlsNamedGroupOutcome
+    @Serializable data class WaitingForOtherDevices(val conversationId: String) : MlsNamedGroupOutcome
+    @Serializable data class VerificationRequired(val conversationId: String) : MlsNamedGroupOutcome
+    @Serializable data class ConfirmationUnknown(val conversationId: String) : MlsNamedGroupOutcome
+    @Serializable data object Unavailable : MlsNamedGroupOutcome
+    @Serializable data object RemoteUnavailable : MlsNamedGroupOutcome
+    @Serializable data object PeerUnavailable : MlsNamedGroupOutcome
+    @Serializable data object UntrustedDirectory : MlsNamedGroupOutcome
+    @Serializable data object PermissionDenied : MlsNamedGroupOutcome
+    @Serializable data object Conflict : MlsNamedGroupOutcome
+    @Serializable data object InvalidRequest : MlsNamedGroupOutcome
+    @Serializable data object SessionChanged : MlsNamedGroupOutcome
+}
+
+/** A single native installation owns the pending name, new-group UUID, initial Welcome and
+ * application outbox. The RPC receives only member UUIDs, and retries the reserved group UUID.
+ * Re-entrancy from the create screen and foreground lifecycle is serialized in this process;
+ * native and SQL uniqueness are the durable authority across crashes and other processes. */
+internal class MlsNamedGroupCreation(
+    private val creation: MlsConversationCreationRemoteDataSource,
+    private val native: MlsNativeSessionStore?,
+    private val creator: MlsInitialGroupCreator?,
+    private val activation: MlsInitialActivation?,
+    private val intents: MlsBootstrapIntentStore,
+    private val owner: LocalDataOwner,
+    private val identity: DeviceIdentity,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val isCurrentAdmin: suspend (String, String) -> Boolean,
+    private val sendTitle: suspend (MlsGroupTitleIntent, String) -> MlsTextSendOutcome,
+) {
+    private val mutex = Mutex()
+
+    suspend fun create(title: String, members: List<String>): MlsNamedGroupOutcome = mutex.withLock {
+        val userId = owner.userId.value ?: return@withLock MlsNamedGroupOutcome.SessionChanged
+        val normalized = normalizedMlsGroupTitle(title)
+            ?: return@withLock MlsNamedGroupOutcome.InvalidRequest
+        if (members.isEmpty() || members.size > 99 || members.any { it == userId } ||
+            members.distinct().size != members.size || members.any { !canonicalUuid(it) }
+        ) return@withLock MlsNamedGroupOutcome.InvalidRequest
+        val deviceId = enrolledDevice(userId) ?: return@withLock MlsNamedGroupOutcome.Unavailable
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        val titleStore = native as? MlsNativeGroupTitleStore
+            ?: return@withLock MlsNamedGroupOutcome.Unavailable
+        val existing = try {
+            titleStore.pendingGroupTitle(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock MlsNamedGroupOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        if (existing != null && (existing.title != normalized || existing.memberIds != members.sorted())) {
+            return@withLock MlsNamedGroupOutcome.Conflict
+        }
+        val intent = try {
+            titleStore.reserveGroupTitle(userId, Uuid.random().toString(), Uuid.random().toString(),
+                members, normalized)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Unknown native commit: the next call MUST read the same reservation, never guess
+            // a fresh group ID or send a title through the plaintext group API.
+            return@withLock MlsNamedGroupOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        continueIntent(userId, deviceId, titleStore, intent)
+    }
+
+    /** Foreground/reconnect retry, including if the first RPC committed and its response was
+     * lost. A missing title store is not a reason to create a new conversation. */
+    suspend fun resumePending(): MlsNamedGroupOutcome? = mutex.withLock {
+        val userId = owner.userId.value ?: return@withLock MlsNamedGroupOutcome.SessionChanged
+        val titleStore = native as? MlsNativeGroupTitleStore
+            ?: return@withLock MlsNamedGroupOutcome.Unavailable
+        val deviceId = enrolledDevice(userId) ?: return@withLock MlsNamedGroupOutcome.Unavailable
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        val intent = try {
+            titleStore.pendingGroupTitle(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock MlsNamedGroupOutcome.Unavailable
+        } ?: return@withLock null
+        if (owner.userId.value != userId) return@withLock MlsNamedGroupOutcome.SessionChanged
+        continueIntent(userId, deviceId, titleStore, intent)
+    }
+
+    private suspend fun enrolledDevice(userId: String): String? {
+        val store = native ?: return null
+        val deviceId = try {
+            withContext(ioDispatcher) { identity.deviceInfo().deviceId }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        if (deviceId.isBlank() || owner.userId.value != userId) return null
+        val enrolled = try {
+            store.isEnrolled(userId, deviceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        return deviceId.takeIf { enrolled && owner.userId.value == userId }
+    }
+
+    private suspend fun continueIntent(
+        userId: String, deviceId: String, titleStore: MlsNativeGroupTitleStore,
+        intent: MlsGroupTitleIntent,
+    ): MlsNamedGroupOutcome {
+        val store = native ?: return MlsNamedGroupOutcome.Unavailable
+        val bootstrap = creator ?: return MlsNamedGroupOutcome.Unavailable
+        val activate = activation ?: return MlsNamedGroupOutcome.Unavailable
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        // This call has NO title parameter. The server's conflict/owner/member checks also run
+        // on a repeat, even if a reply was lost before native Welcome publication.
+        val returned = try {
+            creation.createNamedGroup(intent.conversationId, intent.memberIds)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return when (val failure = error.toRemoteFailure()) {
+                is RemoteFailure.Domain -> when (failure.code) {
+                    RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND -> MlsNamedGroupOutcome.PeerUnavailable
+                    "ML016" -> MlsNamedGroupOutcome.Conflict
+                    "ML017" -> MlsNamedGroupOutcome.InvalidRequest
+                    else -> MlsNamedGroupOutcome.Unavailable
+                }
+                RemoteFailure.SessionExpired -> MlsNamedGroupOutcome.SessionChanged
+                RemoteFailure.Network, RemoteFailure.Unknown -> MlsNamedGroupOutcome.RemoteUnavailable
+            }
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        if (returned != intent.conversationId) return MlsNamedGroupOutcome.Conflict
+        val prepared = try {
+            store.loadPrepared(userId, intent.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        if (prepared != null && (prepared.ownerId != userId ||
+                prepared.prepared.conversationId != intent.conversationId ||
+                prepared.prepared.senderDeviceId != deviceId ||
+                prepared.prepared.roster.map { it.userId }.toSet() != intent.memberIds.toSet() + userId)
+        ) return MlsNamedGroupOutcome.Conflict
+
+        // A process may die AFTER activation and after the Room bootstrap intent was cleared,
+        // but BEFORE the title was ACKed. Try activation first with the same prepared Welcome,
+        // without reserving another bootstrap or claiming another set of KeyPackages.
+        val alreadyEnabled = if (prepared == null) null else activate.activate(intent.conversationId, deviceId)
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        val bootstrapId = if (alreadyEnabled is MlsInitialActivationOutcome.Enabled) {
+            prepared!!.prepared.bootstrapId
+        } else {
+            when (alreadyEnabled) {
+                MlsInitialActivationOutcome.SessionChanged -> return MlsNamedGroupOutcome.SessionChanged
+                MlsInitialActivationOutcome.UntrustedDirectory -> return MlsNamedGroupOutcome.UntrustedDirectory
+                MlsInitialActivationOutcome.PublicationConflict -> return MlsNamedGroupOutcome.Conflict
+                else -> Unit
+            }
+            when (val started = bootstrap.start(intent.conversationId, deviceId,
+                intent.memberIds.toSet())) {
+                is MlsInitialGroupOutcome.Published -> {
+                    when (activate.activate(intent.conversationId, deviceId)) {
+                        is MlsInitialActivationOutcome.Enabled -> started.bootstrapId
+                        MlsInitialActivationOutcome.SessionChanged -> return MlsNamedGroupOutcome.SessionChanged
+                        MlsInitialActivationOutcome.UntrustedDirectory -> return MlsNamedGroupOutcome.UntrustedDirectory
+                        MlsInitialActivationOutcome.PublicationConflict -> return MlsNamedGroupOutcome.Conflict
+                        else -> return MlsNamedGroupOutcome.WaitingForOtherDevices(intent.conversationId)
+                    }
+                }
+                MlsInitialGroupOutcome.SessionChanged -> return MlsNamedGroupOutcome.SessionChanged
+                MlsInitialGroupOutcome.UntrustedDirectory -> return MlsNamedGroupOutcome.UntrustedDirectory
+                MlsInitialGroupOutcome.PublicationConflict -> return MlsNamedGroupOutcome.Conflict
+                MlsInitialGroupOutcome.RetryExactWire, MlsInitialGroupOutcome.PackageUnavailable ->
+                    return MlsNamedGroupOutcome.RemoteUnavailable
+                MlsInitialGroupOutcome.IncompleteRoster, MlsInitialGroupOutcome.NativeStoreUnavailable ->
+                    return MlsNamedGroupOutcome.Unavailable
+            }
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        // The native exact group must exist even when the server says enabled. A missing Room
+        // bootstrap intent after activation is normal; never re-publish just to recreate it.
+        val local = try {
+            store.hasLocalGroup(userId, intent.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (!local || owner.userId.value != userId) return MlsNamedGroupOutcome.Unavailable
+        val outstanding = try {
+            intents.pending(userId, deviceId).any { it.conversationId == intent.conversationId }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.Unavailable
+        }
+        if (outstanding) {
+            val cleared = try {
+                intents.complete(userId, intent.conversationId, deviceId, bootstrapId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!cleared) return MlsNamedGroupOutcome.Unavailable
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        val admin = try {
+            isCurrentAdmin(userId, intent.conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.RemoteUnavailable
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        if (!admin) return MlsNamedGroupOutcome.PermissionDenied
+        val result = try {
+            sendTitle(intent, userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+        }
+        if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
+        return when (result) {
+            is MlsTextSendOutcome.Confirmed -> {
+                val completed = try {
+                    titleStore.completeGroupTitle(userId, intent.conversationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (completed && owner.userId.value == userId) MlsNamedGroupOutcome.Ready(intent.conversationId)
+                else MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+            }
+            is MlsTextSendOutcome.Failed -> when (result.reason) {
+                MessageError.VerificationRequired -> MlsNamedGroupOutcome.VerificationRequired(intent.conversationId)
+                MessageError.ConfirmationUnknown -> MlsNamedGroupOutcome.ConfirmationUnknown(intent.conversationId)
+                MessageError.SessionExpired -> MlsNamedGroupOutcome.SessionChanged
+                MessageError.ActionNotAllowed -> MlsNamedGroupOutcome.PermissionDenied
+                MessageError.Network, MessageError.KeyChangedDuringSend -> MlsNamedGroupOutcome.RemoteUnavailable
+                else -> MlsNamedGroupOutcome.Unavailable
+            }
+        }
+    }
+
+    private fun canonicalUuid(value: String): Boolean =
+        runCatching { Uuid.parse(value).toString() == value }.getOrDefault(false)
+}

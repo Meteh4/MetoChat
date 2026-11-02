@@ -13,6 +13,7 @@ import com.metoly.metochat.core.data.e2ee.toMessage
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsNamedGroupOutcome
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
@@ -66,6 +67,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         nativePreviews: MlsNativePreviewOpener? = null,
         groupRemote: GroupRemoteDataSource = NoGroupRemote(),
         mlsMessages: MlsApplicationMessages? = null,
+        namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
     ) = OfflineFirstGroupRepository(
         remote = groupRemote, // All other legacy group RPCs throw in these tests.
         media = FakeMediaRemoteDataSource(),
@@ -79,6 +81,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         nativeGroups = nativeGroups,
         nativePreviews = nativePreviews,
         mlsMessages = mlsMessages,
+        namedGroupCreation = namedGroupCreation,
     )
 
     @Test
@@ -88,6 +91,28 @@ internal class OfflineFirstGroupCreationSecurityTest {
             repo.createGroup("Private family plans", listOf(UserId("friend"))))
         assertEquals(AppResult.Failure(GroupError.InvalidTitle), repo.createGroup("  ", listOf(UserId("friend"))))
         assertEquals(emptyList(), cached.rows.value.values.toList())
+    }
+
+    @Test
+    fun titledGroupNeverReportsSuccessUntilTheExactNativeTitleIsAcknowledged() = runTest {
+        val calls = mutableListOf<Pair<String, List<String>>>()
+        var state: MlsNamedGroupOutcome = MlsNamedGroupOutcome.WaitingForOtherDevices(chatId.value)
+        val repo = repository(namedGroupCreation = { title, members ->
+            calls += title to members
+            state
+        })
+        val friendId = "33333333-3333-3333-3333-333333333333"
+        val members = listOf(UserId(friendId))
+        assertEquals(AppResult.Failure(GroupError.AwaitingEncryption), repo.createGroup(" Family ", members))
+        state = MlsNamedGroupOutcome.VerificationRequired(chatId.value)
+        assertEquals(AppResult.Failure(GroupError.VerificationRequired), repo.createGroup(" Family ", members))
+        state = MlsNamedGroupOutcome.ConfirmationUnknown(chatId.value)
+        assertEquals(AppResult.Failure(GroupError.ConfirmationUnknown), repo.createGroup(" Family ", members))
+        assertEquals(emptyList(), cached.rows.value.values.toList())
+        assertEquals(List(3) { "Family" to listOf(friendId) }, calls)
+        state = MlsNamedGroupOutcome.Ready(chatId.value)
+        assertEquals(AppResult.Success(chatId), repo.createGroup(" Family ", members))
+        assertEquals(4, calls.size)
     }
 
     @Test
@@ -335,7 +360,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         val row = FakeMlsApplicationRemote(userId, "test-group").row(
             "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
             id, userId,
-        )
+        ).copy(senderWasGroupAdmin = true)
         native.incomingContent[row.id] = SealedContent.encodeMls(MessageContent.System(
             GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Private plans"),
         ), SealedContent.Context(id, row.clientId))

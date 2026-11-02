@@ -39,6 +39,8 @@ internal data class MlsOpenedApplicationMessage(
     val isStarred: Boolean = false,
     /** Hidden rows are ONLY returned by [MlsNativeApplicationStore.authenticatedRecord]. */
     val isHidden: Boolean = false,
+    /** Server-frozen at insertion; the MLS credential still authenticates the sender separately. */
+    val senderWasGroupAdmin: Boolean = false,
 )
 
 /**

@@ -94,7 +94,7 @@ fn fresh_installation_joins_successor_with_first_observed_pins_and_no_old_epoch(
     assert!(matches!(processed.into_content(),
         ProcessedMessageContent::ApplicationMessage(message)
             if message.into_bytes().ends_with(&content)));
-    reopened.acknowledge_application(client, [0xa7; 16], 1_700_000_000_000_007).unwrap();
+    reopened.acknowledge_application(client, [0xa7; 16], 1_700_000_000_000_007, false).unwrap();
     assert_eq!(reopened.application_history(CONVERSATION, None, 10).unwrap().len(), 1);
     let mut changed = successor.row();
     changed.delivery_order = 10;

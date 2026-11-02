@@ -84,7 +84,7 @@ internal class MlsConversationProvisioner(
         }
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
         if (conversationId.isBlank()) return MlsCreationOutcome.Unavailable
-        return when (val started = bootstrap.start(conversationId, deviceId)) {
+        return when (val started = bootstrap.start(conversationId, deviceId, setOf(friendId))) {
             is MlsInitialGroupOutcome.Published -> when (activate.activate(conversationId, deviceId)) {
                 is MlsInitialActivationOutcome.Enabled -> {
                     if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged

@@ -59,6 +59,7 @@ internal interface NativeMlsSessionBridge {
     suspend fun execute(ownerId: String, request: ByteArray): ByteArray
 }
 
+@Serializable
 internal data class MlsPinnedDevice(val deviceId: String, val signatureKey: ByteArray)
 internal enum class MlsDirectoryObservation { FirstObservedUnverified, UnchangedUnverified, Changed, Rollback }
 
@@ -75,12 +76,14 @@ private data class NativeOpened(
     val content: String,
     @kotlinx.serialization.SerialName("is_starred") val isStarred: Boolean = false,
     @kotlinx.serialization.SerialName("is_hidden") val isHidden: Boolean = false,
+    @kotlinx.serialization.SerialName("sender_was_group_admin") val senderWasGroupAdmin: Boolean = false,
 ) {
     fun toApplication(): MlsOpenedApplicationMessage = MlsOpenedApplicationMessage(
         messageId = messageId, conversationId = conversationId, clientId = clientId,
         senderId = senderId, senderDeviceId = senderDeviceId, groupId = groupId, epoch = epoch,
         createdAt = instantOfEpochMicros(createdAtMicros), content = Base64.Default.decode(content),
         isStarred = isStarred, isHidden = isHidden,
+        senderWasGroupAdmin = senderWasGroupAdmin,
     )
 }
 
@@ -130,6 +133,23 @@ private data class NativeRetainedMedia(
     )
 }
 
+@Serializable
+private data class NativeGroupTitleIntent(
+    @kotlinx.serialization.SerialName("conversation_id") val conversationId: String,
+    @kotlinx.serialization.SerialName("client_id") val clientId: String,
+    @kotlinx.serialization.SerialName("member_ids") val memberIds: List<String>,
+    val title: String,
+) {
+    override fun toString(): String = "NativeGroupTitleIntent(conversationId=$conversationId, pending=true)"
+
+    fun toIntent(): MlsGroupTitleIntent {
+        val name = Base64.Default.decode(title).decodeToString(throwOnInvalidSequence = true)
+        require(Base64.Default.encode(name.encodeToByteArray()) == title &&
+            normalizedMlsGroupTitle(name) == name)
+        return MlsGroupTitleIntent(conversationId, clientId, memberIds, name)
+    }
+}
+
 /**
  * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
  * writes native content to Room, treats a server directory as independently verified, or falls
@@ -140,14 +160,56 @@ private data class NativeRetainedMedia(
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,
     private val owner: LocalDataOwner,
-) : MlsNativeSessionStore, MlsNativeEpochStore, MlsNativeEpochWelcomeStore,
-    MlsNativeMembershipStore, MlsProtectedMediaIndex {
+) : MlsNativeSessionStore, MlsNativeGroupTitleStore, MlsNativeEpochStore,
+    MlsNativeEpochWelcomeStore, MlsNativeMembershipStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
         owner.userId.value == ownerId && bridge.signatureKey(ownerId, deviceId)
             ?.let { it.size == 32 && it.any { byte -> byte != 0.toByte() } } == true &&
             owner.userId.value == ownerId
+
+    override suspend fun reserveGroupTitle(
+        ownerId: String, conversationId: String, clientId: String,
+        memberIds: List<String>, title: String,
+    ): MlsGroupTitleIntent {
+        ensureOwner(ownerId)
+        require(canonical(conversationId) && canonical(clientId) && conversationId != clientId &&
+            memberIds.size in 1..99 && memberIds.all { canonical(it) && it != ownerId } &&
+            memberIds.distinct().size == memberIds.size && normalizedMlsGroupTitle(title) == title)
+        val result = request(ownerId, "reserve_group_title") {
+            put("conversation_id", conversationId)
+            put("client_id", clientId)
+            put("title", Base64.Default.encode(title.encodeToByteArray()))
+            put("member_ids", buildJsonArray { memberIds.forEach { add(JsonPrimitive(it)) } })
+        }
+        val intent = json.decodeFromJsonElement(NativeGroupTitleIntent.serializer(), result).toIntent()
+        require(canonical(intent.conversationId) && canonical(intent.clientId) &&
+            intent.memberIds == memberIds.sorted() && intent.title == title)
+        ensureOwner(ownerId)
+        return intent
+    }
+
+    override suspend fun pendingGroupTitle(ownerId: String): MlsGroupTitleIntent? {
+        val result = request(ownerId, "pending_group_title") {}
+        if (result == JsonNull) return null
+        val intent = json.decodeFromJsonElement(NativeGroupTitleIntent.serializer(), result).toIntent()
+        require(canonical(intent.conversationId) && canonical(intent.clientId) &&
+            intent.memberIds.size in 1..99 && intent.memberIds == intent.memberIds.distinct().sorted() &&
+            intent.memberIds.all { canonical(it) && it != ownerId })
+        ensureOwner(ownerId)
+        return intent
+    }
+
+    override suspend fun completeGroupTitle(ownerId: String, conversationId: String): Boolean {
+        ensureOwner(ownerId)
+        require(canonical(conversationId))
+        val completed = request(ownerId, "complete_group_title") {
+            put("conversation_id", conversationId)
+        }.jsonPrimitive.content == "true"
+        ensureOwner(ownerId)
+        return completed
+    }
 
     override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
         json.decodeFromJsonElement(NativeDeviceVerification.serializer(),
@@ -592,12 +654,14 @@ internal class NativeMlsSessionAdapter(
             request(ownerId, "pending") {})
             .also { require(it.all { attempt -> attempt.ownerId == ownerId }) }
 
-    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
+    override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
+        senderWasGroupAdmin: Boolean) {
         val ownerId = owner.userId.value ?: error("No MLS owner")
         request(ownerId, "acknowledge") {
             put("client_id", clientId)
             put("message_id", messageId)
             put("created_at_us", createdAt.toEpochMicros())
+            put("sender_was_group_admin", senderWasGroupAdmin)
         }
     }
 
@@ -628,7 +692,8 @@ internal class NativeMlsSessionAdapter(
             .also { require(it.messageId == row.id && it.conversationId == row.conversationId &&
                 it.clientId == row.clientId && it.senderId == row.senderId &&
                 it.senderDeviceId == row.senderDeviceId && it.groupId == row.groupId &&
-                it.epoch == row.epoch && it.createdAt == row.createdAt) }
+                it.epoch == row.epoch && it.createdAt == row.createdAt &&
+                it.senderWasGroupAdmin == row.senderWasGroupAdmin) }
     }
 
     override suspend fun history(

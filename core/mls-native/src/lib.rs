@@ -18,6 +18,7 @@ pub mod initial;
 pub mod media;
 pub mod membership;
 pub mod session_ffi;
+pub mod title_intent;
 pub mod verification;
 
 use std::{collections::BTreeSet, fmt::Write as _, path::Path, rc::Rc};
@@ -30,9 +31,15 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only additive local migrations (v2…v8→v9). An independent device comparison is
-// separate from first-observed pins; neither replaces an MLS signer or ratchet.
-const STORE_FORMAT: i64 = 9;
+// Only additive local migrations (v2…v10→v11). A stored server role snapshot is not an
+// MLS signature, independent identity verification, or a sender-ratchet replacement.
+const STORE_FORMAT: i64 = 11;
+const LOCAL_ADMIN_SNAPSHOT_SCHEMA: &str = "
+    alter table mls_send_outbox add column sender_was_group_admin integer not null default 0
+        check (sender_was_group_admin in (0,1));
+    alter table mls_receive_inbox add column sender_was_group_admin integer not null default 0
+        check (sender_was_group_admin in (0,1));
+";
 const LOCAL_VERIFICATION_SCHEMA: &str = "
     create table mls_device_verification (
         user_id blob not null check (length(user_id)=16),
@@ -224,6 +231,7 @@ const SCHEMA: &str = "
         wire blob not null check (length(wire) between 32 and 262144),
         message_id blob unique check (message_id is null or length(message_id) = 16),
         created_at_us integer,
+        sender_was_group_admin integer not null default 0 check (sender_was_group_admin in (0,1)),
         check ((message_id is null) = (created_at_us is null))
     );
     create index mls_send_pending_idx on mls_send_outbox(conversation_id)
@@ -242,6 +250,7 @@ const SCHEMA: &str = "
         sender_credential blob not null check (length(sender_credential) between 1 and 256),
         sender_key blob not null check (length(sender_key) = 32),
         content blob not null check (length(content) between 2 and 65536),
+        sender_was_group_admin integer not null default 0 check (sender_was_group_admin in (0,1)),
         completed integer not null default 0 check (completed in (0,1)),
         unique(group_id,client_id),
         unique(group_id,wire),
@@ -384,6 +393,7 @@ impl MlsDeviceStore {
         store.connection.execute_batch(LOCAL_EPOCH_JOIN_SCHEMA)?;
         store.connection.execute_batch(LOCAL_MEMBERSHIP_SCHEMA)?;
         store.connection.execute_batch(LOCAL_VERIFICATION_SCHEMA)?;
+        store.connection.execute_batch(title_intent::TITLE_INTENT_SCHEMA)?;
         store.connection.pragma_update(None, "user_version", STORE_FORMAT)?;
         signer.store(store.storage()).map_err(|_| StoreError::Storage)?;
         store.connection.execute(
@@ -403,7 +413,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && !matches!(version, 2..=8) {
+        if version != STORE_FORMAT && !matches!(version, 2..=10) {
             return Err(StoreError::IncompleteIdentity);
         }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
@@ -457,6 +467,16 @@ impl MlsDeviceStore {
             connection.prepare("select user_id,device_id,signature_key from mls_device_verification limit 1")
                 .map_err(|_| StoreError::IncompleteIdentity)?;
         }
+        if version >= 10 {
+            connection.prepare("select conversation_id,client_id,members,title from mls_group_title_intent limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+        }
+        if version >= 11 {
+            for sql in ["select sender_was_group_admin from mls_send_outbox limit 1",
+                "select sender_was_group_admin from mls_receive_inbox limit 1"] {
+                connection.prepare(sql).map_err(|_| StoreError::IncompleteIdentity)?;
+            }
+        }
         // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
         // older file. The only upgrades are additive: no ciphertext, ratchet or pin is rewritten.
         if version != STORE_FORMAT {
@@ -468,6 +488,8 @@ impl MlsDeviceStore {
             if version < 7 { connection.execute_batch(LOCAL_EPOCH_JOIN_SCHEMA)?; }
             if version < 8 { connection.execute_batch(LOCAL_MEMBERSHIP_SCHEMA)?; }
             if version < 9 { connection.execute_batch(LOCAL_VERIFICATION_SCHEMA)?; }
+            if version < 10 { connection.execute_batch(title_intent::TITLE_INTENT_SCHEMA)?; }
+            if version < 11 { connection.execute_batch(LOCAL_ADMIN_SNAPSHOT_SCHEMA)?; }
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
@@ -485,6 +507,12 @@ impl MlsDeviceStore {
             .map_err(|_| StoreError::IncompleteIdentity)?;
         connection.prepare("select user_id,device_id,signature_key from mls_device_verification limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
+        connection.prepare("select conversation_id,client_id,members,title from mls_group_title_intent limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
+        for sql in ["select sender_was_group_admin from mls_send_outbox limit 1",
+            "select sender_was_group_admin from mls_receive_inbox limit 1"] {
+            connection.prepare(sql).map_err(|_| StoreError::IncompleteIdentity)?;
+        }
         for sql in ["select commit_id,to_roster from mls_membership_intent limit 1",
             "select commit_id,wire from mls_membership_outbox limit 1",
             "select commit_id,receipt_acked from mls_membership_inbox limit 1"] {
@@ -844,7 +872,7 @@ mod tests {
              drop table mls_rotation_outbox; drop table mls_rotation_inbox;
              drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=2;"
+             drop table mls_membership_intent; drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=2;"
         ).unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
@@ -875,7 +903,7 @@ mod tests {
             drop table mls_rotation_outbox; drop table mls_rotation_inbox;
             drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=3;").unwrap();
+             drop table mls_membership_intent; drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=3;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, "other-phone-02", &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -901,7 +929,7 @@ mod tests {
             drop table mls_rotation_outbox; drop table mls_rotation_inbox;
             drop table mls_epoch_welcome_inbox;
              drop table mls_membership_outbox; drop table mls_membership_inbox;
-             drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=4;").unwrap();
+             drop table mls_membership_intent; drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=4;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -925,7 +953,7 @@ mod tests {
         store.connection().execute_batch("drop table mls_rotation_outbox;
             drop table mls_rotation_inbox; drop table mls_epoch_welcome_inbox;
             drop table mls_membership_outbox; drop table mls_membership_inbox;
-            drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=5;").unwrap();
+            drop table mls_membership_intent; drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=5;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
@@ -948,7 +976,7 @@ mod tests {
         let signer = store.signature_key();
         store.connection().execute_batch("drop table mls_epoch_welcome_inbox;
             drop table mls_membership_outbox; drop table mls_membership_inbox;
-            drop table mls_membership_intent; drop table mls_device_verification; pragma user_version=6;").unwrap();
+            drop table mls_membership_intent; drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=6;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
@@ -971,7 +999,7 @@ mod tests {
         let signer = store.signature_key();
         store.connection().execute_batch("drop table mls_membership_outbox;
             drop table mls_membership_inbox; drop table mls_membership_intent;
-            drop table mls_device_verification; pragma user_version=7;").unwrap();
+            drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=7;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
             Err(StoreError::LockedOrCorrupt)));
@@ -991,7 +1019,7 @@ mod tests {
         let path = directory.path().join("v8.db");
         let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
         let signer = store.signature_key();
-        store.connection().execute_batch("drop table mls_device_verification; pragma user_version=8;").unwrap();
+        store.connection().execute_batch("drop table mls_device_verification; drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=8;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -1007,6 +1035,55 @@ mod tests {
         drop(upgraded);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
             Err(StoreError::IncompleteIdentity)), "a damaged v9 comparison table is never repaired");
+    }
+
+    #[test]
+    fn v9_store_adds_private_group_title_intents_without_replacing_signer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v9.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let signer = store.signature_key();
+        store.connection().execute_batch(
+            "drop table mls_group_title_intent; alter table mls_send_outbox drop column sender_was_group_admin; alter table mls_receive_inbox drop column sender_was_group_admin; pragma user_version=9;"
+        ).unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
+            Err(StoreError::LockedOrCorrupt)));
+        let upgraded = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(upgraded.signature_key(), signer);
+        assert!(upgraded.pending_group_title().unwrap().is_none());
+        upgraded.connection().execute_batch("drop table mls_group_title_intent").unwrap();
+        drop(upgraded);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
+            Err(StoreError::IncompleteIdentity)), "a damaged v10 intent table is never recreated");
+    }
+
+    #[test]
+    fn v10_store_adds_fail_closed_role_snapshots_without_replacing_signer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v10.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let signer = store.signature_key();
+        store.connection().execute_batch(
+            "alter table mls_send_outbox drop column sender_was_group_admin;
+             alter table mls_receive_inbox drop column sender_was_group_admin;
+             pragma user_version=10;"
+        ).unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
+            Err(StoreError::LockedOrCorrupt)));
+        let upgraded = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(upgraded.signature_key(), signer);
+        for table in ["mls_send_outbox", "mls_receive_inbox"] {
+            let sql = format!("select sender_was_group_admin from {table} limit 1");
+            upgraded.connection().prepare(&sql).unwrap();
+        }
+        upgraded.connection().execute_batch(
+            "alter table mls_receive_inbox drop column sender_was_group_admin;"
+        ).unwrap();
+        drop(upgraded);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
+            Err(StoreError::IncompleteIdentity)), "a damaged v11 role snapshot is never recreated");
     }
 
     #[test]

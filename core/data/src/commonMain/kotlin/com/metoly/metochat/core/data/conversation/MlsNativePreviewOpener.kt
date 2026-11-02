@@ -8,7 +8,7 @@ import com.metoly.metochat.core.data.e2ee.MlsOpenedApplicationMessage
 import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
-import com.metoly.metochat.core.data.e2ee.toMessage
+import com.metoly.metochat.core.data.e2ee.toVisibleMessage
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.message.previewText
 import com.metoly.metochat.core.model.conversation.ConversationKind
@@ -64,7 +64,7 @@ internal class MlsNativePreviewOpener(
             val limit = if (conversation.kind == ConversationKind.Group) TITLE_PAGE_SIZE else 1
             val rows = store.history(userId, conversation.id.value, before = null, limit = limit)
             if (rows.size > limit) throw IllegalStateException("Invalid native preview history page")
-            val recent = rows.firstOrNull()?.toMessage(conversation.id.value)
+            val recent = rows.firstNotNullOfOrNull { it.toVisibleMessage(conversation.id.value) }
             val title = if (conversation.kind == ConversationKind.Group) {
                 latestAuthenticatedTitle(store, userId, conversation.id.value, rows)
             } else null
@@ -95,7 +95,7 @@ internal class MlsNativePreviewOpener(
                 before = before ?: return null, limit = TITLE_PAGE_SIZE)
             if (page.size > TITLE_PAGE_SIZE) throw IllegalStateException("Invalid MLS title page")
             for (row in page) {
-                val message = row.toMessage(conversationId)
+                val message = row.toVisibleMessage(conversationId) ?: continue
                 val event = (message.content as? MessageContent.System)?.event
                 if (event?.kind == GroupMembershipEvent.Kind.TitleChanged) return event.newTitle
             }

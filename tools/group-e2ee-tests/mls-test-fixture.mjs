@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
   withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
-  withGroupRoles = false, withPendingState = false,
+  withGroupRoles = false, withPendingState = false, withNamedGroupBirth = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
@@ -151,7 +151,7 @@ create trigger conversation_participants_after_insert_notify
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
     "20261203120000_mls_application_transport.sql",
-    ...(withWelcomes || includeActivation ? [
+    ...(withWelcomes || withNamedGroupBirth || includeActivation ? [
       "20261204120000_mls_initial_welcomes.sql",
       "20261205120000_mls_pending_legacy_guards.sql",
       "20261206120000_mls_client_routing_requirement.sql",
@@ -173,7 +173,9 @@ create trigger conversation_participants_after_insert_notify
     ...(withGroupRoles ? ["20261222120000_mls_group_roles.sql"] : []),
     ...(withGroupRoles || withPendingState ? ["20261223120000_mls_pending_state.sql"] : []),
     ...(includeGroupAdditions ? ["20261224120000_mls_application_intent_guard.sql"] : []),
-    ...(withWelcomes || includeActivation ? ["20261225120000_mls_routing_batch.sql"] : []),
+    ...(withWelcomes || withNamedGroupBirth || includeActivation ? ["20261225120000_mls_routing_batch.sql"] : []),
+    ...(withNamedGroupBirth ? ["20261226120000_mls_idempotent_named_group_birth.sql"] : []),
+    "20261227120000_mls_sender_role_at_delivery.sql",
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

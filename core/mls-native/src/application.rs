@@ -90,6 +90,8 @@ pub struct ApplicationDelivery<'a> {
     pub wire: &'a [u8],
     pub delivery_order: i64,
     pub created_at_us: i64,
+    /// Server-frozen role at this send; never authorizes MLS identity or an application send.
+    pub sender_was_group_admin: bool,
 }
 
 /// Only content from an authenticated MLS sender or the exact locally committed sender outbox.
@@ -104,6 +106,8 @@ pub struct OpenedApplication {
     pub sender_id: [u8; 16],
     pub sender_device_id: String,
     pub content: Vec<u8>,
+    /// Immutable, server-captured role metadata stored beside this authenticated MLS row.
+    pub sender_was_group_admin: bool,
     /// Local-only metadata inside the owner's SQLCipher DB. Never part of an MLS wire.
     pub is_starred: bool,
     /// Delete-for-me is a personal UI mask; the authenticated row and receive cursor remain.
@@ -137,6 +141,7 @@ struct OutboxRow {
     conversation: Vec<u8>, group: Vec<u8>, epoch: i64, revision: i64,
     roster: Vec<u8>, credential: Vec<u8>, key: Vec<u8>,
     content: Vec<u8>, wire: Vec<u8>, message_id: Option<Vec<u8>>, time: Option<i64>,
+    sender_was_group_admin: bool,
 }
 
 impl MlsDeviceStore {
@@ -298,6 +303,7 @@ impl MlsDeviceStore {
     /// `load_application`. Acknowledgment never moves the receive cursor or consumes an MLS wire.
     pub fn acknowledge_application(
         &self, client: [u8; 16], message: [u8; 16], created_at_us: i64,
+        sender_was_group_admin: bool,
     ) -> Result<(), ApplicationError> {
         if client == [0; 16] || message == [0; 16] || created_at_us <= 0 {
             return Err(ApplicationError::InvalidInput);
@@ -319,23 +325,27 @@ impl MlsDeviceStore {
             return Err(ApplicationError::WrongSigner);
         }
         if let Some(saved) = row.message_id {
-            if saved == message && row.time == Some(created_at_us) {
+            if saved == message && row.time == Some(created_at_us) &&
+                row.sender_was_group_admin == sender_was_group_admin {
                 tx.commit().map_err(|_| ApplicationError::Storage)?;
                 return Ok(());
             }
             return Err(ApplicationError::ReplayConflict);
         }
-        let already: Option<(Vec<u8>, Vec<u8>)> = self.connection().query_row(
-            "select client_id,wire from mls_receive_inbox where message_id=?1",
-            params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)),
+        let already: Option<(Vec<u8>, Vec<u8>, i64)> = self.connection().query_row(
+            "select client_id,wire,sender_was_group_admin from mls_receive_inbox where message_id=?1",
+            params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?;
-        if already.is_some_and(|(saved_id, saved_wire)| saved_id != client || saved_wire != row.wire) {
+        if already.is_some_and(|(saved_id, saved_wire, saved_role)|
+            saved_id != client || saved_wire != row.wire ||
+            saved_role != i64::from(sender_was_group_admin)) {
             return Err(ApplicationError::ReplayConflict);
         }
         let changed = self.connection().execute(
-            "update mls_send_outbox set message_id=?2,created_at_us=?3
-             where client_id=?1 and message_id is null",
-            params![client.as_slice(), message.as_slice(), created_at_us],
+            "update mls_send_outbox set message_id=?2,created_at_us=?3,
+                sender_was_group_admin=?4 where client_id=?1 and message_id is null",
+            params![client.as_slice(), message.as_slice(), created_at_us,
+                i64::from(sender_was_group_admin)],
         )?;
         if changed != 1 { return Err(ApplicationError::ReplayConflict); }
         tx.commit().map_err(|_| ApplicationError::Storage)
@@ -461,17 +471,18 @@ impl MlsDeviceStore {
         self.connection().execute(
             "insert into mls_receive_inbox(message_id,conversation_id,client_id,group_id,
                 epoch,membership_revision,roster,delivery_order,created_at_us,wire,
-                sender_credential,sender_key,content)
-             values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                sender_credential,sender_key,content,sender_was_group_admin)
+             values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![row.message_id.as_slice(), row.conversation_id.as_slice(),
                 row.client_id.as_slice(), row.group_id.as_slice(), row.epoch as i64,
                 i64::from(row.membership_revision), snapshot.encoded, row.delivery_order,
                 row.created_at_us, row.wire, sender.credential(), sender.signature_key.as_slice(),
-                &content],
+                &content, i64::from(row.sender_was_group_admin)],
         )?;
         tx.commit().map_err(|_| ApplicationError::Storage)?;
         Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
-            row.group_id, row.epoch, row.created_at_us, &sender, content))
+            row.group_id, row.epoch, row.created_at_us, &sender, content,
+            row.sender_was_group_admin))
     }
 
     /// Bind the *same* staged row to the cursor after the host independently validates the v2
@@ -569,15 +580,16 @@ impl MlsDeviceStore {
         let mut stmt = self.connection().prepare(
             "select h.message_id,h.conversation_id,h.client_id,h.group_id,h.epoch,h.created_at_us,
                     h.sender_credential,h.sender_key,h.content,h.membership_revision,h.roster,
-                    star.created_at_us,star.conversation_id,
+                    h.sender_was_group_admin,star.created_at_us,star.conversation_id,
                     hide.created_at_us,hide.conversation_id from (
                 select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
-                    sender_credential,sender_key,content,membership_revision,roster
+                    sender_credential,sender_key,content,membership_revision,roster,
+                    sender_was_group_admin
                     from mls_receive_inbox where completed=1 and conversation_id=?1
                 union all
                 select s.message_id,s.conversation_id,s.client_id,s.group_id,s.epoch,
                     s.created_at_us,s.sender_credential,s.sender_key,s.content,
-                    s.membership_revision,s.roster
+                    s.membership_revision,s.roster,s.sender_was_group_admin
                 from mls_send_outbox s where s.conversation_id=?1 and s.message_id is not null
                     and not exists(select 1 from mls_receive_inbox i
                         where i.message_id=s.message_id and i.completed=1)
@@ -594,17 +606,19 @@ impl MlsDeviceStore {
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?, r.get::<_, Vec<u8>>(6)?, r.get::<_, Vec<u8>>(7)?,
                 r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?,
-                r.get::<_, Option<i64>>(11)?, r.get::<_, Option<Vec<u8>>>(12)?,
-                r.get::<_, Option<i64>>(13)?, r.get::<_, Option<Vec<u8>>>(14)?))
+                r.get::<_, i64>(11)?, r.get::<_, Option<i64>>(12)?,
+                r.get::<_, Option<Vec<u8>>>(13)?, r.get::<_, Option<i64>>(14)?,
+                r.get::<_, Option<Vec<u8>>>(15)?))
         })?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter().map(|(message, saved_conversation, client, saved_group, epoch, time,
-            credential, key, content, revision, roster, star_time, star_conversation,
-            hide_time, hide_conversation)| {
+            credential, key, content, revision, roster, sender_was_group_admin,
+            star_time, star_conversation, hide_time, hide_conversation)| {
             let id = fixed::<16>(&message)?;
             let client = fixed::<16>(&client)?;
             if saved_conversation.as_slice() != conversation.as_slice() ||
                 saved_group.as_slice() != group.as_slice() ||
                 epoch < 1 || epoch > snapshot.epoch as i64 || time <= 0 ||
+                !matches!(sender_was_group_admin, 0 | 1) ||
                 star_time.is_some() != star_conversation.is_some() ||
                 star_time.is_some_and(|saved| saved != time) ||
                 star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
@@ -623,7 +637,7 @@ impl MlsDeviceStore {
             validate_content(&content, conversation, client)
                 .map_err(|_| ApplicationError::CorruptState)?;
             let mut opened = opened_application(id, conversation, client, group, epoch as u64,
-                time, sender, content);
+                time, sender, content, sender_was_group_admin == 1);
             opened.is_starred = star_time.is_some();
             opened.is_hidden = hide_time.is_some();
             Ok(opened)
@@ -896,12 +910,13 @@ impl MlsDeviceStore {
     fn outbox_row(&self, client: [u8; 16]) -> Result<Option<OutboxRow>, ApplicationError> {
         self.connection().query_row(
             "select conversation_id,group_id,epoch,membership_revision,roster,
-                sender_credential,sender_key,content,wire,message_id,created_at_us
-             from mls_send_outbox where client_id=?1",
+                sender_credential,sender_key,content,wire,message_id,created_at_us,
+                sender_was_group_admin from mls_send_outbox where client_id=?1",
             params![client.as_slice()], |r| Ok(OutboxRow {
                 conversation: r.get(0)?, group: r.get(1)?, epoch: r.get(2)?, revision: r.get(3)?,
                 roster: r.get(4)?, credential: r.get(5)?, key: r.get(6)?, content: r.get(7)?,
                 wire: r.get(8)?, message_id: r.get(9)?, time: r.get(10)?,
+                sender_was_group_admin: r.get::<_, i64>(11)? == 1,
             }),
         ).optional().map_err(Into::into)
     }
@@ -909,14 +924,15 @@ impl MlsDeviceStore {
     fn inbox_row(&self, message: [u8; 16]) -> Result<Option<InboxRow>, ApplicationError> {
         self.connection().query_row(
             "select conversation_id,client_id,group_id,epoch,membership_revision,roster,
-                delivery_order,created_at_us,wire,sender_credential,sender_key,content,completed
-             from mls_receive_inbox where message_id=?1",
+                delivery_order,created_at_us,wire,sender_credential,sender_key,content,completed,
+                sender_was_group_admin from mls_receive_inbox where message_id=?1",
             params![message.as_slice()], |r| Ok(InboxRow {
                 conversation: r.get(0)?, client: r.get(1)?, group: r.get(2)?,
                 epoch: r.get(3)?, revision: r.get(4)?, roster: r.get(5)?,
                 order: r.get(6)?, time: r.get(7)?, wire: r.get(8)?,
                 credential: r.get(9)?, key: r.get(10)?, content: r.get(11)?,
                 completed: r.get::<_, i64>(12)? == 1,
+                sender_was_group_admin: r.get::<_, i64>(13)? == 1,
             }),
         ).optional().map_err(Into::into)
     }
@@ -931,23 +947,27 @@ impl MlsDeviceStore {
             saved.revision != i64::from(row.membership_revision) ||
             saved.roster != snapshot.encoded || saved.order != row.delivery_order ||
             saved.time != row.created_at_us || saved.wire.as_slice() != row.wire ||
+            saved.sender_was_group_admin != row.sender_was_group_admin ||
             saved.credential != sender.credential() || saved.key.as_slice() != sender.signature_key.as_slice()
         { return Err(ApplicationError::ReplayConflict); }
         validate_content(&saved.content, row.conversation_id, row.client_id)
             .map_err(|_| ApplicationError::CorruptState)?;
         Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
-            row.group_id, row.epoch, row.created_at_us, sender, saved.content.clone()))
+            row.group_id, row.epoch, row.created_at_us, sender, saved.content.clone(),
+            saved.sender_was_group_admin))
     }
 
     fn acknowledge_echo(&self, row: &ApplicationDelivery<'_>) -> Result<(), ApplicationError> {
         let saved = self.outbox_row(row.client_id)?.ok_or(ApplicationError::CorruptState)?;
         if saved.wire.as_slice() != row.wire || saved.message_id.as_ref().is_some_and(|id| id != &row.message_id) ||
-            saved.time.is_some_and(|time| time != row.created_at_us)
+            saved.time.is_some_and(|time| time != row.created_at_us) ||
+            saved.message_id.is_some() && saved.sender_was_group_admin != row.sender_was_group_admin
         { return Err(ApplicationError::ReplayConflict); }
         self.connection().execute(
-            "update mls_send_outbox set message_id=?2,created_at_us=?3
-                where client_id=?1 and message_id is null",
-            params![row.client_id.as_slice(), row.message_id.as_slice(), row.created_at_us],
+            "update mls_send_outbox set message_id=?2,created_at_us=?3,
+                sender_was_group_admin=?4 where client_id=?1 and message_id is null",
+            params![row.client_id.as_slice(), row.message_id.as_slice(), row.created_at_us,
+                i64::from(row.sender_was_group_admin)],
         )?;
         Ok(())
     }
@@ -956,7 +976,7 @@ impl MlsDeviceStore {
 struct InboxRow {
     conversation: Vec<u8>, client: Vec<u8>, group: Vec<u8>, epoch: i64, revision: i64,
     roster: Vec<u8>, order: i64, time: i64, wire: Vec<u8>, credential: Vec<u8>,
-    key: Vec<u8>, content: Vec<u8>, completed: bool,
+    key: Vec<u8>, content: Vec<u8>, completed: bool, sender_was_group_admin: bool,
 }
 
 fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], ApplicationError> {
@@ -1044,11 +1064,12 @@ fn decode_payload<'a>(raw: &'a [u8], group: [u8; 32], conversation: [u8; 16],
 
 fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id: [u8; 16],
     group_id: [u8; 32], epoch: u64, created_at_us: i64, sender: &Member, content: Vec<u8>,
+    sender_was_group_admin: bool,
 ) -> OpenedApplication {
     OpenedApplication {
         message_id, conversation_id, client_id, group_id, epoch, created_at_us,
         sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
-        is_starred: false, is_hidden: false,
+        sender_was_group_admin, is_starred: false, is_hidden: false,
     }
 }
 

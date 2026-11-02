@@ -149,6 +149,16 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   unacked_epoch_welcomes: no other fields; returns [{conversation_id,commit_id}].
  *   mark_epoch_welcome_acknowledged: conversation_id,commit_id, ONLY after a server ACK.
  *   has_group: conversation_id.
+ *   reserve_group_title: conversation_id (random v4 UUID), client_id (different random v4
+ *     UUID), title (canonical Base64 UTF-8, 1..64 non-control characters), member_ids[]
+ *     (1..99 distinct canonical UUIDs excluding owner). Transactionally stores ONE pending
+ *     title + member set in owner-bound SQLCipher BEFORE any group-creation RPC. Another call
+ *     with the same title/members returns the original IDs; a different pending group conflicts.
+ *   pending_group_title: no other fields; returns that reservation or null after a restart.
+ *   complete_group_title: conversation_id; true ONLY if the exact reserved client ID has a
+ *     server-ACKed, locally authenticated own MLS TitleChanged event with the reserved name
+ *     AND the immutable send-time server administrator bit set in SQLCipher.
+ *     A Kotlin/network acknowledgment by itself cannot erase the private retry state.
  *   prepare_rotation: conversation_id,commit_id,enabled,group_id,from_epoch,
  *     membership_revision. Only unchanged, already pinned roster; previous group state and exact
  *     Commit wire are persisted together before returning. No membership edit/Welcome support.
@@ -182,15 +192,20 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     independently check the live server state and verify-before-send; a matching roster or
  *     `enabled` flag alone is NOT independent identity verification or send authorization.
  *   prepared_for_content: conversation_id,client_id,content. load_content: client_id.
- *   pending: no other fields. acknowledge: client_id,message_id,created_at_us.
+ *   pending: no other fields. acknowledge: client_id,message_id,created_at_us,
+ *     sender_was_group_admin (server-captured boolean, NEVER an MLS identity receipt).
  *   cursor: conversation_id. stage / complete: row, with fields from the application DTO,
- *     replacing created_at ISO text with created_at_us (and retaining delivery_order).
+ *     replacing created_at ISO text with created_at_us (and retaining delivery_order and
+ *     sender_was_group_admin). A changed role bit for the same wire is a replay conflict.
  *     Host MUST validate staged bound-v2 content and row identity before complete.
  *   history: conversation_id, before_created_at_us, before_message_id, limit (1..100);
  *     both `before` fields must either be present or null. save_draft: conversation_id,
  *     content (Base64). read_draft / clear_draft: conversation_id.
  *
  * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
+ * `reserve_group_title` / `pending_group_title` yield {conversation_id,client_id,
+ * member_ids:[uuid],title:"Base64 UTF-8"} or null for pending; `complete_group_title`
+ * yields a boolean. These private results are NEVER sent to the Supabase relay or Room.
  * `prepare_initial` / `load_initial` yield {ownerId,prepared:MlsPreparedWelcomeDto} or null;
  * `prepare_rotation` / `load_rotation` yield {ownerId,prepared:MlsPreparedEpochCommitDto}
  * or null; `pending_rotations` yields an array of these. `unacked_rotations` yields an array of
@@ -198,7 +213,8 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * `prepare_content` / `prepared_for_content` / `load_content` yield
  * {ownerId,prepared:MlsPreparedWireDto} or null; `pending` yields an array of these.
  * `stage`, `complete` and `history` yield object(s) with message_id, conversation_id,
- * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us and Base64 content.
+ * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us, Base64 content
+ * and sender_was_group_admin from the owner-bound SQLCipher inbox/outbox snapshot.
  * `cursor` yields {delivery_order,message_id} or null. Draft read returns Base64 or null.
  * `verify_directory` returns {matches_first_observed,independently_verified:false} and DOES
  * NOT mean a human verified the identity. `own_device_code` returns {user_id,device_id,

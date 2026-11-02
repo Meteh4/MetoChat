@@ -25,4 +25,7 @@ public data class MlsApplicationMessageDto(
     @SerialName("created_at") val createdAt: Instant,
     /** Committed send order, not display time. Assigned under the conversation write lock. */
     @SerialName("delivery_order") val deliveryOrder: Long,
+    /** Immutable server role at insertion, NOT present in the MLS wire or identity proof.
+     * Old/missing metadata cannot authorize a protected group title. */
+    @SerialName("sender_was_group_admin") val senderWasGroupAdmin: Boolean = false,
 )

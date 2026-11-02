@@ -25,7 +25,8 @@ internal interface MlsProtectedOutbox {
 
     /** Keep protected history and attach the exact server ID/time, but do NOT move the receive
      * cursor past peer messages this device has not opened. */
-    suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant)
+    suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
+        senderWasGroupAdmin: Boolean)
 }
 
 @Serializable
@@ -171,7 +172,8 @@ internal class MlsApplicationDelivery(
             return MlsDeliveryOutcome.SessionChanged
         }
         return try {
-            outbox.acknowledge(prepared.clientId, response.id, response.createdAt)
+            outbox.acknowledge(prepared.clientId, response.id, response.createdAt,
+                response.senderWasGroupAdmin)
             MlsDeliveryOutcome.Confirmed(response.id)
         } catch (cancelled: CancellationException) {
             throw cancelled

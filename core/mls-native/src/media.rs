@@ -214,6 +214,7 @@ mod tests {
             message_id: [4; 16], group_id: [5; 32], epoch: 1,
             created_at_us: 1, sender_device_id: "owner-device".to_owned(),
             content: vec![], is_starred: false, is_hidden: false,
+            sender_was_group_admin: false,
         };
         let path = format!("mls/{}/{}/{}/0.bin", format_uuid(opened.conversation_id),
             format_uuid(opened.sender_id), format_uuid(opened.client_id));

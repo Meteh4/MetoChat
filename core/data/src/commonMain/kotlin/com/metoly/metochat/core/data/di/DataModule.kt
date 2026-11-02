@@ -31,6 +31,8 @@ import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
 import com.metoly.metochat.core.data.e2ee.MlsInitialWelcomeReceiver
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
+import com.metoly.metochat.core.data.e2ee.MlsNamedGroupCreation
+import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsSendPolicy
@@ -131,7 +133,11 @@ import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.domain.widget.PendingMessageJump
 import com.metoly.metochat.core.domain.widget.WidgetReloader
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.network.di.networkModule
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
@@ -190,12 +196,42 @@ public val dataModule: Module = module {
     }
     // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
     single { MlsRoutingGate(remote = get(), owner = get()) }
+    // The chosen group name is reserved in the SAME SQLCipher vault as initial Welcome and
+    // application outbox. A missing native provider cannot call the born-MLS RPC or old group API.
+    single {
+        val native = getOrNull<MlsNativeSessionStore>()
+        val owner = get<LocalDataOwner>()
+        val groupRemote = get<GroupRemoteDataSource>()
+        val sender = get<MlsApplicationRuntime>().messages
+        MlsNamedGroupCreation(
+            creation = get(), native = native,
+            creator = native?.let { MlsInitialGroupCreator(
+                directory = get(), welcome = get(), native = it, intents = get(), owner = owner,
+            ) },
+            activation = native?.let { MlsInitialActivation(
+                welcome = get(), application = get(), native = it, owner = owner,
+            ) },
+            intents = get(), owner = owner, identity = get(), ioDispatcher = get(named(IO_DISPATCHER)),
+            isCurrentAdmin = { userId, id ->
+                owner.userId.value == userId && groupRemote.fetchGroup(id)?.let { group ->
+                    group.conversationId == id && group.conversationKind == ConversationKind.Group.value &&
+                        group.currentUserRole == ConversationRole.Admin.value
+                } == true && owner.userId.value == userId
+            },
+            sendTitle = { intent, userId ->
+                sender?.sendGroupTitle(intent.conversationId, intent.title, userId, intent.clientId)
+                    ?: MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            },
+        )
+    }
     // New chat creation, Welcome publication and text send use the SAME native device database.
+    // Start the foreground/reconnect retry loop at app startup: it must not depend on opening
+    // the new-chat screen after a crash with a reserved group title or pending Welcome.
     // Android/iOS/Desktop each register an owner-bound OS-vault provider. First-observed pins
     // never pass independent send verification, even after onboarding; missing native/remote
     // state never calls legacy RPCs. Desktop needs matching native artifacts at build time and
     // independently audited/signed artifacts before release.
-    single {
+    single(createdAtStart = true) {
         val native = getOrNull<MlsNativeSessionStore>()
         val activation = native?.let { store ->
             MlsInitialActivation(welcome = get(), application = get(), native = store, owner = get())
@@ -217,6 +253,7 @@ public val dataModule: Module = module {
                 receiver = MlsInitialWelcomeReceiver(remote = get(), native = native, owner = get()),
                 activation = activation, intents = get(), owner = get(), identity = get(),
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
+                namedGroups = get<MlsNamedGroupCreation>(),
                 epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
                     ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
                         remote = get(), native = store, owner = get(),
@@ -375,6 +412,7 @@ public val dataModule: Module = module {
             nativeGroups = getOrNull<MlsNativeSessionStore>(),
             nativePreviews = get(),
             mlsMessages = get<MlsApplicationRuntime>().messages,
+            namedGroupCreation = get<MlsNamedGroupCreation>()::create,
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in

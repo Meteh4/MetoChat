@@ -16,6 +16,11 @@ import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.user.UserId
 
 internal class MlsContentRejected : Exception("MLS content could not be authenticated")
+/** A valid MLS wire from a non-admin still advances the ratchet, but cannot rename a group. */
+internal class MlsUnauthorizedTitle : Exception("MLS title author was not an administrator at send time")
+
+internal fun MlsOpenedApplicationMessage.toVisibleMessage(expectedConversationId: String): Message? =
+    try { toMessage(expectedConversationId) } catch (_: MlsUnauthorizedTitle) { null }
 
 /** Use the *same* inner-context and content validation for timeline, reads and list previews.
  * Native history contains only completed protected rows; the backend's sender/content claims alone
@@ -51,6 +56,7 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         opened.mentions.distinct().size != opened.mentions.size ||
         checked !is MessageContent.Text && opened.mentions.isNotEmpty()
     ) throw MlsContentRejected()
+    if (checked is MessageContent.System && !senderWasGroupAdmin) throw MlsUnauthorizedTitle()
     return Message(
         id = MessageId(messageId), clientId = ClientMessageId(clientId),
         conversationId = ConversationId(conversationId), senderId = UserId(senderId),

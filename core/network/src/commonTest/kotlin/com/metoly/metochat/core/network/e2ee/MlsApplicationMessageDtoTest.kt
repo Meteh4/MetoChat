@@ -22,6 +22,7 @@ class MlsApplicationMessageDtoTest {
               "client_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
               "group_id":"BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
               "epoch":2,"membership_revision":5,"wire_version":1,"wire":"AQIDBA==",
+              "sender_was_group_admin":true,
               "roster":[
                 {"user_id":"33333333-3333-3333-3333-333333333333","revision":3,
                  "device_id":"alice-phone-01","signature_key":"key-1",
@@ -34,6 +35,10 @@ class MlsApplicationMessageDtoTest {
 
         assertEquals(Instant.parse("2026-12-03T12:00:00.123456Z"), message.createdAt)
         assertEquals(42L, message.deliveryOrder)
+        assertEquals(true, message.senderWasGroupAdmin)
+        assertEquals(false, SupabaseJson.decodeFromString<List<MlsApplicationMessageDto>>(
+            payload.replace("\"sender_was_group_admin\":true,", ""),
+        ).single().senderWasGroupAdmin, "an old or incomplete relay row cannot grant admin authority")
         assertEquals("AQIDBA==", message.wire)
         assertEquals(2, message.roster.size)
         assertNull(message.roster[1].signatureKey)

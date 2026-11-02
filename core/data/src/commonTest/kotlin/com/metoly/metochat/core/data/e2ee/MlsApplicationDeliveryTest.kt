@@ -45,6 +45,13 @@ internal class MlsApplicationDeliveryTest {
     }
 
     @Test
+    fun exactServerRoleSnapshotReachesTheProtectedOutbox() = runTest {
+        remote.response = remote.reply().copy(senderWasGroupAdmin = true)
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(true, outbox.lastAdminAtSend)
+    }
+
+    @Test
     fun missingNativeOutboxNeverConstructsWireFromPlaintext() = runTest {
         outbox.attempt = null
         assertEquals(MlsDeliveryOutcome.NoPreparedWire, delivery.sendCommitted(clientId))
@@ -149,13 +156,16 @@ internal class MlsApplicationDeliveryTest {
         var attempt: MlsProtectedAttempt? = initial
         var loadError = false
         val acknowledgements = mutableListOf<Pair<String, String>>()
+        var lastAdminAtSend: Boolean? = null
         override suspend fun load(clientId: String): MlsProtectedAttempt? {
             if (loadError) error("encrypted store unavailable")
             return attempt?.takeIf { it.prepared.clientId == clientId }
         }
 
-        override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant) {
+        override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
+            senderWasGroupAdmin: Boolean) {
             acknowledgements += clientId to messageId
+            lastAdminAtSend = senderWasGroupAdmin
         }
     }
 
