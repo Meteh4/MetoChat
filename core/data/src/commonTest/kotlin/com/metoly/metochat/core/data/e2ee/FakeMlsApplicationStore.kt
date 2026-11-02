@@ -115,13 +115,14 @@ internal class FakeMlsApplicationStore(
     }
 
     override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
-        senderWasGroupAdmin: Boolean) {
+        deliveryOrder: Long, senderWasGroupAdmin: Boolean) {
+        check(deliveryOrder > 0)
         val attempt = prepared.getValue(clientId)
         val wire = attempt.prepared
         history[messageId] = MlsOpenedApplicationMessage(
             messageId, wire.conversationId, clientId, userId, deviceId,
             groupId, wire.epoch, createdAt, content.getValue(clientId).copyOf(),
-            senderWasGroupAdmin = senderWasGroupAdmin,
+            deliveryOrder = deliveryOrder, senderWasGroupAdmin = senderWasGroupAdmin,
         )
     }
 
@@ -148,7 +149,7 @@ internal class FakeMlsApplicationStore(
             authenticatedSenders[row.id] ?: row.senderId, row.senderDeviceId,
             row.groupId, row.epoch, row.createdAt,
             (incomingContent[row.id] ?: content[row.clientId] ?: error("no test plaintext")).copyOf(),
-            senderWasGroupAdmin = row.senderWasGroupAdmin,
+            deliveryOrder = row.deliveryOrder, senderWasGroupAdmin = row.senderWasGroupAdmin,
         )
         staged[row.id] = opened
         return opened
@@ -178,6 +179,26 @@ internal class FakeMlsApplicationStore(
                 it.createdAt == before.createdAt && it.messageId < before.messageId }
             .sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
                 .thenByDescending { it.messageId })
+            .take(limit).toList()
+    }
+
+    fun simulatePreOrderAck(messageId: String) {
+        history[messageId] = history.getValue(messageId).copy(deliveryOrder = null)
+    }
+
+    override suspend fun hasCompleteDeliveryOrder(ownerId: String, conversationId: String): Boolean {
+        check(hasLocalGroup(ownerId, conversationId))
+        return history.values.filter { it.conversationId == conversationId }.all { it.deliveryOrder != null }
+    }
+
+    override suspend fun historyByDeliveryOrder(
+        ownerId: String, conversationId: String, beforeOrder: Long?, limit: Int,
+    ): List<MlsOpenedApplicationMessage> {
+        check(hasLocalGroup(ownerId, conversationId) && limit in 1..100)
+        check(hasCompleteDeliveryOrder(ownerId, conversationId))
+        return history.values.asSequence().filter { it.conversationId == conversationId && !it.isHidden }
+            .filter { beforeOrder == null || checkNotNull(it.deliveryOrder) < beforeOrder }
+            .sortedByDescending { checkNotNull(it.deliveryOrder) }
             .take(limit).toList()
     }
 

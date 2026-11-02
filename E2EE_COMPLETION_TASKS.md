@@ -628,12 +628,25 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       is not a bubble, chat-list preview, search match or widget message. No legacy reaction RPC,
       plaintext Room row or reaction sidecar is used. Projection scans authenticated native
       history from the newest row to the oldest selected target on each refresh (not yet indexed),
-      and refuses an event preceding its *own* target. This can be slow for very old messages;
-      wall-clock/ID ordering is not an independently verified cross-device delivery order.
+      and refuses an event preceding its *own* target. This can be slow for very old messages.
+      V13 orders new completed native history by relay delivery order; old v12 sender rows
+      without an exact echo/readback temporarily keep their timestamp/ID projection.
       Synthetic sender/receiver, projection, repository,
       preview and boundary regressions were written but not compiled or run; real recipient
       behavior, multiple installations, performance and server-value inspection remain open.
       The product send gate remains closed pending independent cross-device safety validation.
+    - [x] **Code written (new native/Kotlin tests NOT run):** SQLCipher format v13 preserves
+      a positive relay `delivery_order` on the exact sender ACK, without advancing the receive
+      cursor, and exposes the existing completed recipient order in owner/pin-checked history.
+      A separate native keyset pages by delivery order; the in-memory projection and sender
+      edit/delete/vote ACK checks use it to decide whether a mutation follows its own target and
+      which reaction/edit/retraction/ballot wins. A later event with an earlier server timestamp
+      is no longer dropped. Legacy v12 sender ACKs have no fabricated order; only an exact
+      readback or own echo can fill it, and a conversation with still-unsequenced rows retains
+      its old timestamp projection. Rust SQLCipher migration, sender ACK/echo/restart/inverted-time
+      and Kotlin adapter/projection tests were written; none were compiled or run in this sandbox.
+      Real cross-device ordering, backend inspection, performance, security review and the
+      independent send gate remain open; this is not T12 acceptance.
     - [x] **Code written (Kotlin/device tests NOT run):** own MLS text and media-caption edits now
       send only the new text/null-caption and original UUID inside a fresh conversation/client-bound
       protected application event. The original signed media row and its file key stay immutable;
@@ -648,8 +661,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       unread widget message, Room plaintext row or Storage object. Kotlin sender/receiver,
       repository, caption/key-preservation, search, preview and late-ACK regressions were written
       but NOT compiled/run here. The current history projection scans from newest events back to
-      old targets and compares server-frozen `(time, id)`, not independently validated native
-      delivery order; device-to-device acceptance and performance remain OPEN. MLS
+      old targets. The v13 native relay-order projection below replaces `(time, id)` when
+      all completed local rows have an exact order; device acceptance/performance remain OPEN. MLS
       delete-for-everyone and polls have separate coded paths below; product sending remains
       blocked by the independent installation-verification gate.
     - [x] **Code written (Kotlin/device tests NOT run):** MLS delete-for-everyone seals a new
@@ -665,8 +678,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       repository, inbox and late-ACK regressions were written but NOT compiled/run here. This is
       visible retraction, NOT cryptographic erasure: authenticated native history and ciphertext
       Storage objects remain, and a recipient with old keys may retain the old content. Local
-      history scanning and server-frozen `(time, id)` ordering also require real cross-device
-      validation; T12 acceptance and product sending are still open.
+      history scanning and relay-order projection still require real cross-device validation;
+      v12 rows with unknown order retain their old timestamp fallback. T12 acceptance and
+      product sending are still open.
     - [x] **Code written (Kotlin/device tests NOT run):** an MLS poll draft now creates a
       normalized question and 2–10 canonical, client-ID-bound option IDs in the conversation-
       bound native application ciphertext. The legacy `create_poll` plan and its optimistic

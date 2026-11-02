@@ -2041,6 +2041,7 @@ internal class MlsApplicationMessages(
             opened.clientId != row.clientId || opened.senderId != row.senderId ||
             opened.senderDeviceId != row.senderDeviceId || opened.groupId != row.groupId ||
             opened.epoch != row.epoch || opened.createdAt != row.createdAt ||
+            opened.deliveryOrder != row.deliveryOrder ||
             opened.senderWasGroupAdmin != row.senderWasGroupAdmin || row.roster.isEmpty()
         ) throw MlsContentRejected()
         // Suppress an unauthorized *title* only AFTER validating the exact MLS inner content.
@@ -2088,35 +2089,44 @@ internal class MlsApplicationMessages(
             is MessageContent.PollVote -> expected.targetMessageId
             else -> return MessageError.ConfirmationUnknown
         }
-        val event = try {
+        val eventRecord = try {
             native.authenticatedRecord(userId, conversationId, messageId)
-                ?.toVisibleMessage(conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return MessageError.ConfirmationUnknown
         } ?: return MessageError.ConfirmationUnknown
+        val event = eventRecord.toVisibleMessage(conversationId)
+            ?: return MessageError.ConfirmationUnknown
         if (owner.userId.value != userId) return MessageError.SessionExpired
         if (event.id.value != messageId || event.clientId.value != clientId ||
             event.senderId.value != userId || event.content != expected
         ) return MessageError.ConfirmationUnknown
-        val target = try {
+        val targetRecord = try {
             native.authenticatedRecord(userId, conversationId, targetId.value)
-                ?.toVisibleMessage(conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return MessageError.ConfirmationUnknown
         } ?: return MessageError.ConfirmationUnknown
+        val target = targetRecord.toVisibleMessage(conversationId)
+            ?: return MessageError.ConfirmationUnknown
         if (owner.userId.value != userId) return MessageError.SessionExpired
-        if (target.id != targetId || target.sentAt > event.sentAt ||
-            target.sentAt == event.sentAt && target.id.value >= event.id.value
-        ) return MessageError.ActionNotAllowed
+        if (target.id != targetId) return MessageError.ActionNotAllowed
+        val targetPrecedesEvent = if (eventRecord.deliveryOrder != null && targetRecord.deliveryOrder != null) {
+            eventRecord.deliveryOrder > targetRecord.deliveryOrder
+        } else {
+            // Only a historical v12 sender ACK without an exact order uses the old comparison.
+            target.sentAt < event.sentAt || target.sentAt == event.sentAt && target.id.value < event.id.value
+        }
+        if (!targetPrecedesEvent) return MessageError.ActionNotAllowed
         val authorized = when (expected) {
             is MessageContent.Edit -> MessageActionPolicy.canEdit(target, UserId(userId), event.sentAt) &&
+                target.sentAt - event.sentAt < MessageActionPolicy.EDIT_WINDOW &&
                 (expected.newText != null || target.content !is MessageContent.Text)
             is MessageContent.Retraction -> MessageActionPolicy.canDeleteForEveryone(
-                target, UserId(userId), event.sentAt)
+                target, UserId(userId), event.sentAt) &&
+                target.sentAt - event.sentAt < MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW
             is MessageContent.PollVote -> {
                 // The original row remains a poll after a retraction. Do not report a vote as
                 // applied if completed native history already shows the target was withdrawn.

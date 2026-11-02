@@ -58,6 +58,7 @@ internal class NativeMlsSessionAdapterTest {
         var prepared: JsonElement = JsonNull
         var starred = false
         var hidden = false
+        var hasCompleteOrder = true
         var snapshotOverride: JsonElement? = null
         var groupTitleIntent: JsonElement? = null
         var indexedTitle: JsonElement = JsonNull
@@ -81,6 +82,7 @@ internal class NativeMlsSessionAdapterTest {
             put("group_id", Base64.Default.encode(ByteArray(32) { 7 }))
             put("epoch", 1)
             put("created_at_us", 1_700_000_000_000_000L)
+            put("delivery_order", 7)
             put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
             put("is_starred", starred)
             put("is_hidden", hidden)
@@ -200,6 +202,14 @@ internal class NativeMlsSessionAdapterTest {
                         )) add(opened())
                 }
                 "history" -> buildJsonArray { if (!hidden) add(opened()) }
+                "has_complete_order" -> JsonPrimitive(hasCompleteOrder)
+                "history_by_order" -> buildJsonArray {
+                    val before = command["before_order"]?.let {
+                        if (it == JsonNull) null else it.jsonPrimitive.content.toLong()
+                    }
+                    if (!hidden && (before == null || before > 7)) add(opened())
+                }
+                "acknowledge" -> JsonPrimitive(true)
                 "history_record" -> opened()
                 "indexed_group_title" -> indexedTitle
                 "hide_for_me" -> JsonPrimitive(true).also {
@@ -221,6 +231,7 @@ internal class NativeMlsSessionAdapterTest {
                         put("group_id", row.getValue("group_id"))
                         put("epoch", row.getValue("epoch"))
                         put("created_at_us", row.getValue("created_at_us"))
+                        put("delivery_order", row.getValue("delivery_order"))
                         put("sender_was_group_admin", overrideStagedAdmin?.let { JsonPrimitive(it) }
                             ?: row.getValue("sender_was_group_admin"))
                         put("content", Base64.Default.encode(byteArrayOf(2, 123, 125)))
@@ -489,6 +500,30 @@ internal class NativeMlsSessionAdapterTest {
         owner.userId.value = bob
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.setStarred(alice, conversation, message, true) }
+        assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun nativeSenderAckAndMutationPagesUseExactRelayOrderUnderTheOwner() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        adapter.acknowledge(client, message, Instant.fromEpochSeconds(1_700_000_000L), 7, false)
+        val ack = bridge.requests.last().jsonObject
+        assertEquals("acknowledge", ack.getValue("operation").jsonPrimitive.content)
+        assertEquals("7", ack.getValue("delivery_order").jsonPrimitive.content)
+        assertTrue(adapter.hasCompleteDeliveryOrder(alice, conversation))
+        assertEquals(7L, adapter.historyByDeliveryOrder(alice, conversation, null, 30)
+            .single().deliveryOrder)
+        assertEquals("history_by_order", bridge.requests.last().jsonObject.getValue("operation")
+            .jsonPrimitive.content)
+        assertTrue(adapter.historyByDeliveryOrder(alice, conversation, 7, 30).isEmpty())
+        bridge.hasCompleteOrder = false
+        assertFalse(adapter.hasCompleteDeliveryOrder(alice, conversation))
+        owner.userId.value = bob
+        val calls = bridge.requests.size
+        assertFailsWith<IllegalStateException> {
+            adapter.historyByDeliveryOrder(alice, conversation, null, 30)
+        }
         assertEquals(calls, bridge.requests.size)
     }
 

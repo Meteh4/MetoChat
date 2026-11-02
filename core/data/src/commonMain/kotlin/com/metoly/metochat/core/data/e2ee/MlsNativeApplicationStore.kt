@@ -35,6 +35,8 @@ internal data class MlsOpenedApplicationMessage(
     val epoch: Long,
     @Serializable(with = InstantIso8601Serializer::class) val createdAt: Instant,
     val content: ByteArray,
+    /** Native-confirmed relay order. A pre-v13 sender ACK may have no order until an exact echo. */
+    val deliveryOrder: Long? = null,
     /** Personal SQLCipher-only state, never sent with the MLS application wire. */
     val isStarred: Boolean = false,
     /** Hidden rows are ONLY returned by [MlsNativeApplicationStore.authenticatedRecord]. */
@@ -93,6 +95,16 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
      * no message plaintext or local MLS key may be copied into the Room message/outbox tables. */
     suspend fun history(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
+    ): List<MlsOpenedApplicationMessage>
+
+    /** True only when every visible completed sender row has a known relay order (v12 sends
+     * may still await an exact echo/readback). Never infer order from createdAt or a UUID. */
+    suspend fun hasCompleteDeliveryOrder(ownerId: String, conversationId: String): Boolean
+
+    /** Native-authenticated completed history in descending relay delivery order, with a
+     * strictly exclusive keyset. Mutation projection uses this, not the timeline timestamp. */
+    suspend fun historyByDeliveryOrder(
+        ownerId: String, conversationId: String, beforeOrder: Long?, limit: Int,
     ): List<MlsOpenedApplicationMessage>
 
     /** Exact ID lookup includes locally hidden rows for read-boundary/replay authentication.

@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -73,6 +74,7 @@ private data class NativeOpened(
     @kotlinx.serialization.SerialName("group_id") val groupId: String,
     val epoch: Long,
     @kotlinx.serialization.SerialName("created_at_us") val createdAtMicros: Long,
+    @kotlinx.serialization.SerialName("delivery_order") val deliveryOrder: Long? = null,
     val content: String,
     @kotlinx.serialization.SerialName("is_starred") val isStarred: Boolean = false,
     @kotlinx.serialization.SerialName("is_hidden") val isHidden: Boolean = false,
@@ -82,7 +84,7 @@ private data class NativeOpened(
         messageId = messageId, conversationId = conversationId, clientId = clientId,
         senderId = senderId, senderDeviceId = senderDeviceId, groupId = groupId, epoch = epoch,
         createdAt = instantOfEpochMicros(createdAtMicros), content = Base64.Default.decode(content),
-        isStarred = isStarred, isHidden = isHidden,
+        deliveryOrder = deliveryOrder, isStarred = isStarred, isHidden = isHidden,
         senderWasGroupAdmin = senderWasGroupAdmin,
     )
 }
@@ -674,12 +676,14 @@ internal class NativeMlsSessionAdapter(
             .also { require(it.all { attempt -> attempt.ownerId == ownerId }) }
 
     override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
-        senderWasGroupAdmin: Boolean) {
+        deliveryOrder: Long, senderWasGroupAdmin: Boolean) {
+        require(deliveryOrder > 0)
         val ownerId = owner.userId.value ?: error("No MLS owner")
         request(ownerId, "acknowledge") {
             put("client_id", clientId)
             put("message_id", messageId)
             put("created_at_us", createdAt.toEpochMicros())
+            put("delivery_order", deliveryOrder)
             put("sender_was_group_admin", senderWasGroupAdmin)
         }
     }
@@ -712,6 +716,7 @@ internal class NativeMlsSessionAdapter(
                 it.clientId == row.clientId && it.senderId == row.senderId &&
                 it.senderDeviceId == row.senderDeviceId && it.groupId == row.groupId &&
                 it.epoch == row.epoch && it.createdAt == row.createdAt &&
+                it.deliveryOrder == row.deliveryOrder &&
                 it.senderWasGroupAdmin == row.senderWasGroupAdmin) }
     }
 
@@ -729,6 +734,31 @@ internal class NativeMlsSessionAdapter(
             .map { it.toApplication().also { message ->
                 require(message.conversationId == conversationId && !message.isHidden)
             } }
+    }
+
+    override suspend fun hasCompleteDeliveryOrder(ownerId: String, conversationId: String): Boolean =
+        request(ownerId, "has_complete_order") { put("conversation_id", conversationId) }
+            .jsonPrimitive.boolean
+
+    override suspend fun historyByDeliveryOrder(
+        ownerId: String, conversationId: String, beforeOrder: Long?, limit: Int,
+    ): List<MlsOpenedApplicationMessage> {
+        require(limit in 1..100 && (beforeOrder == null || beforeOrder > 0))
+        val rows = request(ownerId, "history_by_order") {
+            put("conversation_id", conversationId)
+            put("before_order", beforeOrder?.let(::JsonPrimitive) ?: JsonNull)
+            put("limit", limit)
+        }
+        val opened = json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
+            .map(NativeOpened::toApplication)
+        var previous = beforeOrder
+        for (row in opened) {
+            val order = row.deliveryOrder ?: error("Unordered native MLS history")
+            require(row.conversationId == conversationId && !row.isHidden &&
+                order > 0 && (previous == null || order < previous))
+            previous = order
+        }
+        return opened
     }
 
     override suspend fun authenticatedRecord(

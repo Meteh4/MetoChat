@@ -103,6 +103,9 @@ pub struct OpenedApplication {
     pub group_id: [u8; 32],
     pub epoch: u64,
     pub created_at_us: i64,
+    /// The relay's immutable commit order, not wall-clock time. v12 sender ACKs can be unknown
+    /// until their exact own-device echo or a subsequent readback supplies the same order.
+    pub delivery_order: Option<i64>,
     pub sender_id: [u8; 16],
     pub sender_device_id: String,
     pub content: Vec<u8>,
@@ -141,7 +144,7 @@ struct OutboxRow {
     conversation: Vec<u8>, group: Vec<u8>, epoch: i64, revision: i64,
     roster: Vec<u8>, credential: Vec<u8>, key: Vec<u8>,
     content: Vec<u8>, wire: Vec<u8>, message_id: Option<Vec<u8>>, time: Option<i64>,
-    sender_was_group_admin: bool,
+    order: Option<i64>, sender_was_group_admin: bool,
 }
 
 impl MlsDeviceStore {
@@ -262,7 +265,8 @@ impl MlsDeviceStore {
             row.wire.len() < 32 || row.wire.len() > MAX_WIRE ||
             row.message_id.is_some() != row.time.is_some() ||
             row.time.is_some_and(|value| value <= 0) ||
-            row.message_id.as_ref().is_some_and(|id| id.len() != 16)
+            row.message_id.as_ref().is_some_and(|id| id.len() != 16) ||
+            row.order.is_some_and(|order| order <= 0 || row.message_id.is_none())
         {
             return Err(ApplicationError::CorruptState);
         }
@@ -301,9 +305,29 @@ impl MlsDeviceStore {
 
     /// Called only after the host compares the EXACT confirmed relay wire/roster/identity to
     /// `load_application`. Acknowledgment never moves the receive cursor or consumes an MLS wire.
+    #[cfg(test)]
     pub fn acknowledge_application(
         &self, client: [u8; 16], message: [u8; 16], created_at_us: i64,
         sender_was_group_admin: bool,
+    ) -> Result<(), ApplicationError> {
+        self.acknowledge_application_inner(client, message, created_at_us, None,
+            sender_was_group_admin)
+    }
+
+    /// Product sender ACKs persist the exact relay order along with the immutable wire and
+    /// server ID/time. A receipt is never permission to advance the receive-feed cursor.
+    pub fn acknowledge_application_ordered(
+        &self, client: [u8; 16], message: [u8; 16], created_at_us: i64,
+        delivery_order: i64, sender_was_group_admin: bool,
+    ) -> Result<(), ApplicationError> {
+        if delivery_order <= 0 { return Err(ApplicationError::InvalidInput); }
+        self.acknowledge_application_inner(client, message, created_at_us,
+            Some(delivery_order), sender_was_group_admin)
+    }
+
+    fn acknowledge_application_inner(
+        &self, client: [u8; 16], message: [u8; 16], created_at_us: i64,
+        delivery_order: Option<i64>, sender_was_group_admin: bool,
     ) -> Result<(), ApplicationError> {
         if client == [0; 16] || message == [0; 16] || created_at_us <= 0 {
             return Err(ApplicationError::InvalidInput);
@@ -324,28 +348,51 @@ impl MlsDeviceStore {
         if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() {
             return Err(ApplicationError::WrongSigner);
         }
-        if let Some(saved) = row.message_id {
-            if saved == message && row.time == Some(created_at_us) &&
-                row.sender_was_group_admin == sender_was_group_admin {
-                tx.commit().map_err(|_| ApplicationError::Storage)?;
-                return Ok(());
-            }
+        let already: Option<(Vec<u8>, Vec<u8>, i64, i64)> = self.connection().query_row(
+            "select client_id,wire,sender_was_group_admin,delivery_order
+             from mls_receive_inbox where message_id=?1",
+            params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).optional()?;
+        if already.is_some_and(|(saved_id, saved_wire, saved_role, saved_order)|
+            saved_id != client || saved_wire != row.wire ||
+            saved_role != i64::from(sender_was_group_admin) ||
+            delivery_order.is_some_and(|order| order != saved_order)) {
             return Err(ApplicationError::ReplayConflict);
         }
-        let already: Option<(Vec<u8>, Vec<u8>, i64)> = self.connection().query_row(
-            "select client_id,wire,sender_was_group_admin from mls_receive_inbox where message_id=?1",
-            params![message.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional()?;
-        if already.is_some_and(|(saved_id, saved_wire, saved_role)|
-            saved_id != client || saved_wire != row.wire ||
-            saved_role != i64::from(sender_was_group_admin)) {
-            return Err(ApplicationError::ReplayConflict);
+        if let Some(order) = delivery_order {
+            let conflict: i64 = self.connection().query_row(
+                "select exists(select 1 from mls_receive_inbox where conversation_id=?1
+                    and delivery_order=?2 and message_id!=?3) +
+                    exists(select 1 from mls_send_outbox where conversation_id=?1
+                    and delivery_order=?2 and client_id!=?4)",
+                params![conversation.as_slice(), order, message.as_slice(), client.as_slice()],
+                |r| r.get(0),
+            )?;
+            if conflict != 0 { return Err(ApplicationError::ReplayConflict); }
+        }
+        if let Some(saved) = row.message_id {
+            if saved != message || row.time != Some(created_at_us) ||
+                row.sender_was_group_admin != sender_was_group_admin ||
+                delivery_order.is_some_and(|order| row.order.is_some_and(|old| old != order))
+            { return Err(ApplicationError::ReplayConflict); }
+            // Backfill a v12 sender ACK ONLY from the same exact readback/echo. Never guess from
+            // created_at, and never change an already-recorded order.
+            if let Some(order) = delivery_order {
+                self.connection().execute(
+                    "update mls_send_outbox set delivery_order=?2
+                     where client_id=?1 and delivery_order is null",
+                    params![client.as_slice(), order],
+                )?;
+            }
+            tx.commit().map_err(|_| ApplicationError::Storage)?;
+            return Ok(());
         }
         let changed = self.connection().execute(
             "update mls_send_outbox set message_id=?2,created_at_us=?3,
-                sender_was_group_admin=?4 where client_id=?1 and message_id is null",
+                sender_was_group_admin=?4,delivery_order=?5
+             where client_id=?1 and message_id is null",
             params![client.as_slice(), message.as_slice(), created_at_us,
-                i64::from(sender_was_group_admin)],
+                i64::from(sender_was_group_admin), delivery_order],
         )?;
         if changed != 1 { return Err(ApplicationError::ReplayConflict); }
         self.index_group_title(conversation, client, message, created_at_us, &row.content,
@@ -410,7 +457,9 @@ impl MlsDeviceStore {
             "select exists(select 1 from mls_receive_inbox where
                 (group_id=?1 and (client_id=?2 or wire=?3)) or
                 (conversation_id=?4 and delivery_order=?5) or
-                (conversation_id=?4 and completed=0))",
+                (conversation_id=?4 and completed=0)) +
+                exists(select 1 from mls_send_outbox where conversation_id=?4
+                    and delivery_order=?5 and client_id!=?2)",
             params![row.group_id.as_slice(), row.client_id.as_slice(), row.wire,
                 row.conversation_id.as_slice(), row.delivery_order], |r| r.get(0),
         )?;
@@ -429,7 +478,8 @@ impl MlsDeviceStore {
                 saved.roster != snapshot.encoded || saved.wire.as_slice() != row.wire ||
                 saved.credential != expected.credential() || saved.key.as_slice() != expected.signature_key.as_slice() ||
                 saved.message_id.as_ref().is_some_and(|id| id != &row.message_id) ||
-                saved.time.is_some_and(|time| time != row.created_at_us)
+                saved.time.is_some_and(|time| time != row.created_at_us) ||
+                saved.order.is_some_and(|order| order != row.delivery_order)
             {
                 return Err(ApplicationError::ReplayConflict);
             }
@@ -483,7 +533,7 @@ impl MlsDeviceStore {
         )?;
         tx.commit().map_err(|_| ApplicationError::Storage)?;
         Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
-            row.group_id, row.epoch, row.created_at_us, &sender, content,
+            row.group_id, row.epoch, row.created_at_us, Some(row.delivery_order), &sender, content,
             row.sender_was_group_admin))
     }
 
@@ -545,7 +595,31 @@ impl MlsDeviceStore {
     pub fn application_history(
         &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
-        self.authenticated_history(conversation, before, limit, None, false)
+        self.authenticated_history(conversation, before, None, limit, None, false, false)
+    }
+
+    /// A v12 sender ACK can lack order until its exact echo or readback. Keep historical
+    /// timestamp projection for that conversation until EVERY visible completed row has a
+    /// positive order; do not invent order from a timestamp or message UUID.
+    pub fn has_complete_application_order(&self, conversation: [u8; 16])
+        -> Result<bool, ApplicationError> {
+        self.has_initial_group(conversation)?;
+        let missing: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_send_outbox s where s.conversation_id=?1
+                and s.message_id is not null and s.delivery_order is null
+                and not exists(select 1 from mls_receive_inbox i
+                    where i.message_id=s.message_id and i.completed=1))",
+            params![conversation.as_slice()], |r| r.get(0),
+        )?;
+        Ok(missing == 0)
+    }
+
+    /// Relay-order keyset for edits, retractions, reactions and ballots. Timestamp-ordered
+    /// timeline pagination is intentionally independent from mutation precedence.
+    pub fn application_history_by_order(&self, conversation: [u8; 16],
+        before_order: Option<i64>, limit: u32) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        if before_order.is_some_and(|order| order <= 0) { return Err(ApplicationError::InvalidInput); }
+        self.authenticated_history(conversation, None, before_order, limit, None, false, true)
     }
 
     /// Exact native ID lookup uses the SAME pin/roster/content validation as paged history.
@@ -554,18 +628,22 @@ impl MlsDeviceStore {
     pub fn application_record(
         &self, conversation: [u8; 16], message_id: [u8; 16],
     ) -> Result<Option<OpenedApplication>, ApplicationError> {
-        let mut rows = self.authenticated_history(conversation, None, 2, Some(message_id), true)?;
+        let mut rows = self.authenticated_history(conversation, None, None, 2, Some(message_id), true, false)?;
         if rows.len() > 1 { return Err(ApplicationError::CorruptState); }
         Ok(rows.pop())
     }
 
     fn authenticated_history(
-        &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
-        exact: Option<[u8; 16]>, include_hidden: bool,
+        &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>,
+        before_order: Option<i64>, limit: u32, exact: Option<[u8; 16]>,
+        include_hidden: bool, ordered: bool,
     ) -> Result<Vec<OpenedApplication>, ApplicationError> {
         if conversation == [0; 16] || limit == 0 || limit > 100 ||
             exact.is_some_and(|id| id == [0; 16]) ||
-            before.is_some_and(|(time, id)| time <= 0 || id == [0; 16])
+            before.is_some_and(|(time, id)| time <= 0 || id == [0; 16]) ||
+            before_order.is_some_and(|order| order <= 0) ||
+            ordered && (before.is_some() || exact.is_some() || include_hidden) ||
+            !ordered && before_order.is_some()
         {
             return Err(ApplicationError::InvalidInput);
         }
@@ -585,15 +663,15 @@ impl MlsDeviceStore {
             "select h.message_id,h.conversation_id,h.client_id,h.group_id,h.epoch,h.created_at_us,
                     h.sender_credential,h.sender_key,h.content,h.membership_revision,h.roster,
                     h.sender_was_group_admin,star.created_at_us,star.conversation_id,
-                    hide.created_at_us,hide.conversation_id from (
+                    hide.created_at_us,hide.conversation_id,h.delivery_order from (
                 select message_id,conversation_id,client_id,group_id,epoch,created_at_us,
                     sender_credential,sender_key,content,membership_revision,roster,
-                    sender_was_group_admin
+                    sender_was_group_admin,delivery_order
                     from mls_receive_inbox where completed=1 and conversation_id=?1
                 union all
                 select s.message_id,s.conversation_id,s.client_id,s.group_id,s.epoch,
                     s.created_at_us,s.sender_credential,s.sender_key,s.content,
-                    s.membership_revision,s.roster,s.sender_was_group_admin
+                    s.membership_revision,s.roster,s.sender_was_group_admin,s.delivery_order
                 from mls_send_outbox s where s.conversation_id=?1 and s.message_id is not null
                     and not exists(select 1 from mls_receive_inbox i
                         where i.message_id=s.message_id and i.completed=1)
@@ -603,26 +681,31 @@ impl MlsDeviceStore {
                 (h.created_at_us=?2 and h.message_id<?3))
                and (?5 is null or h.message_id=?5)
                and (?6=1 or hide.message_id is null)
-             order by h.created_at_us desc,h.message_id desc limit ?4")?;
+               and (?7 is null or h.delivery_order<?7)
+             order by case when ?8=1 then h.delivery_order end desc,
+                      case when ?8=0 then h.created_at_us end desc,
+                      case when ?8=0 then h.message_id end desc limit ?4")?;
         let rows = stmt.query_map(params![conversation.as_slice(), before_time,
-            before_id, i64::from(limit), exact.map(|id| id.to_vec()), include_hidden as i64], |r| {
+            before_id, i64::from(limit), exact.map(|id| id.to_vec()), include_hidden as i64,
+            before_order, ordered as i64], |r| {
             Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, Vec<u8>>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?, r.get::<_, Vec<u8>>(6)?, r.get::<_, Vec<u8>>(7)?,
                 r.get::<_, Vec<u8>>(8)?, r.get::<_, i64>(9)?, r.get::<_, Vec<u8>>(10)?,
                 r.get::<_, i64>(11)?, r.get::<_, Option<i64>>(12)?,
                 r.get::<_, Option<Vec<u8>>>(13)?, r.get::<_, Option<i64>>(14)?,
-                r.get::<_, Option<Vec<u8>>>(15)?))
+                r.get::<_, Option<Vec<u8>>>(15)?, r.get::<_, Option<i64>>(16)?))
         })?.collect::<Result<Vec<_>, _>>()?;
         rows.into_iter().map(|(message, saved_conversation, client, saved_group, epoch, time,
             credential, key, content, revision, roster, sender_was_group_admin,
-            star_time, star_conversation, hide_time, hide_conversation)| {
+            star_time, star_conversation, hide_time, hide_conversation, order)| {
             let id = fixed::<16>(&message)?;
             let client = fixed::<16>(&client)?;
             if saved_conversation.as_slice() != conversation.as_slice() ||
                 saved_group.as_slice() != group.as_slice() ||
                 epoch < 1 || epoch > snapshot.epoch as i64 || time <= 0 ||
                 !matches!(sender_was_group_admin, 0 | 1) ||
+                order.is_some_and(|value| value <= 0) || ordered && order.is_none() ||
                 star_time.is_some() != star_conversation.is_some() ||
                 star_time.is_some_and(|saved| saved != time) ||
                 star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
@@ -641,7 +724,7 @@ impl MlsDeviceStore {
             validate_content(&content, conversation, client)
                 .map_err(|_| ApplicationError::CorruptState)?;
             let mut opened = opened_application(id, conversation, client, group, epoch as u64,
-                time, sender, content, sender_was_group_admin == 1);
+                time, order, sender, content, sender_was_group_admin == 1);
             opened.is_starred = star_time.is_some();
             opened.is_hidden = hide_time.is_some();
             Ok(opened)
@@ -915,12 +998,13 @@ impl MlsDeviceStore {
         self.connection().query_row(
             "select conversation_id,group_id,epoch,membership_revision,roster,
                 sender_credential,sender_key,content,wire,message_id,created_at_us,
-                sender_was_group_admin from mls_send_outbox where client_id=?1",
+                sender_was_group_admin,delivery_order from mls_send_outbox where client_id=?1",
             params![client.as_slice()], |r| Ok(OutboxRow {
                 conversation: r.get(0)?, group: r.get(1)?, epoch: r.get(2)?, revision: r.get(3)?,
                 roster: r.get(4)?, credential: r.get(5)?, key: r.get(6)?, content: r.get(7)?,
                 wire: r.get(8)?, message_id: r.get(9)?, time: r.get(10)?,
                 sender_was_group_admin: r.get::<_, i64>(11)? == 1,
+                order: r.get(12)?,
             }),
         ).optional().map_err(Into::into)
     }
@@ -957,21 +1041,23 @@ impl MlsDeviceStore {
         validate_content(&saved.content, row.conversation_id, row.client_id)
             .map_err(|_| ApplicationError::CorruptState)?;
         Ok(opened_application(row.message_id, row.conversation_id, row.client_id,
-            row.group_id, row.epoch, row.created_at_us, sender, saved.content.clone(),
-            saved.sender_was_group_admin))
+            row.group_id, row.epoch, row.created_at_us, Some(row.delivery_order), sender,
+            saved.content.clone(), saved.sender_was_group_admin))
     }
 
     fn acknowledge_echo(&self, row: &ApplicationDelivery<'_>) -> Result<(), ApplicationError> {
         let saved = self.outbox_row(row.client_id)?.ok_or(ApplicationError::CorruptState)?;
         if saved.wire.as_slice() != row.wire || saved.message_id.as_ref().is_some_and(|id| id != &row.message_id) ||
             saved.time.is_some_and(|time| time != row.created_at_us) ||
+            saved.order.is_some_and(|order| order != row.delivery_order) ||
             saved.message_id.is_some() && saved.sender_was_group_admin != row.sender_was_group_admin
         { return Err(ApplicationError::ReplayConflict); }
         self.connection().execute(
             "update mls_send_outbox set message_id=?2,created_at_us=?3,
-                sender_was_group_admin=?4 where client_id=?1 and message_id is null",
+                sender_was_group_admin=?4,delivery_order=?5
+             where client_id=?1 and (message_id is null or delivery_order is null)",
             params![row.client_id.as_slice(), row.message_id.as_slice(), row.created_at_us,
-                i64::from(row.sender_was_group_admin)],
+                i64::from(row.sender_was_group_admin), row.delivery_order],
         )?;
         Ok(())
     }
@@ -1067,11 +1153,11 @@ fn decode_payload<'a>(raw: &'a [u8], group: [u8; 32], conversation: [u8; 16],
 }
 
 fn opened_application(message_id: [u8; 16], conversation_id: [u8; 16], client_id: [u8; 16],
-    group_id: [u8; 32], epoch: u64, created_at_us: i64, sender: &Member, content: Vec<u8>,
-    sender_was_group_admin: bool,
+    group_id: [u8; 32], epoch: u64, created_at_us: i64, delivery_order: Option<i64>,
+    sender: &Member, content: Vec<u8>, sender_was_group_admin: bool,
 ) -> OpenedApplication {
     OpenedApplication {
-        message_id, conversation_id, client_id, group_id, epoch, created_at_us,
+        message_id, conversation_id, client_id, group_id, epoch, created_at_us, delivery_order,
         sender_id: sender.user_id, sender_device_id: sender.device_id.clone(), content,
         sender_was_group_admin, is_starred: false, is_hidden: false,
     }

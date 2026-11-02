@@ -212,7 +212,7 @@ mod tests {
         let opened = OpenedApplication {
             conversation_id: [1; 16], sender_id: [2; 16], client_id: [3; 16],
             message_id: [4; 16], group_id: [5; 32], epoch: 1,
-            created_at_us: 1, sender_device_id: "owner-device".to_owned(),
+            created_at_us: 1, delivery_order: Some(1), sender_device_id: "owner-device".to_owned(),
             content: vec![], is_starred: false, is_hidden: false,
             sender_was_group_admin: false,
         };

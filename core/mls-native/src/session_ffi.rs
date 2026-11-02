@@ -144,12 +144,14 @@ enum SessionOperation {
     LoadContent { client_id: String },
     Pending,
     Acknowledge { client_id: String, message_id: String, created_at_us: i64,
-        sender_was_group_admin: bool },
+        delivery_order: i64, sender_was_group_admin: bool },
     Cursor { conversation_id: String },
     Stage { row: WireDelivery },
     Complete { row: WireDelivery },
     History { conversation_id: String, before_created_at_us: Option<i64>,
         before_message_id: Option<String>, limit: u32 },
+    HasCompleteOrder { conversation_id: String },
+    HistoryByOrder { conversation_id: String, before_order: Option<i64>, limit: u32 },
     SetStarred { conversation_id: String, message_id: String, starred: bool },
     Starred { before_created_at_us: Option<i64>, limit: u32 },
     StarredPage { before_created_at_us: Option<i64>, before_message_id: Option<String>, limit: u32 },
@@ -516,9 +518,9 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         SessionOperation::Pending => Ok(Value::Array(store.pending_applications()
             .map_err(application_status)?.iter().map(|item| application_value(store, item)).collect())),
         SessionOperation::Acknowledge { client_id, message_id, created_at_us,
-            sender_was_group_admin } => {
-            store.acknowledge_application(uuid(&client_id)?, uuid(&message_id)?, created_at_us,
-                sender_was_group_admin)
+            delivery_order, sender_was_group_admin } => {
+            store.acknowledge_application_ordered(uuid(&client_id)?, uuid(&message_id)?,
+                created_at_us, delivery_order, sender_was_group_admin)
                 .map_err(application_status)?;
             Ok(json!(true))
         }
@@ -544,6 +546,13 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
             Ok(Value::Array(store.application_history(uuid(&conversation_id)?, before, limit)
                 .map_err(application_status)?.into_iter().map(opened_value).collect()))
         }
+        SessionOperation::HasCompleteOrder { conversation_id } => Ok(json!(
+            store.has_complete_application_order(uuid(&conversation_id)?)
+                .map_err(application_status)?)),
+        SessionOperation::HistoryByOrder { conversation_id, before_order, limit } =>
+            Ok(Value::Array(store.application_history_by_order(
+                uuid(&conversation_id)?, before_order, limit)
+                .map_err(application_status)?.into_iter().map(opened_value).collect())),
         SessionOperation::SetStarred { conversation_id, message_id, starred } => {
             store.set_application_starred(uuid(&conversation_id)?, uuid(&message_id)?, starred)
                 .map_err(application_status)?;
@@ -785,7 +794,8 @@ fn opened_value(opened: OpenedApplication) -> Value {
         "sender_id": format_uuid(opened.sender_id),
         "sender_device_id": opened.sender_device_id,
         "group_id": STANDARD.encode(opened.group_id), "epoch": opened.epoch,
-        "created_at_us": opened.created_at_us, "content": STANDARD.encode(opened.content),
+        "created_at_us": opened.created_at_us, "delivery_order": opened.delivery_order,
+        "content": STANDARD.encode(opened.content),
         "is_starred": opened.is_starred, "is_hidden": opened.is_hidden,
         "sender_was_group_admin": opened.sender_was_group_admin,
     })

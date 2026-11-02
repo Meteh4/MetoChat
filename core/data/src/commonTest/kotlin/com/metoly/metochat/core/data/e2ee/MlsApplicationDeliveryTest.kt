@@ -42,6 +42,7 @@ internal class MlsApplicationDeliveryTest {
         assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
         assertEquals(listOf(prepared), remote.sent)
         assertEquals(listOf(clientId to messageId), outbox.acknowledgements)
+        assertEquals(1L, outbox.lastDeliveryOrder, "The native sender ACK must keep relay order")
     }
 
     @Test
@@ -59,6 +60,13 @@ internal class MlsApplicationDeliveryTest {
         assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.confirmCommitted(clientId))
         assertEquals(true, outbox.lastAdminAtSend)
         assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
+    fun zeroRelayOrderCannotBeAcknowledgedEvenWithAnExactCiphertext() = runTest {
+        remote.response = remote.reply().copy(deliveryOrder = 0)
+        assertEquals(MlsDeliveryOutcome.ConfirmationUnknown, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), outbox.acknowledgements)
     }
 
     @Test
@@ -184,14 +192,16 @@ internal class MlsApplicationDeliveryTest {
         var loadError = false
         val acknowledgements = mutableListOf<Pair<String, String>>()
         var lastAdminAtSend: Boolean? = null
+        var lastDeliveryOrder: Long? = null
         override suspend fun load(clientId: String): MlsProtectedAttempt? {
             if (loadError) error("encrypted store unavailable")
             return attempt?.takeIf { it.prepared.clientId == clientId }
         }
 
         override suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
-            senderWasGroupAdmin: Boolean) {
+            deliveryOrder: Long, senderWasGroupAdmin: Boolean) {
             acknowledgements += clientId to messageId
+            lastDeliveryOrder = deliveryOrder
             lastAdminAtSend = senderWasGroupAdmin
         }
     }

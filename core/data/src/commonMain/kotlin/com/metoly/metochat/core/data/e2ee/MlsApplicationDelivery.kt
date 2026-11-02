@@ -23,10 +23,10 @@ internal interface MlsProtectedOutbox {
     /** Missing, corrupt or wrong-owner rows MUST NOT be reconstructed from a plaintext draft. */
     suspend fun load(clientId: String): MlsProtectedAttempt?
 
-    /** Keep protected history and attach the exact server ID/time, but do NOT move the receive
-     * cursor past peer messages this device has not opened. */
+    /** Keep protected history and attach the exact server ID/time/order, but do NOT move the
+     * receive cursor past peer messages this device has not opened. */
     suspend fun acknowledge(clientId: String, messageId: String, createdAt: Instant,
-        senderWasGroupAdmin: Boolean)
+        deliveryOrder: Long, senderWasGroupAdmin: Boolean)
 }
 
 @Serializable
@@ -203,7 +203,7 @@ internal class MlsApplicationDelivery(
         }
         return try {
             outbox.acknowledge(prepared.clientId, response.id, response.createdAt,
-                response.senderWasGroupAdmin)
+                response.deliveryOrder, response.senderWasGroupAdmin)
             MlsDeliveryOutcome.Confirmed(response.id)
         } catch (cancelled: CancellationException) {
             throw cancelled

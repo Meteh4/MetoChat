@@ -5,8 +5,8 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 12 are checked on restart.
-Known v2–v11 files get only additive personal-index/epoch-ledger/join/membership/verification/
+signer, database owner, installation ID and pre-release schema format 13 are checked on restart.
+Known v2–v12 files get only additive personal-index/epoch-ledger/join/membership/verification/
 private-title-intent/role-snapshot/opaque-title-reference migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
@@ -20,8 +20,8 @@ An exact ACK with a false admin bit instead leaves the title hidden and the inte
 only the native vault can atomically renew its client ID after proving that historical rejection.
 The old outbox/history/ratchet stay intact and the new attempt still requires independent device
 verification and a fresh administrator check. The relay and Room receive no title.
-The current v12 changes and their new Rust/Kotlin tests have NOT been compiled or device-tested
-here. The server snapshots each sender's group-admin role while serializing the exact opaque
+The v12 title/role changes and the v13 relay-order changes and their new Rust/Kotlin tests
+have NOT been compiled or device-tested here. The server snapshots each sender's group-admin role while serializing the exact opaque
 send, and SQLCipher preserves that bit beside the MLS-authenticated sender across restart.
 Recipients suppress a title with no send-time admin bit without blocking subsequent MLS ratchets;
 the sender cannot clear a named-title intent with such an ACK. V12 indexes only opaque message
@@ -30,6 +30,16 @@ v11 history. Group previews reopen the authenticated title rather than scanning 
 hiding a title reveals the preceding authorized one, not any server-supplied name. This trusts the
 server as the role authority, NOT as an MLS signer or independent device verifier. The
 independent MLS send-verification gate remains closed.
+
+V13 stores a positive relay delivery order beside each exact, confirmed sender ACK without
+advancing the receive cursor. Completed recipient records already carried that order. The same
+owner/pin-validated native history now has a second, order-keyset page for in-memory reaction,
+edit, retraction and poll-vote precedence; timeline presentation still paginates by time. Older
+v12 sender rows have unknown order until their own exact echo or confirmed readback supplies it:
+no timestamp or UUID is promoted into an invented relay order. Until every completed row in a
+conversation has an order, that conversation temporarily keeps the old timestamp-based mutation
+projection. The SQLite schema/keyset was checked in isolation, but the new Rust/KMP code has not
+been compiled or exercised across devices here. This does not relax `verify_before_send`.
 
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
 devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted

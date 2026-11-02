@@ -436,7 +436,9 @@ fn authorized_title_index_is_atomic_with_ack_and_receive_and_rebuilt_on_v11_upgr
     // Emulate a previously created v11 SQLCipher file. Reopen backfills the two authorized
     // references, skips the false role and keeps the same OpenMLS signer and receive cursor.
     fixture.bob.store.connection().execute_batch(
-        "drop table mls_title_index; pragma user_version=11;"
+        "drop table mls_title_index; drop index mls_send_delivery_order_idx;
+         drop index mls_receive_delivery_history_idx;
+         alter table mls_send_outbox drop column delivery_order; pragma user_version=11;"
     ).unwrap();
     let migrated = fixture.bob.reopen();
     assert_eq!(migrated.signature_key(), fixture.bob.member.signature_key);
@@ -511,6 +513,92 @@ fn application_send_retry_multi_device_receive_and_own_echo_survive_restart() {
         Some((recent[0].created_at_us, recent[0].message_id)), 10).unwrap();
     assert_eq!(older.len(), 1);
     assert_eq!(older[0].message_id, [0x51; 16]);
+}
+
+#[test]
+fn sender_ack_and_opened_history_follow_relay_order_when_server_times_are_inverted() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let first_client = [0xa1; 16];
+    let first = fixture.alice.store.prepare_application(CONVERSATION, first_client,
+        &bound_content(CONVERSATION, first_client, "first"), welcome.group_id, 1, REVISION).unwrap();
+    let mut first_row = delivery(&first, &fixture.alice.member, [0xb1; 16], 30);
+    first_row.created_at_us += 100;
+    fixture.alice.store.acknowledge_application_ordered(first_client, first_row.message_id,
+        first_row.created_at_us, first_row.delivery_order, false).unwrap();
+    assert_eq!(fixture.alice.store.acknowledge_application_ordered(first_client,
+        first_row.message_id, first_row.created_at_us, 33, false),
+        Err(ApplicationError::ReplayConflict));
+    fixture.alice.store.acknowledge_application_ordered(first_client, first_row.message_id,
+        first_row.created_at_us, first_row.delivery_order, false).unwrap();
+    let bob_client = [0xe1; 16];
+    let bob_wire = fixture.bob.store.prepare_application(CONVERSATION, bob_client,
+        &bound_content(CONVERSATION, bob_client, "colliding order"),
+        welcome.group_id, 1, REVISION).unwrap();
+    let colliding = delivery(&bob_wire, &fixture.bob.member, [0xe2; 16], first_row.delivery_order);
+    assert_eq!(fixture.alice.store.stage_application(&colliding),
+        Err(ApplicationError::ReplayConflict), "A different sender cannot reuse our ACK's order");
+
+    let second_client = [0xa2; 16];
+    let second = fixture.alice.store.prepare_application(CONVERSATION, second_client,
+        &bound_content(CONVERSATION, second_client, "second"), welcome.group_id, 1, REVISION).unwrap();
+    let mut second_row = delivery(&second, &fixture.alice.member, [0xb2; 16], 31);
+    second_row.created_at_us = first_row.created_at_us - 50;
+    fixture.alice.store.acknowledge_application_ordered(second_client, second_row.message_id,
+        second_row.created_at_us, second_row.delivery_order, false).unwrap();
+    let reopened = fixture.alice.reopen();
+    assert!(reopened.has_complete_application_order(CONVERSATION).unwrap());
+    let time_sorted = reopened.application_history(CONVERSATION, None, 10).unwrap();
+    assert_eq!([time_sorted[0].message_id, time_sorted[1].message_id],
+        [first_row.message_id, second_row.message_id]);
+    let ordered = reopened.application_history_by_order(CONVERSATION, None, 10).unwrap();
+    assert_eq!([ordered[0].message_id, ordered[1].message_id],
+        [second_row.message_id, first_row.message_id]);
+    assert_eq!([ordered[0].delivery_order, ordered[1].delivery_order], [Some(31), Some(30)]);
+    assert_eq!(reopened.application_history_by_order(CONVERSATION, Some(31), 10).unwrap().len(), 1);
+    assert_eq!(reopened.application_cursor(CONVERSATION).unwrap(), None,
+        "A sender ACK must not skip the receive feed");
+    for row in [&first_row, &second_row] {
+        assert_eq!(fixture.bob.store.stage_application(row).unwrap().delivery_order,
+            Some(row.delivery_order));
+        fixture.bob.store.complete_application(row).unwrap();
+        fixture.alice.store.stage_application(row).unwrap();
+        fixture.alice.store.complete_application(row).unwrap();
+    }
+    assert_eq!(fixture.alice.reopen().application_history_by_order(CONVERSATION, None, 10)
+        .unwrap().len(), 2, "An own echo must not duplicate the sender history");
+    assert_eq!(fixture.alice.store.application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 31);
+}
+
+#[test]
+fn v12_sender_ack_order_stays_unknown_until_the_exact_readback_or_own_echo() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    let client = [0xc1; 16];
+    let prepared = fixture.alice.store.prepare_application(CONVERSATION, client,
+        &bound_content(CONVERSATION, client, "old sender row"), welcome.group_id, 1, REVISION).unwrap();
+    let row = delivery(&prepared, &fixture.alice.member, [0xd1; 16], 19);
+    fixture.alice.store.acknowledge_application(client, row.message_id, row.created_at_us,
+        false).unwrap();
+    fixture.alice.store.connection().execute_batch(
+        "drop index mls_send_delivery_order_idx; drop index mls_receive_delivery_history_idx;
+         alter table mls_send_outbox drop column delivery_order; pragma user_version=12;"
+    ).unwrap();
+    let upgraded = fixture.alice.reopen();
+    assert_eq!(upgraded.signature_key(), fixture.alice.member.signature_key);
+    assert!(!upgraded.has_complete_application_order(CONVERSATION).unwrap());
+    assert_eq!(upgraded.application_record(CONVERSATION, row.message_id).unwrap()
+        .unwrap().delivery_order, None);
+    assert!(matches!(upgraded.application_history_by_order(CONVERSATION, None, 10),
+        Err(ApplicationError::CorruptState)));
+    assert_eq!(upgraded.acknowledge_application_ordered(client, row.message_id,
+        row.created_at_us, 0, false), Err(ApplicationError::InvalidInput));
+    upgraded.acknowledge_application_ordered(client, row.message_id, row.created_at_us,
+        row.delivery_order, false).unwrap();
+    assert!(upgraded.has_complete_application_order(CONVERSATION).unwrap());
+    assert_eq!(upgraded.application_record(CONVERSATION, row.message_id).unwrap()
+        .unwrap().delivery_order, Some(row.delivery_order));
 }
 
 #[test]

@@ -19,9 +19,10 @@ import kotlinx.coroutines.yield
  * authorize an edit/deletion or contribute a ballot. Events are not timeline bubbles, search hits
  * or inbox previews.
  *
- * A page of old messages may have changes in ANY later native page. Walk from newest completed
- * history to the oldest selected target. This works on restart and after an uncertain sender
- * ACK; an eventual native index must retain these authenticated, owner/hide-aware semantics.
+ * A page of old messages may have changes in ANY later native page. Walk by the relay's
+ * committed delivery order (not createdAt/UUID) to the earliest selected target. The same native
+ * pin-checked history is used offline and after uncertain ACKs. Pre-v13 sender ACKs without a
+ * recovered order temporarily retain the old timestamp projection; never guess their order.
  */
 internal object MlsMessageMutationProjection {
     suspend fun apply(
@@ -52,42 +53,72 @@ internal object MlsMessageMutationProjection {
         }
         val targets = originals.filter(MessageActionPolicy::canReact).associateBy { it.id.value }
         if (targets.isEmpty()) return originals
+        val ordered = native.hasCompleteDeliveryOrder(userId, conversationId)
+        // The target must be read from this same owner-bound, pin-checked native history. A
+        // projected UI copy or a relay timestamp is not proof of its position in the feed.
+        val targetOrders = if (ordered) targets.mapValues { (_, target) ->
+            val record = native.authenticatedRecord(userId, conversationId, target.id.value)
+                ?.takeUnless { it.isHidden } ?: throw MlsContentRejected()
+            if (record.clientId != target.clientId.value || record.senderId != target.senderId.value ||
+                record.createdAt != target.sentAt || record.conversationId != conversationId
+            ) throw MlsContentRejected()
+            record.deliveryOrder?.takeIf { it > 0 } ?: throw MlsContentRejected()
+        } else emptyMap()
+        val oldestOrder = targetOrders.values.minOrNull()
         val oldest = targets.values.minWithOrNull(compareBy<Message> { it.sentAt }.thenBy { it.id.value })
             ?: return originals
         val end = MlsHistoryCursor(oldest.sentAt, oldest.id.value)
         // A null reaction and an empty ballot are real removals, not absent entries. The first
-        // VALID event in descending server-frozen history wins for each (message, account).
+        // VALID event in descending server-frozen delivery order wins for each (message, account).
         val reactions = mutableMapOf<String, MutableMap<UserId, String?>>()
         val edits = mutableMapOf<String, Message>()
         val retractions = mutableMapOf<String, Message>()
         val pollVotes = mutableMapOf<String, MutableMap<UserId, List<String>>>()
         var cursor: MlsHistoryCursor? = null
+        var orderCursor: Long? = null
         while (true) {
             if (owner.userId.value != userId) throw CancellationException("MLS mutation owner changed")
-            val rows = native.history(userId, conversationId, cursor, PAGE_SIZE)
+            val rows = if (ordered) native.historyByDeliveryOrder(userId, conversationId, orderCursor, PAGE_SIZE)
+                else native.history(userId, conversationId, cursor, PAGE_SIZE)
             if (rows.size > PAGE_SIZE) throw MlsContentRejected()
             for (row in rows) {
                 val position = MlsHistoryCursor(row.createdAt, row.messageId)
-                if (cursor != null && (position.createdAt > cursor.createdAt ||
-                    position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
-                ) throw MlsContentRejected()
-                if (!after(position, end)) {
-                    return materialize(originals, userId, reactions, edits, retractions, pollVotes)
+                if (ordered) {
+                    val order = row.deliveryOrder?.takeIf { it > 0 } ?: throw MlsContentRejected()
+                    if (orderCursor != null && order >= orderCursor) throw MlsContentRejected()
+                    if (oldestOrder == null) throw MlsContentRejected()
+                    if (order <= oldestOrder) {
+                        return materialize(originals, userId, reactions, edits, retractions, pollVotes)
+                    }
+                    orderCursor = order
+                } else {
+                    // Only an old v12 sender row without order can reach this compatibility path.
+                    if (cursor != null && !before(position, cursor)) throw MlsContentRejected()
+                    if (!after(position, end)) {
+                        return materialize(originals, userId, reactions, edits, retractions, pollVotes)
+                    }
+                    cursor = position
                 }
-                cursor = position
                 val event = row.toVisibleMessage(conversationId) ?: continue
+                fun afterTarget(target: Message): Boolean = if (ordered) {
+                    val order = row.deliveryOrder ?: throw MlsContentRejected()
+                    order > (targetOrders[target.id.value] ?: throw MlsContentRejected())
+                } else after(position, MlsHistoryCursor(target.sentAt, target.id.value))
                 when (val content = event.content) {
                     is MessageContent.Reaction -> {
                         val target = targets[content.targetMessageId.value] ?: continue
-                        if (!after(position, MlsHistoryCursor(target.sentAt, target.id.value))) continue
+                        if (!afterTarget(target)) continue
                         val choices = reactions.getOrPut(target.id.value) { mutableMapOf() }
                         if (!choices.containsKey(event.senderId)) choices[event.senderId] = content.emoji
                     }
                     is MessageContent.Edit -> {
+                        // Commit order wins, but a wildly reversed timestamp is not a way to
+                        // evade the edit/delete time window. Bound both directions of skew.
                         val target = targets[content.targetMessageId.value] ?: continue
                         if (edits.containsKey(target.id.value) || event.senderId != target.senderId ||
-                            !after(position, MlsHistoryCursor(target.sentAt, target.id.value)) ||
+                            !afterTarget(target) ||
                             !MessageActionPolicy.canEdit(target, event.senderId, event.sentAt) ||
+                            target.sentAt - event.sentAt >= MessageActionPolicy.EDIT_WINDOW ||
                             content.newText == null && target.content is MessageContent.Text
                         ) continue
                         edits[target.id.value] = event
@@ -95,15 +126,16 @@ internal object MlsMessageMutationProjection {
                     is MessageContent.Retraction -> {
                         val target = targets[content.targetMessageId.value] ?: continue
                         if (retractions.containsKey(target.id.value) || event.senderId != target.senderId ||
-                            !after(position, MlsHistoryCursor(target.sentAt, target.id.value)) ||
-                            !MessageActionPolicy.canDeleteForEveryone(target, event.senderId, event.sentAt)
+                            !afterTarget(target) ||
+                            !MessageActionPolicy.canDeleteForEveryone(target, event.senderId, event.sentAt) ||
+                            target.sentAt - event.sentAt >= MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW
                         ) continue
                         retractions[target.id.value] = event
                     }
                     is MessageContent.PollVote -> {
                         val target = targets[content.targetMessageId.value] ?: continue
                         val poll = (target.content as? MessageContent.Poll)?.poll ?: continue
-                        if (!after(position, MlsHistoryCursor(target.sentAt, target.id.value)) ||
+                        if (!afterTarget(target) ||
                             MlsPollContent.canonicalChoices(poll, content.optionIds) != content.optionIds
                         ) continue
                         val votes = pollVotes.getOrPut(target.id.value) { mutableMapOf() }
@@ -123,6 +155,8 @@ internal object MlsMessageMutationProjection {
 
     private fun after(a: MlsHistoryCursor, b: MlsHistoryCursor): Boolean =
         a.createdAt > b.createdAt || a.createdAt == b.createdAt && a.messageId > b.messageId
+
+    private fun before(a: MlsHistoryCursor, b: MlsHistoryCursor): Boolean = after(b, a)
 
     private fun materialize(
         items: List<Message>, userId: String, reactions: Map<String, Map<UserId, String?>>,

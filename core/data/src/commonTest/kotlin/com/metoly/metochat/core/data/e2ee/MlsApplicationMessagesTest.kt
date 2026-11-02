@@ -163,7 +163,7 @@ internal class MlsApplicationMessagesTest {
             SealedContent.Context(conversation, "20000000-0000-4000-8000-000000000012")),
             requireNotNull(remote.current))
         native.acknowledge(malformedClient, "10000000-0000-4000-8000-000000000011",
-            Instant.parse("2026-12-08T12:00:00Z"), false)
+            Instant.parse("2026-12-08T12:00:00Z"), 2, false)
         assertEquals(AppResult.Failure(LocalChatExportError.Unavailable),
             service.exportLocalTranscript(conversation))
         owner.userId.value = null
@@ -296,7 +296,7 @@ internal class MlsApplicationMessagesTest {
         runCurrent()
         fun result() = assertIs<MessageContent.Poll>(assertNotNull(service.loadedMessage(pollId)).content).poll
         assertEquals(listOf(0, 1), result().options.map { it.votes },
-            "An event predating its target cannot contribute a ballot")
+            "A later relay-ordered vote supersedes the earlier vote despite their timestamps")
         val aliceId = "33333333-2222-3333-4444-555555555555"
         val aliceClient = "33333333-2222-3333-4444-666666666666"
         remote.rows += remote.row(aliceId, aliceClient, conversation, alice,
@@ -575,6 +575,28 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun greatlyReversedRelayTimestampCannotBypassEditWindowEvenIfOrderIsLater() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "original"))
+        val targetId = remote.rows.single().id
+        watch(service)
+        remote.onSend = {
+            val prepared = remote.sent.last()
+            remote.rows += remote.row(
+                "99999999-9999-9999-9999-000000000003", prepared.clientId,
+                conversation, alice, senderDeviceId = device, wire = prepared.wire,
+                createdAt = Instant.parse("2026-12-08T11:40:00Z"),
+            ).copy(roster = prepared.roster)
+        }
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendEdit(
+            targetId, "impossible timestamp", alice, Instant.parse("2026-12-08T12:05:00Z"),
+            "55555555-5555-5555-5555-555555555555"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("original"), service.loadedMessage(targetId)?.content)
+    }
+
+    @Test
     fun incomingAuthenticatedPeerEditChangesTheOriginalWithoutAnExtraBubbleOrWidgetEntry() = runTest {
         val targetId = "11111111-2222-3333-4444-555555555555"
         val targetClient = "11111111-2222-3333-4444-666666666666"
@@ -637,6 +659,83 @@ internal class MlsApplicationMessagesTest {
         assertTrue("new outside window" in transcript)
         assertFalse("old outside window" in transcript)
         assertTrue("later 105" in transcript, "export must page beyond the visible chat window")
+    }
+
+    @Test
+    fun editsReactionsAndRetractionsFollowRelayOrderEvenWhenTimestampsRunBackwards() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        val reactionId = "22222222-2222-3333-4444-555555555555"
+        val reactionClient = "22222222-2222-3333-4444-666666666666"
+        val editId = "33333333-2222-3333-4444-555555555555"
+        val editClient = "33333333-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:05:00Z"))
+        native.incomingContent[targetId] = text(targetClient, "original")
+        remote.rows += remote.row(reactionId, reactionClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:04:00Z"))
+        native.incomingContent[reactionId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(targetId), "👍"),
+            SealedContent.Context(conversation, reactionClient))
+        remote.rows += remote.row(editId, editClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:03:00Z"))
+        native.incomingContent[editId] = SealedContent.encodeMls(
+            MessageContent.Edit(MessageId(targetId), "edited after original"),
+            SealedContent.Context(conversation, editClient))
+        val service = service()
+        val results = watch(service)
+        val target = assertNotNull(service.loadedMessage(targetId))
+        assertEquals(MessageContent.Text("edited after original"), target.content)
+        assertEquals(listOf(MessageReaction(UserId(bob), "👍")), target.reactions)
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<MessageTimeline>>(
+            results.last()).data.messages.map { it.id.value })
+        assertEquals(listOf(3L, 2L, 1L), native.historyByDeliveryOrder(
+            alice, conversation, null, 10).map { it.deliveryOrder })
+        val removedId = "44444444-2222-3333-4444-555555555555"
+        val removedClient = "44444444-2222-3333-4444-666666666666"
+        remote.rows += remote.row(removedId, removedClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[removedId] = SealedContent.encodeMls(
+            MessageContent.Retraction(MessageId(targetId)),
+            SealedContent.Context(conversation, removedClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Deleted, service.loadedMessage(targetId)?.content)
+        val cold = service()
+        watch(cold)
+        assertEquals(MessageContent.Deleted, cold.loadedMessage(targetId)?.content,
+            "Cold-start projection must use the same authenticated relay order")
+    }
+
+    @Test
+    fun latestPollVoteIsTheLastRelayOrderNotTheLargestTimestampOrUuid() = runTest {
+        val pollId = "33333333-2222-3333-4444-555555555555"
+        val pollClient = "33333333-2222-3333-4444-666666666666"
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Which?", listOf("First", "Second"), multiple = false), pollClient))
+        remote.rows += remote.row(pollId, pollClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:05:00Z"))
+        native.incomingContent[pollId] = SealedContent.encodeMls(
+            poll, SealedContent.Context(conversation, pollClient))
+        val firstId = "55555555-2222-3333-4444-555555555555"
+        val firstClient = "55555555-2222-3333-4444-666666666666"
+        remote.rows += remote.row(firstId, firstClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:04:00Z"))
+        native.incomingContent[firstId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(poll.poll.options.first().id)),
+            SealedContent.Context(conversation, firstClient))
+        val secondId = "11111111-2222-3333-4444-555555555555"
+        val secondClient = "11111111-2222-3333-4444-666666666666"
+        remote.rows += remote.row(secondId, secondClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:03:00Z"))
+        native.incomingContent[secondId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(poll.poll.options.last().id)),
+            SealedContent.Context(conversation, secondClient))
+        val service = service()
+        watch(service)
+        val result = assertIs<MessageContent.Poll>(assertNotNull(service.loadedMessage(pollId)).content).poll
+        assertEquals(listOf(0, 1), result.options.map { it.votes })
+        assertEquals(listOf(false, false), result.options.map { it.selected })
     }
 
     @Test
