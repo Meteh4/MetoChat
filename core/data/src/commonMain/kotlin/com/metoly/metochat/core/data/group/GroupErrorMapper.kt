@@ -22,6 +22,7 @@ internal fun Throwable.toGroupError(): GroupError = when (this) {
         is RemoteFailure.Domain -> when (failure.code) {
             RemoteErrorCodes.CONVERSATION_NOT_FOUND,
             RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND -> GroupError.NotFound
+            RemoteErrorCodes.DEVICE_SESSION_ENDED,
             RemoteErrorCodes.MLS_DEVICE_SESSION_REQUIRED -> GroupError.SessionExpired
             RemoteErrorCodes.MLS_EPOCH_CHANGED -> GroupError.AwaitingEncryption
             RemoteErrorCodes.MLS_ROSTER_CHANGED,
