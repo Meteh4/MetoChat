@@ -188,6 +188,12 @@ internal class MlsApplicationMessagesTest {
             ?.toMessage(conversation)?.content, "The original encrypted media key is never rewritten")
         assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendEdit(
             targetId, "too late", alice, Instant.parse("2026-12-08T12:16:00Z")))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendRetraction(targetId, alice,
+            Instant.parse("2026-12-08T12:06:00Z"),
+            "77777777-7777-7777-7777-777777777777"))
+        assertEquals(MessageContent.Deleted, service.loadedMessage(targetId)?.content)
+        assertEquals(original, native.authenticatedRecord(alice, conversation, targetId)
+            ?.toMessage(conversation)?.content, "Retraction never removes the original encrypted media key")
     }
 
     @Test
@@ -298,7 +304,7 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
-    fun reactionThatPredatesItsOwnTargetCannotBeProjectedEvenIfAnotherSelectedTargetIsOlder() = runTest {
+    fun mutationThatPredatesItsOwnTargetCannotBeProjectedEvenIfAnotherSelectedTargetIsOlder() = runTest {
         val oldId = "11111111-2222-3333-4444-555555555555"
         val oldClient = "11111111-2222-3333-4444-666666666666"
         val newerId = "33333333-2222-3333-4444-555555555555"
@@ -312,12 +318,20 @@ internal class MlsApplicationMessagesTest {
         native.incomingContent[reactionId] = SealedContent.encodeMls(
             MessageContent.Reaction(MessageId(newerId), "❤️"),
             SealedContent.Context(conversation, reactionClient))
+        val earlyDeleteId = "22222222-2222-3333-4444-555555555556"
+        val earlyDeleteClient = "22222222-2222-3333-4444-666666666667"
+        remote.rows += remote.row(earlyDeleteId, earlyDeleteClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:01Z"))
+        native.incomingContent[earlyDeleteId] = SealedContent.encodeMls(
+            MessageContent.Retraction(MessageId(newerId)),
+            SealedContent.Context(conversation, earlyDeleteClient))
         remote.rows += remote.row(newerId, newerClient, conversation, bob,
             createdAt = Instant.parse("2026-12-08T12:02:00Z"))
         native.incomingContent[newerId] = text(newerClient, "newer")
         val observed = watch(service())
         val messages = assertIs<AppResult.Success<MessageTimeline>>(observed.last()).data.messages
         assertEquals(listOf(newerId, oldId), messages.map { it.id.value })
+        assertEquals(MessageContent.Text("newer"), messages.first().content)
         assertTrue(messages.all { it.reactions.isEmpty() })
     }
 
@@ -341,6 +355,141 @@ internal class MlsApplicationMessagesTest {
         assertFailsWith<MlsContentRejected> {
             opened(MessageContent.Edit(target, "new text"), quote).toMessage(conversation)
         }
+    }
+
+    @Test
+    fun incomingRetractionCannotCarryMalformedTargetAQuoteOrMentions() {
+        val eventId = "33333333-4444-4444-4444-444444444444"
+        val eventClient = "55555555-4444-4444-4444-444444444444"
+        val row = remote.row(eventId, eventClient, conversation, bob)
+        val target = MessageId("11111111-2222-3333-4444-555555555555")
+        fun opened(value: MessageContent.Retraction, reply: ReplyPreview? = null,
+                   mentions: List<UserId> = emptyList()): MlsOpenedApplicationMessage =
+            MlsOpenedApplicationMessage(row.id, conversation, row.clientId, bob,
+                row.senderDeviceId, groupId, 1, row.createdAt, SealedContent.encodeMls(
+                    value, SealedContent.Context(conversation, row.clientId), reply, mentions))
+        assertFailsWith<MlsContentRejected> {
+            opened(MessageContent.Retraction(MessageId("not-a-uuid"))).toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(MessageContent.Retraction(MessageId(eventId))).toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(MessageContent.Retraction(target), ReplyPreview(target, UserId(bob),
+                MessageKind.Text, "quoted")).toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(MessageContent.Retraction(target), mentions = listOf(UserId(alice)))
+                .toMessage(conversation)
+        }
+    }
+
+    @Test
+    fun ownRetractionProducesATombstoneWithoutLeakingOldTextOrUsingLegacyDeletion() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "private original"))
+        val targetId = remote.rows.single().id
+        val observed = watch(service)
+        val now = Instant.parse("2026-12-08T12:05:00Z")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, "55555555-5555-5555-5555-555555555555",
+            MessageContent.Retraction(MessageId(targetId))))
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired), service.sendRetraction(
+            targetId, alice, now, "55555555-5555-5555-5555-555555555555"))
+        verified = true
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendEdit(targetId, "private updated", alice, now,
+            "55555555-5555-5555-5555-555555555555"))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendReaction(targetId, "👍", alice,
+            "66666666-6666-6666-6666-666666666666"))
+        assertEquals(AppResult.Success(Unit), service.setStarred(targetId, true))
+        val deleted = assertIs<MlsTextSendOutcome.Confirmed>(service.sendRetraction(targetId, alice, now,
+            "77777777-7777-7777-7777-777777777777"))
+        assertEquals(MessageContent.Retraction(MessageId(targetId)), native.authenticatedRecord(
+            alice, conversation, deleted.messageId)?.toMessage(conversation)?.content)
+        assertNull(service.loadedMessage(deleted.messageId), "A retraction cannot be a second chat bubble")
+        val message = assertNotNull(service.loadedMessage(targetId))
+        assertEquals(MessageContent.Deleted, message.content)
+        assertNull(message.editedAt)
+        assertTrue(message.reactions.isEmpty())
+        assertEquals(MessageContent.Deleted, assertIs<AppResult.Success<List<Message>>>(
+            service.starred(null, 10)).data.single().content)
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.map { it.id.value })
+        assertTrue(assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "private updated", null)).data.items.isEmpty())
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendEdit(
+            targetId, "cannot revive", alice, now))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendReaction(
+            targetId, "❤️", alice))
+        assertEquals(MessageContent.Text("private original"), native.authenticatedRecord(
+            alice, conversation, targetId)?.toMessage(conversation)?.content)
+        assertEquals(4, remote.sent.size)
+    }
+
+    @Test
+    fun aRelayAckAfterTheDeleteWindowCannotReportACompletedRetraction() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendText(conversation, client, "original"))
+        val targetId = remote.rows.single().id
+        watch(service)
+        remote.onSend = {
+            val prepared = remote.sent.last()
+            remote.rows += remote.row("99999999-9999-9999-9999-000000000002",
+                prepared.clientId, conversation, alice, senderDeviceId = device,
+                wire = prepared.wire, createdAt = Instant.parse("2026-12-10T12:01:00Z"),
+            ).copy(roster = prepared.roster)
+        }
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendRetraction(
+            targetId, alice, Instant.parse("2026-12-08T12:05:00Z"),
+            "55555555-5555-5555-5555-555555555555"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("original"), service.loadedMessage(targetId)?.content)
+    }
+
+    @Test
+    fun recipientAppliesOnlyTheAuthorsInWindowRetractionWithoutAnExtraMessage() = runTest {
+        val targetId = "11111111-2222-3333-4444-555555555555"
+        val targetClient = "11111111-2222-3333-4444-666666666666"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "visible only until withdrawn")
+        val service = service()
+        val observed = watch(service)
+        fun append(id: String, clientId: String, senderId: String, createdAt: Instant) {
+            remote.rows += remote.row(id, clientId, conversation, senderId, createdAt = createdAt)
+            native.incomingContent[id] = SealedContent.encodeMls(
+                MessageContent.Retraction(MessageId(targetId)), SealedContent.Context(conversation, clientId))
+        }
+        append("22222222-2222-3333-4444-555555555555",
+            "22222222-2222-3333-4444-666666666666", alice,
+            Instant.parse("2026-12-08T12:01:00Z"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("visible only until withdrawn"),
+            service.loadedMessage(targetId)?.content, "A different MLS signer cannot retract Bob's message")
+        append("33333333-2222-3333-4444-555555555555",
+            "33333333-2222-3333-4444-666666666666", bob,
+            Instant.parse("2026-12-10T12:01:00Z"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(MessageContent.Text("visible only until withdrawn"),
+            service.loadedMessage(targetId)?.content, "A late event cannot erase an old message")
+        val validId = "44444444-2222-3333-4444-555555555555"
+        append(validId, "44444444-2222-3333-4444-666666666666", bob,
+            Instant.parse("2026-12-08T12:02:00Z"))
+        changes.tryEmit(Unit)
+        runCurrent()
+        val tombstone = assertNotNull(service.loadedMessage(targetId))
+        assertEquals(MessageContent.Deleted, tombstone.content)
+        assertEquals(MessageContent.Deleted, MlsMessageMutationProjection.apply(native, owner, alice,
+            conversation, listOf(tombstone)).single().content,
+            "Reprojecting a previously deleted older page must not restore its old body")
+        assertEquals(listOf(targetId), assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.map { it.id.value })
+        assertFalse(service.hasAuthenticatedMessage(conversation, validId) == true)
+        assertEquals(listOf(targetId), NativeMlsWidgetMetadataSource(native, owner)
+            .recent(alice, listOf(conversation), 5).single().incoming.map { it.messageId })
     }
 
     @Test

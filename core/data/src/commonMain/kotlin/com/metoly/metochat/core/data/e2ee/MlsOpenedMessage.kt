@@ -57,6 +57,10 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
                 (edit.newText == null || MessageValidator.validate(edit.newText) == null &&
                     MessageValidator.normalize(edit.newText) == edit.newText)
         }
+        is MessageContent.Retraction -> value.takeIf { event ->
+            opened.replyTo == null && opened.mentions.isEmpty() &&
+                validMlsActionTarget(event.targetMessageId, messageId)
+        }
         is MessageContent.System -> value.takeIf {
             val event = it.event
             event.actorName.isEmpty() && event.memberName.isEmpty() &&

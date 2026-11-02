@@ -381,6 +381,25 @@ internal class MlsApplicationMessages(
             expectedOwnerId = userId, edit = true, editAt = now)
     }
 
+    /** Delete an own message for everyone by sealing only its target ID. The original ciphertext
+     * and Storage objects remain intact; recipients project a visible tombstone from this event. */
+    suspend fun sendRetraction(
+        messageId: String, expectedOwnerId: String, now: Instant,
+        clientId: String = Uuid.random().toString(),
+    ): MlsTextSendOutcome {
+        val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        val target = authenticatedForwardSource(messageId, userId)
+            ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        if (now < target.sentAt || !MessageActionPolicy.canDeleteForEveryone(target, UserId(userId), now)) {
+            return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        }
+        if (owner.userId.value != userId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        return sendContent(target.conversationId.value, clientId,
+            MessageContent.Retraction(target.id), null, emptyList(), media = false,
+            expectedOwnerId = userId, retract = true, retractAt = now)
+    }
+
     /** Recover a title whose immutable wire reached the relay but whose ACK was lost locally.
      * No call on this path can prepare or transmit a wire. In particular, a later demotion or
      * unverified current roster cannot retroactively invalidate a previously authorized send. */
@@ -494,6 +513,7 @@ internal class MlsApplicationMessages(
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
         expectedOwnerId: String? = null, groupTitle: Boolean = false, groupPhoto: Boolean = false,
         reaction: Boolean = false, edit: Boolean = false, editAt: Instant? = null,
+        retract: Boolean = false, retractAt: Instant? = null,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (expectedOwnerId != null && userId != expectedOwnerId) {
@@ -516,18 +536,23 @@ internal class MlsApplicationMessages(
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
-            is MessageContent.Reaction -> if (reaction && !edit && !media && !groupTitle && !groupPhoto &&
+            is MessageContent.Reaction -> if (reaction && !edit && !retract && !media && !groupTitle && !groupPhoto &&
                 replyTo == null && mentions.isEmpty() &&
                 plaintext.targetMessageId.value.isNotBlank() &&
                 (plaintext.emoji == null || MessageActionPolicy.isValidReactionEmoji(plaintext.emoji) &&
                     MessageActionPolicy.canonicalizeReactionEmoji(plaintext.emoji) == plaintext.emoji)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
-            is MessageContent.Edit -> if (edit && !reaction && !media && !groupTitle && !groupPhoto &&
+            is MessageContent.Edit -> if (edit && !reaction && !retract && !media && !groupTitle && !groupPhoto &&
                 replyTo == null && mentions.isEmpty() &&
                 runCatching { Uuid.parse(plaintext.targetMessageId.value).toString() ==
                     plaintext.targetMessageId.value }.getOrDefault(false) &&
                 (plaintext.newText == null || MessageValidator.validate(plaintext.newText) == null &&
                     MessageValidator.normalize(plaintext.newText) == plaintext.newText)
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+            is MessageContent.Retraction -> if (retract && !reaction && !edit && !media &&
+                !groupTitle && !groupPhoto && replyTo == null && mentions.isEmpty() &&
+                runCatching { Uuid.parse(plaintext.targetMessageId.value).toString() ==
+                    plaintext.targetMessageId.value }.getOrDefault(false)
             ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.System -> if (!media && replyTo == null && mentions.isEmpty() &&
                 plaintext.event.actorName.isEmpty() && plaintext.event.memberName.isEmpty() &&
@@ -572,10 +597,11 @@ internal class MlsApplicationMessages(
                     // A local hide can race the earlier UI/source preflight. Reopen the immutable
                     // authenticated target under the SAME lock used by hide/sync before preparing
                     // a new ratchet step. An already committed attempt retries only its exact wire.
-                    if (reaction || edit) {
+                    if (reaction || edit || retract) {
                         val targetId = when (supported) {
                             is MessageContent.Reaction -> supported.targetMessageId.value
                             is MessageContent.Edit -> supported.targetMessageId.value
+                            is MessageContent.Retraction -> supported.targetMessageId.value
                             else -> return@withLock MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
                         }
                         val original = try {
@@ -593,7 +619,9 @@ internal class MlsApplicationMessages(
                             edit && (editAt == null || editAt < original.sentAt ||
                                 !MessageActionPolicy.canEdit(original, UserId(userId), editAt) ||
                                 (supported as MessageContent.Edit).newText == null &&
-                                    original.content is MessageContent.Text)
+                                    original.content is MessageContent.Text) ||
+                            retract && (retractAt == null || retractAt < original.sentAt ||
+                                !MessageActionPolicy.canDeleteForEveryone(original, UserId(userId), retractAt))
                         ) return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
                     }
                     // The old verify-before-send policy is not a UI decoration. An initial Welcome
@@ -668,8 +696,8 @@ internal class MlsApplicationMessages(
                             metadataAckError(userId, conversationId, clientId, result.messageId, supported)
                                 ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
-                        if (edit) {
-                            editAckError(userId, conversationId, clientId, result.messageId, supported)
+                        if (edit || retract) {
+                            mutationAckError(userId, conversationId, clientId, result.messageId, supported)
                                 ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
                         // The native acknowledgment has durably attached the server ID/time to local
@@ -898,7 +926,8 @@ internal class MlsApplicationMessages(
                 }
             ) throw MlsContentRejected()
             val base = rows.mapNotNull { it.toVisibleMessage(it.conversationId) }
-                .filterNot { it.content is MessageContent.Reaction || it.content is MessageContent.Edit }
+                .filterNot { it.content is MessageContent.Reaction || it.content is MessageContent.Edit ||
+                    it.content is MessageContent.Retraction }
             val projected = mutableMapOf<String, Message>()
             for ((conversationId, selected) in base.groupBy { it.conversationId.value }) {
                 for (message in MlsMessageMutationProjection.apply(native, owner, userId,
@@ -935,7 +964,8 @@ internal class MlsApplicationMessages(
                 val visible = record.toVisibleMessage(conversationId)
                 if (owner.userId.value == userId) {
                     (visible != null && visible.content !is MessageContent.Reaction &&
-                        visible.content !is MessageContent.Edit) || allowSuppressedTitle
+                        visible.content !is MessageContent.Edit &&
+                        visible.content !is MessageContent.Retraction) || allowSuppressedTitle
                 } else null
             }
         } catch (cancelled: CancellationException) {
@@ -1037,7 +1067,8 @@ internal class MlsApplicationMessages(
                         cursor = position
                         scanned++
                         if (message != null && message.content !is MessageContent.Reaction &&
-                            message.content !is MessageContent.Edit
+                            message.content !is MessageContent.Edit &&
+                            message.content !is MessageContent.Retraction
                         ) candidates += position to message
                     }
                     val projected = MlsMessageMutationProjection.apply(native, owner, userId,
@@ -1854,7 +1885,8 @@ internal class MlsApplicationMessages(
                 val message = row.toVisibleMessage(conversationId)
                 cursor = position
                 if (message != null && message.content !is MessageContent.Reaction &&
-                    message.content !is MessageContent.Edit) items += message
+                    message.content !is MessageContent.Edit &&
+                    message.content !is MessageContent.Retraction) items += message
                 if (items.size == wanted) {
                     return VisibleHistoryPage(items, cursor, index < rows.lastIndex || rows.size == PAGE_SIZE)
                 }
@@ -1927,13 +1959,17 @@ internal class MlsApplicationMessages(
         return if (exactMetadata && owner.userId.value == userId) null else MessageError.ConfirmationUnknown
     }
 
-    /** The relay's server-frozen time can cross the edit window after local preflight. Never
-     * claim a delivered-but-ineligible edit changed the target; recipients use the same rule. */
-    private suspend fun editAckError(
+    /** Relay-frozen time can cross an edit/delete window after local preflight. Never claim a
+     * delivered-but-ineligible event changed the target; recipients use the same policy. */
+    private suspend fun mutationAckError(
         userId: String, conversationId: String, clientId: String, messageId: String,
         expected: MessageContent,
     ): MessageError? {
-        val requested = expected as? MessageContent.Edit ?: return MessageError.ConfirmationUnknown
+        val targetId = when (expected) {
+            is MessageContent.Edit -> expected.targetMessageId
+            is MessageContent.Retraction -> expected.targetMessageId
+            else -> return MessageError.ConfirmationUnknown
+        }
         val event = try {
             native.authenticatedRecord(userId, conversationId, messageId)
                 ?.toVisibleMessage(conversationId)
@@ -1947,7 +1983,7 @@ internal class MlsApplicationMessages(
             event.senderId.value != userId || event.content != expected
         ) return MessageError.ConfirmationUnknown
         val target = try {
-            native.authenticatedRecord(userId, conversationId, requested.targetMessageId.value)
+            native.authenticatedRecord(userId, conversationId, targetId.value)
                 ?.toVisibleMessage(conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1955,12 +1991,17 @@ internal class MlsApplicationMessages(
             return MessageError.ConfirmationUnknown
         } ?: return MessageError.ConfirmationUnknown
         if (owner.userId.value != userId) return MessageError.SessionExpired
-        if (target.id != requested.targetMessageId || target.sentAt > event.sentAt ||
-            target.sentAt == event.sentAt && target.id.value >= event.id.value ||
-            !MessageActionPolicy.canEdit(target, UserId(userId), event.sentAt) ||
-            requested.newText == null && target.content is MessageContent.Text
+        if (target.id != targetId || target.sentAt > event.sentAt ||
+            target.sentAt == event.sentAt && target.id.value >= event.id.value
         ) return MessageError.ActionNotAllowed
-        return null
+        val authorized = when (expected) {
+            is MessageContent.Edit -> MessageActionPolicy.canEdit(target, UserId(userId), event.sentAt) &&
+                (expected.newText != null || target.content !is MessageContent.Text)
+            is MessageContent.Retraction -> MessageActionPolicy.canDeleteForEveryone(
+                target, UserId(userId), event.sentAt)
+            else -> false
+        }
+        return if (authorized) null else MessageError.ActionNotAllowed
     }
 
     private fun sameAttempt(

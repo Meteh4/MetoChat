@@ -7,8 +7,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * What a message carries. Ordinary chat subtypes match `public.message_kind` of the legacy
- * database. [Reaction] and [Edit] are MLS-only application events sealed as opaque bytes; they
- * never enter that table or become public kinds/sidecars. Older MLS readers must not display
+ * database. [Reaction], [Edit] and [Retraction] are MLS-only application events sealed as opaque
+ * bytes; they never enter that table or become public kinds/sidecars. Older readers must not display
  * unknown events.
  */
 @Serializable
@@ -61,6 +61,11 @@ public sealed interface MessageContent {
     @Serializable
     public data class Edit(val targetMessageId: MessageId, val newText: String?) : MessageContent
 
+    /** MLS-only, signer-attributed delete-for-everyone event. The original encrypted row and
+     * media objects remain in protected history; this is a visible tombstone, not key erasure. */
+    @Serializable
+    public data class Retraction(val targetMessageId: MessageId) : MessageContent
+
     /** Legacy server-authored membership activity or a native-authenticated MLS title change. */
     @Serializable
     public data class System(val event: GroupMembershipEvent) : MessageContent
@@ -106,7 +111,7 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Sticker -> MessageKind.Sticker
         is MessageContent.Poll -> MessageKind.Poll
         // Protected application events, not public kinds or plaintext sidecars.
-        is MessageContent.Reaction, is MessageContent.Edit -> MessageKind.System
+        is MessageContent.Reaction, is MessageContent.Edit, is MessageContent.Retraction -> MessageKind.System
         is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted

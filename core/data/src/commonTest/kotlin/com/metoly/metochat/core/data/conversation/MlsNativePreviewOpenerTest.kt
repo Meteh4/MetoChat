@@ -227,6 +227,25 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun inboxUsesTheOriginalIdAndDeletedKindAfterAnAuthenticatedRetraction() = runTest {
+        completed()
+        val eventId = "77777777-7777-7777-7777-777777777777"
+        val eventClient = "88888888-8888-8888-8888-888888888888"
+        val event = remote.row(eventId, eventClient, chat, peer,
+            createdAt = Instant.parse("2026-12-08T14:01:00Z"), deliveryOrder = 2)
+        native.incomingContent[eventId] = SealedContent.encodeMls(
+            MessageContent.Retraction(MessageId(id)), SealedContent.Context(chat, eventClient))
+        native.stage(me, event)
+        native.complete(me, event)
+        network.isOnline.value = false
+        val opened = opener().open(preview())
+        assertEquals(id, opened.lastMessage?.id?.value)
+        assertEquals(MessageKind.Deleted, opened.lastMessage?.kind)
+        assertEquals("", opened.lastMessage?.text)
+        assertEquals(date, opened.lastMessage?.sentAt)
+    }
+
+    @Test
     fun localHideRemovesThePreviewWithoutResurrectingServerTextAndFindsTheNextVisibleRow() = runTest {
         completed()
         network.isOnline.value = false

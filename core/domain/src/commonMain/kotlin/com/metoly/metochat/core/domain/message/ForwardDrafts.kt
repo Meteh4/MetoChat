@@ -46,6 +46,7 @@ internal suspend fun forwardDraftOf(
     is MessageContent.System,
     is MessageContent.Reaction,
     is MessageContent.Edit,
+    is MessageContent.Retraction,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Success(null)
@@ -118,6 +119,7 @@ internal suspend fun resentDraftOf(
     is MessageContent.System,
     is MessageContent.Reaction,
     is MessageContent.Edit,
+    is MessageContent.Retraction,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Failure(MessageError.ActionNotAllowed)

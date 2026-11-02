@@ -2997,6 +2997,38 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `native MLS delete for everyone makes a tombstone without the legacy delete RPC or Storage deletion`() = runTest {
+        mlsRemote.protectedConversations += CONVERSATION
+        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
+        val relay = FakeMlsApplicationRemote(ME, groupId)
+        var verified = true
+        val mls = MlsApplicationMessages(
+            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> verified },
+            owner, backgroundScope, verifiedForSend = { _, _ -> verified },
+        )
+        val repository = repository(mlsMessages = mls, clock = object : Clock {
+            override fun now(): Instant = Instant.parse("2026-12-08T12:05:00Z")
+        })
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Confidential original"))
+        runCurrent()
+        val id = latest.messages.single().id
+        verified = false
+        assertEquals(AppResult.Failure(MessageError.VerificationRequired),
+            repository.deleteMessageForEveryone(id))
+        verified = true
+        assertEquals(AppResult.Success(Unit), repository.deleteMessageForEveryone(id))
+        runCurrent()
+        assertEquals(MessageContent.Deleted, latest.messages.single().content)
+        assertEquals(2, relay.sent.size)
+        assertTrue(remote.deletionCalls.isEmpty())
+        assertTrue(media.deletedPaths.isEmpty())
+        assertTrue(messageDao.sortKeys(CONVERSATION).isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
     fun reactionsAreStored() = runTest {
         remote.storeFromPeer("Look")
         val repository = repository()

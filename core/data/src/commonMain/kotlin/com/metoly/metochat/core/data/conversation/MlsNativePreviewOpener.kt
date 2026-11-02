@@ -113,6 +113,7 @@ internal class MlsNativePreviewOpener(
                 cursor = position
                 if (visible != null && visible.content !is MessageContent.Reaction &&
                     visible.content !is MessageContent.Edit &&
+                    visible.content !is MessageContent.Retraction &&
                     senderBelongsToConversation(visible, conversation, userId)) {
                     ensureOwner(userId)
                     return visible

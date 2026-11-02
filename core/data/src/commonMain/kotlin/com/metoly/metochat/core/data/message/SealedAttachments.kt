@@ -61,6 +61,7 @@ internal fun MessageContent.withSealedFiles(
         is MessageContent.System,
         is MessageContent.Reaction,
         is MessageContent.Edit,
+        is MessageContent.Retraction,
         MessageContent.Unsupported,
         MessageContent.Deleted,
         is MessageContent.Encrypted,

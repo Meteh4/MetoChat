@@ -503,7 +503,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       not the server RPC or only the visible timeline. Local groups veto false legacy routing for
       sends, drafts, searches, URL unfurls and group mutations; a locked native vault cannot
       authorize a plaintext fallback. Legacy edit/reaction/poll guards remain. MLS reactions and
-      own text/caption edits now have separate coded paths below; MLS polls and delete-for-everyone
+      own text/caption edits and delete-for-everyone now have separate coded paths below; MLS polls
       are NOT implemented. Title/photo events and selected membership Commits have code paths but no
       cross-device product acceptance.
     - [x] **Code written (Kotlin tests not run):** direct/group inbox lists and their search/detail
@@ -571,7 +571,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       empty screen pages, cursor refusal, 501 suppressed inbox events and an unattributed
       newest sender. They have NOT been compiled or run here. This history scan is also used
       for the newer photo event below; independent send approval and device acceptance remain
-      open. MLS reactions and text/caption edits have separate coded paths below; polls remain open.
+      open. MLS reactions, text/caption edits and visible retractions have separate coded paths
+      below; polls remain open.
     - [x] **Code written (Kotlin/device tests not run):** an MLS-only group rename now checks the
       local native group, explicit MLS route, signed-in owner and current administrator role before
       sending a normalized 1–64 character title as a conversation/client-bound MLS application
@@ -648,9 +649,24 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       repository, caption/key-preservation, search, preview and late-ACK regressions were written
       but NOT compiled/run here. The current history projection scans from newest events back to
       old targets and compares server-frozen `(time, id)`, not independently validated native
-      delivery order; device-to-device acceptance and performance remain OPEN. MLS polls and
-      delete-for-everyone are still unimplemented, and product sending remains blocked by the
-      independent installation-verification gate.
+      delivery order; device-to-device acceptance and performance remain OPEN. MLS
+      delete-for-everyone has a separate coded path below; polls remain unimplemented, and
+      product sending remains blocked by the independent installation-verification gate.
+    - [x] **Code written (Kotlin/device tests NOT run):** MLS delete-for-everyone seals a new
+      target-ID-only retraction through the native outbox rather than calling the old delete RPC
+      or removing any Storage object. The sender reopens the immutable target, checks the signed
+      original author, 48-hour window and independent send gate, and checks the server-frozen ACK
+      time. The receiver validates the bound event and projects only the original author's
+      in-window event after its own target, displaying the existing Deleted tombstone while
+      clearing original text/caption, media links, quote, mentions, reactions and preview. The
+      event itself never becomes a bubble, search hit, widget incoming message or relay/Room
+      plaintext row. Native inbox, timeline and starred views display only the projected
+      tombstone; local search no longer matches the old text. Synthetic sender, receiver,
+      repository, inbox and late-ACK regressions were written but NOT compiled/run here. This is
+      visible retraction, NOT cryptographic erasure: authenticated native history and ciphertext
+      Storage objects remain, and a recipient with old keys may retain the old content. Local
+      history scanning and server-frozen `(time, id)` ordering also require real cross-device
+      validation; T12 acceptance and product sending are still open.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,
@@ -828,13 +844,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
     - [x] **Code written (isolated SQL tests passed; not deployed):** first-release server cutover revokes signed-in/anonymous `EXECUTE` on every existing overload of legacy send/edit/forward/reaction/poll and plaintext search RPCs. It drops only the old `chat-media` INSERT policy, preventing a raw upload even before a rejected send; historical objects, erasure/read RPCs, profile/sticker policies, MLS creation/transport and private MLS media upload remain. A new insert trigger prevents privileged writes from seeding a plaintext title/photo in an MLS-from-birth conversation before Welcome. The PGlite test covers old-role denial, overloads, historical reads, new MLS creation and the birth guard. Privileged service and live PostgreSQL/RLS audit, explicit protocol-version enforcement and native cross-device validation remain open; server grant changes alone do not establish full T16 acceptance.
     - [x] **Code written (isolated PGlite tests passed; not deployed):** a follow-up first-release guard now rejects even service-role/SECURITY DEFINER inserts into legacy `messages` or plaintext-capable `conversations`, and rejects new plaintext group metadata, reaction/mention/attachment/poll sidecars, cached link URLs, and `chat-media` / public `link-previews` Storage writes or replacements. Existing rows, reads, deletes, per-user stars/hides and nullable content-erasing tombstones remain. An owner-initiated legacy message tombstone now purges its poll options/votes, mentions, attachments and ballots in addition to clearing its body; the migration does not rewrite existing data or delete Storage objects. An isolated PGlite test checks service-role attempts, authenticated privilege denial, historical erasure and valid MLS birth; it does not exercise live Supabase Storage internals or actual PostgreSQL concurrency. The earlier client-RPC/Storage cutover and this stricter migration both require deployment before they protect the dev backend.
-    - [x] **Code written (Kotlin builds/tests not run):** the first-release product DI now refuses a definite legacy send before Room outbox persistence, file preparation or upload, and refuses old edits/reactions/polls/forwards/search/URL unfurl. Composer drafts in a legacy-routed chat are neither newly saved in Room nor shown as sendable; old rows are not silently deleted. Actual Supabase network adapters throw before serializing old content/group metadata, membership RPCs, direct creation, server search or raw chat-media upload, including when a repository caller is bypassed; MLS media, native MLS sends, historical reads/erasure and owner-bound MLS drafts remain. Legacy group rename/photo preparation/membership/leave UI paths fail locally until encrypted metadata and native Commit transport are implemented. The `unfurl-link` HTTP entry point is changed in code to return 410 before reading an old-client/webhook body, credentials or any external resource; all 10 Edge helper tests pass under Node's TypeScript stripping (not Deno/live Edge validation or deployment). Pre-cutover fake-remote tests explicitly opt in so their historical behavior is still tested; release-denial and error-mapping regressions were added but not run on a Kotlin toolchain. This fail-closed cutover itself did not implement MLS edits/reactions/polls; later T09/T12 subtasks code selected membership, title/photo, reactions and own edits without satisfying T12/T15/T16 acceptance.
+    - [x] **Code written (Kotlin builds/tests not run):** the first-release product DI now refuses a definite legacy send before Room outbox persistence, file preparation or upload, and refuses old edits/reactions/polls/forwards/search/URL unfurl. Composer drafts in a legacy-routed chat are neither newly saved in Room nor shown as sendable; old rows are not silently deleted. Actual Supabase network adapters throw before serializing old content/group metadata, membership RPCs, direct creation, server search or raw chat-media upload, including when a repository caller is bypassed; MLS media, native MLS sends, historical reads/erasure and owner-bound MLS drafts remain. Legacy group rename/photo preparation/membership/leave UI paths fail locally until encrypted metadata and native Commit transport are implemented. The `unfurl-link` HTTP entry point is changed in code to return 410 before reading an old-client/webhook body, credentials or any external resource; all 10 Edge helper tests pass under Node's TypeScript stripping (not Deno/live Edge validation or deployment). Pre-cutover fake-remote tests explicitly opt in so their historical behavior is still tested; release-denial and error-mapping regressions were added but not run on a Kotlin toolchain. This fail-closed cutover itself did not implement MLS edits/reactions/polls; later T09/T12 subtasks code selected membership, title/photo, reactions, own edits and visible retractions without satisfying T12/T15/T16 acceptance.
     - [x] **Code written (Kotlin tests not run):** legacy delete-for-everyone, delete-for-me and
       star RPCs now require every ID to be a locally stored message in an explicitly legacy-routed
       chat; a native MLS ID, stale row in an MLS-routed chat or mixed batch cannot reach the old
       RPC. The starred-list loader refuses rows attributed to an MLS/unknown route and rechecks
       the owner before display. Local MLS hide/star and protected own-edit/reaction events are
-      coded separately; MLS delete-for-everyone and live device-to-device acceptance remain open.
+      coded separately; MLS visible retraction is now coded in T12, while cross-device acceptance
+      and cryptographic erasure of already delivered content remain open.
     - [x] **Code written (Rust/Kotlin build and device tests not run here):** MLS stars now live only
       in an owner/installation-bound SQLCipher table, not a plaintext Room row, MLS wire or legacy
       `set_message_star` RPC. Additive native v2/v3→v4 schema upgrades authenticate the owner,
@@ -864,8 +881,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       repository accepts this path offline and rejects mixed native/legacy batches without any
       legacy delete RPC. Native/Kotlin/adapter/preview/widget regressions are written, not run on
       equipped devices. A personal hide is per installation, not synchronized between devices;
-      delete-for-everyone remains open. Authenticated edits/reactions are coded in T12, not yet
-      validated across independent live installations.
+      visible retractions and authenticated edits/reactions are coded in T12, not yet validated
+      across independent live installations or a cryptographic erasure guarantee.
 - [ ] **T17 — Finish generic notification/read delivery.** Verify join/read/clear cursors,
       mute/preferences, and no preview/inline reply downgrade for MLS on Android, iOS, and Desktop.
       Complete **F01** with signed real-device APNs delivery and negative/privacy tests; existing

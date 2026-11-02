@@ -27,6 +27,7 @@ internal fun MessageContent.previewText(): String = when (this) {
     is MessageContent.System,
     is MessageContent.Reaction,
     is MessageContent.Edit,
+    is MessageContent.Retraction,
     is MessageContent.Encrypted,
     MessageContent.Deleted,
     MessageContent.Unsupported,

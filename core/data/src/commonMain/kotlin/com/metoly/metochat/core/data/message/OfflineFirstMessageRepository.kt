@@ -993,8 +993,26 @@ internal class OfflineFirstMessageRepository(
         storeIfPresent(updated)
     }
 
-    override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
-        runAction("Deleting a message for everyone") {
+    override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val native = mlsMessages
+        val opened = native?.loadedMessage(messageId.value)
+        if (opened != null) {
+            if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+            val mode = try {
+                mlsMode(opened.conversationId.value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return AppResult.Failure(MessageError.EncryptionFailed)
+            }
+            if (mode != MlsRoutingMode.MlsOnly) return AppResult.Failure(MessageError.EncryptionFailed)
+            return when (val outcome = native.sendRetraction(messageId.value, userId, clock.now())) {
+                is MlsTextSendOutcome.Confirmed -> AppResult.Success(Unit)
+                is MlsTextSendOutcome.Failed -> AppResult.Failure(outcome.reason)
+            }
+        }
+        return runAction("Deleting a message for everyone") {
             requireLegacyMessageRows(listOf(messageId.value))
             val paths = remote.deleteMessageForEveryone(messageId.value)
             messages.get(messageId.value)?.let { row ->
@@ -1015,6 +1033,7 @@ internal class OfflineFirstMessageRepository(
                 }
             }
         }
+    }
 
     override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)

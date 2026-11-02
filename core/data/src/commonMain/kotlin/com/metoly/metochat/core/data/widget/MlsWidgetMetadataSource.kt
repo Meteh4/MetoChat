@@ -59,7 +59,8 @@ internal class NativeMlsWidgetMetadataSource(
                         prior = MlsHistoryCursor(row.createdAt, row.messageId)
                         val opened = row.toVisibleMessage(conversationId) ?: continue
                         if (opened.content is MessageContent.Reaction ||
-                            opened.content is MessageContent.Edit) continue
+                            opened.content is MessageContent.Edit ||
+                            opened.content is MessageContent.Retraction) continue
                         val entry = MlsWidgetMessage(row.messageId, conversationId, opened.senderId.value,
                             row.createdAt.toEpochMilliseconds())
                         if (newest == null) newest = entry
