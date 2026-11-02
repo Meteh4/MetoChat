@@ -666,6 +666,12 @@
     <string name="chat_mls_identity_progress">%1$d of %2$d other installations compared locally; sending remains unavailable in this dev build.</string>
     <string name="chat_mls_identity_unchecked">Not independently checked</string>
     <string name="chat_mls_identity_code">Code for this installation</string>
+    <string name="chat_mls_identity_qr_caption">Show this installation’s code to the other phone</string>
+    <string name="chat_mls_identity_qr_a11y">This installation’s MLS device code as a QR code. The number is written above it.</string>
+    <string name="chat_mls_identity_scan">Scan their device code</string>
+    <string name="chat_mls_identity_scan_title">Scan MLS device code</string>
+    <string name="chat_mls_identity_scan_subtitle">Scan that installation’s screen in person or on a trusted call, not a code sent in this chat.</string>
+    <string name="chat_mls_identity_scan_unavailable">The camera is not available. Enter the code shown on that installation instead.</string>
     <string name="chat_mls_identity_enter">Enter the code seen on that installation</string>
     <string name="chat_mls_identity_wrong">The codes did not match. An earlier local approval was removed. Check the other installation out of band.</string>
     <string name="chat_mls_identity_confirm">Compare this installation</string>

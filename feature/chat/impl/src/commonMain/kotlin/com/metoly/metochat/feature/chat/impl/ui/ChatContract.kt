@@ -233,6 +233,8 @@ internal data class ChatUiState(
     val selectedMlsIdentityUserId: String? = null,
     val selectedMlsIdentityDeviceId: String? = null,
     val isMlsIdentityMismatch: Boolean = false,
+    /** Only a platform with a native scanner offers the per-installation QR shortcut. */
+    val canScanMlsIdentity: Boolean = false,
 )
 
 @Serializable
@@ -506,6 +508,13 @@ internal sealed interface ChatAction {
     @Serializable
     data class CompareMlsIdentityDevice(val userId: String, val deviceId: String, val entered: String) : ChatAction
 
+    /** Camera scan of the selected installation's own screen, never the legacy safety number. */
+    @Serializable
+    data class ScanMlsIdentityDevice(
+        val userId: String, val deviceId: String,
+        val accentArgb: Long, val title: String, val subtitle: String, val cancelLabel: String,
+    ) : ChatAction
+
     @Serializable
     data class RevokeMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
 
@@ -616,6 +625,10 @@ internal sealed interface ChatEffect {
      */
     @Serializable
     data object SafetyNumberScanUnavailable : ChatEffect
+
+    /** The MLS scanner failed; the per-installation code can still be entered by hand. */
+    @Serializable
+    data object MlsIdentityScanUnavailable : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

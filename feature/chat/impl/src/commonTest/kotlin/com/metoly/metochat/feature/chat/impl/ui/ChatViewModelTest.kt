@@ -573,6 +573,71 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun mlsQrScanChecksTheSelectedInstallationAndRevokesOnMismatch() = runTest(dispatcher) {
+        val ownCode = "12345 ".repeat(8).trim()
+        val phoneCode = "54321 ".repeat(8).trim()
+        val tabletCode = "67890 ".repeat(8).trim()
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", ownCode, false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", phoneCode, false, false),
+            MlsDeviceIdentity(jane.id, "jane-tablet-02", tabletCode, false, false),
+        )
+        val scanner = ManualQrCodeScanner()
+        val (viewModel, effects) = createViewModel(qrCodeScanner = scanner)
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canScanMlsIdentity)
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
+        val scan = ChatAction.ScanMlsIdentityDevice(jane.id.value, "jane-phone-01",
+            0L, "Scan", "Use their own screen", "Cancel")
+        // A code for the same user's other installation must NOT approve this phone.
+        viewModel.onAction(scan)
+        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
+            "jane-tablet-02", tabletCode)!!.encode())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
+        assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
+        assertTrue(messages.comparedMlsDevices.isEmpty())
+
+        viewModel.onAction(scan)
+        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
+            "jane-phone-01", phoneCode)!!.encode())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityMismatch)
+        assertEquals(listOf(jane.id to "jane-phone-01"), messages.comparedMlsDevices)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-phone-01" }
+            .independentlyChecked)
+        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-tablet-02" }
+            .independentlyChecked)
+
+        // A raw legacy QR may not inherit the previously compared native receipt.
+        viewModel.onAction(scan)
+        scanner.deliver(phoneCode.replace(" ", ""))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
+        assertEquals(2, messages.revokedMlsDevices.size)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
+        viewModel.onAction(ChatAction.SendMessage("A QR comparison alone cannot enable sending"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+
+        // A scanner answer after the dialog was dismissed cannot approve a stale selection.
+        viewModel.onAction(scan)
+        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
+        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
+            "jane-phone-01", phoneCode)!!.encode())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertEquals(1, messages.comparedMlsDevices.size)
+    }
+
+    @Test
     fun `MLS identity dialog closes when its route becomes unknown`() = runTest(dispatcher) {
         messages.mlsConversations += conversationId.value
         messages.activeGroupEncryption = true

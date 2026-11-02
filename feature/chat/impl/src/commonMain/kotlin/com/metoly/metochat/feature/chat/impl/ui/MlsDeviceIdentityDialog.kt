@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import com.metoly.metochat.core.common.qr.QrCodeEncoder
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
@@ -29,6 +30,7 @@ import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.qrcode.MetoQrCode
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_checked
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_close
@@ -40,7 +42,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_enter
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_loading
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_progress
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_qr_a11y
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_qr_caption
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_revoke
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_select
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_unchecked
@@ -53,7 +58,10 @@ import org.jetbrains.compose.resources.stringResource
  * The user must instead read the code directly off THAT installation over a trusted channel.
  * This local comparison never enables sending before the verified multi-device policy passes. */
 @Composable
-internal fun MlsDeviceIdentityDialog(state: ChatUiState, onAction: (ChatAction) -> Unit) {
+internal fun MlsDeviceIdentityDialog(
+    state: ChatUiState, onAction: (ChatAction) -> Unit,
+    onScan: (userId: String, deviceId: String) -> Unit,
+) {
     val selected = state.mlsDeviceIdentities.firstOrNull { identity ->
         identity.userId == state.selectedMlsIdentityUserId &&
             identity.deviceId == state.selectedMlsIdentityDeviceId
@@ -80,11 +88,18 @@ internal fun MlsDeviceIdentityDialog(state: ChatUiState, onAction: (ChatAction) 
             MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_confirm),
                 onClick = compare, enabled = canCompare, loading = state.isMlsIdentityLoading)
         },
-        alternatives = if (selected?.independentlyChecked == true) listOf(
-            MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_revoke),
-                onClick = { onAction(ChatAction.RevokeMlsIdentityDevice(selected.userId, selected.deviceId)) },
-                loading = state.isMlsIdentityLoading, isDestructive = true),
-        ) else emptyList(),
+        alternatives = listOfNotNull(
+            selected?.takeIf { !it.isCurrentInstallation && state.canScanMlsIdentity }?.let { device ->
+                MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_scan),
+                    onClick = { onScan(device.userId, device.deviceId) },
+                    loading = state.isMlsIdentityLoading)
+            },
+            selected?.takeIf(MlsDeviceIdentityUi::independentlyChecked)?.let { device ->
+                MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_revoke),
+                    onClick = { onAction(ChatAction.RevokeMlsIdentityDevice(device.userId, device.deviceId)) },
+                    loading = state.isMlsIdentityLoading, isDestructive = true)
+            },
+        ),
         dismiss = MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_close),
             onClick = { onAction(ChatAction.DismissMlsIdentityDialog) }),
     ) {
@@ -130,6 +145,28 @@ internal fun MlsDeviceIdentityDialog(state: ChatUiState, onAction: (ChatAction) 
         if (selected?.isCurrentInstallation == true) {
             MetoSectionCaption(title = stringResource(Res.string.chat_mls_identity_code))
             Text(selected.comparisonCode, style = MaterialTheme.typography.titleMedium)
+            // Encode ONLY this native installation's code. Never offer a scannable peer code
+            // from our own roster: that would turn a directory-supplied first contact into a
+            // one-screen, falsely "independent" comparison.
+            val qr = remember(selected.userId, selected.deviceId, selected.comparisonCode) {
+                MlsDeviceQrPayload.fromOwnCode(selected.userId, selected.deviceId,
+                    selected.comparisonCode)?.encode()?.let { payload ->
+                    runCatching { QrCodeEncoder.encode(payload) }.getOrNull()
+                }
+            }
+            if (qr != null) {
+                val darkModules = remember(qr) {
+                    buildList {
+                        for (y in 0 until qr.size) for (x in 0 until qr.size) {
+                            if (qr[x, y]) add(y * qr.size + x)
+                        }
+                    }
+                }
+                MetoSectionCaption(title = stringResource(Res.string.chat_mls_identity_qr_caption))
+                MetoQrCode(matrixSize = qr.size, darkModules = darkModules,
+                    contentDescription = stringResource(Res.string.chat_mls_identity_qr_a11y),
+                    maxSize = MetoSpacing.qrCodeSize)
+            }
         } else if (selected != null) {
             MetoTextField(
                 state = entered,

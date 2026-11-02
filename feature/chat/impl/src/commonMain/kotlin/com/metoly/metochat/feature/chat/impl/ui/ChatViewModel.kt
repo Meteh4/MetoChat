@@ -636,6 +636,7 @@ internal class ChatViewModel(
             selectedMlsIdentityUserId = local.selectedMlsIdentityUserId,
             selectedMlsIdentityDeviceId = local.selectedMlsIdentityDeviceId,
             isMlsIdentityMismatch = local.isMlsIdentityMismatch,
+            canScanMlsIdentity = qrCodeScanner.isAvailable,
         )
     }.stateIn(
         viewModelScope,
@@ -647,6 +648,7 @@ internal class ChatViewModel(
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             canCompressVideos = useCases.media.compressVideo.isSupported,
+            canScanMlsIdentity = qrCodeScanner.isAvailable,
         ),
     )
 
@@ -1171,7 +1173,7 @@ internal class ChatViewModel(
         }
     }
 
-    private fun revokeMlsIdentityDevice(action: ChatAction.RevokeMlsIdentityDevice) {
+    private fun revokeMlsIdentityDevice(action: ChatAction.RevokeMlsIdentityDevice, mismatch: Boolean = false) {
         val local = localState.value
         if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
             local.selectedMlsIdentityUserId != action.userId ||
@@ -1179,7 +1181,16 @@ internal class ChatViewModel(
             local.mlsDeviceIdentities.none { it.userId == action.userId &&
                 it.deviceId == action.deviceId && !it.isCurrentInstallation }) return
         val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true) }
+        // A wrong QR is an explicit failed comparison. Hide any old approval immediately while
+        // the owner-bound native store removes it, and never pretend a failed write succeeded.
+        localState.update { current -> current.copy(isMlsIdentityLoading = true,
+            isMlsIdentityMismatch = mismatch,
+            mlsDeviceIdentities = if (!mismatch) current.mlsDeviceIdentities else
+                current.mlsDeviceIdentities.map { identity ->
+                    if (identity.userId == action.userId && identity.deviceId == action.deviceId)
+                        identity.copy(independentlyChecked = false) else identity
+                }.toImmutableList(),
+        ) }
         viewModelScope.launch {
             try {
                 val sealed = useCases.sealed ?: return@launch
@@ -1193,7 +1204,7 @@ internal class ChatViewModel(
                     return@launch
                 }
                 localState.update { current -> if (current.isMlsIdentityDialogVisible)
-                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = false)
+                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = mismatch)
                     else current }
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
                 throw error
@@ -1306,6 +1317,77 @@ internal class ChatViewModel(
                 // A mismatch is security-relevant even if this key was verified in the past.
                 TrustDecision.Untrusted, TrustDecision.Unknown -> reportSafetyNumberMismatch(changedKey = false)
             }
+        }
+    }
+
+    /** Scan only the selected MLS installation's own screen. A tagged QR from a different
+     * account/device or the legacy ceremony is a mismatch, not an implicit selection change.
+     * Native rechecks the current signed roster before saving or revoking any comparison. */
+    private fun scanMlsIdentityDevice(action: ChatAction.ScanMlsIdentityDevice) {
+        val local = localState.value
+        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
+            local.selectedMlsIdentityUserId != action.userId ||
+            local.selectedMlsIdentityDeviceId != action.deviceId ||
+            local.mlsDeviceIdentities.none { identity ->
+                identity.userId == action.userId && identity.deviceId == action.deviceId &&
+                    !identity.isCurrentInstallation
+            }
+        ) return
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        val generation = mlsIdentityDialogGeneration
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            private var finished = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish {
+                val current = localState.value
+                if (generation != mlsIdentityDialogGeneration || current.isNativeMls != true ||
+                    !current.isMlsIdentityDialogVisible || current.isMlsIdentityLoading ||
+                    current.selectedMlsIdentityUserId != action.userId ||
+                    current.selectedMlsIdentityDeviceId != action.deviceId
+                ) return@finish
+                val scanned = MlsDeviceQrPayload.parse(value)
+                if (scanned != null && scanned.userId.equals(action.userId, ignoreCase = true) &&
+                    scanned.deviceId == action.deviceId
+                ) {
+                    compareMlsIdentityDevice(ChatAction.CompareMlsIdentityDevice(
+                        action.userId, action.deviceId, scanned.digits))
+                } else {
+                    revokeMlsIdentityDevice(ChatAction.RevokeMlsIdentityDevice(
+                        action.userId, action.deviceId), mismatch = true)
+                }
+            }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                if (generation == mlsIdentityDialogGeneration && localState.value.isMlsIdentityDialogVisible)
+                    _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                if (generation == mlsIdentityDialogGeneration && localState.value.isMlsIdentityDialogVisible)
+                    _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(action.accentArgb, action.title, action.subtitle,
+                action.cancelLabel, callback)
+        } catch (error: Exception) {
+            scanActive = false
+            log.w(error) { "Opening the scanner for an MLS device failed" }
+            _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
         }
     }
 
@@ -1571,6 +1653,7 @@ internal class ChatViewModel(
             ChatAction.DismissMlsIdentityDialog -> dismissMlsIdentityDialog()
             is ChatAction.SelectMlsIdentityDevice -> selectMlsIdentityDevice(action.userId, action.deviceId)
             is ChatAction.CompareMlsIdentityDevice -> compareMlsIdentityDevice(action)
+            is ChatAction.ScanMlsIdentityDevice -> scanMlsIdentityDevice(action)
             is ChatAction.RevokeMlsIdentityDevice -> revokeMlsIdentityDevice(action)
             ChatAction.ReportSafetyNumberMismatch ->
                 reportSafetyNumberMismatch(changedKey = localState.value.isPeerKeyChangeDialogVisible)

@@ -252,6 +252,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       otherwise a later group could inherit an approval for a different key. A regression
       checks this mismatch. Rust/Kotlin builds and these tests have NOT run. A server read is
       not an atomic MLS freshness proof; the independent send gate remains closed.
+    - [x] **Code written (Kotlin/UI/device tests NOT run):** the existing MLS per-installation
+      comparison dialog now displays a QR for ONLY the current installation's native signer
+      code, bound to a versioned account/device payload. Android/iOS camera scanners can read
+      that installation's OWN screen instead of requiring forty typed digits; Desktop retains
+      manual entry. The product ViewModel accepts only the selected account and installation,
+      rejects legacy/wrong/malformed QR, revokes a previous comparison on mismatch and ignores
+      late results after selection/dialog changes. The native owner-bound signed-roster and
+      live-state rechecks are still the only writers of a comparison receipt. Kotlin parser and
+      resource/XML checks passed; pure payload/ViewModel regressions were written but not run.
+      A code relayed inside chat is NOT independent verification, and even an out-of-band QR
+      match does NOT enable sending: `isVerifiedForSend` stays false until the multi-installation
+      safety policy and device builds have been independently reviewed. T06 stays open.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

@@ -156,6 +156,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -1065,7 +1068,12 @@ internal fun ChatScreen(
         }
     }
     if (state.isNativeMls && state.isMlsIdentityDialogVisible) {
-        MlsDeviceIdentityDialog(state = state, onAction = onAction)
+        val mlsScanTitle = stringResource(Res.string.chat_mls_identity_scan_title)
+        val mlsScanSubtitle = stringResource(Res.string.chat_mls_identity_scan_subtitle)
+        MlsDeviceIdentityDialog(state = state, onAction = onAction, onScan = { userId, deviceId ->
+            onAction(ChatAction.ScanMlsIdentityDevice(userId, deviceId, accentArgb,
+                mlsScanTitle, mlsScanSubtitle, scanCancel))
+        })
     }
     state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
         // A first-use number is only marked verified after the other screen was compared.
@@ -1324,6 +1332,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     }
     // The camera could not be used to read their code; typing it in still works.
     ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
+    ChatEffect.MlsIdentityScanUnavailable -> getString(Res.string.chat_mls_identity_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
