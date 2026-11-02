@@ -560,7 +560,51 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `MLS identity dialog compares each device separately and cannot enable an unreviewed send`() = runTest(dispatcher) {
+    fun `MLS direct requires the owners other installation as well as the peers code`() = runTest(dispatcher) {
+        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
+        val sibling = MlsDeviceIdentity(UserId("me"), "my-tablet-02", "23456 ".repeat(8).trim(), false, false)
+        val peer = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false)
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(own, sibling, peer)
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsVerified)
+        viewModel.onAction(ChatAction.SendMessage("Hold this draft"))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(messages.sent.isEmpty())
+
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, peer.deviceId))
+        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, peer.deviceId, peer.comparisonCode))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsVerified, "the sender's tablet is a separate signer")
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice("me", sibling.deviceId))
+        viewModel.onAction(ChatAction.CompareMlsIdentityDevice("me", sibling.deviceId, sibling.comparisonCode))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsVerified)
+        assertNull(viewModel.state.value.security, "an MLS approval cannot come from a legacy key")
+        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
+        viewModel.onAction(ChatAction.SendMessage("Compare all installed signers"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size, "the UI now queues a verified MLS draft for repository rechecking")
+
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice("me", sibling.deviceId))
+        viewModel.onAction(ChatAction.RevokeMlsIdentityDevice("me", sibling.deviceId))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsVerified)
+        viewModel.onAction(ChatAction.SendMessage("No stale approval"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size)
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `MLS identity dialog compares each group device separately before a send`() = runTest(dispatcher) {
         val ownCode = "12345 ".repeat(8).trim()
         val phoneCode = "54321 ".repeat(8).trim()
         val tabletCode = "67890 ".repeat(8).trim()
@@ -592,14 +636,28 @@ class ChatViewModelTest {
         assertEquals(1, viewModel.state.value.mlsDeviceIdentities.count { it.independentlyChecked })
         assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-tablet-02" }
             .independentlyChecked, "a checked phone cannot verify the tablet")
+        assertFalse(viewModel.state.value.isMlsVerified)
         viewModel.onAction(ChatAction.SendMessage("Still wait for multi-device validation"))
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())
         assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-tablet-02"))
+        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-tablet-02", tabletCode))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsVerified)
+        viewModel.onAction(ChatAction.SendMessage("A group draft with all signers compared"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size)
+        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
         viewModel.onAction(ChatAction.RevokeMlsIdentityDevice(jane.id.value, "jane-phone-01"))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
+        assertFalse(viewModel.state.value.isMlsVerified)
+        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-phone-01" }
+            .independentlyChecked)
         assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
+        viewModel.onAction(ChatAction.SendMessage("No stale group receipt"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size)
     }
 
     @Test
@@ -1649,6 +1707,52 @@ class ChatViewModelTest {
         )
         assertTrue(viewModel.state.value.attachments.isEmpty())
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun aRepositoryQueueRefusalKeepsTheVerifiedMlsCaptionAndEveryStagedFile() = runTest(dispatcher) {
+        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
+        val peer = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), true, false)
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(own, peer)
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsVerified)
+
+        viewModel.onAction(ChatAction.InputChanged(" Keep my caption "))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
+        advanceUntilIdle()
+        messages.acceptsQueue = false
+        assertFalse(viewModel.sendFromComposer(" Keep my caption "))
+        advanceUntilIdle()
+        assertEquals(listOf(photo(1).uri, pdf.uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(ComposerDraft(" Keep my caption "), composerDrafts.drafts[conversationId])
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.SessionExpired)))
+    }
+
+    @Test
+    fun aPartialMultiFileQueueKeepsOnlyUnqueuedFilesForAnExplicitRetry() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2), video), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
+        messages.rejectQueueAfter = 1
+        assertTrue(viewModel.sendFromComposer(" Holiday "), "the first album was already queued")
+        runCurrent()
+        assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(1), photo(2)), caption = "Holiday")),
+            messages.sent)
+        assertEquals(listOf(video.uri, pdf.uri), viewModel.state.value.attachments.map { it.key })
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.SessionExpired)))
+
+        messages.rejectQueueAfter = null
+        assertTrue(viewModel.sendFromComposer(""))
+        runCurrent()
+        assertEquals(listOf(MessageDraft.Video(video), MessageDraft.Document(pdf)), messages.sent.drop(1))
+        assertTrue(viewModel.state.value.attachments.isEmpty())
     }
 
     @Test

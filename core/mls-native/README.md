@@ -29,7 +29,10 @@ references in the same ACK or receiver-completion transaction and backfills auth
 v11 history. Group previews reopen the authenticated title rather than scanning only 500 messages;
 hiding a title reveals the preceding authorized one, not any server-supplied name. This trusts the
 server as the role authority, NOT as an MLS signer or independent device verifier. The
-independent MLS send-verification gate remains closed.
+native send-verification gate now requires owner-bound receipts for EVERY other installation;
+the KMP sender also matches the exact signed tree to the enabled, nonpending relay state on
+new sends and each delivery retry. A single receipt or server role never permits a send.
+The new sender path has not been compiled or exercised on product devices in this sandbox.
 
 V13 stores a positive relay delivery order beside each exact, confirmed sender ACK without
 advancing the receive cursor. Completed recipient records already carried that order. The same
@@ -60,7 +63,8 @@ SQLCipher outbox; retained installations authenticate and merge the exact ordere
 sender merges only its own matching pending Commit) and advance the shared application/Commit
 cursor atomically. A recipient ACK is sent only after native merge, and its lost response is
 retried from the local inbox. Sender activation is retried from the same outbox and independently
-checked against the relay state; it never unlocks `verify_before_send`. Existing first-observed
+checked against the relay state; it cannot independently satisfy `verify_before_send`.
+Existing first-observed
 pins, initial Welcomes and prior application history remain bound to the unchanged roster across
 rotations. Separately, `epoch_join.rs` allows a NEW installation to validate and durably open a
 KeyPackage-backed successor Welcome at epoch N: the signed tree, own private package, exact
@@ -225,8 +229,9 @@ and manifest **built on the user's Mac**; the filtered, isolated three-case macO
 subsequently reported `BUILD SUCCESSFUL`. Windows/Linux builds, product OS-vault behavior,
 installation packages and live-server flows are not verified. A release still needs code signing,
 transitive license/artifact audit, OS storage review and cross-platform tests.
-`verify_before_send=false` remains in force: wiring a native provider is not permission to send
-to an independently unverified device or fall back to plaintext.
+The verify-before-send policy remains in force: wiring a native provider alone never grants
+permission to send to an independently unverified device or fall back to plaintext. A complete
+local comparison still requires the matching live MLS roster/epoch and no pending transition.
 
 ## Manual macOS Desktop native smoke (offline; no app account or Supabase changes)
 
@@ -355,8 +360,8 @@ signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintex
 header, a wrong key/owner, a missing Keychain item, a partial reservation, and service-scoped
 erasure. The installation ID test ignores a backed-up legacy preference and checks rotation.
 A build/smoke result is NOT live onboarding, three-device interoperability or a product send
-permit. The `verify_before_send` gate is still false; do not delete a real vault to make a
-failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
+permit. This smoke cannot satisfy the independent comparison and live-roster checks; do not
+delete a real vault to make a failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
 Gradle's `--stacktrace` does not print the individual test exceptions. From the project root,
 run the following separately to extract failures from the existing simulator XML (no rerun):
 

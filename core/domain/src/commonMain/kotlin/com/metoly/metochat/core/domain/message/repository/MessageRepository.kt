@@ -67,8 +67,11 @@ public interface MessageRepository {
      * prepared (photos compressed, video details read) and uploaded with progress, then the message
      * is stored. Delivery continues when the chat is left; a failure marks the message as failed.
      * [draft] must be valid (see `MessageDraftValidator`). With [replyTo], the message quotes it.
+     * Returns false only if the request could not even be queued for this signed-in owner; a
+     * queued message can still fail asynchronous native verification/delivery and remains in the
+     * outgoing timeline for an explicit retry. This result is NOT a delivery confirmation.
      */
-    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null)
+    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null): Boolean
 
     /** Sends a failed message again (files already uploaded are not uploaded twice). */
     public fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId)

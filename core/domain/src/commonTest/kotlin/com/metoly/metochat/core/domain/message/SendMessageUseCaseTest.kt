@@ -32,13 +32,16 @@ class SendMessageUseCaseTest {
     @Suppress("unused")
     private class RecordingMessageRepository : MessageRepository {
         val sent = mutableListOf<MessageDraft>()
+        var acceptsQueue = true
 
         override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = emptyFlow()
 
         override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
+        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?): Boolean {
+            if (!acceptsQueue) return false
             sent += draft
+            return true
         }
 
         override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
@@ -97,6 +100,13 @@ class SendMessageUseCaseTest {
     fun textIsTrimmedBeforeSending() {
         assertEquals(AppResult.Success(Unit), sendMessage(conversationId, "  Hello \n"))
         assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), repository.sent)
+    }
+
+    @Test
+    fun ownerChangeBeforeQueueIsNotReportedAsAQueuedSend() {
+        repository.acceptsQueue = false
+        assertEquals(AppResult.Failure(MessageError.SessionExpired), sendMessage(conversationId, "Keep this draft"))
+        assertTrue(repository.sent.isEmpty())
     }
 
     @Test

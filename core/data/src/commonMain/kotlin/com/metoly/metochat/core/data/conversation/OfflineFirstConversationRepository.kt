@@ -63,7 +63,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
@@ -186,6 +188,18 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
+    /** Realtime is a hint, not durable delivery. A bounded read while a list is collected
+     * also discovers a new chat on a peer's already-open Desktop after a missed broadcast. */
+    private fun inboxSignals(userId: String): Flow<Unit> = merge(
+        remote.conversationChanges(userId),
+        flow {
+            while (true) {
+                delay(INBOX_FALLBACK_REFRESH_MILLIS)
+                emit(Unit)
+            }
+        },
+    )
+
     override fun observeConversations(
         list: ConversationList,
     ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
@@ -195,7 +209,7 @@ internal class OfflineFirstConversationRepository(
             } else {
                 pagers[userId]
                     .of(list)
-                    .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .observe(changes = inboxSignals(userId), isOnline = network.isOnline, isFatal = ::isFatal)
                     .map { event ->
                         // Opening legacy sealed or protected native MLS history suspends. The
                         // pager writes only server-safe rows; plaintext is added to this result
@@ -585,12 +599,21 @@ internal class OfflineFirstConversationRepository(
     }
 
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
-        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
         // Online only: the server decides what disappears (ADR 0005).
         if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
         return suspendRunCatching {
             remote.deleteConversation(conversationId.value)
+            if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
             clearCachedConversation(conversationId.value)
+            // A first-page request that started BEFORE the server deletion may still apply its
+            // old snapshot after the local delete. Serialize a final refresh behind that fetch,
+            // so no stale row survives until the next Realtime event or app restart.
+            if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
+            if (network.isOnline.value) for (pager in Pagers.bothLists(pagers[userId])) {
+                suspendRunCatching { pager.refresh() }
+                    .onFailure { error -> log.w(error) { "Refreshing the list after deletion failed" } }
+            }
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
@@ -728,6 +751,9 @@ internal class OfflineFirstConversationRepository(
 
         /** Kept on the device while the list is not shown. */
         const val MAX_STORED: Int = 500
+
+        /** Online-only fallback when the peer's inbox broadcast was missed; no background polling. */
+        const val INBOX_FALLBACK_REFRESH_MILLIS: Long = 30_000L
 
         /** A search page asks one row more than it shows, to know whether a next page exists. */
         const val SEARCH_PAGE_SIZE: Int = 30

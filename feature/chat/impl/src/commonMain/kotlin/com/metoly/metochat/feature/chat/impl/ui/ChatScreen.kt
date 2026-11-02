@@ -441,6 +441,7 @@ internal fun ChatDestination(
             },
             requestMicrophone = requestMicrophone,
             onAction = onAction,
+            onComposerSend = viewModel::sendFromComposer,
             navigation = navigation,
             composerState = composerState,
             composerFocus = composerFocus,
@@ -493,6 +494,8 @@ internal fun ChatScreen(
     requestMicrophone: () -> Unit,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
+    /** Returns false if validation, account ownership or the verification UI refused the queue. */
+    onComposerSend: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     followState: MessageListFollowState = rememberMessageListFollowState(),
@@ -679,13 +682,18 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val needsPeerVerification = (state.isEncrypted || state.security != null) && state.peer?.isGroup != true &&
-        state.security?.isVerified != true
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, needsPeerVerification) {
+    // MLS directs AND groups require every other installation's own code to be compared.
+    // A legacy safety number never verifies an MLS signer; the repository rechecks the live
+    // roster before it can prepare or deliver even when this UI hint is true.
+    val needsPeerVerification = state.needsPeerVerification()
+    val composerActions = remember(onAction, onComposerSend, requestMicrophone, playback, haptics,
+        pickers, navigation, needsPeerVerification) {
         ComposerActions(
             onSend = { text ->
-                onAction(ChatAction.SendMessage(text))
-                !needsPeerVerification
+                onComposerSend?.invoke(text) ?: run {
+                    onAction(ChatAction.SendMessage(text))
+                    !needsPeerVerification
+                }
             },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
@@ -881,7 +889,8 @@ internal fun ChatScreen(
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
-                                isVerified = !state.isNativeMls && state.security?.isVerified == true,
+                                isVerified = if (state.isNativeMls) state.isMlsVerified
+                                    else state.security?.isVerified == true,
                                 isNativeMls = state.isNativeMls,
                                 onExportLocal = if (state.isNativeMls) onExportLocal else null,
                                 onOpenSecurity = when {

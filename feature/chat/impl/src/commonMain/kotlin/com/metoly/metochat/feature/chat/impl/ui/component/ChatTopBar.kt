@@ -155,7 +155,7 @@ internal fun ChatTopBar(
     isEncrypted: Boolean = false,
     /** The user compared the safety number with the peer's: the lock reads as verified. */
     isVerified: Boolean = false,
-    /** MLS groups also show the unverified label until their native identity ceremony exists. */
+    /** MLS directs and groups show the unverified label until every other signer is compared. */
     isNativeMls: Boolean = false,
     /** Only a native MLS chat can offer a local, user-consented plaintext transcript. */
     onExportLocal: (() -> Unit)? = null,

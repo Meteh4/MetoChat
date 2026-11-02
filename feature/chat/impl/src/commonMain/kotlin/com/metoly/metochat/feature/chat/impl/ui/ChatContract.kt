@@ -228,6 +228,9 @@ internal data class ChatUiState(
     val security: ChatSecurityUi? = null,
     /** MLS identity approval is separate from the older one-to-one safety-number store. */
     val isNativeMls: Boolean = false,
+    /** All other installations had their current signed-tree codes compared out of band.
+     * Only a UI hint: the repository rechecks the complete live tree at every send. */
+    val isMlsVerified: Boolean = false,
     val isEncrypted: Boolean = false,
     val mlsDeviceIdentities: ImmutableList<MlsDeviceIdentityUi> = persistentListOf(),
     val isMlsIdentityDialogVisible: Boolean = false,
@@ -238,6 +241,13 @@ internal data class ChatUiState(
     /** Only a platform with a native scanner offers the per-installation QR shortcut. */
     val canScanMlsIdentity: Boolean = false,
 )
+
+/** The composer keeps its draft until the identity UI is satisfied. An MLS group has the same
+ * per-installation requirement as a direct chat; a legacy safety number is a different protocol.
+ * This is a UI preflight only, not the live native/relay send authorization. */
+internal fun ChatUiState.needsPeerVerification(): Boolean =
+    if (isNativeMls) !isEncrypted || !isMlsVerified else
+        (isEncrypted || security != null) && peer?.isGroup != true && security?.isVerified != true
 
 @Serializable
 internal sealed interface ChatAction {

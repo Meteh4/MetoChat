@@ -37,8 +37,9 @@ internal object MlsDeviceRosterComparison {
 
 /** Additional product send guard, applied to BOTH new native ratchets/media preflight and exact
  * committed-wire retries via the same DI callback. It never upgrades first-observed pins and is
- * deliberately not sufficient to open the current verify-before-send gate: the native adapter
- * still returns false until independent cross-device safety is reviewed and exercised. */
+ * not sufficient on its own to permit a send: the native adapter must confirm owner-bound,
+ * independently compared receipts for every other signer; this policy then rechecks the live
+ * exact roster/epoch before preparing and at every ciphertext delivery attempt. */
 internal class MlsSendPolicy(
     private val native: MlsNativeIdentityStore,
     private val remote: MlsApplicationRemoteDataSource,

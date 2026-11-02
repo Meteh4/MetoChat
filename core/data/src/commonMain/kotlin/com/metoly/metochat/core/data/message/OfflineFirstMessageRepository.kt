@@ -552,13 +552,13 @@ internal class OfflineFirstMessageRepository(
         )
     }
 
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?): Boolean {
         val userId = owner.userId.value
         if (userId == null) {
-            log.w { "Message dropped: nobody is signed in" }
-            return
+            log.w { "Message not queued: nobody is signed in" }
+            return false
         }
-        enqueueForOwner(userId, conversationId, ClientMessageId(newClientId()), draft, replyTo)
+        return enqueueForOwner(userId, conversationId, ClientMessageId(newClientId()), draft, replyTo)
     }
 
     /** A media forward has already authenticated its source and captured [userId] before its

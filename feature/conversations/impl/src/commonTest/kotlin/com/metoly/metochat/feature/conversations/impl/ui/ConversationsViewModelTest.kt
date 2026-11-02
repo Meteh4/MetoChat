@@ -111,6 +111,30 @@ class ConversationsViewModelTest {
     )
 
     @Test
+    fun deletingThenExplicitlyReopeningTheSameIdShowsItWithoutRestartingTheScreen() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id })
+
+        viewModel.onAction(ConversationsAction.RequestDeletion(CHAT, "Jane"))
+        viewModel.onAction(ConversationsAction.ConfirmDeletion)
+        advanceUntilIdle()
+        assertTrue(states.last().conversations.isEmpty())
+
+        repository.reopen(chat)
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id },
+            "an explicitly reopened direct uses the old ID and must not inherit a UI tombstone")
+
+        val subscriptions = repository.observedLists.size
+        viewModel.onAction(ConversationsAction.Resumed)
+        advanceUntilIdle()
+        assertEquals(subscriptions + 1, repository.observedLists.size,
+            "coming back to the tab forces a first-page reconciliation even with the same filter")
+    }
+
+    @Test
     fun theArchivePillShowsTheArchivedChatsInsteadOfTheChatList() = runTest(dispatcher) {
         val viewModel = viewModel()
         val states = recordStates(viewModel)
@@ -275,8 +299,16 @@ private class FakeConversationRepository(
     override suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError> =
         AppResult.Success(Unit)
 
-    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> =
-        AppResult.Success(Unit)
+    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
+        channel.value = channel.value.mapValues { (_, items) -> items.filterNot { it.id == conversationId } }.toMutableMap()
+        return AppResult.Success(Unit)
+    }
+
+    fun reopen(preview: ConversationPreview) {
+        channel.value = channel.value.toMutableMap().apply {
+            this[ConversationList.Chats] = getValue(ConversationList.Chats) + preview
+        }
+    }
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> =
         AppResult.Success(Unit)

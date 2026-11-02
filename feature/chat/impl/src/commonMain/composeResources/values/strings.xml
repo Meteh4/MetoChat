@@ -658,13 +658,13 @@
     <string name="chat_mls_session_not_ready">Secure session not ready on this device</string>
     <!-- MLS installation identity comparison; independent of legacy safety numbers. -->
     <string name="chat_mls_identity_title">MLS device identities</string>
-    <string name="chat_mls_identity_hint">Compare each installation\'s code directly on that device, in person or on a separately trusted call. A code delivered by this chat or the server is not proof. Sending stays disabled in this dev build while the multi-device safety checks remain unvalidated.</string>
+    <string name="chat_mls_identity_hint">Compare each installation\'s code directly on that device, in person or on a separately trusted call. A code delivered by this chat or the server is not proof. Compare every other installation before sending.</string>
     <string name="chat_mls_identity_loading">Loading this device\'s signed MLS roster…</string>
     <string name="chat_mls_identity_select">Select an installation to inspect its code.</string>
     <string name="chat_mls_identity_current">This installation · show this code to the other person</string>
     <string name="chat_mls_identity_checked">Compared on this device</string>
     <string name="chat_mls_identity_device_label">%1$s · %2$s</string>
-    <string name="chat_mls_identity_progress">%1$d of %2$d other installations compared locally; sending remains unavailable in this dev build.</string>
+    <string name="chat_mls_identity_progress">%1$d of %2$d other installations compared locally. Sending also requires a matching live MLS roster and an active secure session.</string>
     <string name="chat_mls_identity_unchecked">Not independently checked</string>
     <string name="chat_mls_identity_code">Code for this installation</string>
     <string name="chat_mls_identity_qr_caption">Show this installation’s code to the other phone</string>
@@ -679,7 +679,7 @@
     <string name="chat_mls_identity_revoke">Remove local comparison</string>
     <string name="chat_mls_identity_close">Close</string>
     <string name="chat_mls_device_sync_button">Sync chat installations</string>
-    <string name="chat_mls_device_sync_note">After a participant enrolls a new installation or signs one out, sync the signed chat roster here. This never adds or removes a person. Compare the code of each new installation separately; sending is still disabled in this dev build.</string>
+    <string name="chat_mls_device_sync_note">After a participant enrolls a new installation or signs one out, sync the signed chat roster here. This never adds or removes a person. Compare the code of each new installation separately before sending; sync alone never verifies identities.</string>
     <string name="chat_mls_device_sync_current">Chat installations are already up to date.</string>
     <string name="chat_mls_device_sync_updated">Installation changes activated in this chat. Compare each new installation code separately.</string>
     <string name="chat_mls_device_sync_pending">Waiting for other installations to acknowledge the protected change. Try again later.</string>

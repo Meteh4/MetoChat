@@ -15,6 +15,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -44,8 +45,9 @@ import kotlinx.serialization.json.put
  *
  * Android registers Keystore/JNI, iOS registers Keychain/C interop, and Desktop registers an
  * OS-credential/JNI bridge for post-registration enrollment. Existing-group membership changes,
- * native release audit and independent identity verification are still missing. The independent
- * verify-before-send gate remains closed on this provider.
+ * native release audit and independent identity verification require product-device testing.
+ * A locally matched, owner-bound native receipt is only one of the send policy's checks; the
+ * coordinator also requires the exact live roster/epoch and repeats that check at delivery.
  */
 internal interface NativeMlsSessionBridge {
     suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray?
@@ -343,9 +345,22 @@ internal class NativeMlsSessionAdapter(
     }
 
     override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean {
-        // A locally compared code is not yet a complete multi-installation/server policy. The
-        // send gate stays closed until all roster and race tests pass on actual target devices.
-        return false
+        if (owner.userId.value != ownerId || !canonical(conversationId)) return false
+        return try {
+            // The native store derives each receipt from an OUT-OF-BAND comparison of the
+            // signed tree's exact (user, installation, signer) code. First-observed pins, a
+            // directory claim, or a comparison of only one of several recipients never suffice.
+            val local = localComparisonSnapshot(ownerId, conversationId)
+            val own = local.roster.indexOfFirst { it.userId == ownerId && it.deviceId == local.ownDeviceId }
+            own >= 0 && local.checked.indices.all { it == own || local.checked[it] } &&
+                owner.userId.value == ownerId
+            // This is deliberately NOT a standalone send permit. MlsSendPolicy reconciles this
+            // fresh signed snapshot with the live relay tree/epoch, then delivery repeats it.
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray? =

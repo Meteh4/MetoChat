@@ -360,13 +360,16 @@ internal class NativeMlsSessionAdapterTest {
         val after = adapter.groupDeviceCodes(alice, conversation)
         assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
         assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
+        assertFalse(adapter.isVerifiedForSend(alice, conversation),
+            "comparing one phone never approves its sibling tablet")
         assertEquals(listOf(false, true, false), adapter.localComparisonSnapshot(alice, conversation).checked)
         assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-tablet-02", bridge.tabletCode))
         assertEquals(listOf(false, true, true), adapter.localComparisonSnapshot(alice, conversation).checked)
-        assertFalse(adapter.isVerifiedForSend(alice, conversation),
-            "a locally complete comparison is not an authorized group send")
+        assertTrue(adapter.isVerifiedForSend(alice, conversation),
+            "both independent native receipts satisfy the local gate, but not the live relay policy")
         adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
         assertEquals(listOf(false, false, true), adapter.localComparisonSnapshot(alice, conversation).checked)
+        assertFalse(adapter.isVerifiedForSend(alice, conversation), "revocation must close the local gate")
         adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-tablet-02")
         assertTrue(adapter.groupDeviceCodes(alice, conversation).none { it.independentlyChecked })
         owner.userId.value = bob
@@ -376,6 +379,28 @@ internal class NativeMlsSessionAdapterTest {
         } finally {
             owner.userId.value = alice
         }
+    }
+
+    @Test
+    fun nativeReceiptsAndExactLiveTreeMustBothAgreeBeforeTheSendPolicyOpens() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val remote = FakeMlsApplicationRemote(alice, groupId).apply {
+            current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        }
+        val policy = MlsSendPolicy(adapter, remote, owner, adapter::isVerifiedForSend)
+        assertFalse(policy.canSend(alice, conversation))
+        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01", bridge.bobCode))
+        assertFalse(policy.canSend(alice, conversation))
+        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-tablet-02", bridge.tabletCode))
+        assertTrue(policy.canSend(alice, conversation))
+        remote.current = remote.current?.copy(roster = roster.reversed())
+        assertFalse(policy.canSend(alice, conversation), "a server-only order change cannot authorize a wire")
+        remote.current = remote.current?.copy(roster = roster, transitionPending = true)
+        assertFalse(policy.canSend(alice, conversation), "a pending Commit revokes send permission")
+        remote.current = remote.current?.copy(transitionPending = false)
+        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
+        assertFalse(policy.canSend(alice, conversation), "a withdrawn receipt cannot be cached")
     }
 
     @Test
@@ -429,7 +454,7 @@ internal class NativeMlsSessionAdapterTest {
         assertEquals(listOf(alice, bob), bridge.observations.map { it.first })
         assertEquals(2, bridge.observations.single { it.first == bob }.second.size)
         assertFalse(adapter.isVerifiedForSend(alice, conversation))
-        assertEquals("verify_directory", bridge.requests.single().jsonObject["operation"]?.jsonPrimitive?.content)
+        assertEquals("verify_directory", bridge.requests.first().jsonObject["operation"]?.jsonPrimitive?.content)
     }
 
     @Test

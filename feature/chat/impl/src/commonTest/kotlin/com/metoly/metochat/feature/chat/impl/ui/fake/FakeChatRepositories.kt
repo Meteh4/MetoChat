@@ -245,16 +245,22 @@ class FakeMessageRepository : MessageRepository {
         val source = stored[sourceMessageId] ?: return AppResult.Failure(MessageError.MessageNotFound)
         return when (val copy = copyToDraft(source.content)) {
             is AppResult.Failure -> AppResult.Failure(copy.error)
-            is AppResult.Success -> {
-                sendMessage(targetConversationId, copy.data)
+            is AppResult.Success -> if (sendMessage(targetConversationId, copy.data)) {
                 AppResult.Success(Unit)
+            } else {
+                AppResult.Failure(MessageError.SessionExpired)
             }
         }
     }
 
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
+    var acceptsQueue = true
+    var rejectQueueAfter: Int? = null
+
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?): Boolean {
+        if (!acceptsQueue || sent.size >= (rejectQueueAfter ?: Int.MAX_VALUE)) return false
         sent += draft
         replies += replyTo
+        return true
     }
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> {

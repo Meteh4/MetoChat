@@ -35,8 +35,10 @@ plaintext fallback.
   MLS migrations through `20270105120000` are installed on the linked development project.
   The explicit direct-reopen function is installed there too, but `20270106120000` is not yet
   recorded in server migration history. The new conversation path refuses unprovisioned creation
-  and never falls back to legacy messaging. `verify_before_send` remains false on the product
-  adapters, so independently verified product sends and named MLS groups are not usable yet.
+  and never falls back to legacy messaging. The product native adapter now accepts exact
+  independent comparisons for EVERY other signed installation only; the shared sender policy
+  additionally rechecks the live roster/epoch on every new send and retry. This conditional code
+  has not been compiled or verified in the Android/Desktop apps or across product devices.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. `verify_before_send`
@@ -200,8 +202,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       active MLS group visibly says unverified. A changed/unknown route clears a stale legacy
       verification dialog, and MLS/unknown sends stop in the ViewModel without discarding the
       draft. Kotlin regressions cover those cases, but were not compiled here. This is protocol
-      isolation, **not** the independent MLS identity ceremony or a send permit;
-      `isVerifiedForSend` remains false.
+      isolation, not the independent MLS identity ceremony or a send permit by itself; the
+      current conditional sender policy is recorded below.
     - [x] **Code written (Rust/Kotlin builds and devices NOT run):** native SQLCipher v9 adds a
       separate, additive per-(account, installation, signer) independent-comparison receipt
       without elevating first-observed pins. The v2 ABI derives an eight-group, 128-bit
@@ -215,9 +217,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       A signed device-removal or signer-change Commit also revokes that device's stored approval
       in the native transaction, so re-adding it never inherits an old local comparison.
       Native three-installation/ABI/migration and Kotlin adapter/repository/ViewModel regressions
-      were added but NOT executed. A local receipt is NOT end-to-end enrollment review, complete
-      live roster reconciliation, cross-platform proof or send authorization: the UI/native
-      `isVerifiedForSend` gates stay closed even after all visible devices are compared.
+      were added but NOT executed. A local receipt alone is NOT complete live-roster
+      reconciliation or a cross-platform proof. The current conditional sender gate is recorded
+      below; this milestone alone never authorizes a send.
     - [x] **Code written (native/Kotlin builds and device tests NOT run):** a new read-only v2 ABI
       snapshot carries the currently signed group, epoch, membership revision, COMPLETE signer
       roster and one local comparison bit per installation. The KMP adapter rejects malformed,
@@ -230,8 +232,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the sender gate and independent policy review remain open.
     - [x] **Code written (new Rust/Kotlin builds and tests NOT run):** product DI now uses one
       owner-bound `MlsSendPolicy` for media-upload preflight, new message preparation and immutable
-      outbox retries. The existing independent native check is still the PRIMARY gate; a complete
-      local receipt set alone cannot open it. If that gate later passes, the policy compares the
+      outbox retries. The independent native check is the PRIMARY gate: it now passes only when
+      every non-self signer has its exact native out-of-band receipt. The policy then compares the
       entire signed native tree, every non-self receipt and the enabled live relay roster, rechecks
       owner/trust after the network request, and refuses omitted/sibling/replaced devices or a
       noncanonical roster. Media preflight and new messages also bind their SECOND relay state
@@ -240,9 +242,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       roster; the SQLCipher transaction refuses a different signed tree before ratchet/outbox
       writes, and the host checks the returned exact roster. A committed-wire retry also refuses
       a changed or missing roster at the same epoch, retaining only read-only exact confirmation.
-      Synthetic policy/delivery and native ABI regressions were written, not executed. This is
-      not an atomic server freshness proof, independent design review, or permission to send:
-      `isVerifiedForSend` stays false and T06 acceptance remains OPEN.
+      Synthetic policy/delivery and native ABI regressions were written, not executed here.
+      This is not an atomic server freshness proof, independent design review or cross-device
+      acceptance. A full local receipt set alone remains insufficient; T06 acceptance is OPEN.
     - [x] **Code written (isolated SQL suite 18/18; new Rust/Kotlin tests NOT run):** native
       comparison snapshots now reject durable, unactivated changed-roster reservations and
       self-rotation outboxes, not just OpenMLS pending Commits. The forward-only SQL relay state
@@ -257,9 +259,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       against an absent server participant alone. Isolated SQL regressions cover a
       reserved-but-unpublished add and removal, awaiting ACKs, and activation. Initial Welcome
       activation additionally checks the full frozen roster and absence of a pending transition.
-      New native/Kotlin regressions were written but NOT executed here. The migration is NOT
-      deployed; no independent identity policy or cross-device freshness guarantee was inferred,
-      and `isVerifiedForSend` remains false.
+      New native/Kotlin regressions were written but NOT executed here. The migration status
+      must be checked separately; a relay flag never independently verifies a device, and the
+      conditional native check still requires all locally compared signers.
     - [x] **Code written (Kotlin builds/tests NOT run):** the product MLS device-code dialog now
       requires a stable, complete, canonically ordered native signed roster matching the live
       relay state before enumerating codes and before writing an out-of-band approval. It reads
@@ -271,7 +273,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       account-wide observed signer to equal the signer from the code's signed MLS tree;
       otherwise a later group could inherit an approval for a different key. A regression
       checks this mismatch. Rust/Kotlin builds and these tests have NOT run. A server read is
-      not an atomic MLS freshness proof; the independent send gate remains closed.
+      not an atomic MLS freshness proof; the send policy still requires every independent
+      receipt and an exact live tree before preparation and delivery.
     - [x] **Code written (Kotlin/UI/device tests NOT run):** the existing MLS per-installation
       comparison dialog now displays a QR for ONLY the current installation's native signer
       code, bound to a versioned account/device payload. Android/iOS camera scanners can read
@@ -281,9 +284,24 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       late results after selection/dialog changes. The native owner-bound signed-roster and
       live-state rechecks are still the only writers of a comparison receipt. Kotlin parser and
       resource/XML checks passed; pure payload/ViewModel regressions were written but not run.
-      A code relayed inside chat is NOT independent verification, and even an out-of-band QR
-      match does NOT enable sending: `isVerifiedForSend` stays false until the multi-installation
-      safety policy and device builds have been independently reviewed. T06 stays open.
+      A code relayed inside chat is NOT independent verification. One out-of-band QR match
+      never authorizes a group or another unchecked installation; the native plus live-roster
+      policy below applies to all signers. Product device builds are unverified; T06 stays open.
+    - [x] **Code written (Kotlin/native product builds and device tests NOT run):** the native
+      adapter now grants its local check only when the current owner's signed tree has exact
+      independently compared receipts for every OTHER installation, including same-account
+      siblings and group members. `MlsSendPolicy` still requires the full canonical live
+      roster/epoch, no pending transition, a fresh native snapshot and rechecks on new sends,
+      media preflight and every ciphertext retry. The direct/group composer and lock use an
+      independent MLS-only comparison hint; unknown routing, a stale cipher, a single checked
+      sibling and revoked receipts keep drafts blocked. Synthetic native-policy, ViewModel and
+      composer regressions were written and syntax-checked only. The composer now clears text
+      only after an actual local queue acceptance; an immediate refusal retains its caption,
+      reply and staged attachments, and partial multi-file queues retain only unqueued files.
+      Later MLS policy/delivery failures stay visible in the outgoing retry row; this is not
+      an acknowledgement, crash-durable failed-attachment guarantee or a live-device test.
+      No real Android↔Desktop encrypted message has been sent; T06 acceptance and security
+      review remain OPEN.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their
@@ -365,11 +383,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       marker, locked/missing native vault or malformed record cannot create a new chat or enable
       legacy sending. No title, message, signer, KeyPackage or Welcome is put in Room. This is
       recovery for newly reserved births, not backfill of old orphaned conversations or live
-      cross-device acceptance; independent send verification stays closed and T07 remains open.
+      cross-device acceptance; it grants no comparison receipts and T07 remains open.
     - [x] **Code written (isolated SQL suite 24/24; new Kotlin tests NOT compiled or run):**
-      the linked dev project's last MLS direct has two participants, a two-signer enabled epoch-1
-      session and an ACKed Welcome, but zero protected messages and `hidden_at`/`cleared_at` set
-      for BOTH accounts. `get_my_conversations` deliberately opens a hidden chat by ID but omits
+      an earlier dev snapshot had a two-signer enabled epoch-1 MLS direct, an ACKed Welcome,
+      zero protected messages and both account rows hidden. A later read-only check found the
+      remaining MLS direct visible to BOTH participants, with no protected messages; it does
+      not prove the user's newer device/list state. `get_my_conversations` opens a hidden chat
+      by ID but omits
       it from the list without a newer message. After an explicit New Chat tap, the client now
       requires the current local signed group to match the enabled relay before calling a new
       authenticated RPC that unhides ONLY this account's direct MLS list row, preserving both
@@ -380,6 +400,15 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       real transport error; missing local MLS state never gets a lock or an unverified send permit.
       Android device transport/local-group status, native interoperability and independent
       verification remain unconfirmed. T07 stays open.
+    - [x] **Code written (Kotlin tests and Android/Desktop app runs NOT performed):** the
+      session-long UI deleted-ID filter is gone: an explicitly reopened direct chat can reuse its
+      ID without vanishing until restart. A successful deletion drops an old search page and
+      serializes a final first-page refresh after any in-flight stale fetch. Returning to the
+      Chats tab resubscribes immediately; while the online list is observed, a bounded 30-second
+      reconciliation can recover peer-created conversations after a missed Realtime broadcast.
+      Synthetic delete/reopen, late-fetch and missed-signal tests were written but NOT executed.
+      The remaining dev MLS direct was server-visible to both users at the last read-only check;
+      this does not certify the reported later device state. T07 acceptance remains OPEN.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same
@@ -466,7 +495,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       device join/removal cases; it does not prove cryptographic correctness or live direct/group
       concurrency. Native ABI integration,
       real multi-installation behavior, self-leave, migrations and the independent identity gate
-      remain unaccepted; `isVerifiedForSend` stays false and T09 remains OPEN.
+      remain unaccepted. No device sync automatically approves a signer; T09 remains OPEN.
     - [x] **Code written (new Kotlin tests NOT compiled or run):** direct and group MLS
       security dialogs now offer a separate, explicitly requested same-roster epoch
       self-update. The online native-MLS-only repository route calls the existing durable
@@ -475,7 +504,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the ordered native Commit must be applied and its ACK persisted before activation; an
       uncertain reply retries the identical Commit. The UI reports pending receipts, exact
       retry, conflict, offline, unavailable and account change separately, refreshes native
-      signer codes and keeps the independent identity/send gate closed. During a pending relay
+      signer codes but never independently approves a signer. During a pending relay
       transition, current signer codes are hidden; the dialog can reopen only when a local
       owner-bound native rotation intent exists and then exposes a retry-only button that
       cannot prepare another Commit. Orchestration, route and direct/group UI regressions are
@@ -543,9 +572,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
       creation acceptance, self-leave and account/device reconciliation under concurrency remain
       blocked; MLS title/photo editing has separate code paths but not cross-device acceptance.
-      Native build, real multi-device interoperability,
-      independent identity approval and live migration remain outstanding.
-      `isVerifiedForSend` remains false. Do not mark T09 accepted.
+      Native build, real multi-device interoperability, independent security review and live
+      migration remain outstanding. This membership action grants no identity receipts;
+      the separately conditional native/live sender checks do not mark T09 accepted.
     - [x] **Code written (isolated SQL suite 22/22; new Kotlin tests NOT compiled/run):**
       `20270103120000_mls_atomic_group_multi_add.sql` extends the protected addition ledger
       for a sorted, distinct batch of 2–99 friends. The admin-only planner validates every
@@ -571,8 +600,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       two-account/three-installation Commit/Welcome regressions were written and syntax parsed,
       but NOT compiled or run. The SQL fixture relays placeholder bytes, NOT native OpenMLS
       signatures. The migration is installed on the linked dev project; no native build, multi-installation product
-      test or concurrency acceptance was performed. Independent
-      `verify_before_send` and self-leave remain closed.
+      test or concurrency acceptance was performed. This membership operation cannot
+      independently approve any signer; self-leave remains blocked.
     - [x] **Code written (isolated real-migration PGlite chain 23/23; Kotlin tests written,
       NOT compiled/run; dev migrations applied):** `20270104120000_mls_atomic_epoch_package_claims.sql`
       claims the COMPLETE sorted set of new devices for one reserved Commit in one server
@@ -588,7 +617,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       a partial native Commit. The initial and epoch batch regressions check rollback, exact
       retry and authorization in isolated PostgreSQL. Kotlin source syntax parsed only;
       there was NO Kotlin/native build, live database migration, concurrency proof or real
-      multi-installation product test. `isVerifiedForSend` and self-leave remain closed.
+      multi-installation product test. No one-time package claim approves a signer;
+      self-leave remains blocked.
     - [x] **Code written (isolated SQL suite 18/18; Kotlin/native builds and devices NOT run):**
       `20261222120000_mls_group_roles.sql` permits an admin-only, role-only metadata change
       **without** an MLS roster mutation, plaintext system message or group title. Its separate
@@ -604,7 +634,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Welcome/Commit, repeat requests, direct-update bypass and unchanged MLS roster/plaintext
       feed. Kotlin orchestration/repository regressions are written but **not run here**.
       This role receipt is server authorization metadata, **not** independent identity proof or
-      permission to send encrypted content; `isVerifiedForSend` stays false.
+      permission to send encrypted content; native per-signer receipts and the live send policy
+      are checked separately.
 
 ## 3. Connect the engine to the actual apps — blocking
 
@@ -663,7 +694,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       missing native provider keeps them fail-closed.
     - [x] **Code written:** `NativeMlsSessionAdapter` maps v1/v2 native enrollment, first-observed
       directory, Welcome, application send/receive/history, pending and drafts into KMP contracts.
-      It deliberately returns false for `isVerifiedForSend`; both Android Keystore/JNI and iOS
+      Its local `isVerifiedForSend` now requires owner-bound receipts for every other signer;
+      the separate live roster/epoch/pending policy still decides whether a send can proceed.
+      Both Android Keystore/JNI and iOS
       Keychain/C-interop hosts are app-registered with post-device-session onboarding and
       owner-switch erasure. Android arm64 artifacts passed a synthetic device test; the iOS
       signed simulator passed three isolated smoke tests and the full 501-test `core:data` suite,
@@ -773,8 +806,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       only; relay/Room titles still remain blank for MLS groups. A missing independent device
       comparison refuses preparation with a distinct UI error, not a legacy RPC fallback.
       Kotlin sender, repository, preview and UI regressions are written but NOT run. A follow-up
-      (see T07) codes native-intent-backed named group creation through this sender, but the
-      independent send gate still blocks its title event.
+      (see T07) codes native-intent-backed named group creation through this sender; its title
+      event requires the same independent approvals and live-group send policy as text.
     - [x] **Code written (new Rust/Kotlin tests NOT run):** SQLCipher format v12 now indexes only
       opaque references to bound MLS title events with the immutable send-time administrator
       bit, in the same transaction as exact sender ACK or ordered receiver completion. A v11→v12
@@ -825,7 +858,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Synthetic sender/receiver, projection, repository,
       preview and boundary regressions were written but not compiled or run; real recipient
       behavior, multiple installations, performance and server-value inspection remain open.
-      The product send gate remains closed pending independent cross-device safety validation.
+      Sending now conditionally requires independent comparisons of all current devices and the
+      exact live MLS roster. Neither native/Kotlin product builds nor cross-device sends have
+      been verified here.
     - [x] **Code written (new native/Kotlin tests NOT run):** SQLCipher format v13 preserves
       a positive relay `delivery_order` on the exact sender ACK, without advancing the receive
       cursor, and exposes the existing completed recipient order in owner/pin-checked history.

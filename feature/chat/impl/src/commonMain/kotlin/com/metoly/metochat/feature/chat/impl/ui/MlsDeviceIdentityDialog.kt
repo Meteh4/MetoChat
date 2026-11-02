@@ -62,7 +62,8 @@ import org.jetbrains.compose.resources.stringResource
  * The peer's expected code is deliberately NOT displayed next to the entry field: copying it
  * out of this dialog would let a server-substituted first contact look independently checked.
  * The user must instead read the code directly off THAT installation over a trusted channel.
- * This local comparison never enables sending before the verified multi-device policy passes. */
+ * A comparison is only one input: every other signer must be checked and the live native/relay
+ * policy must pass again before any new message is prepared or a ciphertext is retried. */
 @Composable
 internal fun MlsDeviceIdentityDialog(
     state: ChatUiState, onAction: (ChatAction) -> Unit,

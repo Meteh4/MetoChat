@@ -1357,8 +1357,8 @@ internal class MlsApplicationMessages(
                         return@withLock MlsEpochRotationOutcome.Unavailable
                     }
                     if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
-                    // This is a protocol rotation, not a text/media send; verify-before-send
-                    // remains independently false until identity and device trust are implemented.
+                    // This is a protocol rotation, not a text/media send. It neither compares
+                    // identities nor grants trust: the live multi-device send policy is separate.
                     epoch.prepareRotation(userId, conversationId, Uuid.random().toString(), state).prepared
                 }
                 if (owner.userId.value != userId || prepared.senderDeviceId != device ||

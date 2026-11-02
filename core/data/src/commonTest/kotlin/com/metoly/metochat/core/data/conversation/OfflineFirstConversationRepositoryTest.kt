@@ -52,10 +52,13 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -144,6 +147,28 @@ class OfflineFirstConversationRepositoryTest {
         nativePreviews = nativePreviews,
         mlsReadCommitListener = readCommits,
     )
+
+    @Test
+    fun aMissedPeerBroadcastIsReconciledWhileTheInboxStaysOpen() = runTest {
+        val pages = DirectPages(emptyList())
+        val repository = repository(remoteOverride = pages)
+        val observed = mutableListOf<PagedList<ConversationPreview>>()
+        backgroundScope.launch {
+            repository.observeConversations(ConversationList.Chats).collect { result ->
+                if (result is AppResult.Success) observed += result.data
+            }
+        }
+        runCurrent()
+        assertEquals(1, pages.requests.size)
+        assertTrue(observed.last().items.isEmpty())
+
+        pages.rows = listOf(directRow(0, "Server-only preview"))
+        // No Realtime event was emitted by the peer: the bounded online read still discovers it.
+        advanceTimeBy(OfflineFirstConversationRepository.INBOX_FALLBACK_REFRESH_MILLIS)
+        runCurrent()
+        assertEquals(2, pages.requests.size)
+        assertEquals(listOf(searchChatId(0)), observed.last().items.map { it.id.value })
+    }
 
     @Test
     fun directListUsesAuthenticatedNativeHistoryWithoutPersistingTheOpenedPreview() = runTest {
@@ -401,10 +426,15 @@ class OfflineFirstConversationRepositoryTest {
     }
 
     /** The fake accepts only exact list cursors, and has no term-bearing search method. */
-    private class DirectPages(private val rows: List<ConversationPreviewDto>) :
+    private class DirectPages(var rows: List<ConversationPreviewDto>) :
         ConversationRemoteDataSource by FakeConversationRemote() {
         val requests = mutableListOf<Pair<ConversationCursorDto?, Boolean>>()
         var afterFetch: (() -> Unit)? = null
+        var fetchGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun deleteConversation(conversationId: String) {
+            rows = rows.filterNot { it.conversationId == conversationId }
+        }
 
         override suspend fun fetchMyConversations(
             before: ConversationCursorDto?, limit: Int, archived: Boolean,
@@ -421,7 +451,9 @@ class OfflineFirstConversationRepositoryTest {
                 check(index >= 0) { "Unexpected chat cursor" }
                 index + 1
             }
-            return ordered.drop(start).take(limit).also { afterFetch?.invoke() }
+            val page = ordered.drop(start).take(limit).also { afterFetch?.invoke() }
+            fetchGate?.await()
+            return page
         }
     }
 
@@ -444,6 +476,29 @@ class OfflineFirstConversationRepositoryTest {
         // fails closed locally, never creating a legacy conversation or claiming no internet.
         assertEquals(AppResult.Failure(ConversationError.EncryptionUnavailable), result)
         assertEquals(emptyList(), remote.createDirectCalls)
+    }
+
+    @Test
+    fun deletionReconcilesAFirstPageThatWasFetchedBeforeTheServerHide() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        val oldPage = directRow(0, "Old server snapshot", id = CHAT)
+        val pages = DirectPages(listOf(oldPage))
+        val heldFetch = CompletableDeferred<Unit>()
+        pages.fetchGate = heldFetch
+        val repository = repository(remoteOverride = pages)
+        backgroundScope.launch { repository.observeConversations(ConversationList.Chats).collect { } }
+        runCurrent()
+        assertEquals(1, pages.requests.size, "a stale read began before deletion")
+
+        val deletion = async { repository.deleteConversation(ConversationId(CHAT)) }
+        runCurrent()
+        assertNull(conversations.get(CHAT), "the local row is removed without waiting for that old read")
+        pages.fetchGate = null
+        heldFetch.complete(Unit)
+        runCurrent()
+        assertEquals(AppResult.Success(Unit), deletion.await())
+        assertNull(conversations.get(CHAT), "a final locked refresh removes the stale read's row")
+        assertTrue(pages.requests.size >= 3, "the Chats and Archive pages were both reconciled")
     }
 
     @Test

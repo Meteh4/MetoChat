@@ -83,13 +83,6 @@ internal class ConversationsViewModel(
 
     private val deletion = MutableStateFlow(DeletionState())
 
-    /**
-     * Chats deleted in this session. The server's search answer is a snapshot taken when it was
-     * asked, so a chat deleted afterwards would come back on the next page — or on a retry — unless
-     * the list remembers it is gone.
-     */
-    private val deletedIds = MutableStateFlow<Set<String>>(emptySet())
-
     /** What the search bar and the filter pills narrow the list to (R-COMP-53). */
     private val listing = MutableStateFlow(ListingState())
 
@@ -112,15 +105,15 @@ internal class ConversationsViewModel(
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
-    /**
-     * The list on screen: the chat list, or the Archive once its pill is chosen (ADR 0033). The
-     * switch drops the other list's rows at once — they are stored separately, so the right ones
-     * are already on the device.
-     */
-    private val conversations: Flow<PagedList<ConversationPreview>> = listing
-        .map { listingState -> listingState.filter.toConversationList() }
-        .distinctUntilChanged()
-        .flatMapLatest { list -> conversationList(list) }
+    /** Re-subscribing also forces the pager's on-start remote first-page reconciliation. */
+    private val resumeGeneration = MutableStateFlow(0)
+
+    /** The chat list or Archive; a resume must refresh even when the filter has not changed. */
+    private val conversations: Flow<PagedList<ConversationPreview>> = combine(
+        listing.map { it.filter.toConversationList() }.distinctUntilChanged(),
+        resumeGeneration,
+    ) { list, generation -> list to generation }
+        .flatMapLatest { (list, _) -> conversationList(list) }
 
     /** Keeps showing the last good list when a refresh fails, and reports the failure once. */
     private fun conversationList(list: ConversationList): Flow<PagedList<ConversationPreview>> = flow {
@@ -146,9 +139,8 @@ internal class ConversationsViewModel(
         observeConnectivity(),
         loadMore.status,
         deletion,
-        deletedIds,
-    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted ->
-        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted)
+    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState ->
+        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState)
     }
 
     /** What the user asked for: the term and the filter chip, beside the search that answers it. */
@@ -183,9 +175,10 @@ internal class ConversationsViewModel(
             isLoading = !shown.list.isLoaded && (env.isOnline || control.search.isActive),
             isListLoaded = shown.list.isLoaded,
             conversations = shown.list.items
-                // A chat the user deleted — or is deleting — leaves the list at once, even when the
-                // rows came from a server answer that predates the deletion.
-                .filterNot { it.id.value in env.deletedIds || it.id.value == env.deletion.pending?.conversationId }
+                // The pending action is hidden immediately. Once deletion succeeds the local
+                // row is removed; never keep a session-long ID tombstone: an explicit re-open
+                // reuses the same direct chat ID and must be visible without restarting.
+                .filterNot { it.id.value == env.deletion.pending?.conversationId }
                 .map { it.toItemUi(env.onlineUserIds, zone, today, now) }
                 .filteredBy(term, control.listing.filter)
                 .toImmutableList(),
@@ -210,6 +203,15 @@ internal class ConversationsViewModel(
 
     fun onAction(action: ConversationsAction) {
         when (action) {
+            ConversationsAction.Resumed -> {
+                resumeGeneration.update { it + 1 }
+                // A cached search page can belong to the previous foreground session too.
+                val query = listing.value.query
+                if (query.isNotBlank()) {
+                    search.search("")
+                    search.search(query)
+                }
+            }
             // While the rows are the server's answer, "more" means the next page of matches; while
             // the search fell back to the device, it means the next stored page (R-PAGE-8).
             ConversationsAction.LoadMore ->
@@ -274,7 +276,15 @@ internal class ConversationsViewModel(
         deletion.value = DeletionState(pending = pending, isDeleting = true)
         viewModelScope.launch {
             val result = deleteConversation(ConversationId(pending.conversationId))
-            if (result is AppResult.Success) deletedIds.update { ids -> ids + pending.conversationId }
+            if (result is AppResult.Success) {
+                // A search page can predate deletion; drop it and ask membership again. The
+                // repository has already removed the cached row and the server now filters it.
+                val query = listing.value.query
+                if (query.isNotBlank()) {
+                    search.search("")
+                    search.search(query)
+                }
+            }
             deletion.value = DeletionState()
             if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
         }
@@ -338,7 +348,6 @@ private data class Environment(
     val isOnline: Boolean,
     val loadMoreStatus: LoadMoreStatus,
     val deletion: DeletionState,
-    val deletedIds: Set<String>,
 )
 
 /** The term, the chip and the search answering the term. */

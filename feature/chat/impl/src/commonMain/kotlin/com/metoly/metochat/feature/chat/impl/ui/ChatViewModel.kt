@@ -182,6 +182,8 @@ private data class LocalState(
     val security: ChatSecurityUi? = null,
     /** Null until the route is known. An unknown route cannot reuse the legacy safety number. */
     val isNativeMls: Boolean? = null,
+    /** UI-only hint from a fresh native signed-tree + live roster read, never a send permit. */
+    val isMlsVerified: Boolean = false,
     val mlsDeviceIdentities: ImmutableList<MlsDeviceIdentityUi> = persistentListOf(),
     val isMlsIdentityDialogVisible: Boolean = false,
     val isMlsIdentityLoading: Boolean = false,
@@ -630,6 +632,7 @@ internal class ChatViewModel(
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
             isNativeMls = local.isNativeMls == true,
+            isMlsVerified = local.isNativeMls == true && local.isEncrypted && local.isMlsVerified,
             security = local.security?.copy(
                 isDialogVisible = local.isSecurityDialogVisible,
                 isMismatch = local.isSafetyNumberMismatch,
@@ -964,6 +967,9 @@ internal class ChatViewModel(
                 isVisible.filter { it }.map { Unit }.onStart { emit(Unit) },
             ) { chat, _, _ -> chat }
                 .collect { (peerId, _, _) ->
+                    // A foreground/route change must first withdraw any old badge and composer
+                    // hint. A concurrent native or relay transition fails closed while loading.
+                    localState.update { it.copy(isMlsVerified = false) }
                     val route = suspendRunCatching { useCases.sealed?.nativeMlsRoute(conversationId) }
                         .getOrElse { error ->
                             log.w(error) { "Looking up the MLS route failed; hiding legacy identity" }
@@ -990,6 +996,13 @@ internal class ChatViewModel(
                         log.w(error) { "Confirming the active chat cipher failed" }
                         false
                     }
+                    val verified = if (route == true && isEncrypted) {
+                        suspendRunCatching { allMlsDevicesCompared(readMlsIdentityCodes()) }
+                            .getOrElse { error ->
+                                log.w(error) { "Checking the current MLS device comparison failed" }
+                                false
+                            }
+                    } else false
                     mlsIdentityDialogGeneration++
                     localState.update { local ->
                         val changed = security?.changedSafetyNumber
@@ -997,6 +1010,7 @@ internal class ChatViewModel(
                             security = security,
                             isNativeMls = route,
                             isEncrypted = isEncrypted,
+                            isMlsVerified = verified,
                             // Any route/cipher refresh invalidates a displayed device snapshot.
                             // A changed tree or a lost owner must never leave an old code open.
                             mlsDeviceIdentities = persistentListOf(),
@@ -1092,13 +1106,21 @@ internal class ChatViewModel(
         }.toImmutableList()
     }
 
+    /** Codes came from the exact live MLS tree, never from the legacy safety-number store.
+     * The repository must still recheck the native receipts AND the relay on every send. */
+    private fun allMlsDevicesCompared(codes: List<MlsDeviceIdentityUi>?): Boolean =
+        codes != null && codes.size in 2..256 && codes.count { it.isCurrentInstallation } == 1 &&
+            codes.all { code -> if (code.isCurrentInstallation) !code.independentlyChecked
+                else code.independentlyChecked }
+
     private fun openMlsIdentityDialog() {
         if (localState.value.isNativeMls != true || localState.value.isMlsIdentityLoading) {
             emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
             return
         }
         val generation = ++mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityDialogVisible = true, isMlsIdentityLoading = true,
+        localState.update { it.copy(isMlsVerified = false,
+            isMlsIdentityDialogVisible = true, isMlsIdentityLoading = true,
             mlsDeviceIdentities = persistentListOf(), selectedMlsIdentityUserId = null,
             selectedMlsIdentityDeviceId = null, isMlsIdentityMismatch = false) }
         viewModelScope.launch {
@@ -1115,7 +1137,8 @@ internal class ChatViewModel(
                     return@launch
                 }
                 localState.update { local -> if (local.isMlsIdentityDialogVisible)
-                    local.copy(mlsDeviceIdentities = codes ?: persistentListOf()) else local }
+                    local.copy(mlsDeviceIdentities = codes ?: persistentListOf(),
+                        isMlsVerified = allMlsDevicesCompared(codes)) else local }
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1147,7 +1170,8 @@ internal class ChatViewModel(
         if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible ||
             local.isMlsIdentityLoading || local.mlsDeviceIdentities.none { it.isCurrentInstallation }) return
         val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false) }
+        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
+            isMlsVerified = false) }
         viewModelScope.launch {
             try {
                 val result = useCases.sealed?.syncMlsDevices(conversationId)
@@ -1213,6 +1237,7 @@ internal class ChatViewModel(
                 val stillSelected = refreshed?.any { it.userId == current.selectedMlsIdentityUserId &&
                     it.deviceId == current.selectedMlsIdentityDeviceId } == true
                 current.copy(mlsDeviceIdentities = refreshed ?: persistentListOf(),
+                    isMlsVerified = allMlsDevicesCompared(refreshed),
                     selectedMlsIdentityUserId = current.selectedMlsIdentityUserId.takeIf { stillSelected },
                     selectedMlsIdentityDeviceId = current.selectedMlsIdentityDeviceId.takeIf { stillSelected })
             }
@@ -1229,7 +1254,8 @@ internal class ChatViewModel(
             local.isMlsIdentityLoading ||
             (!retryOnly && local.mlsDeviceIdentities.none { it.isCurrentInstallation })) return
         val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false) }
+        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
+            isMlsVerified = false) }
         viewModelScope.launch {
             try {
                 val result = useCases.sealed?.rotateMlsEpoch(conversationId, retryOnly)
@@ -1275,7 +1301,8 @@ internal class ChatViewModel(
             local.mlsDeviceIdentities.none { it.userId == action.userId &&
                 it.deviceId == action.deviceId && !it.isCurrentInstallation }) return
         val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false) }
+        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
+            isMlsVerified = false) }
         viewModelScope.launch {
             try {
                 val sealed = useCases.sealed ?: return@launch
@@ -1289,7 +1316,8 @@ internal class ChatViewModel(
                     return@launch
                 }
                 localState.update { current -> if (current.isMlsIdentityDialogVisible)
-                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = !matched)
+                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = !matched,
+                        isMlsVerified = matched && allMlsDevicesCompared(refreshed))
                     else current }
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
                 throw error
@@ -1318,7 +1346,7 @@ internal class ChatViewModel(
         // A wrong QR is an explicit failed comparison. Hide any old approval immediately while
         // the owner-bound native store removes it, and never pretend a failed write succeeded.
         localState.update { current -> current.copy(isMlsIdentityLoading = true,
-            isMlsIdentityMismatch = mismatch,
+            isMlsIdentityMismatch = mismatch, isMlsVerified = false,
             mlsDeviceIdentities = if (!mismatch) current.mlsDeviceIdentities else
                 current.mlsDeviceIdentities.map { identity ->
                     if (identity.userId == action.userId && identity.deviceId == action.deviceId)
@@ -1338,7 +1366,8 @@ internal class ChatViewModel(
                     return@launch
                 }
                 localState.update { current -> if (current.isMlsIdentityDialogVisible)
-                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = mismatch)
+                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = mismatch,
+                        isMlsVerified = false)
                     else current }
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
                 throw error
@@ -1356,15 +1385,21 @@ internal class ChatViewModel(
         }
     }
 
-    /** The composer keeps its draft until the number is verified; only the repository can send. */
+    /** A UX preflight only: native preparation and every retry check the live send policy. */
     private fun requireVerifiedForSend(): Boolean {
         val local = localState.value
-        // The legacy safety-number ceremony cannot verify an MLS Ed25519 device/tree. Until
-        // native per-installation verification is implemented, keep the draft and block at the
-        // UI as well as at the independent native repository send gate. Unknown routing is NOT
-        // permission to queue a legacy or MLS send.
+        // A legacy safety number never approves an MLS signer. Unknown routing cannot queue a
+        // legacy or MLS send, even if the cached UI once showed a verified pill.
         if (useCases.sealed != null) when (local.isNativeMls) {
             true -> {
+                if (!local.isEncrypted) {
+                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
+                    return false
+                }
+                if (local.isMlsVerified) return true
+                if (!local.isMlsIdentityDialogVisible && !local.isMlsIdentityLoading) {
+                    openMlsIdentityDialog()
+                }
                 emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
                 return false
             }
@@ -2083,15 +2118,18 @@ internal class ChatViewModel(
 
     /**
      * Sends the staged files (photos as one album, every video and document on its own, [text] as
-     * the caption of the first) or [text] alone. Everything is validated before anything is sent,
-     * so a message never goes out half-sent.
+     * the caption of the first) or [text] alone. Validate all drafts before queuing any. Only a
+     * successfully queued draft may clear the composer; any later MLS refusal remains a failed
+     * outgoing bubble with an explicit retry, not a delivery receipt.
      */
-    private fun send(text: String) {
-        if (!requireVerifiedForSend()) return
+    internal fun sendFromComposer(text: String): Boolean = send(text)
+
+    private fun send(text: String): Boolean {
+        if (!requireVerifiedForSend()) return false
         val local = localState.value
         (local.composerMode as? ComposerModeUi.Editing)?.let { editing ->
             saveEdit(editing, text)
-            return
+            return true // edit failures use their existing FillComposer recovery
         }
         // The text is what mentions somebody (ADR 0040): a picked name is plain text once it is in
         // the field, so a draft or a restored draft needs no hidden selection to mean the same.
@@ -2117,42 +2155,62 @@ internal class ChatViewModel(
             .map(MessageDraftValidator::normalize)
         if (drafts.isEmpty()) {
             emit(ChatEffect.ShowMessageError(MessageError.Blank))
-            return
+            return false
         }
         drafts.firstNotNullOfOrNull(MessageDraftValidator::validate)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
-            return
+            return false
         }
+        // Only the first message of a send quotes (an album and its caption are one message).
+        // Stop at the first refusal; later attachments must remain staged, not silently disappear.
+        var queued = 0
+        for ((index, draft) in drafts.withIndex()) {
+            when (val result = useCases.sendMessage(conversationId, draft,
+                replyTo = local.replyTo.takeIf { index == 0 })) {
+                is AppResult.Success -> queued++
+                is AppResult.Failure -> {
+                    emit(ChatEffect.ShowMessageError(result.error))
+                    break
+                }
+            }
+        }
+        if (queued == 0) return false // keep text, caption, reply and every staged attachment
+
         composerUnfurlJob?.cancel()
         composerUnfurlJob = null
-        // Only the first message of a send quotes (an album and its caption are one message).
-        var allQueued = true
-        drafts.forEachIndexed { index, draft ->
-            useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
-                .onFailure { error ->
-                    allQueued = false
-                    emit(ChatEffect.ShowMessageError(error))
-                }
-        }
-        if (allQueued) {
+        if (queued == drafts.size) {
             incomingShareIds.forEach(chatIntents::completeShare)
             incomingShareIds.clear()
         }
+        // buildDrafts queues all images as ONE album first, then other files in staged order.
+        // When a later queue fails, keep ONLY the unqueued attachments so retry cannot duplicate
+        // an already queued album/file. The first queued draft owned the caption and reply.
+        val queuedAlbum = local.attachments.any { it.kind == AttachmentKind.Image } && queued > 0
+        var queuedSingleFiles = queued - if (queuedAlbum) 1 else 0
+        val remaining = local.attachments.filter { attachment ->
+            when {
+                attachment.kind == AttachmentKind.Image -> !queuedAlbum
+                queuedSingleFiles > 0 -> { queuedSingleFiles--; false }
+                else -> true
+            }
+        }.toImmutableList()
+        val remainingKeys = remaining.mapTo(mutableSetOf()) { it.key }
         localState.update {
             it.copy(
-                attachments = persistentListOf(),
+                attachments = remaining,
                 composerMode = ComposerModeUi.Compose,
                 composerLinkPreview = null,
                 dismissedLinkPreviewUrl = null,
                 replyTo = null,
                 mediaEditor = null,
-                videoPreviews = persistentListOf(),
+                videoPreviews = it.videoPreviews.filter { preview -> preview.key in remainingKeys }.toImmutableList(),
             )
         }
         composerEdits.tryEmit(false)
         composerLinkTexts.tryEmit("")
-        // Sent: what the composer held is no longer a draft.
+        // Queued: only the unsent files, if any, remain staged; the caption belonged to draft 1.
         publishDraft(draftOf(""))
+        return true
     }
 
     /**

@@ -13,7 +13,8 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 
 /**
  * Sends a message of any kind: normalizes and validates the draft and hands it to the repository,
- * which shows it immediately and delivers it in the background. Fails only for invalid drafts.
+ * which shows it immediately and delivers it in the background. Validation or a lost signed-in
+ * owner can refuse the request before queuing; later delivery failures appear in the timeline.
  */
 public class SendMessageUseCase(private val repository: MessageRepository) {
 
@@ -25,7 +26,9 @@ public class SendMessageUseCase(private val repository: MessageRepository) {
     ): EmptyResult<MessageError> {
         val normalized = MessageDraftValidator.normalize(draft)
         MessageDraftValidator.validate(normalized)?.let { error -> return AppResult.Failure(error) }
-        repository.sendMessage(conversationId, normalized, replyTo)
+        if (!repository.sendMessage(conversationId, normalized, replyTo)) {
+            return AppResult.Failure(MessageError.SessionExpired)
+        }
         return AppResult.Success(Unit)
     }
 

@@ -211,7 +211,7 @@ class MessageActionPolicyTest {
             emptyFlow()
         override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> =
             AppResult.Success(Unit)
-        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = Unit
+        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = true
         override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
         override fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
         override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
