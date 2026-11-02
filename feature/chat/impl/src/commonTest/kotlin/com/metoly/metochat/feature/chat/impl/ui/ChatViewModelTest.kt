@@ -137,6 +137,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.AfterTest
@@ -407,6 +408,30 @@ class ChatViewModelTest {
 
         assertFalse(reopened.state.value.isLoading)
         assertEquals(expected, reopened.state.value.items)
+    }
+
+    @Test
+    fun directNativeSeenReactsToPeerReadAndRevokedCursorWithoutLegacyTimeFallback() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val futureLegacy = preview().copy(peerLastReadAt = Instant.parse("2030-01-01T00:00:00Z"))
+        conversations.conversation.value = AppResult.Success(futureLegacy)
+        messages.timeline.emit(timeline(message(1, sender = "me").copy(
+            isNativeMls = true, mlsDeliveryOrder = 20,
+        )))
+        advanceUntilIdle()
+        fun status(): MessageStatusUi? = viewModel.state.value.items
+            .filterIsInstance<MessageItemUi>().single().status
+        assertEquals(MessageStatusUi.Sent, status())
+
+        conversations.conversation.value = AppResult.Success(futureLegacy.copy(
+            peerMlsReadDeliveryOrder = 20, peerMlsJoinDeliveryOrder = 0,
+        ))
+        advanceUntilIdle()
+        assertEquals(MessageStatusUi.Seen, status(), "Room preview updates the live bubble")
+
+        conversations.conversation.value = AppResult.Success(futureLegacy)
+        advanceUntilIdle()
+        assertEquals(MessageStatusUi.Sent, status(), "A missing or revoked cursor cannot reuse a cached Seen")
     }
 
     @Test

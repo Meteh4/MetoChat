@@ -69,6 +69,8 @@ class ChatItemsMapperTest {
         peerLastReadAt: Instant? = null,
         senderNames: Map<String, String> = emptyMap(),
         groupMembers: List<ConversationParticipant> = emptyList(),
+        peerMlsReadDeliveryOrder: Long? = null,
+        peerMlsJoinDeliveryOrder: Long? = null,
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -82,6 +84,8 @@ class ChatItemsMapperTest {
         timeZone = TimeZone.UTC,
         today = today,
         groupMembers = groupMembers,
+        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
+        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
     )
 
     @Test
@@ -771,5 +775,40 @@ class ChatItemsMapperTest {
         val serialized = Json.encodeToString(Message.serializer(), native)
         assertFalse(serialized.contains("mlsDeliveryOrder"))
         assertFalse(serialized.contains("isNativeMls"))
+    }
+
+    @Test
+    fun directNativeReadFollowsRelayOrderNotAnInvertedLegacyTimestamp() {
+        val own = message(1, "me", "2026-10-08T10:03:00Z")
+            .copy(isNativeMls = true, mlsDeliveryOrder = 100)
+        val oldClock = Instant.parse("2026-10-08T09:00:00Z")
+        val seen = build(listOf(own), peerLastReadAt = oldClock,
+            peerMlsReadDeliveryOrder = 101, peerMlsJoinDeliveryOrder = 0)
+        assertEquals(MessageStatusUi.Seen, statusOf(seen, "id-1"))
+        assertNull(receiptOf(seen, "id-1"), "Direct chat has no group seen-by list")
+        assertEquals(MessageStatusUi.Sent, statusOf(build(listOf(own), peerLastReadAt =
+            Instant.parse("2030-01-01T00:00:00Z"), peerMlsReadDeliveryOrder = 99,
+            peerMlsJoinDeliveryOrder = 0), "id-1"))
+        assertEquals(MessageStatusUi.Seen, statusOf(build(
+            listOf(own.copy(isNativeMls = false, mlsDeliveryOrder = null)),
+            peerLastReadAt = Instant.parse("2030-01-01T00:00:00Z")), "id-1"),
+            "Legacy direct receipts retain their timestamp policy")
+    }
+
+    @Test
+    fun directNativeMissingOrderCursorOrPreJoinMessageCannotClaimSeen() {
+        val own = message(1, "me", "2026-10-08T10:03:00Z")
+            .copy(isNativeMls = true, mlsDeliveryOrder = 100)
+        val futureLegacy = Instant.parse("2030-01-01T00:00:00Z")
+        for ((message, read, join) in listOf(
+            Triple(own.copy(mlsDeliveryOrder = null), 101L, 0L),
+            Triple(own, null, 0L),
+            Triple(own, 101L, null),
+            Triple(own, 101L, -1L),
+            Triple(own, 101L, 100L),
+            Triple(own, 99L, 0L),
+        )) assertEquals(MessageStatusUi.Sent, statusOf(build(listOf(message),
+            peerLastReadAt = futureLegacy, peerMlsReadDeliveryOrder = read,
+            peerMlsJoinDeliveryOrder = join), "id-1"))
     }
 }

@@ -658,8 +658,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       unchanged. Isolated PostgreSQL tests passed for confirmed reads, reversed timestamps,
       revoked/nonmembers, invalid batches and anonymous denial; Kotlin DTO/UI regressions were
       added but not run. The new migration is NOT deployed, offline receipts can be stale,
-      direct-chat MLS “seen” is still not implemented, and no live cross-device/device acceptance
-      or independent verification is claimed. T12 remains open.
+      direct-chat MLS “seen” is separately coded below (not device-accepted); no live
+      cross-device/device acceptance or independent verification is claimed. T12 remains open.
+    - [x] **Code written (isolated SQL test passed; Kotlin/Room/device tests NOT run):** direct
+      native MLS “Seen” now uses each authenticated native message's exact v13 delivery order
+      and the current peer's own relay read/join order. A second bounded, member-only RPC returns
+      this metadata only for an exactly two-person protected direct chat. Network enrichment
+      requires the exact peer ID and exactly one nonnegative answer; absent/older RPC, revoked or
+      changed peer, incomplete order and pre-join messages stay Sent rather than using the old
+      timestamp. Legacy direct receipts and group seen-by lists keep their existing paths.
+      Direct metadata survives restart in two nullable Room columns with an additive 22→23
+      migration; old outbox/drafts/legacy time are preserved and old times are not guessed into
+      MLS orders. The real ChatViewModel observes both kinds of cursor, updating the actual
+      native message status. Isolated PostgreSQL membership/role/revocation/bounds tests passed;
+      Kotlin network/domain/Room/UI tests were written but NOT run. The server migration was NOT
+      deployed, Room v23 JSON was NOT generated, offline peer snapshots may be stale, and no
+      live recipient, target-platform build or independent verification is accepted. T12 is open.
     - [x] **Code written (Kotlin/device tests NOT run):** own MLS text and media-caption edits now
       send only the new text/null-caption and original UUID inside a fresh conversation/client-bound
       protected application event. The original signed media row and its file key stay immutable;

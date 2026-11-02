@@ -15,32 +15,43 @@ import kotlinx.serialization.json.put
 
 /** The legacy list RPCs are invoker-scoped and cannot SELECT MLS wires. Ask a membership-checked
  * count-only RPC in a single batch per page and add it to the existing legacy unread number.
- * Group receipts are a separate, optional member-scoped snapshot; without it, never guess a
+ * Read receipts are separate, optional member-scoped snapshots; without them never guess a
  * native read from the legacy timestamps embedded in the preview. */
 internal class MlsUnreadCounts(private val supabase: SupabaseClient) {
     suspend fun enrich(rows: List<ConversationPreviewDto>): List<ConversationPreviewDto> {
         if (rows.isEmpty()) return rows
         val ids = rows.map { it.conversationId }.distinct()
         require(ids.size <= 100) { "Conversation page exceeds the MLS unread count limit" }
-        val counts = supabase.postgrest.rpc("get_my_mls_unread_counts", buildJsonObject {
-            put("p_conversation_ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
-        }).decodeList<MlsUnreadCountDto>().associate { it.conversationId to it.unreadCount }
+        val counts = supabase.postgrest.rpc("get_my_mls_unread_counts", batch(ids))
+            .decodeList<MlsUnreadCountDto>().associate { it.conversationId to it.unreadCount }
         val enriched = mergeMlsUnreadCounts(rows, counts)
         val groups = enriched.filter { it.conversationKind == "group" && it.participants.isNotEmpty() }
-        if (groups.isEmpty()) return enriched
-        val cursors = try {
-            supabase.postgrest.rpc("get_my_mls_group_read_cursors", buildJsonObject {
-                put("p_conversation_ids", buildJsonArray {
-                    groups.map { it.conversationId }.distinct().forEach { add(JsonPrimitive(it)) }
-                })
-            }).decodeList<MlsGroupReadCursorDto>()
+        val groupCursors = if (groups.isEmpty()) null else try {
+            supabase.postgrest.rpc("get_my_mls_group_read_cursors",
+                batch(groups.map { it.conversationId }.distinct())).decodeList<MlsGroupReadCursorDto>()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // An older server or a failed metadata request cannot claim any native read.
-            return enriched
+            null
         }
-        return mergeMlsGroupReadCursors(enriched, cursors)
+        val withGroups = groupCursors?.let { mergeMlsGroupReadCursors(enriched, it) } ?: enriched
+        val directs = withGroups.filter { it.conversationKind == "direct" && it.peerId != null }
+        if (directs.isEmpty()) return withGroups
+        val directCursors = try {
+            supabase.postgrest.rpc("get_my_mls_direct_peer_read_cursors",
+                batch(directs.map { it.conversationId }.distinct())).decodeList<MlsDirectPeerReadCursorDto>()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Missing/failing direct RPC must not affect group receipts or legacy list loading.
+            return withGroups
+        }
+        return mergeMlsDirectPeerReadCursors(withGroups, directCursors)
+    }
+
+    private fun batch(ids: List<String>) = buildJsonObject {
+        put("p_conversation_ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
     }
 }
 
@@ -56,6 +67,15 @@ internal data class MlsUnreadCountDto(
 internal data class MlsGroupReadCursorDto(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("user_id") val userId: String,
+    @SerialName("read_delivery_order") val readDeliveryOrder: Long,
+    @SerialName("join_delivery_order") val joinDeliveryOrder: Long,
+)
+
+/** A direct peer's MLS read and join boundaries, NOT a proof of independent identity. */
+@Serializable
+internal data class MlsDirectPeerReadCursorDto(
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("peer_id") val peerId: String,
     @SerialName("read_delivery_order") val readDeliveryOrder: Long,
     @SerialName("join_delivery_order") val joinDeliveryOrder: Long,
 )
@@ -91,5 +111,23 @@ internal fun mergeMlsGroupReadCursors(
                 mlsJoinDeliveryOrder = cursor.joinDeliveryOrder,
             )
         })
+    }
+}
+
+/** A direct chat has exactly one current peer. A mismatched peer, duplicate row or absent RPC
+ * cannot show Seen, even if a legacy list response claims a newer wall-clock last_read_at. */
+internal fun mergeMlsDirectPeerReadCursors(
+    rows: List<ConversationPreviewDto>, cursors: List<MlsDirectPeerReadCursorDto>,
+): List<ConversationPreviewDto> {
+    val byConversation = cursors.groupBy { it.conversationId }
+    return rows.map { row ->
+        if (row.conversationKind != "direct" || row.peerId == null) return@map row
+        val matching = byConversation[row.conversationId] ?: return@map row
+        if (matching.size != 1) return@map row
+        val cursor = matching.single()
+        if (cursor.peerId != row.peerId || cursor.readDeliveryOrder < 0 || cursor.joinDeliveryOrder < 0)
+            return@map row
+        row.copy(peerMlsReadDeliveryOrder = cursor.readDeliveryOrder,
+            peerMlsJoinDeliveryOrder = cursor.joinDeliveryOrder)
     }
 }

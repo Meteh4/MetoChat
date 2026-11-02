@@ -36,6 +36,11 @@ public data class ConversationEntity(
     val peerAvatarUrl: String?,
     @ColumnInfo(name = "peer_last_read_micros")
     val peerLastReadMicros: Long?,
+    /** Relay metadata only; nullable until the direct peer cursor RPC returns a matching row. */
+    @ColumnInfo(name = "peer_mls_read_delivery_order")
+    val peerMlsReadDeliveryOrder: Long? = null,
+    @ColumnInfo(name = "peer_mls_join_delivery_order")
+    val peerMlsJoinDeliveryOrder: Long? = null,
     @ColumnInfo(name = "unread_count")
     val unreadCount: Int,
     @ColumnInfo(name = "last_message_id")

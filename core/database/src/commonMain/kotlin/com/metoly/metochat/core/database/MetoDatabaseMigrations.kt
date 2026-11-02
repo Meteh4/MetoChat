@@ -354,6 +354,15 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /** 22 → 23, direct MLS receipts. Preserve every cached chat, queued send, draft and file.
+     * An old peer_last_read_micros value is a legacy timestamp, NEVER an MLS read order. */
+    val MIGRATION_22_23: Migration = Migration(22, 23) { connection ->
+        connection.execAll(
+            "ALTER TABLE `conversations` ADD COLUMN `peer_mls_read_delivery_order` INTEGER",
+            "ALTER TABLE `conversations` ADD COLUMN `peer_mls_join_delivery_order` INTEGER",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -376,6 +385,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_19_20,
         MIGRATION_20_21,
         MIGRATION_21_22,
+        MIGRATION_22_23,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

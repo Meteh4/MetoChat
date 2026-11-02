@@ -63,6 +63,33 @@ class MlsUnreadCountsTest {
             mergeMlsGroupReadCursors(listOf(row("direct-1", 0)), cursors).single())
     }
 
+    @Test
+    fun directPeerReadRequiresOneExactCurrentPeerAndLongRelayOrder() {
+        val cursors = SupabaseJson.decodeFromString<List<MlsDirectPeerReadCursorDto>>(
+            """[{"conversation_id":"direct-1","peer_id":"bob","read_delivery_order":4294967297,"join_delivery_order":7}]""",
+        )
+        val direct = row("direct-1", 0).copy(peerId = "bob", peerUsername = "Bob",
+            peerLastReadAt = Instant.parse("2030-01-01T12:00:00Z"))
+        val merged = mergeMlsDirectPeerReadCursors(listOf(direct), cursors).single()
+        assertEquals(4294967297L, merged.peerMlsReadDeliveryOrder)
+        assertEquals(7L, merged.peerMlsJoinDeliveryOrder)
+        val listJson = SupabaseJson.encodeToString(ConversationPreviewDto.serializer(), merged)
+        assertFalse(listJson.contains("peerMlsReadDeliveryOrder"))
+        assertFalse(listJson.contains("peerMlsJoinDeliveryOrder"))
+        for (invalid in listOf(
+            emptyList(), cursors + cursors.single(),
+            listOf(cursors.single().copy(peerId = "another")),
+            listOf(cursors.single().copy(readDeliveryOrder = -1)),
+            listOf(cursors.single().copy(joinDeliveryOrder = -1)),
+        )) {
+            assertEquals(direct, mergeMlsDirectPeerReadCursors(listOf(direct), invalid).single(),
+                "An absent or disputed peer cannot inherit a legacy timestamp as MLS proof")
+        }
+        assertEquals(row("group-1", 0).copy(conversationKind = "group", peerId = "bob"),
+            mergeMlsDirectPeerReadCursors(listOf(row("group-1", 0).copy(
+                conversationKind = "group", peerId = "bob")), cursors).single())
+    }
+
     private fun row(id: String, legacyUnread: Int): ConversationPreviewDto = ConversationPreviewDto(
         conversationId = id, createdAt = Instant.parse("2026-11-01T12:00:00Z"), unreadCount = legacyUnread,
     )

@@ -37,6 +37,8 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
         lastMessage = lastMessagePreview(),
         unreadCount = unreadCount.coerceAtLeast(0),
         peerLastReadAt = peerLastReadAt,
+        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
+        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
         kind = kind,
         title = conversationTitle,
         participants = participants.map { participant ->

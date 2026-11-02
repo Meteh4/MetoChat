@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 22 exports only `22.json`; earlier versions need their original exports. These tests
+ * version 23 exports only `23.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–22 exports are committed.
+ * Add helper-based migration validation after the real 1–23 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -180,7 +180,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_21_22.migrate(connection)
 
             assertEquals(21, MetoDatabaseMigrations.MIGRATION_21_22.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_21_22.endVersion)
+            assertEquals(22, MetoDatabaseMigrations.MIGRATION_21_22.endVersion)
             assertEquals(2, connection.intValue("SELECT COUNT(*) FROM `conversations`"))
             assertEquals(123, connection.intValue("SELECT `last_activity_micros` FROM `conversations` WHERE `id` = 'group-1'"))
             assertEquals(4, connection.intValue("SELECT `unread_count` FROM `conversations` WHERE `id` = 'group-1'"))
@@ -204,6 +204,38 @@ class MetoDatabaseMigrationTest {
             assertEquals("unsent draft", connection.textValue("SELECT `body` FROM `outbox` WHERE `id` = 'queued-1'"))
             assertEquals("historic content", connection.textValue("SELECT `body` FROM `messages` WHERE `id` = 'historical-1'"))
             assertEquals("typed content", connection.textValue("SELECT `text` FROM `composer_drafts` WHERE `id` = 'draft-1'"))
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingFromVersion22AddsUnknownPeerMlsBoundariesWithoutDroppingAnOutbox() = runTest {
+        val connection = BundledSQLiteDriver().open(":memory:")
+        try {
+            connection.execSQL("CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, " +
+                "`peer_id` TEXT, `peer_last_read_micros` INTEGER)")
+            connection.execSQL("INSERT INTO `conversations` (`id`, `peer_id`, `peer_last_read_micros`) " +
+                "VALUES ('direct-1', 'peer-1', 9000000)")
+            connection.execSQL("CREATE TABLE `outbox` (`id` TEXT NOT NULL PRIMARY KEY, `body` TEXT)")
+            connection.execSQL("INSERT INTO `outbox` VALUES ('queued-1', 'unsent message')")
+            connection.execSQL("CREATE TABLE `composer_drafts` (`id` TEXT NOT NULL PRIMARY KEY, `text` TEXT)")
+            connection.execSQL("INSERT INTO `composer_drafts` VALUES ('draft-1', 'unfinished text')")
+
+            MetoDatabaseMigrations.MIGRATION_22_23.migrate(connection)
+
+            assertEquals(22, MetoDatabaseMigrations.MIGRATION_22_23.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_22_23.endVersion)
+            assertEquals(1, connection.intValue("SELECT CASE WHEN `peer_mls_read_delivery_order` IS NULL " +
+                "AND `peer_mls_join_delivery_order` IS NULL THEN 1 ELSE 0 END FROM `conversations`"))
+            assertEquals(9000000, connection.intValue("SELECT `peer_last_read_micros` FROM `conversations`"))
+            assertEquals("peer-1", connection.textValue("SELECT `peer_id` FROM `conversations`"))
+            connection.execSQL("UPDATE `conversations` SET `peer_mls_read_delivery_order` = 40, " +
+                "`peer_mls_join_delivery_order` = 7 WHERE `id` = 'direct-1'")
+            assertEquals(40, connection.intValue("SELECT `peer_mls_read_delivery_order` FROM `conversations`"))
+            assertEquals(7, connection.intValue("SELECT `peer_mls_join_delivery_order` FROM `conversations`"))
+            assertEquals("unsent message", connection.textValue("SELECT `body` FROM `outbox`"))
+            assertEquals("unfinished text", connection.textValue("SELECT `text` FROM `composer_drafts`"))
         } finally {
             connection.close()
         }

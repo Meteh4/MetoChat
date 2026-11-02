@@ -203,6 +203,19 @@ independent device identity proof. The native verification gate still blocks sen
   sender chose the correct hint; server suppression is not a message-authentication
   decision. The migration has NOT been deployed; isolated SQL and Node Edge tests passed, while
   Kotlin/real-device compilation and APNs/FCM behavior are still unverified.
+- `20261229120000_mls_group_read_receipts.sql`: current group members can request a bounded
+  snapshot of the other members' committed read and join delivery orders. The client refuses an
+  incomplete or mismatched roster and compares native message orders, not legacy timestamps.
+  This is social metadata, not proof of native receipt or signer identity. The migration is NOT
+  deployed; the isolated SQL fixture passed, but the Kotlin/device path was not built here.
+- `20261230120000_mls_direct_read_receipts.sql`: a current participant of a protected, exactly
+  two-person direct chat can request the current peer's read and join delivery orders (max 100
+  distinct conversations). A different, missing or duplicate peer result cannot show native
+  “Seen”; an older server leaves it Sent. The two nullable Room v23 peer-cursor columns migrate
+  additively from v22 without guessing orders from old read times or deleting outbox/drafts. The
+  isolated SQL fixture passed; the Room migration was additionally exercised with SQLite and
+  Kotlin/Room/device tests have been written but NOT compiled or run. Neither server migration
+  was deployed; Room 23's real compiler schema JSON still needs export on an equipped machine.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
 protected draft/outbox/history, new-installation successor Welcome receive and native application
@@ -290,6 +303,9 @@ chat-list reordering. The HTTP entry test runs with
 `node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs` and
 asserts that a delayed action webhook cannot inspect participants or call a provider after the
 persisted ID is rechecked; neither test uses real service credentials or FCM/APNs.
+`mls-direct-read-receipts.test.mjs` checks the member-scoped direct snapshot, other chat kinds,
+three-person/removed peers, valid sessions, role grants, 100-ID bound and monotonic read cursor.
+The local 20-case SQL suite passed; these are fixture metadata checks, not MLS-device receipts.
 `mls-encrypted-media.test.mjs` checks the private bucket configuration and RLS against
 active/pending/legacy conversations, sender folder spoofing, malformed paths and removed members.
 It cannot prove the uploaded bytes really are ciphertext. `starred-message-keyset.test.mjs`
@@ -308,13 +324,13 @@ could not be compiled or executed in this sandbox (no Cargo/JDK/Gradle). The PGl
 above contain placeholder wires and do not validate OpenMLS signatures or epoch transitions.
 
 Still missing before release: independent device-identity verification, a resolved native
-lockfile/artifact review, built/tested membership Commits and group add/leave UI,
-group-title/photo metadata, protected
+lockfile/artifact review, built/tested membership Commits and self-leave UI,
+protected group-photo metadata and on-device verification of the encrypted title path,
 media-orphan lifecycle policy and protected metadata device audit, durable offline unsent user
 drafts, verified cross-installation encrypted-media transfer, and real device and PostgreSQL
 concurrency tests. The old RPC
 *definitions* remain for historical compatibility, but `20261209120000` removes their client
 EXECUTE privileges **only if applied**. This is not a working universal E2EE cutover: a
-missing native provider refuses new chats; a group cannot yet be created with a name. The
-`verify_before_send` policy remains in place. Do not deploy these migrations to the linked
+missing native provider refuses new chats, and named group creation is written in code but
+blocked by the closed independent-verification gate. The `verify_before_send` policy remains in place. Do not deploy these migrations to the linked
 project as a substitute for working native send/receive on every target.

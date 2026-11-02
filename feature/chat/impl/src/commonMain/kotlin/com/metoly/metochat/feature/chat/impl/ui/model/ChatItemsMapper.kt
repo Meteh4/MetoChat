@@ -63,6 +63,9 @@ internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String {
  * @param groupMembers the participants of a group, with their own read cursors (ADR 0046); empty
  *   for a direct chat. Each stored message the signed-in user sent gets the members who have read
  *   it and those who have not.
+ * @param peerMlsReadDeliveryOrder the current direct peer's committed relay-order read cursor.
+ * @param peerMlsJoinDeliveryOrder the last delivery before that peer joined. Missing metadata
+ *   cannot make a native message Seen via the legacy timestamp fallback.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
@@ -72,6 +75,8 @@ internal fun buildChatItems(
     senderNames: Map<String, String> = emptyMap(),
     mentionNames: Map<String, String> = emptyMap(),
     groupMembers: List<ConversationParticipant> = emptyList(),
+    peerMlsReadDeliveryOrder: Long? = null,
+    peerMlsJoinDeliveryOrder: Long? = null,
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -140,9 +145,11 @@ internal fun buildChatItems(
                     receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
                     else -> MessageStatusUi.Sent
                 }
-                // Legacy timestamps cannot attest an MLS read, including a pre-v13 sender row
-                // whose exact relay order has not yet been recovered.
-                message.isNativeMls -> MessageStatusUi.Sent
+                // A direct MLS read needs the exact native order and the current peer's own
+                // read/join boundaries. A pre-v13 sender ACK never uses legacy timestamps.
+                message.isNativeMls -> if (directMlsReadThrough(message.mlsDeliveryOrder,
+                        peerMlsReadDeliveryOrder, peerMlsJoinDeliveryOrder)) MessageStatusUi.Seen
+                    else MessageStatusUi.Sent
                 peerLastReadAt != null && message.sentAt <= peerLastReadAt -> MessageStatusUi.Seen
                 else -> MessageStatusUi.Sent
             },
@@ -274,6 +281,12 @@ private fun groupReceiptForMls(order: Long, readers: List<ConversationParticipan
         notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
     )
 }
+
+/** Relay receipt metadata cannot prove identity, but a current peer's committed cursor can
+ * show Seen only for an exact native send after that peer joined. */
+private fun directMlsReadThrough(order: Long?, read: Long?, joined: Long?): Boolean =
+    order != null && order > 0L && joined != null && joined >= 0L && joined < order &&
+        read != null && read >= order
 
 /** The member's read cursor reaches [sentAt]: they have read that message. */
 private fun ConversationParticipant.hasReadThrough(sentAt: Instant): Boolean =

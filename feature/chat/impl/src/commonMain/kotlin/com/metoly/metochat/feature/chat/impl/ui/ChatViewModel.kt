@@ -220,6 +220,11 @@ private data class StickerLibraryState(
     val backupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
 )
 
+/** Legacy and MLS direct peer reads travel together so chat updates on either cursor. */
+private data class PeerReadState(
+    val legacy: Instant?, val mlsRead: Long?, val mlsJoin: Long?,
+)
+
 /**
  * The message list part of [ChatUiState].
  *
@@ -425,9 +430,12 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerLastReadAt = conversation
-        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
-        .distinctUntilChanged()
+    private val peerRead = conversation
+        .map { state ->
+            val preview = (state as? ConversationState.Loaded)?.preview
+            PeerReadState(preview?.peerLastReadAt, preview?.peerMlsReadDeliveryOrder,
+                preview?.peerMlsJoinDeliveryOrder)
+        }.distinctUntilChanged()
     private val groupSenderNames: StateFlow<Map<String, String>> = conversation
         .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
         .distinctUntilChanged()
@@ -483,14 +491,14 @@ internal class ChatViewModel(
     private val messages: StateFlow<MessagesState> = timeline
         .flatMapLatest { timeline ->
             combine(
-                peerLastReadAt,
+                peerRead,
                 groupSenderNames,
                 groupMentionNames,
                 groupMembers,
                 // Bumped when the key a chat decrypts with changes: the rows that were sealed
                 // before have to be opened again (ADR 0048 §2.2).
                 refreshTicks,
-            ) { readAt, senderNames, mentionNames, members, _ ->
+            ) { read, senderNames, mentionNames, members, _ ->
                 val zone = timeZone()
                 // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
                 // the chat draws plaintext, and a row nobody can open stays visibly sealed.
@@ -503,7 +511,9 @@ internal class ChatViewModel(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
                         timeline = decrypted,
-                        peerLastReadAt = readAt,
+                        peerLastReadAt = read.legacy,
+                        peerMlsReadDeliveryOrder = read.mlsRead,
+                        peerMlsJoinDeliveryOrder = read.mlsJoin,
                         timeZone = zone,
                         today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                         senderNames = senderNames,

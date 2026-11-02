@@ -19,6 +19,8 @@ import kotlinx.serialization.Transient
  * @property lastMessage the newest message, `null` while the conversation is empty.
  * @property unreadCount messages the signed-in user has not seen (capped at 100).
  * @property peerLastReadAt read cursor used to show Seen status; for groups, all other members must have read.
+ * @property peerMlsReadDeliveryOrder current direct peer's relay-order read cursor, or null if unavailable.
+ * @property peerMlsJoinDeliveryOrder last delivery before that direct peer joined, or null if unavailable.
  * @property mutedUntil while in the future, notifications of this conversation are suppressed for
  *   the signed-in user; `null` when the conversation is not silenced ([MuteDuration]).
  * @property pinnedAt when the signed-in user pinned the chat; `null` when it is not pinned. A pin
@@ -37,6 +39,8 @@ public data class ConversationPreview(
     val unreadCount: Int = 0,
     @Serializable(with = InstantIso8601Serializer::class)
     val peerLastReadAt: Instant? = null,
+    val peerMlsReadDeliveryOrder: Long? = null,
+    val peerMlsJoinDeliveryOrder: Long? = null,
     val kind: ConversationKind = ConversationKind.Direct,
     val title: String? = null,
     val participants: List<ConversationParticipant> = emptyList(),

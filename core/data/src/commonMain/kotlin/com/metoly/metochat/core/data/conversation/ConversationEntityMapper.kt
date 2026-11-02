@@ -32,6 +32,8 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     peerDisplayName = peer?.displayName,
     peerAvatarUrl = peer?.avatarUrl,
     peerLastReadMicros = peerLastReadAt?.toEpochMicros(),
+    peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
+    peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
     unreadCount = unreadCount,
     lastMessageId = lastMessage?.id?.value,
     lastMessageSenderId = lastMessage?.senderId?.value,
@@ -84,6 +86,8 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
         lastMessage = lastMessagePreview(),
         unreadCount = unreadCount,
         peerLastReadAt = peerLastReadMicros?.let(::instantOfEpochMicros),
+        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
+        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
         kind = conversationKind,
         title = title,
         participants = participantsJson?.let { json ->
