@@ -238,6 +238,15 @@
     <string name="chat_forward_archived_supporting">%1$s · Archived</string>
     <string name="chat_message_starred">Starred</string>
     <string name="chat_menu_starred">Starred messages</string>
+    <string name="chat_menu_export_local">Export readable chat</string>
+    <string name="chat_export_warning_title">Export readable chat?</string>
+    <string name="chat_export_warning">This creates a plaintext file that anyone with access to its destination can read. Only messages already stored and authenticated on this device are included; other devices may hold more. Photos, files and other attachments are not copied. Choose a private location. Nothing is decrypted if you cancel the file picker.</string>
+    <string name="chat_export_confirm">Choose file</string>
+    <string name="chat_export_saved">Readable chat saved to your chosen file.</string>
+    <string name="chat_export_failure">Couldn’t export this chat from protected local history. No readable content was saved by MetoChat.</string>
+    <string name="chat_export_write_failure">Couldn’t finish saving. Your chosen file may contain readable content; check it and delete it if you don’t want to keep it.</string>
+    <string name="chat_export_too_large">This chat is too large for a single local text export. No readable content was saved by MetoChat.</string>
+    <string name="chat_export_session_changed">Your account changed. The chat was not exported.</string>
     <string name="chat_menu_security">Encryption identities</string>
     <string name="chat_menu_mute">Mute notifications</string>
     <string name="chat_menu_unmute">Turn notifications back on</string>

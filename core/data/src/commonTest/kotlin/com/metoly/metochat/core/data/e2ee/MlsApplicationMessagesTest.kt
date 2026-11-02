@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.widget.NativeMlsWidgetMetadataSource
+import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
@@ -113,6 +114,62 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun localReadableExportUsesOnlyCompletedNativeHistoryAndProjectedEditsOffline() = runTest {
+        val targetId = "10000000-0000-4000-8000-000000000001"
+        val targetClient = "20000000-0000-4000-8000-000000000001"
+        val editId = "10000000-0000-4000-8000-000000000002"
+        val editClient = "20000000-0000-4000-8000-000000000002"
+        val hiddenId = "10000000-0000-4000-8000-000000000003"
+        val hiddenClient = "20000000-0000-4000-8000-000000000003"
+        remote.rows += remote.row(targetId, targetClient, conversation, bob)
+        native.incomingContent[targetId] = text(targetClient, "original private text")
+        remote.rows += remote.row(editId, editClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[editId] = SealedContent.encodeMls(
+            MessageContent.Edit(MessageId(targetId), "edited private text"),
+            SealedContent.Context(conversation, editClient))
+        remote.rows += remote.row(hiddenId, hiddenClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[hiddenId] = text(hiddenClient, "locally hidden text")
+        val service = service()
+        watch(service)
+        native.hideForMe(alice, conversation, listOf(hiddenId))
+        val fetches = remote.fetchCursors.size
+        remote.rows.clear()
+        remote.onFetch = { error("export must not ask the relay for ciphertext") }
+        remote.onState = { error("export must not ask the relay for its roster") }
+        verified = false // A local read must not secretly enable the send gate.
+        val text = assertIs<AppResult.Success<String>>(service.exportLocalTranscript(conversation)).data
+        assertTrue("edited private text" in text)
+        assertTrue("(edited)" in text)
+        assertFalse("original private text" in text)
+        assertFalse("locally hidden text" in text)
+        assertFalse(editId in text, "an edit is not exported as its own chat message")
+        assertEquals(fetches, remote.fetchCursors.size)
+    }
+
+    @Test
+    fun localReadableExportRefusesLockedCorruptOrWrongOwnerHistory() = runTest {
+        val service = service()
+        native.localGroupError = true
+        assertEquals(AppResult.Failure(LocalChatExportError.Unavailable),
+            service.exportLocalTranscript(conversation))
+        native.localGroupError = false
+        val malformedClient = "20000000-0000-4000-8000-000000000011"
+        native.prepareContent(alice, conversation, malformedClient, SealedContent.encodeMls(
+            MessageContent.Text("should never be written"),
+            SealedContent.Context(conversation, "20000000-0000-4000-8000-000000000012")),
+            requireNotNull(remote.current))
+        native.acknowledge(malformedClient, "10000000-0000-4000-8000-000000000011",
+            Instant.parse("2026-12-08T12:00:00Z"), false)
+        assertEquals(AppResult.Failure(LocalChatExportError.Unavailable),
+            service.exportLocalTranscript(conversation))
+        owner.userId.value = null
+        assertEquals(AppResult.Failure(LocalChatExportError.SessionChanged),
+            service.exportLocalTranscript(conversation))
+    }
 
     @Test
     fun pollVotesAreSignedReplacementEventsAndNeverSeparateMessages() = runTest {
@@ -576,6 +633,10 @@ internal class MlsApplicationMessagesTest {
         assertEquals(Instant.parse("2026-12-08T12:00:01Z"), opened.editedAt)
         assertEquals(targetId, assertIs<AppResult.Success<MessageTimeline>>(
             observed.last()).data.messages.last().id.value)
+        val transcript = assertIs<AppResult.Success<String>>(service.exportLocalTranscript(conversation)).data
+        assertTrue("new outside window" in transcript)
+        assertFalse("old outside window" in transcript)
+        assertTrue("later 105" in transcript, "export must page beyond the visible chat window")
     }
 
     @Test

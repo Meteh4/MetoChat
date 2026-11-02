@@ -21,6 +21,16 @@ import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
+/** Readable MLS transcript errors are separate from message-send failures. */
+public enum class LocalChatExportError {
+    /** No authenticated native history, locked vault, unsupported route, or malformed rows. */
+    Unavailable,
+    /** This installation's bounded memory export would be incomplete; no plaintext is written. */
+    TooLarge,
+    /** The account changed or signed out while reading the protected history. */
+    SessionChanged,
+}
+
 /** Messages of the signed-in user's conversations. */
 public interface MessageRepository {
 
@@ -126,6 +136,17 @@ public interface MessageRepository {
      * Legacy encrypted chats still search only their already-opened timeline. Fail closed on
      * an unknown route; this flag must never authorize a plaintext server query. */
     public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = false
+
+    /**
+     * Explicit, local-only, readable export of THIS installation's completed MLS history.
+     * The caller must first obtain informed user consent and an OS-selected destination; a
+     * canceled picker must never decrypt anything. Never use a server DSAR ZIP, Room plaintext,
+     * a legacy route, or an app-cache plaintext file as the source/destination. Attachments are
+     * described but not copied. Bounded in memory; an oversize chat fails, never truncates.
+     */
+    public suspend fun exportLocalMlsTranscript(
+        conversationId: ConversationId,
+    ): AppResult<String, LocalChatExportError> = AppResult.Failure(LocalChatExportError.Unavailable)
 
     /**
      * Forwarding must distinguish the native MLS transport from older sealed/legacy chats before

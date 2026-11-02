@@ -88,6 +88,7 @@ import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.ExportLocalMlsTranscriptUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
@@ -222,6 +223,7 @@ public val domainModule: Module = module {
     factoryOf(::MarkConversationReadUseCase)
     factoryOf(::ObserveMessagesUseCase)
     factoryOf(::LoadOlderMessagesUseCase)
+    factoryOf(::ExportLocalMlsTranscriptUseCase)
     factoryOf(::ObserveConversationMediaUseCase)
     factoryOf(::SendMessageUseCase)
     factoryOf(::RetryMessageUseCase)

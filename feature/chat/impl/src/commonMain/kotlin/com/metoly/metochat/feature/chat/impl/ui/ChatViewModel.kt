@@ -13,6 +13,7 @@ import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
+import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
@@ -1454,6 +1455,15 @@ internal class ChatViewModel(
         // in the scope that outlives it (ADR 0034).
         flushDraft()
         super.onCleared()
+    }
+
+    /** Only called after the OS picker returns a destination. Never retain the readable text in
+     * saved UI state, Room, the outbox, or a plaintext app-cache file. */
+    suspend fun exportLocalMlsTranscript(): AppResult<String, LocalChatExportError> {
+        if (localState.value.isNativeMls != true) return AppResult.Failure(LocalChatExportError.Unavailable)
+        val exporter = useCases.exportLocalMlsTranscript
+            ?: return AppResult.Failure(LocalChatExportError.Unavailable)
+        return exporter(conversationId) // repository checks route, owner and protected native store again
     }
 
     fun onAction(action: ChatAction) {

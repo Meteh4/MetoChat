@@ -45,6 +45,7 @@ import com.metoly.metochat.core.domain.message.tallyEncryptedPoll
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
+import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
@@ -733,6 +734,18 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean =
         mlsMessages != null && mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly
+
+    override suspend fun exportLocalMlsTranscript(
+        conversationId: ConversationId,
+    ): AppResult<String, LocalChatExportError> {
+        // An untrusted/missing MLS route must not fall back to Room, legacy E2EE or the server
+        // DSAR worker. A local signed group also permits this read when the relay is offline.
+        if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return AppResult.Failure(LocalChatExportError.Unavailable)
+        }
+        return mlsMessages?.exportLocalTranscript(conversationId.value)
+            ?: AppResult.Failure(LocalChatExportError.Unavailable)
+    }
 
     override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
         when (mlsMode(conversationId.value)) {

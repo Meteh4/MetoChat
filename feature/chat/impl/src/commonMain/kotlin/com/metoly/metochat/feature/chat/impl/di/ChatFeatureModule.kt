@@ -96,6 +96,7 @@ val chatFeatureModule: Module = module {
             security = get(),
             verifySafetyNumber = get(),
             sealed = get(),
+            exportLocalMlsTranscript = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)

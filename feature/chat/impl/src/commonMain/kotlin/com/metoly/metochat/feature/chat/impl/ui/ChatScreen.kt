@@ -68,7 +68,10 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -84,6 +87,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
+import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -138,6 +142,15 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
+import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_confirm
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_failure
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_saved
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_session_changed
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_export_write_failure
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
@@ -179,10 +192,17 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_unread_badge_overflow
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
+import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+import io.github.vinceglb.filekit.dialogs.compose.rememberFileSaverLauncher
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
+import io.github.vinceglb.filekit.write
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
@@ -235,6 +255,44 @@ internal fun ChatDestination(
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
+    var showExportWarning by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.isNativeMls) { if (!state.isNativeMls) showExportWarning = false }
+    // Unlike the DSAR ZIP save helper, this picker runs BEFORE any plaintext is produced. An OS
+    // cancel leaves no export bytes or app-cache file. Only the selected destination is written.
+    val saveLocalTranscript = rememberFileSaverLauncher(
+        dialogSettings = FileKitDialogSettings.createDefault(),
+        onError = {
+            scope.launch { toastState.show(getString(Res.string.chat_export_failure), MetoToastKind.Error) }
+        },
+    ) { destination ->
+        if (destination != null) scope.launch {
+            when (val result = viewModel.exportLocalMlsTranscript()) {
+                is AppResult.Success -> {
+                    val bytes = result.data.encodeToByteArray()
+                    try {
+                        withContext(Dispatchers.IO) { destination.write(bytes) }
+                        toastState.show(getString(Res.string.chat_export_saved), MetoToastKind.Success)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A provider might have written part of the chosen file before failing.
+                        // Never imply that partial plaintext has been erased; don't log its path.
+                        toastState.show(getString(Res.string.chat_export_write_failure), MetoToastKind.Error)
+                    } finally {
+                        bytes.fill(0) // best-effort; the immutable String itself is not retained
+                    }
+                }
+                is AppResult.Failure -> {
+                    val label = when (result.error) {
+                        LocalChatExportError.Unavailable -> Res.string.chat_export_failure
+                        LocalChatExportError.TooLarge -> Res.string.chat_export_too_large
+                        LocalChatExportError.SessionChanged -> Res.string.chat_export_session_changed
+                    }
+                    toastState.show(getString(label), MetoToastKind.Error)
+                }
+            }
+        }
+    }
     var stickerImportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pickers = rememberAttachmentPickers { picked, source ->
         when (source) {
@@ -351,7 +409,29 @@ internal fun ChatDestination(
             composerState = composerState,
             composerFocus = composerFocus,
             stickerSheetState = stickerSheetState,
+            onExportLocal = { showExportWarning = true },
         )
+        if (showExportWarning && state.isNativeMls) {
+            MetoAlertDialog(
+                onDismissRequest = { showExportWarning = false },
+                title = stringResource(Res.string.chat_export_warning_title),
+                body = stringResource(Res.string.chat_export_warning),
+                icon = MetoIcons.Download,
+                confirm = MetoDialogAction(
+                    text = stringResource(Res.string.chat_export_confirm),
+                    onClick = {
+                        showExportWarning = false
+                        saveLocalTranscript.launch(
+                            suggestedName = "MetoChat-local-chat", defaultExtension = "txt",
+                        )
+                    },
+                ),
+                dismiss = MetoDialogAction(
+                    text = stringResource(Res.string.chat_dialog_cancel),
+                    onClick = { showExportWarning = false },
+                ),
+            )
+        }
     }
 }
 
@@ -383,6 +463,7 @@ internal fun ChatScreen(
     composerState: TextFieldState = rememberTextFieldState(),
     composerFocus: FocusRequester = remember { FocusRequester() },
     stickerSheetState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    onExportLocal: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -766,6 +847,7 @@ internal fun ChatScreen(
                                 isEncrypted = state.isEncrypted,
                                 isVerified = !state.isNativeMls && state.security?.isVerified == true,
                                 isNativeMls = state.isNativeMls,
+                                onExportLocal = if (state.isNativeMls) onExportLocal else null,
                                 onOpenSecurity = when {
                                     state.isNativeMls -> { { onAction(ChatAction.OpenMlsIdentityDialog) } }
                                     state.isEncrypted && state.peer?.isGroup != true -> {

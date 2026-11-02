@@ -54,6 +54,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_m
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_export_local
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
@@ -155,6 +156,8 @@ internal fun ChatTopBar(
     isVerified: Boolean = false,
     /** MLS groups also show the unverified label until their native identity ceremony exists. */
     isNativeMls: Boolean = false,
+    /** Only a native MLS chat can offer a local, user-consented plaintext transcript. */
+    onExportLocal: (() -> Unit)? = null,
     /** Opens the safety-number dialog; `null` while the chat is not encrypted. */
     onOpenSecurity: (() -> Unit)? = null,
 ) {
@@ -196,6 +199,7 @@ internal fun ChatTopBar(
                 onOpenMuteDialog = onOpenMuteDialog,
                 onUnmute = onUnmute,
                 onDeleteChat = onDeleteChat,
+                onExportLocal = onExportLocal,
                 onOpenSecurity = onOpenSecurity,
             )
         }
@@ -459,6 +463,7 @@ private fun ChatOptionsMenu(
     onOpenMuteDialog: () -> Unit,
     onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
+    onExportLocal: (() -> Unit)?,
     onOpenSecurity: (() -> Unit)?,
 ) {
     var isMenuOpen by remember { mutableStateOf(false) }
@@ -472,6 +477,9 @@ private fun ChatOptionsMenu(
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
             item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
+            if (onExportLocal != null) {
+                item(Res.string.chat_menu_export_local, icon = MetoIcons.Download, onClick = onExportLocal)
+            }
             if (onOpenSecurity != null) {
                 item(Res.string.chat_menu_security, icon = MetoIcons.Lock, onClick = onOpenSecurity)
             }

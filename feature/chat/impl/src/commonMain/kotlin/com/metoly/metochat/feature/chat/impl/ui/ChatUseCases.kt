@@ -26,6 +26,7 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCas
 import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.ExportLocalMlsTranscriptUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
@@ -91,6 +92,8 @@ internal class ChatUseCases(
      * answer is the only group result that may display an E2EE lock.
      */
     val sealed: IsSealedConversationUseCase? = null,
+    /** Readable local MLS export is distinct from the server DSAR ZIP. */
+    val exportLocalMlsTranscript: ExportLocalMlsTranscriptUseCase? = null,
 )
 
 /**

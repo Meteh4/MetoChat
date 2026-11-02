@@ -825,6 +825,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       wire pages. Legacy key backups are explicitly not described as MLS recovery; MLS media
       links/private keys are not included. Isolated PGlite and mocked Edge ZIP tests pass, not
       live service/native backup or device acceptance.
+    - [x] **Code written (Kotlin tests written, NOT run):** An MLS-only chat now offers an explicit
+      readable, text-only local transcript in its overflow menu. A plaintext warning precedes the
+      OS destination picker; canceling the picker does not decrypt or create a plaintext cache
+      file. After selection, the repository rechecks the route/owner and pages only completed,
+      native-authenticated SQLCipher history, projects edits/reactions/retractions/poll votes,
+      omits local hides and attachment bytes/paths/photo data, and writes only to the chosen file.
+      The separate server DSAR ZIP is NOT a plaintext transcript or a native-vault restore. The
+      in-memory export fails rather than truncating over 10,000 native rows, 8 MB of opened
+      envelopes or 2 million output characters; only history already available on this
+      installation is included. Save failures warn that a
+      chosen file may contain partial plaintext. Kotlin coordinator/formatter tests were written
+      but not compiled or executed here. Device picker/storage/backup/owner-switch inspection and
+      optional authenticated media inclusion remain open; T14 is not accepted.
 ## 4. Enforce the protocol at the server boundary — blocking
 
 - [ ] **T15 — Complete transport for Commit epochs and device lifecycle.** Add forward-only SQL/RPC

@@ -7,6 +7,7 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.MessageSearchText
+import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -1081,6 +1082,68 @@ internal class MlsApplicationMessages(
             throw cancelled
         } catch (_: Exception) {
             AppResult.Failure(MessageError.DecryptionFailed)
+        }
+    }
+
+    /** Readable text is built ONLY after the user has selected a destination, from this owner's
+     * completed native SQLCipher rows. No relay export, Room cache, media download or app-cache
+     * plaintext file. A bound is a refusal, not an incomplete/truncated export. Offline exports
+     * contain only this installation's already-completed local history. */
+    suspend fun exportLocalTranscript(conversationId: String): AppResult<String, LocalChatExportError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(LocalChatExportError.SessionChanged)
+        if (conversationId.isBlank()) return AppResult.Failure(LocalChatExportError.Unavailable)
+        return try {
+            lockFor(userId, conversationId).withLock {
+                if (owner.userId.value != userId) return@withLock AppResult.Failure(LocalChatExportError.SessionChanged)
+                if (!native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock AppResult.Failure(LocalChatExportError.Unavailable)
+                }
+                val visible = mutableListOf<Message>()
+                var scanned = 0
+                var openedBytes = 0L
+                var cursor: MlsHistoryCursor? = null
+                while (true) {
+                    if (owner.userId.value != userId) {
+                        return@withLock AppResult.Failure(LocalChatExportError.SessionChanged)
+                    }
+                    val rows = native.history(userId, conversationId, cursor, PAGE_SIZE)
+                    if (rows.size > PAGE_SIZE) throw MlsContentRejected()
+                    if (scanned + rows.size > MlsLocalTranscript.MAX_ROWS) throw MlsLocalTranscript.TooLarge()
+                    scanned += rows.size
+                    for (row in rows) {
+                        openedBytes += row.content.size
+                        if (openedBytes > MlsLocalTranscript.MAX_OPENED_CONTENT_BYTES) {
+                            throw MlsLocalTranscript.TooLarge()
+                        }
+                        val position = MlsHistoryCursor(row.createdAt, row.messageId)
+                        if (row.isHidden || cursor != null && (position.createdAt > cursor.createdAt ||
+                            position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
+                        ) throw MlsContentRejected()
+                        val message = row.toVisibleMessage(conversationId)
+                        cursor = position
+                        if (message != null && message.content !is MessageContent.Reaction &&
+                            message.content !is MessageContent.Edit &&
+                            message.content !is MessageContent.Retraction &&
+                            message.content !is MessageContent.PollVote) visible += message
+                    }
+                    if (rows.size < PAGE_SIZE) break
+                    yield()
+                }
+                val projected = MlsMessageMutationProjection.apply(native, owner, userId,
+                    conversationId, visible)
+                if (owner.userId.value != userId) {
+                    return@withLock AppResult.Failure(LocalChatExportError.SessionChanged)
+                }
+                val text = MlsLocalTranscript.render(conversationId, projected)
+                if (owner.userId.value != userId) AppResult.Failure(LocalChatExportError.SessionChanged)
+                else AppResult.Success(text)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: MlsLocalTranscript.TooLarge) {
+            AppResult.Failure(LocalChatExportError.TooLarge)
+        } catch (_: Exception) {
+            AppResult.Failure(LocalChatExportError.Unavailable)
         }
     }
 
