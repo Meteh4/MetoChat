@@ -125,7 +125,7 @@ try {
   assert.equal((await db.query("select count(*)::integer as n from messages where conversation_id=$1", [group])).rows[0].n, 0);
   await as(bob, bobSession);
   await fails(state(), "ML006");
-  console.log("MLS group removal SQL: admin-only intent, exact retry, no plaintext event, guarded writes, signed-Commit relay/ACK/activation OK");
+  console.log("MLS group removal SQL: admin-only intent, exact retry, no plaintext event, guarded writes, opaque Commit relay/ACK/activation OK");
 } finally {
   await db.close();
 }
