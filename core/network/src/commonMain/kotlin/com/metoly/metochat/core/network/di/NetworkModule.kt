@@ -16,8 +16,10 @@ import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSo
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
@@ -89,6 +91,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseMlsEpochCommitRemoteDataSource) { bind<MlsEpochCommitRemoteDataSource>() }
     singleOf(::SupabaseMlsGroupRemovalRemoteDataSource) { bind<MlsGroupRemovalRemoteDataSource>() }
     singleOf(::SupabaseMlsGroupAdditionRemoteDataSource) { bind<MlsGroupAdditionRemoteDataSource>() }
+    singleOf(::SupabaseMlsGroupRoleRemoteDataSource) { bind<MlsGroupRoleRemoteDataSource>() }
     singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
     singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
 

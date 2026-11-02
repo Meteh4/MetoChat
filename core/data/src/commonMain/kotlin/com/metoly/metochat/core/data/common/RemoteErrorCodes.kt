@@ -130,6 +130,18 @@ internal object RemoteErrorCodes {
     /** The old message/media path was used for an MLS-only conversation (ML012). */
     const val MLS_REQUIRED: String = "ML012"
 
+    /** An MLS writer has no live registered installation for the current GoTrue session. */
+    const val MLS_DEVICE_SESSION_REQUIRED: String = "ML002"
+
     /** MLS routing was requested for a conversation the caller cannot access (ML006). */
     const val MLS_CONVERSATION_NOT_FOUND: String = "ML006"
+
+    /** A pending Welcome/Commit or stale epoch cannot authorize a role or new content. */
+    const val MLS_EPOCH_CHANGED: String = "ML015"
+
+    /** The active MLS roster differs from the complete registered-device directory. */
+    const val MLS_ROSTER_CHANGED: String = "ML017"
+
+    /** An MLS group role or membership write bypassed its authorized RPC. */
+    const val MLS_GROUP_RPC_REQUIRED: String = "ML039"
 }

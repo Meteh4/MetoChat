@@ -16,6 +16,7 @@ import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
+import com.metoly.metochat.core.data.e2ee.MlsGroupRoleOutcome
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -286,7 +287,7 @@ internal class OfflineFirstGroupRepository(
         if (role != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
         return when (coordinator.addGroupMember(conversationId.value, memberIds.single().value)) {
             is MlsEpochRotationOutcome.Activated -> {
-                refreshCachedGroup(conversationId.value)
+                refreshCachedGroup(conversationId.value, userId)
                 AppResult.Success(Unit)
             }
             MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
@@ -316,7 +317,7 @@ internal class OfflineFirstGroupRepository(
         if (role != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
         return when (coordinator.removeGroupMember(conversationId.value, memberId.value)) {
             is MlsEpochRotationOutcome.Activated -> {
-                refreshCachedGroup(conversationId.value)
+                refreshCachedGroup(conversationId.value, userId)
                 AppResult.Success(Unit)
             }
             MlsEpochRotationOutcome.AwaitingReceipts -> AppResult.Failure(GroupError.AwaitingEncryption)
@@ -329,7 +330,38 @@ internal class OfflineFirstGroupRepository(
 
     override suspend fun updateMemberRole(
         conversationId: ConversationId, memberId: UserId, role: ConversationRole,
-    ): EmptyResult<GroupError> = AppResult.Failure(GroupError.EncryptionUnavailable)
+    ): EmptyResult<GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        if (memberId.value == userId || mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        val coordinator = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val actorRole = try {
+            remote.fetchGroup(conversationId.value)?.currentUserRole
+                ?: return AppResult.Failure(GroupError.NotFound)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return AppResult.Failure(error.toGroupError())
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        if (actorRole != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
+        return when (val outcome = coordinator.updateGroupMemberRole(
+            conversationId.value, memberId.value, role.value,
+        )) {
+            MlsGroupRoleOutcome.Updated -> {
+                if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+                refreshCachedGroup(conversationId.value, userId)
+                if (owner.userId.value != userId) AppResult.Failure(GroupError.SessionExpired)
+                else AppResult.Success(Unit)
+            }
+            MlsGroupRoleOutcome.AwaitingCommit -> AppResult.Failure(GroupError.AwaitingEncryption)
+            MlsGroupRoleOutcome.Unavailable -> AppResult.Failure(GroupError.EncryptionUnavailable)
+            MlsGroupRoleOutcome.SessionChanged -> AppResult.Failure(GroupError.SessionExpired)
+            is MlsGroupRoleOutcome.Failed -> AppResult.Failure(outcome.cause.toGroupError())
+        }
+    }
 
     override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> =
         AppResult.Failure(GroupError.EncryptionUnavailable)
@@ -349,9 +381,13 @@ internal class OfflineFirstGroupRepository(
         }
     }
 
-    private suspend fun refreshCachedGroup(conversationId: String) {
+    private suspend fun refreshCachedGroup(conversationId: String, expectedOwnerId: String? = owner.userId.value) {
+        if (expectedOwnerId == null || owner.userId.value != expectedOwnerId) return
         suspendRunCatching {
             val fresh = remote.fetchGroup(conversationId)
+            // A role mutation may succeed remotely just as the user signs out. Never write that
+            // previous account's group row into the next account's Room database.
+            if (owner.userId.value != expectedOwnerId) return@suspendRunCatching
             if (fresh == null) conversations.delete(listOf(conversationId))
             else conversations.upsert(listOf(fresh.toDomain().toEntity()))
         }.onFailure { log.w(it) { "Refreshing group $conversationId after a change failed" } }

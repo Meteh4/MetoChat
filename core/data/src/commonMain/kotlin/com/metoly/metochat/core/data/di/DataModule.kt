@@ -479,6 +479,7 @@ public val dataModule: Module = module {
                 directoryRemote = get<com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource>(),
                 groupRemovalRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource>(),
                 groupAdditionRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource>(),
+                groupRoleRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource>(),
             )
         })
     }

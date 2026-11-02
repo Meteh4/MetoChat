@@ -25,6 +25,7 @@ import com.metoly.metochat.core.data.media.FileKitLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
@@ -90,6 +91,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(unavailable, repo.renameGroup(chatId, "Never send this title"))
         assertEquals(unavailable, repo.addMembers(chatId, listOf(UserId("peer"))))
         assertEquals(unavailable, repo.removeMember(chatId, UserId("peer")))
+        assertEquals(unavailable, repo.updateMemberRole(chatId, UserId("peer"), ConversationRole.Admin))
         assertEquals(unavailable, repo.leaveGroup(chatId))
         assertEquals(unavailable, repo.updateGroupPhoto(chatId,
             LocalFile("picked/unsent.jpg", "unsent.jpg", 12, "image/jpeg")))
@@ -152,6 +154,8 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
             repo.addMembers(chatId, listOf(UserId("new member"))))
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.leaveGroup(chatId))
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
+            repo.updateMemberRole(chatId, UserId("peer"), ConversationRole.Admin))
         assertEquals(listOf(chatId.value), routingRemote.checked) // Positive MLS routing is sticky.
     }
 

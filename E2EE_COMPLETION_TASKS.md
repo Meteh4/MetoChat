@@ -285,10 +285,26 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       native reservation, a tampered plan, lost-RPC-response/activation retry with the same ID
       and the active native+relay header lock; they have NOT been compiled here.
       The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
-      creation, self-leave, account/device reconciliation under concurrency, role changes and
-      encrypted group title/photo editing remain blocked; native build, real multi-device
-      interoperability, independent identity approval and live migration remain outstanding.
+      creation, self-leave, account/device reconciliation under concurrency and encrypted
+      group title/photo editing remain blocked; native build, real multi-device interoperability,
+      independent identity approval and live migration remain outstanding.
       `isVerifiedForSend` remains false. Do not mark T09 accepted.
+    - [x] **Code written (isolated SQL suite 18/18; Kotlin/native builds and devices NOT run):**
+      `20261222120000_mls_group_roles.sql` permits an admin-only, role-only metadata change
+      **without** an MLS roster mutation, plaintext system message or group title. Its separate
+      RPC checks the active server epoch, the caller's registered live signer and current full
+      device roster, and rejects a pending Commit. A participant trigger blocks direct role
+      UPDATEs in MLS-from-birth groups; RLS still blocks authenticated table UPDATE even when
+      a client forges the transaction marker, and anonymous clients cannot invoke the RPC.
+      Revoked signers and drifted rosters are rejected. Exact role retries are no-ops with no duplicate
+      participant signal. The KMP group repository now routes `updateMemberRole` through the
+      native owner-bound catch-up/Commit lock and the dedicated role transport (not the revoked
+      legacy RPC); it rejects a missing/locked native group, a local unpublished Commit,
+      non-admin callers and account switches. The SQL regression covers authorization, pending
+      Welcome/Commit, repeat requests, direct-update bypass and unchanged MLS roster/plaintext
+      feed. Kotlin orchestration/repository regressions are written but **not run here**.
+      This role receipt is server authorization metadata, **not** independent identity proof or
+      permission to send encrypted content; `isVerifiedForSend` stays false.
 
 ## 3. Connect the engine to the actual apps — blocking
 

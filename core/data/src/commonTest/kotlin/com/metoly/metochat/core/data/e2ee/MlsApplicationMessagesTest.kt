@@ -30,6 +30,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionPlanDto
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
@@ -78,6 +79,7 @@ internal class MlsApplicationMessagesTest {
         directoryRemote: MlsKeyPackageRemoteDataSource? = null,
         groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
         groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
+        groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
@@ -88,6 +90,7 @@ internal class MlsApplicationMessagesTest {
         directoryRemote = directoryRemote,
         groupRemovalRemote = groupRemovalRemote,
         groupAdditionRemote = groupAdditionRemote,
+        groupRoleRemote = groupRoleRemote,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -953,6 +956,114 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun groupRoleUsesNativeCatchUpAndDoesNotUnlockUnverifiedApplicationSends() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val membership = FakeMlsMembershipStore(native, alice)
+        val feed = FakeMlsEpochEventRemote(emptyList())
+        val calls = mutableListOf<List<String>>()
+        val roles = object : MlsGroupRoleRemoteDataSource {
+            override suspend fun setMemberRole(senderDeviceId: String, conversationId: String,
+                targetUserId: String, role: String): Boolean {
+                calls += listOf(senderDeviceId, conversationId, targetUserId, role)
+                return true
+            }
+        }
+        val service = service(epochRemote = feed, epochNative = epoch,
+            membershipNative = membership, groupRoleRemote = roles)
+        verified = false
+        assertEquals(MlsGroupRoleOutcome.Updated,
+            service.updateGroupMemberRole(conversation, bob, "admin"))
+        assertEquals(listOf(listOf(device, conversation, bob, "admin")), calls)
+        assertEquals(listOf(device), feed.devices, "native catch-up precedes the authorization RPC")
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendText(conversation, client, "still unverified"))
+        assertEquals(0, native.prepareCalls)
+        epoch.pending = listOf(MlsProtectedRotation(alice, MlsPreparedEpochCommitDto(
+            conversation, client, device, 1, groupId, 1, roster,
+            fromMembershipRevision = 1, fromRoster = roster, commitWire = "unpublished-commit",
+        )))
+        assertEquals(MlsGroupRoleOutcome.AwaitingCommit,
+            service.updateGroupMemberRole(conversation, bob, "member"))
+        epoch.pending = emptyList()
+        membership.reserveMembership(alice, conversation, client, remote.current!!, 2, roster)
+        assertEquals(MlsGroupRoleOutcome.AwaitingCommit,
+            service.updateGroupMemberRole(conversation, bob, "member"))
+        assertEquals(1, calls.size, "neither local unpublished Commit can change roles")
+    }
+
+    @Test
+    fun groupRoleRejectsMissingNativeGroupDisabledEpochAndUnauthenticatedFeed() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        var mutations = 0
+        val roles = object : MlsGroupRoleRemoteDataSource {
+            override suspend fun setMemberRole(senderDeviceId: String, conversationId: String,
+                targetUserId: String, role: String): Boolean {
+                mutations++
+                return true
+            }
+        }
+        val epoch = FakeMlsRotationStore(native, alice)
+        val membership = FakeMlsMembershipStore(native, alice)
+        val coordinator = service(epochRemote = FakeMlsEpochEventRemote(emptyList()), epochNative = epoch,
+            membershipNative = membership, groupRoleRemote = roles)
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            coordinator.updateGroupMemberRole(conversation, alice, "member"))
+        native.localGroup = false
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            coordinator.updateGroupMemberRole(conversation, bob, "admin"))
+        native.localGroup = true
+        native.localGroupError = true
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            coordinator.updateGroupMemberRole(conversation, bob, "admin"))
+        native.localGroupError = false
+        remote.current = remote.current?.copy(enabled = false)
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            coordinator.updateGroupMemberRole(conversation, bob, "admin"))
+        remote.current = remote.current?.copy(enabled = true,
+            roster = roster.map { it.copy(deviceId = "other-phone-01") })
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            coordinator.updateGroupMemberRole(conversation, bob, "admin"))
+        assertEquals(0, mutations)
+        val badFeed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1)))
+        remote.current = remote.current?.copy(roster = roster)
+        val rejected = service(epochRemote = badFeed, epochNative = epoch,
+            membershipNative = membership, groupRoleRemote = roles)
+        assertEquals(MlsGroupRoleOutcome.Unavailable,
+            rejected.updateGroupMemberRole(conversation, bob, "admin"))
+        assertEquals(0, mutations, "a malformed server Commit cannot be skipped for a role write")
+    }
+
+    @Test
+    fun groupRoleDoesNotPublishAnotherOwnersCacheAfterTheRpcReply() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val roles = object : MlsGroupRoleRemoteDataSource {
+            override suspend fun setMemberRole(senderDeviceId: String, conversationId: String,
+                targetUserId: String, role: String): Boolean {
+                owner.userId.value = bob
+                return true
+            }
+        }
+        assertEquals(MlsGroupRoleOutcome.SessionChanged, service(
+            epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            epochNative = FakeMlsRotationStore(native, alice),
+            membershipNative = FakeMlsMembershipStore(native, alice), groupRoleRemote = roles,
+        ).updateGroupMemberRole(conversation, bob, "admin"))
+    }
+
+    @Test
     fun ownerChangeDuringFetchDoesNotCommitAnotherAccountsWire() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999993", client, conversation, bob)
         remote.rows += row
@@ -969,12 +1080,13 @@ private class FakeMlsRotationStore(
     private val application: FakeMlsApplicationStore, private val owner: String,
 ) : MlsNativeEpochStore {
     val applied = mutableListOf<String>()
+    var pending = emptyList<MlsProtectedRotation>()
     private val awaiting = mutableListOf<MlsRotationReceipt>()
 
     override suspend fun prepareRotation(ownerId: String, conversationId: String, commitId: String,
         state: com.metoly.metochat.core.network.e2ee.MlsConversationStateDto): MlsProtectedRotation =
         error("Unused")
-    override suspend fun pendingRotations(ownerId: String): List<MlsProtectedRotation> = emptyList()
+    override suspend fun pendingRotations(ownerId: String): List<MlsProtectedRotation> = pending
     override suspend fun applyRotation(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
         check(ownerId == owner && row.commitId !in applied)
         application.advanceRotationForTest(row.conversationId, row.commitId, row.deliveryOrder)

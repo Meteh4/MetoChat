@@ -30,6 +30,7 @@ import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
@@ -74,6 +75,15 @@ internal sealed interface MlsEpochRotationOutcome {
     data object SessionChanged : MlsEpochRotationOutcome
 }
 
+/** Role metadata changes no MLS tree, never authorizes sending and must wait for local Commits. */
+internal sealed interface MlsGroupRoleOutcome {
+    data object Updated : MlsGroupRoleOutcome
+    data object AwaitingCommit : MlsGroupRoleOutcome
+    data object Unavailable : MlsGroupRoleOutcome
+    data object SessionChanged : MlsGroupRoleOutcome
+    data class Failed(val cause: Throwable) : MlsGroupRoleOutcome
+}
+
 /**
  * App-facing file-free send, offline catch-up, protected local search and timeline over a native
  * transactional MLS store. No MLS plaintext enters Room messages or the legacy JSON outbox.
@@ -101,6 +111,7 @@ internal class MlsApplicationMessages(
     private val directoryRemote: MlsKeyPackageRemoteDataSource? = null,
     private val groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
     private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
+    private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -804,6 +815,68 @@ internal class MlsApplicationMessages(
         row.fromRoster == prepared.roster && row.toRoster == prepared.roster &&
         row.commitWire == prepared.commitWire && row.welcomeWire == null &&
         row.welcomeRecipients.isEmpty() && row.wireVersion == 1 && row.deliveryOrder > 0
+
+    /** A role is server-visible authorization metadata, not encrypted chat content or an MLS
+     * tree transition. Catch up the SAME native receiver as the timeline and serialize with
+     * sends and membership changes. Refuse a local unpublished Commit; the SQL RPC additionally
+     * checks live signer, exact active roster and server-side pending Commits under a row lock.
+     * This operation never calls [verifiedForSend] or changes its independent send policy. */
+    suspend fun updateGroupMemberRole(
+        conversationId: String, targetUserId: String, role: String,
+    ): MlsGroupRoleOutcome {
+        val userId = owner.userId.value ?: return MlsGroupRoleOutcome.SessionChanged
+        val transport = groupRoleRemote ?: return MlsGroupRoleOutcome.Unavailable
+        val epoch = epochNative ?: return MlsGroupRoleOutcome.Unavailable
+        val membership = membershipNative ?: return MlsGroupRoleOutcome.Unavailable
+        if (epochRemote == null || conversationId.isBlank() || targetUserId.isBlank() ||
+            targetUserId == userId || role !in setOf("admin", "member")
+        ) return MlsGroupRoleOutcome.Unavailable
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsGroupRoleOutcome.Unavailable
+        return lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId) return@withLock MlsGroupRoleOutcome.SessionChanged
+                val localGroup = try {
+                    native.hasLocalGroup(userId, conversationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withLock MlsGroupRoleOutcome.Unavailable
+                }
+                if (!localGroup) return@withLock MlsGroupRoleOutcome.Unavailable
+                synchronize(userId, conversationId)
+                if (owner.userId.value != userId) return@withLock MlsGroupRoleOutcome.SessionChanged
+                val localPending = try {
+                    epoch.pendingRotations(userId).any { it.prepared.conversationId == conversationId } ||
+                        membership.pendingMemberships(userId).any { it.intent.conversationId == conversationId }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withLock MlsGroupRoleOutcome.Unavailable
+                }
+                if (localPending) return@withLock MlsGroupRoleOutcome.AwaitingCommit
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsGroupRoleOutcome.Unavailable
+                if (!state.enabled || state.epoch <= 0 || state.membershipRevision <= 0 ||
+                    state.roster.size !in 2..256 || state.roster.none {
+                        it.userId == userId && it.deviceId == device && !it.signatureKey.isNullOrBlank()
+                    }
+                ) return@withLock MlsGroupRoleOutcome.Unavailable
+                if (owner.userId.value != userId) return@withLock MlsGroupRoleOutcome.SessionChanged
+                val updated = transport.setMemberRole(device, conversationId, targetUserId, role)
+                if (owner.userId.value != userId) MlsGroupRoleOutcome.SessionChanged
+                else if (updated) MlsGroupRoleOutcome.Updated else MlsGroupRoleOutcome.Unavailable
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: MlsContentRejected) {
+                MlsGroupRoleOutcome.Unavailable
+            } catch (_: MlsServerOrderRejected) {
+                MlsGroupRoleOutcome.Unavailable
+            } catch (error: Exception) {
+                MlsGroupRoleOutcome.Failed(error)
+            }
+        }
+    }
 
     /** Group admin removal only. Bind the exact target account and predecessor epoch in the
      * owner-bound native store BEFORE changing server participants. A failed/unknown RPC leaves

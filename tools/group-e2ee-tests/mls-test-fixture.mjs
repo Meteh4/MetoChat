@@ -6,10 +6,11 @@ import { readFile } from "node:fs/promises";
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
   withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
+  withGroupRoles = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
-  const includeCommits = withCommits || withGroupRemovals || withGroupAdditions;
+  const includeCommits = withCommits || withGroupRemovals || withGroupAdditions || withGroupRoles;
   const includeActivation = withActivation || includeNotifications || includeCommits;
   await db.exec(`
 create role anon;
@@ -124,7 +125,7 @@ create trigger conversation_participants_after_insert_notify
     for each row execute function public.handle_group_membership_notification();
     `);
   }
-  if (withGroupRemovals || withGroupAdditions) {
+  if (withGroupRemovals || withGroupAdditions || withGroupRoles) {
     await db.exec("alter table public.conversation_participants add column group_key_membership_token uuid not null default gen_random_uuid()");
     // Reuse the REAL earlier membership-version trigger. The isolated fixture omits the older
     // sender-key delivery tables, so it cannot apply that entire legacy migration verbatim.
@@ -133,6 +134,15 @@ create trigger conversation_participants_after_insert_notify
     const end = versionSql.indexOf("-- A changed recipient identity", start);
     if (start < 0 || end <= start) throw new Error("production membership version trigger not found");
     await db.exec(versionSql.slice(start, end));
+  }
+  if (withGroupRoles) {
+    // Reuse the production AFTER UPDATE role trigger, rather than a fake signal. This
+    // verifies that an exact retry does not emit a second participant refresh.
+    const groupSql = await readFile(new URL("../../supabase/migrations/20261015120600_restore_group_conversations.sql", import.meta.url), "utf8");
+    const start = groupSql.indexOf("create or replace function public.handle_group_role_changed()");
+    const end = groupSql.indexOf("create or replace function public.handle_group_title_changed()", start);
+    if (start < 0 || end <= start) throw new Error("production role signal trigger not found");
+    await db.exec(groupSql.slice(start, end));
   }
   for (const name of [
     "20261202120000_mls_device_key_packages.sql",
@@ -154,8 +164,9 @@ create trigger conversation_participants_after_insert_notify
       "20261218120000_mls_epoch_commit_transport.sql",
       "20261219120000_mls_membership_state_roster.sql",
     ] : []),
-    ...(withGroupRemovals || withGroupAdditions ? ["20261220120000_mls_group_removal.sql"] : []),
-    ...(withGroupAdditions ? ["20261221120000_mls_group_addition.sql"] : []),
+    ...(withGroupRemovals || withGroupAdditions || withGroupRoles ? ["20261220120000_mls_group_removal.sql"] : []),
+    ...(withGroupAdditions || withGroupRoles ? ["20261221120000_mls_group_addition.sql"] : []),
+    ...(withGroupRoles ? ["20261222120000_mls_group_roles.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

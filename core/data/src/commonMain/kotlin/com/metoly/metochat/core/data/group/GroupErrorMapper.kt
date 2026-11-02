@@ -20,7 +20,12 @@ internal fun Throwable.toGroupError(): GroupError = when (this) {
     }
     else -> when (val failure = toRemoteFailure()) {
         is RemoteFailure.Domain -> when (failure.code) {
-            RemoteErrorCodes.CONVERSATION_NOT_FOUND -> GroupError.NotFound
+            RemoteErrorCodes.CONVERSATION_NOT_FOUND,
+            RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND -> GroupError.NotFound
+            RemoteErrorCodes.MLS_DEVICE_SESSION_REQUIRED -> GroupError.SessionExpired
+            RemoteErrorCodes.MLS_EPOCH_CHANGED -> GroupError.AwaitingEncryption
+            RemoteErrorCodes.MLS_ROSTER_CHANGED,
+            RemoteErrorCodes.MLS_GROUP_RPC_REQUIRED -> GroupError.EncryptionUnavailable
             RemoteErrorCodes.INVALID_MESSAGE, RemoteErrorCodes.ATTACHMENT_MISSING -> GroupError.InvalidPhoto
             RemoteErrorCodes.NOT_FRIENDS -> GroupError.MembersMustBeFriends
             RemoteErrorCodes.GROUP_MEMBER_REQUIRED -> GroupError.MemberRequired
