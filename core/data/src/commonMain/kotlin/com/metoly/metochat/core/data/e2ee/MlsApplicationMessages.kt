@@ -65,6 +65,10 @@ internal sealed interface MlsTextSendOutcome {
 
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
+/** A read-only agreement between the signed native tree and the live relay header. Even when
+ * all local checks are complete, this is NOT an authorization token or a send permit. */
+internal data class MlsComparisonStatus(val compared: Int, val required: Int)
+
 /** A rotation is not independent identity verification and never enables application sends. */
 internal sealed interface MlsEpochRotationOutcome {
     data class Activated(val epoch: Long) : MlsEpochRotationOutcome
@@ -149,22 +153,44 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** For the chat's encryption icon only, NOT a send/identity-verification decision. Require
-     * both a locally reopened, owner-bound MLS tree AND a live enabled server session. A pending
-     * Welcome, missing native vault, revoked account, offline server or unconfirmed activation
-     * must not turn a fail-closed MLS route into an apparently established cipher. */
-    suspend fun hasActiveGroupEncryption(conversationId: String): Boolean {
-        val userId = owner.userId.value ?: return false
-        if (conversationId.isBlank()) return false
+    /** A lock icon needs the *same* signed native group, epoch and complete signer roster as the
+     * live enabled relay header. It does not say that anyone was independently identified and
+     * cannot authorize a send. A stale/downgraded/offline relay or pending native Commit hides it. */
+    suspend fun hasActiveGroupEncryption(conversationId: String): Boolean =
+        comparisonStatus(conversationId) != null
+
+    /** Read-only diagnostic for a complete current installation roster. Every account's OTHER
+     * installations count separately. The native tree is independently reopened and verified;
+     * the untrusted relay answer is checked against it, never used to create a local receipt.
+     * A match is still not a proof that the server cannot change after this read. */
+    suspend fun comparisonStatus(conversationId: String): MlsComparisonStatus? {
+        val userId = owner.userId.value ?: return null
+        if (conversationId.isBlank()) return null
+        val identity = native as? MlsNativeIdentityStore ?: return null
         return try {
-            val local = native.hasLocalGroup(userId, conversationId)
-            val state = if (local && owner.userId.value == userId) remote.state(conversationId) else null
-            owner.userId.value == userId && local && state != null && state.enabled &&
-                state.epoch > 0 && state.roster.size in 2..256
+            val local = identity.localComparisonSnapshot(userId, conversationId)
+            if (owner.userId.value != userId || local.epoch <= 0 ||
+                local.membershipRevision <= 0 || local.roster.size !in 2..256 ||
+                local.checked.size != local.roster.size) return null
+            val ids = local.roster.map { it.userId to it.deviceId }
+            val ownIndex = ids.indexOf(userId to local.ownDeviceId)
+            if (ids.distinct().size != ids.size || ownIndex < 0 || local.checked[ownIndex] ||
+                local.roster.any { it.signatureKey.isNullOrBlank() || it.credentialIdentity.isNullOrBlank() })
+                return null
+            val live = remote.state(conversationId) ?: return null
+            if (owner.userId.value != userId || !live.enabled || live.groupId != local.groupId ||
+                live.epoch != local.epoch || live.membershipRevision != local.membershipRevision ||
+                live.roster.size != local.roster.size ||
+                live.roster.map { it.userId to it.deviceId }.distinct().size != live.roster.size)
+                return null
+            val byIdentity = compareBy<MlsWireRecipientDto>({ it.userId }, { it.deviceId.orEmpty() })
+            if (live.roster.sortedWith(byIdentity) != local.roster.sortedWith(byIdentity)) return null
+            if (owner.userId.value != userId) return null
+            MlsComparisonStatus(compared = local.checked.count { it }, required = ids.size - 1)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            false
+            null
         }
     }
 

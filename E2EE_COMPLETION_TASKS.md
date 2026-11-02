@@ -198,6 +198,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       were added but NOT executed. A local receipt is NOT end-to-end enrollment review, complete
       live roster reconciliation, cross-platform proof or send authorization: the UI/native
       `isVerifiedForSend` gates stay closed even after all visible devices are compared.
+    - [x] **Code written (native/Kotlin builds and device tests NOT run):** a new read-only v2 ABI
+      snapshot carries the currently signed group, epoch, membership revision, COMPLETE signer
+      roster and one local comparison bit per installation. The KMP adapter rejects malformed,
+      duplicate, incomplete, mismatched-owner and self-approved rows; the product chat's active
+      cipher indicator now requires that exact native snapshot to match a live enabled relay
+      group/epoch/revision/whole-roster header. Missing/changed devices, offline state and pending
+      Commits hide the lock rather than implying encryption is established. Three-device,
+      pending-Commit, signer-substitution and epoch/revision tests were written, not executed.
+      This read-only view cannot authorize sends or defeat a server that changes after the read;
+      the sender gate and independent policy review remain open.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

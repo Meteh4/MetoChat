@@ -17,6 +17,7 @@ internal class FakeMlsApplicationStore(
     val groupId: String,
 ) : MlsNativeApplicationStore, MlsNativeIdentityStore {
     var identityCodes: List<MlsNativeIdentityCode> = emptyList()
+    var localSnapshot: MlsNativeComparisonSnapshot? = null
     val comparedIdentities = mutableListOf<Pair<String, String>>()
     val revokedIdentities = mutableListOf<Pair<String, String>>()
     override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
@@ -24,6 +25,10 @@ internal class FakeMlsApplicationStore(
     override suspend fun groupDeviceCodes(ownerId: String, conversationId: String): List<MlsNativeIdentityCode> {
         check(hasLocalGroup(ownerId, conversationId))
         return identityCodes
+    }
+    override suspend fun localComparisonSnapshot(ownerId: String, conversationId: String): MlsNativeComparisonSnapshot {
+        check(hasLocalGroup(ownerId, conversationId))
+        return checkNotNull(localSnapshot) { "Native comparison snapshot is unavailable" }
     }
     override suspend fun compareGroupDeviceCode(ownerId: String, conversationId: String,
         userId: String, deviceId: String, code: String): Boolean {
@@ -206,6 +211,7 @@ internal class FakeMlsApplicationRemote(
     private val groupId: String,
 ) : MlsApplicationRemoteDataSource {
     var current: MlsConversationStateDto? = MlsConversationStateDto(true, groupId, 1, 1)
+    var onState: () -> Unit = {}
     var onFetch: () -> Unit = {}
     var onSend: () -> Unit = {}
     val rows = mutableListOf<MlsApplicationMessageDto>()
@@ -223,7 +229,7 @@ internal class FakeMlsApplicationRemote(
         deliveryOrder,
     )
 
-    override suspend fun state(conversationId: String): MlsConversationStateDto? = current
+    override suspend fun state(conversationId: String): MlsConversationStateDto? = current.also { onState() }
 
     override suspend fun send(prepared: MlsPreparedWireDto): MlsApplicationMessageDto {
         sent += prepared

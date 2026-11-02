@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -56,6 +57,7 @@ internal class NativeMlsSessionAdapterTest {
         var prepared: JsonElement = JsonNull
         var starred = false
         var hidden = false
+        var snapshotOverride: JsonElement? = null
         val checkedDevices = mutableSetOf<String>()
         val bobCode = "54321 ".repeat(8).trim()
         val tabletCode = "67890 ".repeat(8).trim()
@@ -108,6 +110,30 @@ internal class NativeMlsSessionAdapterTest {
                     add(device(ownerId, "alice-phone-01", "12345 ".repeat(8).trim(), true))
                     add(device("44444444-4444-4444-4444-444444444444", "bob-phone-01", bobCode, false))
                     add(device("44444444-4444-4444-4444-444444444444", "bob-tablet-02", tabletCode, false))
+                }
+                "local_comparison_snapshot" -> snapshotOverride ?: buildJsonObject {
+                    val bob = "44444444-4444-4444-4444-444444444444"
+                    fun entry(user: String, device: String, revision: Int, key: Byte) = buildJsonObject {
+                        put("user_id", user)
+                        put("device_id", device)
+                        put("revision", revision)
+                        put("signature_key", Base64.Default.encode(ByteArray(32) { key }))
+                        put("credential_identity", "metochat:mls:v1:$user:$device")
+                    }
+                    put("group_id", Base64.Default.encode(ByteArray(32) { 7 }))
+                    put("epoch", 1)
+                    put("membership_revision", 1)
+                    put("own_device_id", "alice-phone-01")
+                    put("roster", buildJsonArray {
+                        add(entry(ownerId, "alice-phone-01", 3, 1))
+                        add(entry(bob, "bob-phone-01", 4, 2))
+                        add(entry(bob, "bob-tablet-02", 4, 3))
+                    })
+                    put("checked", buildJsonArray {
+                        add(JsonPrimitive(false))
+                        add(JsonPrimitive("bob-phone-01" in checkedDevices))
+                        add(JsonPrimitive("bob-tablet-02" in checkedDevices))
+                    })
                 }
                 "compare_group_device_code" -> buildJsonObject {
                     val id = command.getValue("device_id").jsonPrimitive.content
@@ -193,21 +219,77 @@ internal class NativeMlsSessionAdapterTest {
         val first = adapter.groupDeviceCodes(alice, conversation)
         assertEquals(3, first.size)
         assertTrue(first.none { it.independentlyChecked })
+        val snapshot = adapter.localComparisonSnapshot(alice, conversation)
+        assertEquals(groupId, snapshot.groupId)
+        assertEquals(1, snapshot.epoch)
+        assertEquals(1, snapshot.membershipRevision)
+        assertEquals(roster, snapshot.roster)
+        assertEquals(listOf(false, false, false), snapshot.checked)
         assertFalse(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01",
             "12345 ".repeat(8).trim()))
         assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01", bridge.bobCode))
         val after = adapter.groupDeviceCodes(alice, conversation)
         assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
         assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
-        assertFalse(adapter.isVerifiedForSend(alice, conversation))
+        assertEquals(listOf(false, true, false), adapter.localComparisonSnapshot(alice, conversation).checked)
+        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-tablet-02", bridge.tabletCode))
+        assertEquals(listOf(false, true, true), adapter.localComparisonSnapshot(alice, conversation).checked)
+        assertFalse(adapter.isVerifiedForSend(alice, conversation),
+            "a locally complete comparison is not an authorized group send")
         adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
+        assertEquals(listOf(false, false, true), adapter.localComparisonSnapshot(alice, conversation).checked)
+        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-tablet-02")
         assertTrue(adapter.groupDeviceCodes(alice, conversation).none { it.independentlyChecked })
         owner.userId.value = bob
         try {
             assertFailsWith<IllegalStateException> { adapter.groupDeviceCodes(alice, conversation) }
+        assertFailsWith<IllegalStateException> { adapter.localComparisonSnapshot(alice, conversation) }
         } finally {
             owner.userId.value = alice
         }
+    }
+
+    @Test
+    fun malformedNativeSnapshotCannotClaimCompleteOrComparedRoster() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val original = Json.parseToJsonElement(bridge.execute(alice, buildJsonObject {
+            put("owner_id", alice)
+            put("operation", "local_comparison_snapshot")
+            put("conversation_id", conversation)
+        }.toString().encodeToByteArray())).jsonObject
+        fun replace(key: String, value: JsonElement): JsonElement = buildJsonObject {
+            original.forEach { (name, field) -> put(name, field) }
+            put(key, value)
+        }
+        bridge.snapshotOverride = replace("checked", buildJsonArray {
+            add(JsonPrimitive(true))
+            add(JsonPrimitive(false))
+            add(JsonPrimitive(false))
+        })
+        assertFailsWith<IllegalArgumentException> { adapter.localComparisonSnapshot(alice, conversation) }
+        bridge.snapshotOverride = replace("checked", buildJsonArray { add(JsonPrimitive(false)) })
+        assertFailsWith<IllegalArgumentException> { adapter.localComparisonSnapshot(alice, conversation) }
+        val members = original.getValue("roster").jsonArray
+        bridge.snapshotOverride = replace("roster", buildJsonArray {
+            add(members[0])
+            add(members[1])
+            add(buildJsonObject {
+                members[2].jsonObject.forEach { (name, field) -> put(name, field) }
+                put("signature_key", members[1].jsonObject.getValue("signature_key"))
+            })
+        })
+        assertFailsWith<IllegalArgumentException> { adapter.localComparisonSnapshot(alice, conversation) }
+        bridge.snapshotOverride = replace("roster", buildJsonArray {
+            add(buildJsonObject {
+                members[0].jsonObject.forEach { (name, field) -> put(name, field) }
+                put("signature_key", Base64.Default.encode(ByteArray(32) { 9 }))
+            })
+            add(members[1])
+            add(members[2])
+        })
+        assertFailsWith<IllegalArgumentException> { adapter.localComparisonSnapshot(alice, conversation) }
+        assertFalse(adapter.isVerifiedForSend(alice, conversation))
     }
 
     @Test

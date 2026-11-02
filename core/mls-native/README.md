@@ -54,8 +54,13 @@ identity or the currently signed MLS tree (not a server directory). The v2 ABI e
 comparison code and an exact per-installation out-of-band compare/revoke command; the app's MLS
 identity dialog never displays the peer's expected code beside the input. A signed device-removal
 Commit deletes that installation's local approval so re-addition does not inherit a receipt.
-These new Rust/Kotlin paths and their three-device/migration/ABI/UI tests are **written but not
-compiled or run**; a local comparison is not a reviewed enrollment/reconciliation policy.
+The separate read-only `local_comparison_snapshot` v2 command also binds that current signed
+roster to its group, epoch and membership revision, with one comparison bit per installation.
+The KMP chat lock now requires that exact native header/roster to match an enabled live relay
+state, rather than trusting a remote flag or an old local group by itself. This check can race a
+later relay change and cannot authorize a send. These new Rust/Kotlin paths and their three-device/
+migration/ABI/UI tests are **written but not compiled or run**; a local comparison is not a
+reviewed enrollment/reconciliation policy.
 No existing sender/receiver may send under an unverified device: `isVerifiedForSend` remains
 `false`. Rust/Kotlin membership and existing
 rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier

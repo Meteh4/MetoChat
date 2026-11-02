@@ -98,6 +98,20 @@ private data class NativeDeviceVerification(
 }
 
 @Serializable
+private data class NativeComparisonSnapshot(
+    @kotlinx.serialization.SerialName("group_id") val groupId: String,
+    val epoch: Long,
+    @kotlinx.serialization.SerialName("membership_revision") val membershipRevision: Int,
+    @kotlinx.serialization.SerialName("own_device_id") val ownDeviceId: String,
+    val roster: List<MlsWireRecipientDto>,
+    val checked: List<Boolean>,
+) {
+    fun toSnapshot(): MlsNativeComparisonSnapshot = MlsNativeComparisonSnapshot(
+        groupId, epoch, membershipRevision, ownDeviceId, roster, checked,
+    )
+}
+
+@Serializable
 private data class NativeCursor(
     @kotlinx.serialization.SerialName("delivery_order") val deliveryOrder: Long,
     @kotlinx.serialization.SerialName("message_id") val messageId: String,
@@ -155,6 +169,45 @@ internal class NativeMlsSessionAdapter(
         codes.forEach(::validateCode)
         ensureOwner(ownerId)
         return codes
+    }
+
+    override suspend fun localComparisonSnapshot(
+        ownerId: String, conversationId: String,
+    ): MlsNativeComparisonSnapshot {
+        check(canonical(conversationId))
+        val snapshot = json.decodeFromJsonElement(NativeComparisonSnapshot.serializer(),
+            request(ownerId, "local_comparison_snapshot") { put("conversation_id", conversationId) })
+            .toSnapshot()
+        val group = requireNotNull(runCatching { Base64.Default.decode(snapshot.groupId) }.getOrNull())
+        val roster = snapshot.roster
+        require(group.size == 32 && Base64.Default.encode(group) == snapshot.groupId &&
+            snapshot.epoch > 0 && snapshot.membershipRevision > 0 &&
+            roster.size in 2..256 && snapshot.checked.size == roster.size &&
+            deviceId(snapshot.ownDeviceId))
+        val ids = roster.map { member -> member.userId to member.deviceId }
+        require(ids.distinct().size == ids.size &&
+            ids.count { (userId, id) -> userId == ownerId && id == snapshot.ownDeviceId } == 1)
+        val ownIndex = ids.indexOf(ownerId to snapshot.ownDeviceId)
+        require(!snapshot.checked[ownIndex])
+        val signers = roster.map { member ->
+            val key = member.signatureKey.orEmpty()
+            val bytes = requireNotNull(runCatching { Base64.Default.decode(key) }.getOrNull())
+            require(canonical(member.userId) && member.revision > 0 &&
+                deviceId(member.deviceId.orEmpty()) && bytes.size == 32 &&
+                Base64.Default.encode(bytes) == key && bytes.any { it != 0.toByte() } &&
+                member.credentialIdentity ==
+                    "metochat:mls:v1:${member.userId}:${member.deviceId}")
+            key
+        }
+        require(signers.distinct().size == signers.size &&
+            roster.groupBy(MlsWireRecipientDto::userId).values.all { members ->
+                members.all { it.revision == members.first().revision }
+            })
+        val ownSigner = requireNotNull(bridge.signatureKey(ownerId, snapshot.ownDeviceId))
+        val signedOwnKey = Base64.Default.decode(roster[ownIndex].signatureKey!!)
+        require(ownSigner.size == 32 && ownSigner.contentEquals(signedOwnKey))
+        ensureOwner(ownerId)
+        return snapshot
     }
 
     override suspend fun compareGroupDeviceCode(

@@ -128,6 +128,11 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   own_device_code: no fields; the owner's native signer code for out-of-band comparison.
  *   group_device_codes: conversation_id; the CURRENT signed/locally pinned complete tree,
  *     or a typed failure on a pending Commit, wrong owner, unavailable/changed group or vault.
+ *   local_comparison_snapshot: conversation_id; returns {group_id,epoch,
+ *     membership_revision,own_device_id,roster,checked}. `roster` is the complete signed
+ *     tree in standard wire-recipient form; `checked` is an equal-length boolean array in
+ *     the SAME order. Current installation is always false. A relay state must be compared
+ *     separately; neither this result nor the relay grants permission to send.
  *   compare_group_device_code: conversation_id, user_id, device_id, code. Requires an explicit
  *     comparison with that other installation's OWN native device code over a trusted channel;
  *     a mismatched code revokes any old local receipt. A server/chat-delivered code is NOT proof.

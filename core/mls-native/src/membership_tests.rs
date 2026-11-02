@@ -50,6 +50,9 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     assert!(prepared.welcome_wire.is_none());
     assert_eq!(reopened.load_prepared_membership(CONVERSATION).unwrap(), Some(prepared.clone()));
     assert_eq!(reopened.prepare_membership(CONVERSATION, &[]), Ok(prepared.clone()));
+    assert_eq!(reopened.local_comparison_snapshot(CONVERSATION),
+        Err(crate::verification::IdentityCheckError::Conflict),
+        "a pending changed-roster Commit cannot look like a stable current tree");
 
     let row = removal(&fixture, group, &prepared.commit_wire, &intent.to_roster);
     let mut tampered = prepared.commit_wire.clone();
@@ -76,6 +79,11 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     assert_eq!(reopened.mark_membership_activated(CONVERSATION, REMOVE), Ok(()));
     assert_eq!(reopened.epoch_snapshot(CONVERSATION, group, 1).unwrap().members.len(), 3);
     assert_eq!(reopened.epoch_snapshot(CONVERSATION, group, 2).unwrap().members.len(), 2);
+    let current = reopened.local_comparison_snapshot(CONVERSATION).unwrap();
+    assert_eq!(current.epoch, 2);
+    assert_eq!(current.roster.len(), 2);
+    assert_eq!(current.checked, vec![false, false],
+        "a removed tablet's approval cannot remain in the successor roster");
     assert_eq!(reopened.application_cursor(CONVERSATION).unwrap().unwrap().message_id, REMOVE);
     // A removed member retains only the old epoch group and never receives successor secrets.
     assert_eq!(fixture.tablet.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);

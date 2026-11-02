@@ -23,6 +23,18 @@ pub struct DeviceVerification {
     pub is_current_installation: bool,
 }
 
+/// A read-only, local MLS tree snapshot. These comparisons are NOT a send authorization:
+/// neither a local tree nor a relay response can by itself prove fresh server activation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalComparisonSnapshot {
+    pub group_id: [u8; 32],
+    pub epoch: u64,
+    pub membership_revision: u32,
+    pub roster: Vec<crate::initial::Member>,
+    /// Same order as `roster`; this installation is always false (never self-certified).
+    pub checked: Vec<bool>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentityCheckError {
     InvalidInput, MissingGroup, UntrustedRoster, WrongSigner, Conflict, Storage,
@@ -73,6 +85,25 @@ impl MlsDeviceStore {
     /// the current stable membership; a locked, unjoined or mismatched tree fails closed.
     pub fn group_device_codes(&self, conversation: [u8; 16])
         -> Result<Vec<DeviceVerification>, IdentityCheckError> {
+        let snapshot = self.local_comparison_snapshot(conversation)?;
+        snapshot.roster.into_iter().zip(snapshot.checked).map(|(member, checked)| {
+            Ok(DeviceVerification {
+                user_id: member.user_id,
+                is_current_installation: member.user_id == self.owner() &&
+                    member.device_id == self.device_id(),
+                comparison_code: self.device_comparison_code(
+                    member.user_id, &member.device_id, member.signature_key,
+                )?,
+                device_id: member.device_id,
+                independently_checked: checked,
+            })
+        }).collect()
+    }
+
+    /// Keep the exact native group/epoch/roster and per-signer receipt in one serialized handle
+    /// read. A relay state may later be compared to it, but neither result enables sending.
+    pub fn local_comparison_snapshot(&self, conversation: [u8; 16])
+        -> Result<LocalComparisonSnapshot, IdentityCheckError> {
         if conversation == [0; 16] { return Err(IdentityCheckError::InvalidInput); }
         let group: Vec<u8> = self.connection().query_row(
             "select group_id from mls_group_binding where conversation_id=?1",
@@ -84,27 +115,21 @@ impl MlsDeviceStore {
         if mls.pending_commit().is_some() || mls.pending_proposals().next().is_some() {
             return Err(IdentityCheckError::Conflict);
         }
-        let mut result = Vec::with_capacity(snapshot.members.len());
+        let mut checked = Vec::with_capacity(snapshot.members.len());
         for member in &snapshot.members {
             let saved: Option<Vec<u8>> = self.connection().query_row(
                 "select signature_key from mls_device_verification where user_id=?1 and device_id=?2",
                 params![member.user_id.as_slice(), &member.device_id], |row| row.get(0),
             ).optional()?;
             let current = member.user_id == self.owner() && member.device_id == self.device_id();
-            result.push(DeviceVerification {
-                user_id: member.user_id,
-                device_id: member.device_id.clone(),
-                comparison_code: self.device_comparison_code(
-                    member.user_id, &member.device_id, member.signature_key,
-                )?,
-                independently_checked: !current && saved.as_deref() == Some(member.signature_key.as_slice()),
-                is_current_installation: current,
-            });
+            checked.push(!current && saved.as_deref() == Some(member.signature_key.as_slice()));
         }
-        if result.iter().filter(|device| device.is_current_installation).count() != 1 {
+        if snapshot.members.iter().filter(|member| member.user_id == self.owner() &&
+            member.device_id == self.device_id()).count() != 1 {
             return Err(IdentityCheckError::WrongSigner);
         }
-        Ok(result)
+        Ok(LocalComparisonSnapshot { group_id: group, epoch: snapshot.epoch,
+            membership_revision: snapshot.revision, roster: snapshot.members, checked })
     }
 
     /// Explicitly compare the code displayed by a *different installation* with the signed

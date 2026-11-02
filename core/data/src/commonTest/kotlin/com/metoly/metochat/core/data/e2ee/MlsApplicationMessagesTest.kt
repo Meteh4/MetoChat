@@ -783,9 +783,24 @@ internal class MlsApplicationMessagesTest {
             MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
             MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
         ))
-        val activated = remote.current
+        val activated = requireNotNull(remote.current)
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, device,
+            activated.roster, listOf(false, false))
         assertTrue(service.hasActiveGroupEncryption(conversation))
-        remote.current = remote.current?.copy(enabled = false)
+        assertEquals(MlsComparisonStatus(0, 1), service.comparisonStatus(conversation))
+        remote.current = activated.copy(epoch = 2)
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a later server epoch needs a signed native Commit")
+        remote.current = activated.copy(membershipRevision = 2)
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a membership revision cannot be inferred")
+        remote.current = activated.copy(groupId = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        assertFalse(service.hasActiveGroupEncryption(conversation), "a different group is not this native tree")
+        remote.current = activated.copy(roster = activated.roster.map { member ->
+            if (member.userId == bob) member.copy(signatureKey = "substituted-signer") else member
+        })
+        assertFalse(service.hasActiveGroupEncryption(conversation), "the relay cannot substitute a device signer")
+        remote.current = activated.copy(roster = listOf(activated.roster[0], activated.roster[0]))
+        assertFalse(service.hasActiveGroupEncryption(conversation), "duplicate installations are not a complete roster")
+        remote.current = activated.copy(enabled = false)
         assertFalse(service.hasActiveGroupEncryption(conversation), "a pending Welcome is not active")
         remote.current = remote.current?.copy(enabled = true)
         native.localGroup = false
@@ -797,8 +812,35 @@ internal class MlsApplicationMessagesTest {
         remote.current = null
         assertFalse(service.hasActiveGroupEncryption(conversation), "missing relay state is not activation")
         remote.current = activated
-        owner.userId.value = bob
+        remote.onState = { owner.userId.value = bob }
+        assertFalse(service.hasActiveGroupEncryption(conversation),
+            "switching accounts while the relay answers cannot inherit the native lock")
         assertFalse(service.hasActiveGroupEncryption(conversation), "another account cannot inherit the lock")
+    }
+
+    @Test
+    fun comparisonStatusCountsEveryOtherInstallationButNeverRepresentsSendAuthorization() = runTest {
+        val service = service()
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 3, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 4, "bob-phone-01", "key-two",
+                "metochat:mls:v1:$bob:bob-phone-01"),
+            MlsWireRecipientDto(bob, 4, "bob-tablet-02", "key-three",
+                "metochat:mls:v1:$bob:bob-tablet-02"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 2, 5, roster)
+        native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 2, 5, device,
+            roster.reversed(), listOf(false, true, false))
+        assertEquals(MlsComparisonStatus(1, 2), service.comparisonStatus(conversation))
+        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(true, true, false))
+        assertEquals(MlsComparisonStatus(2, 2), service.comparisonStatus(conversation))
+        assertTrue(service.hasActiveGroupEncryption(conversation),
+            "a matched cipher icon does not independently authorize a message send")
+        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(true, true, true))
+        assertEquals(null, service.comparisonStatus(conversation), "the local signer cannot be self-certified")
+        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, false))
+        remote.current = remote.current?.copy(roster = roster.dropLast(1))
+        assertEquals(null, service.comparisonStatus(conversation), "an omitted tablet cannot pass reconciliation")
     }
 
     @Test

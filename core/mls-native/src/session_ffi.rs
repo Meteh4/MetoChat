@@ -101,6 +101,7 @@ enum SessionOperation {
     VerifyDirectory { roster: Vec<WireMember> },
     OwnDeviceCode,
     GroupDeviceCodes { conversation_id: String },
+    LocalComparisonSnapshot { conversation_id: String },
     CompareGroupDeviceCode { conversation_id: String, user_id: String, device_id: String, code: String },
     RevokeGroupDeviceCode { conversation_id: String, user_id: String, device_id: String },
     PrepareInitial { conversation_id: String, bootstrap_id: String, membership_revision: u32,
@@ -285,6 +286,14 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
             store.group_device_codes(uuid(&conversation_id)?).map_err(identity_status)?
                 .into_iter().map(device_verification_value).collect(),
         )),
+        SessionOperation::LocalComparisonSnapshot { conversation_id } => {
+            let snapshot = store.local_comparison_snapshot(uuid(&conversation_id)?)
+                .map_err(identity_status)?;
+            Ok(json!({"group_id":STANDARD.encode(snapshot.group_id),
+                "epoch":snapshot.epoch, "membership_revision":snapshot.membership_revision,
+                "own_device_id":store.device_id(), "roster":roster_value(&snapshot.roster),
+                "checked":snapshot.checked}))
+        }
         SessionOperation::CompareGroupDeviceCode { conversation_id, user_id, device_id, code } => {
             let checked = store.compare_group_device_code(
                 uuid(&conversation_id)?, uuid(&user_id)?, &device_id, &code,

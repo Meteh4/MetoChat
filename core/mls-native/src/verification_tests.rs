@@ -14,10 +14,17 @@ fn codes_bind_each_real_signer_and_check_each_installation_separately() {
     assert_ne!(bob_code, tablet_code);
     assert_eq!(fixture.alice.store.group_device_codes(CONVERSATION),
         Err(IdentityCheckError::MissingGroup));
+    assert_eq!(fixture.alice.store.local_comparison_snapshot(CONVERSATION),
+        Err(IdentityCheckError::MissingGroup));
     let welcome = fixture.prepare().unwrap();
     assert_eq!(fixture.accept(&fixture.bob, &welcome), Ok(JoinOutcome::Applied));
     assert_eq!(fixture.accept(&fixture.tablet, &welcome), Ok(JoinOutcome::Applied));
 
+    let snapshot = fixture.alice.store.local_comparison_snapshot(CONVERSATION).unwrap();
+    assert_eq!(snapshot.epoch, 1);
+    assert_eq!(snapshot.membership_revision, REVISION);
+    assert_eq!(snapshot.roster, fixture.members);
+    assert_eq!(snapshot.checked, vec![false; 3]);
     let roster = fixture.alice.store.group_device_codes(CONVERSATION).unwrap();
     assert_eq!(roster.len(), 3);
     assert!(roster.iter().all(|row| !row.independently_checked));
@@ -33,6 +40,10 @@ fn codes_bind_each_real_signer_and_check_each_installation_separately() {
     let after = fixture.alice.reopen().group_device_codes(CONVERSATION).unwrap();
     assert!(after.iter().find(|row| row.device_id == fixture.bob.member.device_id)
         .unwrap().independently_checked);
+    let snapshot = fixture.alice.reopen().local_comparison_snapshot(CONVERSATION).unwrap();
+    assert_eq!(snapshot.checked.iter().filter(|checked| **checked).count(), 1);
+    assert!(snapshot.roster.iter().zip(&snapshot.checked).any(|(member, checked)|
+        member.device_id == fixture.bob.member.device_id && *checked));
     assert!(!after.iter().find(|row| row.device_id == fixture.tablet.member.device_id)
         .unwrap().independently_checked, "one compared phone cannot approve its sibling");
     assert_eq!(fixture.alice.store.compare_group_device_code(
@@ -134,6 +145,16 @@ fn version_two_abi_exposes_only_owner_bound_codes_and_exact_local_comparisons() 
         "conversation_id":&chat}));
     assert_eq!(group.as_array().unwrap().len(), 3);
     assert!(group.as_array().unwrap().iter().all(|device| device["independently_checked"] == false));
+    let (_, snapshot) = request(&fixture.alice.store, ALICE, json!({
+        "operation":"local_comparison_snapshot", "conversation_id":&chat,
+    }));
+    assert_eq!(snapshot["epoch"], json!(1));
+    assert_eq!(snapshot["membership_revision"], json!(REVISION));
+    assert_eq!(snapshot["own_device_id"], json!(&fixture.alice.member.device_id));
+    assert_eq!(snapshot["checked"], json!([false,false,false]));
+    assert_eq!(snapshot["roster"].as_array().unwrap().len(), 3);
+    assert!(snapshot["roster"].as_array().unwrap().iter().all(|member|
+        member["signature_key"].as_str().is_some_and(|key| !key.is_empty())));
     let (_, actual) = request(&fixture.bob.store, BOB, json!({"operation":"own_device_code"}));
     let (_, matched) = request(&fixture.alice.store, ALICE, json!({
         "operation":"compare_group_device_code", "conversation_id":&chat,
@@ -146,4 +167,10 @@ fn version_two_abi_exposes_only_owner_bound_codes_and_exact_local_comparisons() 
     }));
     assert_eq!(after.as_array().unwrap().iter()
         .filter(|device| device["independently_checked"] == true).count(), 1);
+    let (_, after_snapshot) = request(&fixture.alice.reopen(), ALICE, json!({
+        "operation":"local_comparison_snapshot", "conversation_id":&chat,
+    }));
+    assert_eq!(after_snapshot["roster"], snapshot["roster"]);
+    assert_eq!(after_snapshot["checked"].as_array().unwrap().iter()
+        .filter(|checked| checked.as_bool() == Some(true)).count(), 1);
 }
