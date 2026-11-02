@@ -5,9 +5,12 @@ direct and group chats, independent installations, all user-generated content, a
 offline use. This is the path to the agreed WhatsApp-like **experience**, not WhatsApp protocol
 compatibility.
 
-**Definition of done:** A newly installed user can start a direct or named group chat and exchange
-content without a mandatory QR/key-comparison step. Each installation has its own keys; optional
-independent verification remains available. Every supported content path is encrypted before it
+**Definition of done:** A newly installed user can start a direct or named group chat. Under the
+chosen `verify_before_send` policy, that user can exchange content only after independently
+checking every recipient installation's MLS identity, including new group/device members; a
+server directory or legacy safety number does not count. A future reviewed policy might permit
+optional rather than mandatory verification, but this implementation does not. Each installation
+has its own keys. Every supported content path is encrypted before it
 leaves the sender, and a server or outdated client cannot make it plaintext. Offline delivery,
 membership changes, and account/device lifecycle work on all three platforms. A missing key, changed
 identity, unavailable native store, unsupported version, or failed upload stops safely without a
@@ -161,9 +164,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       The real Desktop app/server flow and missing-OS-store behavior still need validation.
 - [ ] **T06 — Implement identity pinning and an honest first-contact policy.** Pin device identities
       locally; detect changed keys, device-set changes, stale directory revisions, and
-      split/rollback observations. Specify how routine first contact can proceed without mandatory
-      QR while preserving an optional independent verification/safety-number flow and an
-      exceptional-change warning.
+      split/rollback observations. Implement independently checked per-device MLS identity before
+      sending under the current policy, plus exceptional-change warnings. Only a separately
+      reviewed later policy may make first-contact checking optional.
     - **Acceptance:** server substitution cannot silently acquire an *independently verified* label
       or replace an already-attempted recipient; any residual first-contact risk is documented and
       approved before changing the current gate.
@@ -171,6 +174,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       rosters as **unverified**, refuses changed signers/device sets and monotonic-revision
       rollback, and checks the owner's own signer. Independent verification, authorized device
       additions, host integration and policy review remain open.
+    - [x] **Code written (Kotlin tests NOT run):** the chat UI reads the existing explicit
+      MLS/legacy/unknown route before showing a safety number. An MLS direct chat no longer
+      inherits a legacy peer key's "verified" badge or opens its old QR/number ceremony; an
+      active MLS group visibly says unverified. A changed/unknown route clears a stale legacy
+      verification dialog, and MLS/unknown sends stop in the ViewModel without discarding the
+      draft. Kotlin regressions cover those cases, but were not compiled here. This is protocol
+      isolation, **not** the independent MLS identity ceremony or a send permit;
+      `isVerifiedForSend` remains false.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

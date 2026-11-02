@@ -211,6 +211,8 @@ internal data class ChatUiState(
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
     val security: ChatSecurityUi? = null,
+    /** MLS identity approval is separate from the older one-to-one safety-number store. */
+    val isNativeMls: Boolean = false,
     val isEncrypted: Boolean = false,
 )
 

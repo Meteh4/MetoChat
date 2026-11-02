@@ -25,4 +25,9 @@ public class IsSealedConversationUseCase(private val repository: MessageReposito
     /** A lock icon needs a locally opened, active cipher, not just a fail-closed send requirement. */
     public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
         repository.hasActiveGroupEncryption(conversationId)
+
+    /** True means MLS-only, false means the explicit legacy route, and null means unknown.
+     * Legacy safety numbers belong to a different protocol and must never verify an MLS chat. */
+    public suspend fun nativeMlsRoute(conversationId: ConversationId): Boolean? =
+        repository.isNativeMlsConversation(conversationId)
 }

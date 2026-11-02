@@ -173,6 +173,8 @@ private data class LocalState(
     val isMuteDialogVisible: Boolean = false,
     /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
     val security: ChatSecurityUi? = null,
+    /** Null until the route is known. An unknown route cannot reuse the legacy safety number. */
+    val isNativeMls: Boolean? = null,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
     val isEncrypted: Boolean = false,
     val isSecurityDialogVisible: Boolean = false,
@@ -602,6 +604,7 @@ internal class ChatViewModel(
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
+            isNativeMls = local.isNativeMls == true,
             security = local.security?.copy(
                 isDialogVisible = local.isSecurityDialogVisible,
                 isMismatch = local.isSafetyNumberMismatch,
@@ -923,26 +926,48 @@ internal class ChatViewModel(
                 isOnline,
             ) { chat, _ -> chat }
                 .collect { (peerId, _, _) ->
-                    val security = securityOf(peerId)
-                    // Answered separately: a chat created as E2EE has no safety number until its
-                    // peer key is pinned, and it is already encrypted for all that.
-                    // A required-but-not-yet-established MLS chat (or a failed mode lookup) must
-                    // not display an E2EE lock. The fail-closed send/privacy policy is different
-                    // from evidence that a group cipher is actually active.
-                    val isEncrypted = security != null ||
-                        useCases.security?.isEndToEnd(conversationId) == true ||
-                        useCases.sealed?.hasActiveGroupEncryption(conversationId) == true
+                    val route = suspendRunCatching { useCases.sealed?.nativeMlsRoute(conversationId) }
+                        .getOrElse { error ->
+                            log.w(error) { "Looking up the MLS route failed; hiding legacy identity" }
+                            null
+                        }
+                    val mayUseLegacyIdentity = useCases.sealed == null || route == false
+                    val security = if (mayUseLegacyIdentity) suspendRunCatching { securityOf(peerId) }
+                        .getOrElse { error ->
+                            log.w(error) { "Loading the legacy safety number failed" }
+                            null
+                        } else null
+                    // A legacy safety number belongs to a DIFFERENT signer/protocol. An MLS lock
+                    // needs both local native state and server activation, and never inherits an
+                    // older legacy 'verified' badge. Unknown routing displays no lock or number.
+                    val isEncrypted = suspendRunCatching {
+                        when {
+                            route == true -> useCases.sealed?.hasActiveGroupEncryption(conversationId) == true
+                            mayUseLegacyIdentity -> security != null ||
+                                useCases.security?.isEndToEnd(conversationId) == true ||
+                                useCases.sealed?.hasActiveGroupEncryption(conversationId) == true
+                            else -> false
+                        }
+                    }.getOrElse { error ->
+                        log.w(error) { "Confirming the active chat cipher failed" }
+                        false
+                    }
                     localState.update { local ->
                         val changed = security?.changedSafetyNumber
                         local.copy(
                             security = security,
+                            isNativeMls = route,
                             isEncrypted = isEncrypted,
-                            isPeerKeyChangeMismatch = local.isPeerKeyChangeMismatch &&
-                                changed == local.security?.changedSafetyNumber,
-                            // A new key opens the dialog by itself — the chat cannot be read until
-                            // the user decides — but answering "not now" is remembered for it.
-                            isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible ||
-                                (changed != null && changed != local.dismissedPeerKeyChange),
+                            isSecurityDialogVisible = mayUseLegacyIdentity && local.isSecurityDialogVisible,
+                            isSafetyNumberMismatch = mayUseLegacyIdentity && local.isSafetyNumberMismatch,
+                            isPeerKeyChangeMismatch = mayUseLegacyIdentity &&
+                                local.isPeerKeyChangeMismatch && changed == local.security?.changedSafetyNumber,
+                            // A new legacy key opens the dialog by itself. Switching to MLS
+                            // closes any previously opened legacy verification/rotation dialog.
+                            isPeerKeyChangeDialogVisible = mayUseLegacyIdentity && (
+                                local.isPeerKeyChangeDialogVisible ||
+                                    (changed != null && changed != local.dismissedPeerKeyChange)
+                            ),
                         )
                     }
                 }
@@ -955,7 +980,12 @@ internal class ChatViewModel(
      * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
      * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
      */
+    private fun mayUseLegacySafetyNumber(): Boolean =
+        useCases.sealed == null || localState.value.isNativeMls == false
+
     private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        val route = useCases.sealed
+        if (route != null && route.nativeMlsRoute(conversationId) != false) return null
         val security = useCases.security ?: return null
         val state = security.stateOf(conversationId, peerId) ?: return null
         return ChatSecurityUi(
@@ -968,6 +998,10 @@ internal class ChatViewModel(
 
     /** A new chat can fetch its first directory key only after the chat is loaded / online. */
     private fun openSecurityDialog() {
+        if (useCases.sealed != null && localState.value.isNativeMls != false) {
+            emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            return
+        }
         val current = localState.value.security
         if (current != null) {
             localState.update { it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
@@ -979,6 +1013,7 @@ internal class ChatViewModel(
                 log.w(error) { "Loading the first safety number failed" }
                 null
             }
+            if (useCases.sealed != null && useCases.sealed.nativeMlsRoute(conversationId) != false) return@launch
             if (resolved == null) {
                 emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
             } else {
@@ -990,6 +1025,21 @@ internal class ChatViewModel(
     /** The composer keeps its draft until the number is verified; only the repository can send. */
     private fun requireVerifiedForSend(): Boolean {
         val local = localState.value
+        // The legacy safety-number ceremony cannot verify an MLS Ed25519 device/tree. Until
+        // native per-installation verification is implemented, keep the draft and block at the
+        // UI as well as at the independent native repository send gate. Unknown routing is NOT
+        // permission to queue a legacy or MLS send.
+        if (useCases.sealed != null) when (local.isNativeMls) {
+            true -> {
+                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+                return false
+            }
+            null -> {
+                emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
+                return false
+            }
+            false -> Unit
+        }
         val kind = (conversation.value as? ConversationState.Loaded)?.preview?.kind
         if ((!local.isEncrypted && local.security == null) || kind == ConversationKind.Group) return true
         val security = local.security
@@ -1004,6 +1054,7 @@ internal class ChatViewModel(
 
     /** A reported or typed mismatch also revokes an earlier verification, across restarts. */
     private fun reportSafetyNumberMismatch(changedKey: Boolean) {
+        if (!mayUseLegacySafetyNumber()) return
         // Block the UI synchronously: a second Send tap must not race the durable trust write.
         localState.update { local ->
             local.copy(
@@ -1015,6 +1066,8 @@ internal class ChatViewModel(
         viewModelScope.launch {
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val security = useCases.security ?: return@launch
+            val route = useCases.sealed
+            if (route != null && route.nativeMlsRoute(conversationId) != false) return@launch
             val revoked = suspendRunCatching { security.reportMismatch(conversationId, peerId) }.getOrElse { error ->
                 log.w(error) { "Revoking a mismatched safety number failed" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
@@ -1034,13 +1087,18 @@ internal class ChatViewModel(
      * use (ADR 0048 §2.2). A number that does not match leaves the dialog open, saying so.
      */
     private fun verifySafetyNumber(entered: String) {
+        if (!mayUseLegacySafetyNumber()) return
         viewModelScope.launch {
             val security = useCases.security ?: return@launch
             val verify = useCases.verifySafetyNumber ?: return@launch
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val route = useCases.sealed
+            if (route != null && route.nativeMlsRoute(conversationId) != false) return@launch
             val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return@launch
+            if (route != null && route.nativeMlsRoute(conversationId) != false) return@launch
             when (verify.verify(fingerprint, entered)) {
                 TrustDecision.Trusted -> {
+                    if (route != null && route.nativeMlsRoute(conversationId) != false) return@launch
                     val saved = suspendRunCatching { verify.trustDevice(fingerprint, entered) }.getOrElse { error ->
                         log.w(error) { "Saving safety-number verification failed" }
                         emit(ChatEffect.ShowMessageError(MessageError.Unknown))
@@ -1072,6 +1130,7 @@ internal class ChatViewModel(
      * camera say so, and the field remains the fallback.
      */
     private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
+        if (!mayUseLegacySafetyNumber()) return
         if (!qrCodeScanner.isAvailable) {
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
             return
@@ -1127,9 +1186,12 @@ internal class ChatViewModel(
      * verified for this peer (ADR 0048 §2.2).
      */
     private fun acceptPeerKeyChange(entered: String, shownSafetyNumber: String) {
+        if (!mayUseLegacySafetyNumber()) return
         viewModelScope.launch {
             val security = useCases.security ?: return@launch
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val route = useCases.sealed
+            if (route != null && route.nativeMlsRoute(conversationId) != false) return@launch
             val accepted = suspendRunCatching {
                 security.acceptKeyChange(conversationId, peerId, shownSafetyNumber, entered)
             }.getOrElse { error ->

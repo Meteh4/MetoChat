@@ -764,8 +764,9 @@ internal fun ChatScreen(
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
-                                isVerified = state.security?.isVerified == true,
-                                onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
+                                isVerified = !state.isNativeMls && state.security?.isVerified == true,
+                                isNativeMls = state.isNativeMls,
+                                onOpenSecurity = if (state.isEncrypted && !state.isNativeMls && state.peer?.isGroup != true) {
                                     { onAction(ChatAction.OpenSecurityDialog) }
                                 } else null,
                             )

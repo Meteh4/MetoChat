@@ -153,6 +153,8 @@ internal fun ChatTopBar(
     isEncrypted: Boolean = false,
     /** The user compared the safety number with the peer's: the lock reads as verified. */
     isVerified: Boolean = false,
+    /** MLS groups also show the unverified label until their native identity ceremony exists. */
+    isNativeMls: Boolean = false,
     /** Opens the safety-number dialog; `null` while the chat is not encrypted. */
     onOpenSecurity: (() -> Unit)? = null,
 ) {
@@ -181,6 +183,7 @@ internal fun ChatTopBar(
                 isMuted = isMuted,
                 isEncrypted = isEncrypted,
                 isVerified = isVerified,
+                isNativeMls = isNativeMls,
                 onClick = onOpenPeer,
             )
         }
@@ -288,6 +291,7 @@ private fun PeerPill(
     isMuted: Boolean,
     isEncrypted: Boolean,
     isVerified: Boolean,
+    isNativeMls: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -384,7 +388,7 @@ private fun PeerPill(
                                 },
                                 modifier = Modifier.size(MutedIconSize),
                             )
-                            if (!isVerified && !peer.isGroup) {
+                            if (!isVerified && (!peer.isGroup || isNativeMls)) {
                                 // Colour alone is not a warning: first-use keys need an explicit
                                 // visible label until the safety numbers are compared out of band.
                                 Text(

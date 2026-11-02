@@ -433,6 +433,95 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `MLS direct chat never inherits a verified legacy safety number or queues an unverified send`() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val legacyKey = CryptoPlatform().ensureIdentity().publicKey
+        val legacyNumber = cryptoPlatform.safetyNumberOf(legacyKey)!!
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", legacyNumber), trusted = true)
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        val (viewModel, effects) = createViewModel(encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = legacyKey))
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.state.value.security, "a legacy peer key cannot verify an MLS signer")
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.VerifySafetyNumber(legacyNumber))
+        viewModel.onAction(ChatAction.SendMessage("Keep this protected draft"))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.security)
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `switching from a legacy chat to MLS closes the old verification dialog`() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val legacyKey = CryptoPlatform().ensureIdentity().publicKey
+        val (viewModel, _) = createViewModel(encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = legacyKey))
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.security)
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.state.value.security, "a stale legacy safety dialog cannot outlive MLS routing")
+    }
+
+    @Test
+    fun `unknown MLS routing does not borrow a legacy verified badge or send`() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val legacyKey = CryptoPlatform().ensureIdentity().publicKey
+        val legacyNumber = cryptoPlatform.safetyNumberOf(legacyKey)!!
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", legacyNumber), trusted = true)
+        messages.unavailableMlsConversations += conversationId.value
+        val (viewModel, effects) = createViewModel(encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = legacyKey))
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.isNativeMls)
+        assertFalse(viewModel.state.value.isEncrypted, "unknown MLS routing is not evidence of a live cipher")
+        assertNull(viewModel.state.value.security)
+        viewModel.onAction(ChatAction.SendMessage("Do not choose legacy"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
+    }
+
+    @Test
+    fun `active MLS group shows unverified state and cannot queue a message`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.state.value.security)
+        viewModel.onAction(ChatAction.SendMessage("Wait for independent verification"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
     fun showsPeerMessagesAndLiveStatus() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         assertTrue(viewModel.state.value.isLoading)
