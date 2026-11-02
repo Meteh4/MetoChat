@@ -80,6 +80,7 @@ import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.MlsMediaCache
+import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
@@ -222,7 +223,7 @@ internal class OfflineFirstMessageRepository(
                 // The user's own messages are stored when confirmed, possibly during a refresh.
                 keepItemsAheadOfFirstPage = true,
             ),
-            local = StoredMessages(conversationId.value),
+            local = StoredMessages(userId, conversationId.value),
             pagingStates = pagingStates,
             transactions = transactions,
             keyOf = MessageEntity::timeKey,
@@ -232,16 +233,24 @@ internal class OfflineFirstMessageRepository(
             applicationScope = applicationScope,
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
-            remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain().toEntity() }
+            requireLegacyRead(userId, conversationId.value)
+            val rows = remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit)
+            requireLegacyRead(userId, conversationId.value)
+            rows.map { it.toDomain().toEntity() }
         }
     }
 
-    private inner class StoredMessages(private val conversationId: String) : PagedLocalSource<MessageEntity, TimeKey> {
+    private inner class StoredMessages(
+        private val userId: String, private val conversationId: String,
+    ) : PagedLocalSource<MessageEntity, TimeKey> {
         override fun observeFirst(limit: Int): Flow<List<MessageEntity>> = messages.observeNewest(conversationId, limit)
 
         override suspend fun storedKeys(): List<StoredKey<TimeKey>> = messages.sortKeys(conversationId).map { it.toStoredKey() }
 
-        override suspend fun upsert(items: List<MessageEntity>) = messages.upsert(items)
+        override suspend fun upsert(items: List<MessageEntity>) {
+            requireLegacyRead(userId, conversationId)
+            if (items.isNotEmpty()) messages.upsert(items)
+        }
 
         override suspend fun delete(ids: List<String>) = messages.delete(ids)
     }
@@ -348,9 +357,16 @@ internal class OfflineFirstMessageRepository(
                                     }
                                 }
                             }
+                        } else if (mode == MlsRoutingMode.Unavailable) {
+                            // A failed routing query is NOT evidence that old Room or remote
+                            // plaintext belongs to a legacy chat. Keep composer failure status,
+                            // but never start the legacy pager or display cached message bodies.
+                            currentStore.outgoing.map { outgoing ->
+                                AppResult.Success(MessageTimeline(UserId(userId), outgoing = outgoing, isLoaded = true))
+                            }
                         } else {
-                            // A ballot is not a message row. Only the old, established legacy
-                            // transport reads this pager; MLS plaintext never enters Room.
+                            // A ballot is not a message row. Only an explicitly legacy-routed
+                            // chat may read the older Room/remote transport.
                             combine(watch(currentStore), remote.messageChanges(conversationId.value).onStart { emit(Unit) },
                                 currentStore.ballotRefresh, network.isOnline) { result, _, _, _ -> result }
                                 .mapLatest { result ->
@@ -695,6 +711,14 @@ internal class OfflineFirstMessageRepository(
             false -> remoteMode
             null -> MlsRoutingMode.Unavailable
         }
+    }
+
+    /** Recheck before a legacy page, again after the network, and at the Room write boundary.
+     * A prior explicit legacy answer does not authorize a later fetch/change after MLS cutover. */
+    private suspend fun requireLegacyRead(userId: String, conversationId: String) {
+        if (owner.userId.value != userId) throw CancellationException("Message owner changed")
+        if (mlsMode(conversationId) != MlsRoutingMode.Legacy) throw LegacyContentDisabledException()
+        if (owner.userId.value != userId) throw CancellationException("Message owner changed")
     }
 
     /**
@@ -1205,8 +1229,15 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun storedMessage(messageId: MessageId): Message? {
         val userId = owner.userId.value ?: return null
-        val found = mlsMessages?.loadedMessage(messageId.value) ?: messages.get(messageId.value)?.toDomain()
-        return found?.takeIf { owner.userId.value == userId }
+        // Native opened history can be read offline. A stale Room row is not an MLS message:
+        // notifications, decrypt/share and forwarding must not recover its old plaintext on an
+        // MLS or unavailable route after the timeline has already gone blank.
+        mlsMessages?.loadedMessage(messageId.value)?.let { native ->
+            return native.takeIf { owner.userId.value == userId }
+        }
+        val row = messages.get(messageId.value) ?: return null
+        if (owner.userId.value != userId || mlsMode(row.conversationId) != MlsRoutingMode.Legacy) return null
+        return row.toDomain().takeIf { owner.userId.value == userId }
     }
 
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
@@ -1505,13 +1536,17 @@ internal class OfflineFirstMessageRepository(
      * after every refresh of its newest page). Large backlogs continue with the next refresh.
      */
     private suspend fun syncChanges(conversationId: String) {
+        val userId = owner.userId.value ?: throw CancellationException("Message owner unavailable")
+        requireLegacyRead(userId, conversationId)
         val cursorKey = CHANGES_CURSOR_PREFIX + conversationId
         val cursor = metadata.get(cursorKey)?.let { runCatching { Instant.parse(it) }.getOrNull() }
         // Without a cursor everything stored was just fetched: only changes from now on matter.
         var since = (cursor ?: clock.now()) - CHANGES_OVERLAP
         repeat(MAX_CHANGE_PAGES_PER_SYNC) {
             val changes = remote.fetchChanges(conversationId, since, CHANGES_PAGE_SIZE)
+            requireLegacyRead(userId, conversationId)
             transactions.write {
+                if (owner.userId.value != userId) throw CancellationException("Message owner changed")
                 applyChanges(conversationId, changes)
                 metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
             }

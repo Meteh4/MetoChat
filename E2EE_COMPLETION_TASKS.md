@@ -498,6 +498,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       title/photo paths before an offline app start or widget read. It keeps rows, unread state,
       messages, drafts and outbox intact; explicitly legacy previews refill on online refresh.
       The new migration regression was written but NOT run and Room 22 schema JSON is NOT exported.
+      The message timeline now also hides OLD Room messages when routing is unknown, and the
+      legacy page/change readers recheck account and explicit legacy routing before network
+      access, after the response and at persistence. A cutover/unknown route cannot fetch or
+      apply new legacy plaintext through that pager. Single-message reads for notifications,
+      decrypt/share and forwarding likewise refuse a stale Room row unless the route is
+      explicitly legacy, while authenticated native history remains readable offline. Race and
+      stale-cache regressions were written but NOT run.
       Encrypted MLS group metadata is NOT implemented yet, so an MLS group still has no
       searchable title or photo; device tests have not run here.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS

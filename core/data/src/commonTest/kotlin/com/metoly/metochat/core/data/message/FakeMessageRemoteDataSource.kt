@@ -47,6 +47,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val sentClientIds = mutableListOf<String>()
     val sentRequests = mutableListOf<SendMessageRequestDto>()
     var fetchCount = 0
+    /** Simulate a server route/owner change while a legacy page is still in flight. */
+    var duringFetch: (suspend () -> Unit)? = null
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
 
@@ -55,6 +57,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     var pendingRemovedIds: List<String> = emptyList()
     var pendingClearedAt: Instant? = null
     val changesRequests = mutableListOf<Instant>()
+    /** Simulate an MLS cutover between reading and applying legacy change rows. */
+    var duringFetchChanges: (suspend () -> Unit)? = null
 
     /** Thrown by edit, delete and react. */
     var actionError: Throwable? = null
@@ -152,6 +156,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
         fetchCount++
+        duringFetch?.invoke()
         fetchError?.let { throw it }
         return stored
             .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
@@ -193,6 +198,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
         changesRequests += since
+        duringFetchChanges?.invoke()
         fetchError?.let { throw it }
         return MessageChangesDto(
             messages = pendingChanges,

@@ -802,6 +802,77 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun `unknown routing cannot fetch or display legacy message history`() = runTest {
+        val row = remote.storeFromPeer("Server claimed plaintext")
+        mlsRemote.failure = IllegalStateException("Routing unavailable")
+        val repository = repository()
+
+        observe(repository)
+
+        assertTrue(latest.messages.isEmpty())
+        assertEquals(0, remote.fetchCount)
+        assertNull(messageDao.get(row.id))
+    }
+
+    @Test
+    fun `routing loss hides an old Room message without deleting historical data`() = runTest {
+        val row = remote.storeFromPeer("Old legacy history")
+        val repository = repository()
+        observe(repository)
+        assertEquals(row.id, latest.messages.single().id.value)
+        mlsRemote.failure = IllegalStateException("Routing unavailable")
+
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertTrue(latest.messages.isEmpty())
+        assertNotNull(messageDao.get(row.id))
+    }
+
+    @Test
+    fun `storedMessage never exposes an old Room body after routing becomes uncertain or MLS`() = runTest {
+        val row = remote.storeFromPeer("Cached historical body")
+        val repository = repository()
+        observe(repository)
+        assertEquals(row.id, repository.storedMessage(MessageId(row.id))?.id?.value)
+
+        mlsRemote.failure = IllegalStateException("Routing unavailable")
+        assertNull(repository.storedMessage(MessageId(row.id)))
+        mlsRemote.failure = null
+        mlsRemote.protectedConversations += CONVERSATION
+        assertNull(repository.storedMessage(MessageId(row.id)))
+        assertNotNull(messageDao.get(row.id), "Historical cached data is not deleted")
+    }
+
+    @Test
+    fun `legacy page arriving after an MLS cutover is never cached`() = runTest {
+        val row = remote.storeFromPeer("A stale relay page")
+        remote.duringFetch = { mlsRemote.protectedConversations += CONVERSATION }
+        val repository = repository()
+
+        observe(repository)
+
+        assertTrue(remote.fetchCount > 0)
+        assertNull(messageDao.get(row.id))
+        assertTrue(timelines.all { it.messages.isEmpty() })
+    }
+
+    @Test
+    fun `legacy change RPC cannot overwrite Room after MLS routing changes`() = runTest {
+        val original = remote.storeFromPeer("Historical legacy body")
+        remote.pendingChanges = listOf(original.copy(body = "Untrusted later update"))
+        remote.duringFetchChanges = { mlsRemote.protectedConversations += CONVERSATION }
+        val repository = repository()
+
+        observe(repository)
+
+        assertTrue(remote.changesRequests.isNotEmpty())
+        val stored = messageDao.get(original.id)?.toDomain()
+        assertEquals("Historical legacy body", (stored?.content as? MessageContent.Text)?.body)
+        assertNull(metadata.get(OfflineFirstMessageRepository.CHANGES_CURSOR_PREFIX + CONVERSATION))
+    }
+
+    @Test
     fun `unknown MLS routing fails before even a raw attachment upload`() = runTest {
         mlsRemote.failure = IllegalStateException("MLS routing unavailable")
         val repository = repository()
