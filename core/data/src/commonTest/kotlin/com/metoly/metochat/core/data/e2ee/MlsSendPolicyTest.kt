@@ -114,6 +114,7 @@ internal class MlsSendPolicyTest {
             native = native, remote = remote,
             delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
             owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
+            verifiedAgainstState = policy::matchesLiveState,
         )
         val client = "44444444-4444-4444-4444-444444444444"
         assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
@@ -129,12 +130,39 @@ internal class MlsSendPolicyTest {
     }
 
     @Test
+    fun secondRelayStateDriftStopsANewRatchetBeforeNativePreparation() = runTest {
+        independent = true
+        setup()
+        var stateReads = 0
+        remote.onState = {
+            stateReads++
+            if (stateReads == 1) remote.current = remote.current?.copy(
+                roster = remote.current!!.roster.map { member ->
+                    if (member.deviceId == bobTablet.deviceId) member.copy(signatureKey = "replacement")
+                    else member
+                })
+        }
+        val messages = MlsApplicationMessages(
+            native = native, remote = remote,
+            delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
+            owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
+            verifiedAgainstState = policy::matchesLiveState,
+        )
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            messages.sendText(chat, "44444444-4444-4444-4444-444444444444", "stop before the ratchet"))
+        assertEquals(2, stateReads)
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), remote.sent)
+    }
+
+    @Test
     fun mediaPreflightUsesTheSameFailClosedPolicyBeforeAnyUpload() = runTest {
         setup()
         val messages = MlsApplicationMessages(
             native = native, remote = remote,
             delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
             owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
+            verifiedAgainstState = policy::matchesLiveState,
         )
         assertEquals(MessageError.VerificationRequired, messages.preflightMediaUpload(chat,
             "44444444-4444-4444-4444-444444444444"))
@@ -146,5 +174,16 @@ internal class MlsSendPolicyTest {
         native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, true))
         assertEquals(null, messages.preflightMediaUpload(chat,
             "44444444-4444-4444-4444-444444444444"))
+        var stateReads = 0
+        remote.onState = {
+            stateReads++
+            if (stateReads == 1) remote.current = remote.current?.copy(
+                roster = remote.current!!.roster.dropLast(1))
+        }
+        assertEquals(MessageError.VerificationRequired, messages.preflightMediaUpload(chat,
+            "44444444-4444-4444-4444-444444444444"))
+        assertEquals(2, stateReads, "the state read immediately before upload is also checked")
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), remote.sent)
     }
 }

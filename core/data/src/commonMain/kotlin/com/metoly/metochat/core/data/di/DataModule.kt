@@ -474,6 +474,7 @@ public val dataModule: Module = module {
                 owner = owner,
                 applicationScope = get(named(APPLICATION_SCOPE)),
                 verifiedForSend = policy::canSend,
+                verifiedAgainstState = policy::matchesLiveState,
                 hasLocalVault = { ownerId -> store.isEnrolled(ownerId, identity.deviceInfo().deviceId) },
                 epochRemote = get<com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource>(),
                 installationId = { identity.deviceInfo().deviceId },

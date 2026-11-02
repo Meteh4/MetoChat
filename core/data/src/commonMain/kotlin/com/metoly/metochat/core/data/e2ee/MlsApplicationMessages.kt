@@ -99,6 +99,12 @@ internal class MlsApplicationMessages(
     private val owner: LocalDataOwner,
     applicationScope: CoroutineScope,
     private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
+    // Product DI also binds the SECOND relay read to a fresh signed native roster. Synthetic
+    // coordinator fixtures without a native snapshot retain their explicit verification callback.
+    private val verifiedAgainstState: suspend (ownerId: String, conversationId: String,
+        state: MlsConversationStateDto) -> Boolean = { userId, conversationId, _ ->
+        verifiedForSend(userId, conversationId)
+    },
     // Null in synthetic tests only. A never-provisioned installation has no native stars;
     // a corrupt/locked existing vault must throw rather than masquerade as an empty page.
     private val hasLocalVault: (suspend (ownerId: String) -> Boolean)? = null,
@@ -228,7 +234,12 @@ internal class MlsApplicationMessages(
             if (native.pending(userId).any { it.ownerId != userId ||
                     it.prepared.conversationId == conversationId && it.prepared.clientId != clientId
                 }) return MessageError.Network
-            if (remote.state(conversationId)?.enabled != true) return MessageError.EncryptionFailed
+            val live = remote.state(conversationId) ?: return MessageError.EncryptionFailed
+            if (owner.userId.value != userId) return MessageError.SessionExpired
+            if (!live.enabled) return MessageError.EncryptionFailed
+            if (!verifiedAgainstState(userId, conversationId, live)) {
+                return MessageError.VerificationRequired
+            }
             if (owner.userId.value != userId) MessageError.SessionExpired else null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -359,6 +370,15 @@ internal class MlsApplicationMessages(
                     }
                     if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
                     if (state?.enabled != true) return@withLock MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
+                    val matched = try {
+                        verifiedAgainstState(userId, conversationId, state)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+                    if (!matched) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
                     val prepared = try {
                         native.prepareContent(userId, conversationId, clientId, content, state)
                     } catch (cancelled: CancellationException) {

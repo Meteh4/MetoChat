@@ -214,7 +214,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       local receipt set alone cannot open it. If that gate later passes, the policy compares the
       entire signed native tree, every non-self receipt and the enabled live relay roster, rechecks
       owner/trust after the network request, and refuses omitted/sibling/replaced devices or a
-      noncanonical roster. The v2 native `prepare_content` request now REQUIRES the same complete
+      noncanonical roster. Media preflight and new messages also bind their SECOND relay state
+      read to a fresh native roster before uploading or preparing; synthetic owner/roster-drift
+      regressions were added. The v2 native `prepare_content` request REQUIRES the same complete
       roster; the SQLCipher transaction refuses a different signed tree before ratchet/outbox
       writes, and the host checks the returned exact roster. A committed-wire retry also refuses
       a changed or missing roster at the same epoch, retaining only read-only exact confirmation.

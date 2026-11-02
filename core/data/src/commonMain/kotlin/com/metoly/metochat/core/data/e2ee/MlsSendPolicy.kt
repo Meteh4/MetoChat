@@ -49,9 +49,25 @@ internal class MlsSendPolicy(
         return try {
             // This is the PRIMARY gate. A complete tree or receipt alone cannot turn it on.
             if (!independentlyVerified(ownerId, conversationId) || owner.userId.value != ownerId) return false
+            val live = remote.state(conversationId) ?: return false
+            matchesLiveState(ownerId, conversationId, live)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Bind an already-read state to a fresh native snapshot, without another relay request.
+     * Used for the coordinator's SECOND state read before media upload or a sender ratchet. */
+    suspend fun matchesLiveState(
+        ownerId: String, conversationId: String, live: MlsConversationStateDto,
+    ): Boolean {
+        if (owner.userId.value != ownerId || conversationId.isBlank()) return false
+        return try {
+            if (!independentlyVerified(ownerId, conversationId) || owner.userId.value != ownerId) return false
             val local = native.localComparisonSnapshot(ownerId, conversationId)
             if (owner.userId.value != ownerId) return false
-            val live = remote.state(conversationId) ?: return false
             val status = MlsDeviceRosterComparison.compare(ownerId, local, live) ?: return false
             // The native outbox serializes its canonical signed order. Reject even a relay-only
             // reordering BEFORE committing a wire, rather than stranding an unsendable ratchet.
