@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepositor
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
@@ -181,6 +182,22 @@ class FakeMessageRepository : MessageRepository {
         deviceSyncGate?.await()
         return if (isNativeMlsConversation(conversationId) == true) deviceSyncResult
             else MlsDeviceSyncResult.Unavailable
+    }
+
+    var epochUpdateResult = MlsEpochUpdateResult.Unavailable
+    var epochUpdateGate: CompletableDeferred<Unit>? = null
+    var pendingEpoch = false
+    val epochUpdateCalls = mutableListOf<ConversationId>()
+    val epochRetryOnlyCalls = mutableListOf<Boolean>()
+    override suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean =
+        pendingEpoch && isNativeMlsConversation(conversationId) == true
+    override suspend fun rotateMlsEpoch(conversationId: ConversationId,
+        retryOnly: Boolean): MlsEpochUpdateResult {
+        epochUpdateCalls += conversationId
+        epochRetryOnlyCalls += retryOnly
+        epochUpdateGate?.await()
+        return if (isNativeMlsConversation(conversationId) == true && (!retryOnly || pendingEpoch))
+            epochUpdateResult else MlsEpochUpdateResult.Unavailable
     }
 
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend

@@ -43,6 +43,7 @@ import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCa
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -571,6 +572,117 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
         assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
+    }
+
+    @Test
+    fun `direct MLS epoch rotation is explicit single flight and never unlocks send`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        val gate = CompletableDeferred<Unit>()
+        messages.epochUpdateResult = MlsEpochUpdateResult.Activated
+        messages.epochUpdateGate = gate
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        assertTrue(messages.epochUpdateCalls.isEmpty(), "a closed security dialog cannot start a Commit")
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        runCurrent()
+        assertTrue(messages.deviceSyncCalls.isEmpty(),
+            "a device Commit cannot start while a self-update is in flight")
+        assertEquals(listOf(conversationId), messages.epochUpdateCalls,
+            "two taps cannot prepare two concurrent epoch updates")
+        assertTrue(viewModel.state.value.isMlsIdentityLoading)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityLoading)
+        assertEquals(2, viewModel.state.value.mlsDeviceIdentities.size)
+        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
+        viewModel.onAction(ChatAction.SendMessage("Epoch update is not device trust"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `group epoch rotation awaiting receipts never claims an activated epoch`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.epochUpdateResult = MlsEpochUpdateResult.AwaitingReceipts
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        advanceUntilIdle()
+        assertEquals(listOf(conversationId), messages.epochUpdateCalls)
+        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.AwaitingReceipts)))
+        assertFalse(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
+        viewModel.onAction(ChatAction.SendMessage("Waiting on peers"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+    }
+
+    @Test
+    fun `pending MLS epoch retry stays reachable without displaying stale device codes`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        messages.nativeIdentityCodes = listOf(
+            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
+            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
+        )
+        messages.pendingEpoch = true
+        messages.epochUpdateResult = MlsEpochUpdateResult.AwaitingReceipts
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.mlsDeviceIdentities.size)
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        messages.nativeIdentityCodes = null // the relay now has a transition pending
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty(), "never show old signer codes")
+        assertEquals(listOf(false), messages.epochRetryOnlyCalls)
+        viewModel.onAction(ChatAction.SyncMlsDevices)
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        advanceUntilIdle()
+        assertTrue(messages.deviceSyncCalls.isEmpty())
+        assertEquals(listOf(false, true), messages.epochRetryOnlyCalls)
+        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible,
+            "the native outbox is reachable after reopening without a signer list")
+        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
+        viewModel.onAction(ChatAction.RotateMlsEpoch)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true, true), messages.epochRetryOnlyCalls)
+        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.AwaitingReceipts)))
+        assertFalse(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
+        messages.pendingEpoch = false
+        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
+        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible,
+            "no native pending intent means no code-less recovery button")
     }
 
     @Test

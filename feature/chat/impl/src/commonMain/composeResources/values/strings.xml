@@ -687,6 +687,17 @@
     <string name="chat_mls_device_sync_offline">Connect to the internet to sync chat installations.</string>
     <string name="chat_mls_device_sync_unavailable">Chat installations could not be synced securely.</string>
     <string name="chat_mls_device_sync_session">The account changed. Open this chat again to sync installations.</string>
+    <string name="chat_mls_epoch_update_button">Rotate chat encryption</string>
+    <string name="chat_mls_epoch_update_note">Updates the MLS epoch without adding or removing people or installations. Other installations must acknowledge it. This does not verify identities or enable sending.</string>
+    <string name="chat_mls_epoch_retry_button">Retry pending encryption update</string>
+    <string name="chat_mls_epoch_retry_note">The current signed installation list is unavailable during this update. Only an existing protected Commit can be retried; old device codes are hidden. This does not verify identities or enable sending.</string>
+    <string name="chat_mls_epoch_update_activated">Chat encryption advanced to a new MLS epoch. Device identities were not verified by this action.</string>
+    <string name="chat_mls_epoch_update_pending">Waiting for other installations to acknowledge the MLS update. The new epoch is not active yet.</string>
+    <string name="chat_mls_epoch_update_retry">Encryption update not confirmed. Try again; an unfinished protected change reuses its original Commit.</string>
+    <string name="chat_mls_epoch_update_conflict">Another roster or encryption change conflicts with this update. Try again after it finishes.</string>
+    <string name="chat_mls_epoch_update_offline">Connect to the internet to rotate chat encryption.</string>
+    <string name="chat_mls_epoch_update_unavailable">Chat encryption could not be rotated securely.</string>
+    <string name="chat_mls_epoch_update_session">The account changed. Open this chat again before rotating encryption.</string>
     <!-- E2EE safety number verification (ADR 0048) -->
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
     <string name="chat_e2ee_verify_hint">The first key came from the server and is unverified. Compare this full number with the other person in person or on a separately trusted call before sharing sensitive information.</string>

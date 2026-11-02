@@ -15,6 +15,7 @@ import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
@@ -1095,13 +1096,17 @@ internal class ChatViewModel(
             try {
                 val codes = readMlsIdentityCodes()
                 if (generation != mlsIdentityDialogGeneration) return@launch
-                if (codes == null || localState.value.isNativeMls != true) {
+                // A pending Commit hides an out-of-date signer list, but its owner-bound
+                // SQLCipher outbox can still be resumed without displaying or approving codes.
+                val pending = codes == null && useCases.sealed?.hasPendingMlsEpoch(conversationId) == true
+                if (generation != mlsIdentityDialogGeneration) return@launch
+                if ((codes == null && !pending) || localState.value.isNativeMls != true) {
                     dismissMlsIdentityDialog()
                     emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
                     return@launch
                 }
                 localState.update { local -> if (local.isMlsIdentityDialogVisible)
-                    local.copy(mlsDeviceIdentities = codes) else local }
+                    local.copy(mlsDeviceIdentities = codes ?: persistentListOf()) else local }
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1150,30 +1155,8 @@ internal class ChatViewModel(
                 if (result == MlsDeviceSyncResult.Updated || result == MlsDeviceSyncResult.UpToDate ||
                     result == MlsDeviceSyncResult.AwaitingReceipts || result == MlsDeviceSyncResult.RetryExactCommit
                 ) {
-                    // A membership Commit may remove the selected installation or temporarily
-                    // lock the native tree. Never keep a stale comparison/QR on screen.
-                    val refreshed = try {
-                        readMlsIdentityCodes()
-                    } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        // A pending native Commit can temporarily lock code enumeration.
-                        // It cannot erase the coordinator's exact retry/activation result.
-                        log.w(error) { "Refreshing MLS signers after device sync failed" }
-                        null
-                    }
-                    if (generation != mlsIdentityDialogGeneration) return@launch
-                    if (refreshed == null || localState.value.isNativeMls != true) {
-                        dismissMlsIdentityDialog()
-                    } else {
-                        localState.update { current ->
-                            val stillSelected = refreshed.any { it.userId == current.selectedMlsIdentityUserId &&
-                                it.deviceId == current.selectedMlsIdentityDeviceId }
-                            current.copy(mlsDeviceIdentities = refreshed,
-                                selectedMlsIdentityUserId = current.selectedMlsIdentityUserId.takeIf { stillSelected },
-                                selectedMlsIdentityDeviceId = current.selectedMlsIdentityDeviceId.takeIf { stillSelected })
-                        }
-                    }
+                    // A membership Commit can remove the selected signer or lock the tree.
+                    if (!refreshMlsCodesAfterCommit(generation)) return@launch
                 }
                 emit(ChatEffect.MlsDevicesSynced(result))
             } catch (error: kotlin.coroutines.cancellation.CancellationException) {
@@ -1183,6 +1166,81 @@ internal class ChatViewModel(
                 if (generation == mlsIdentityDialogGeneration) {
                     dismissMlsIdentityDialog()
                     emit(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Unavailable))
+                }
+            } finally {
+                if (generation == mlsIdentityDialogGeneration) {
+                    localState.update { it.copy(isMlsIdentityLoading = false) }
+                }
+            }
+        }
+    }
+
+    /** Read from the current signed tree after either Commit kind; a locked/pending tree hides
+     * stale codes but does not erase a truthful activation or retry outcome. A dismissed dialog
+     * never receives a late result. */
+    private suspend fun refreshMlsCodesAfterCommit(generation: Long): Boolean {
+        val refreshed = try {
+            readMlsIdentityCodes()
+        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Refreshing MLS signers after a Commit failed" }
+            null
+        }
+        if (generation != mlsIdentityDialogGeneration) return false
+        val pending = if (refreshed == null) try {
+            useCases.sealed?.hasPendingMlsEpoch(conversationId) == true
+        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Checking the pending MLS Commit failed" }
+            false
+        } else false
+        if (generation != mlsIdentityDialogGeneration) return false
+        if ((refreshed == null && !pending) || localState.value.isNativeMls != true) {
+            dismissMlsIdentityDialog()
+        } else {
+            localState.update { current ->
+                val stillSelected = refreshed?.any { it.userId == current.selectedMlsIdentityUserId &&
+                    it.deviceId == current.selectedMlsIdentityDeviceId } == true
+                current.copy(mlsDeviceIdentities = refreshed ?: persistentListOf(),
+                    selectedMlsIdentityUserId = current.selectedMlsIdentityUserId.takeIf { stillSelected },
+                    selectedMlsIdentityDeviceId = current.selectedMlsIdentityDeviceId.takeIf { stillSelected })
+            }
+        }
+        return true
+    }
+
+    /** Explicit same-roster self-update. Identity comparison and send verification remain
+     * independent; a relay receipt alone never reports an activated epoch. */
+    private fun rotateMlsEpoch() {
+        val local = localState.value
+        val retryOnly = local.mlsDeviceIdentities.isEmpty()
+        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible ||
+            local.isMlsIdentityLoading ||
+            (!retryOnly && local.mlsDeviceIdentities.none { it.isCurrentInstallation })) return
+        val generation = mlsIdentityDialogGeneration
+        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false) }
+        viewModelScope.launch {
+            try {
+                val result = useCases.sealed?.rotateMlsEpoch(conversationId, retryOnly)
+                    ?: MlsEpochUpdateResult.Unavailable
+                if (generation != mlsIdentityDialogGeneration || localState.value.isNativeMls != true) return@launch
+                if (result == MlsEpochUpdateResult.SessionChanged || result == MlsEpochUpdateResult.Conflict ||
+                    result == MlsEpochUpdateResult.Unavailable || result == MlsEpochUpdateResult.Offline
+                ) {
+                    dismissMlsIdentityDialog()
+                } else if (!refreshMlsCodesAfterCommit(generation)) {
+                    return@launch
+                }
+                emit(ChatEffect.MlsEpochRotated(result))
+            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.w(error) { "Rotating the MLS epoch failed" }
+                if (generation == mlsIdentityDialogGeneration) {
+                    dismissMlsIdentityDialog()
+                    emit(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Unavailable))
                 }
             } finally {
                 if (generation == mlsIdentityDialogGeneration) {
@@ -1719,6 +1777,7 @@ internal class ChatViewModel(
             ChatAction.OpenMlsIdentityDialog -> openMlsIdentityDialog()
             ChatAction.DismissMlsIdentityDialog -> dismissMlsIdentityDialog()
             ChatAction.SyncMlsDevices -> syncMlsDevices()
+            ChatAction.RotateMlsEpoch -> rotateMlsEpoch()
             is ChatAction.SelectMlsIdentityDevice -> selectMlsIdentityDevice(action.userId, action.deviceId)
             is ChatAction.CompareMlsIdentityDevice -> compareMlsIdentityDevice(action)
             is ChatAction.ScanMlsIdentityDevice -> scanMlsIdentityDevice(action)

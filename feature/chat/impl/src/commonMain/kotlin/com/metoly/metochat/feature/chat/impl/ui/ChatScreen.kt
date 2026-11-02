@@ -89,6 +89,7 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -168,6 +169,13 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_conf
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_offline
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_session
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_activated
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_pending
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_retry
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_conflict
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_offline
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_session
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -385,6 +393,14 @@ internal fun ChatDestination(
                 val kind = when (effect.result) {
                     MlsDeviceSyncResult.Updated -> MetoToastKind.Success
                     MlsDeviceSyncResult.UpToDate, MlsDeviceSyncResult.AwaitingReceipts -> MetoToastKind.Info
+                    else -> MetoToastKind.Error
+                }
+                toastState.show(effect.message(), kind)
+            }
+            is ChatEffect.MlsEpochRotated -> scope.launch {
+                val kind = when (effect.result) {
+                    MlsEpochUpdateResult.Activated -> MetoToastKind.Success
+                    MlsEpochUpdateResult.AwaitingReceipts -> MetoToastKind.Info
                     else -> MetoToastKind.Error
                 }
                 toastState.show(effect.message(), kind)
@@ -1359,6 +1375,15 @@ private suspend fun ChatEffect.message(): String = when (this) {
         MlsDeviceSyncResult.Offline -> Res.string.chat_mls_device_sync_offline
         MlsDeviceSyncResult.Unavailable -> Res.string.chat_mls_device_sync_unavailable
         MlsDeviceSyncResult.SessionChanged -> Res.string.chat_mls_device_sync_session
+    })
+    is ChatEffect.MlsEpochRotated -> getString(when (result) {
+        MlsEpochUpdateResult.Activated -> Res.string.chat_mls_epoch_update_activated
+        MlsEpochUpdateResult.AwaitingReceipts -> Res.string.chat_mls_epoch_update_pending
+        MlsEpochUpdateResult.RetryExactCommit -> Res.string.chat_mls_epoch_update_retry
+        MlsEpochUpdateResult.Conflict -> Res.string.chat_mls_epoch_update_conflict
+        MlsEpochUpdateResult.Offline -> Res.string.chat_mls_epoch_update_offline
+        MlsEpochUpdateResult.Unavailable -> Res.string.chat_mls_epoch_update_unavailable
+        MlsEpochUpdateResult.SessionChanged -> Res.string.chat_mls_epoch_update_session
     })
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,

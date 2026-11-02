@@ -400,6 +400,21 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       concurrency. Native ABI integration,
       real multi-installation behavior, self-leave, migrations and the independent identity gate
       remain unaccepted; `isVerifiedForSend` stays false and T09 remains OPEN.
+    - [x] **Code written (new Kotlin tests NOT compiled or run):** direct and group MLS
+      security dialogs now offer a separate, explicitly requested same-roster epoch
+      self-update. The online native-MLS-only repository route calls the existing durable
+      OpenMLS Commit coordinator; a pending account/device change, changed roster or revision,
+      offline/legacy/unknown route and missing native transport stop safely. After publishing,
+      the ordered native Commit must be applied and its ACK persisted before activation; an
+      uncertain reply retries the identical Commit. The UI reports pending receipts, exact
+      retry, conflict, offline, unavailable and account change separately, refreshes native
+      signer codes and keeps the independent identity/send gate closed. During a pending relay
+      transition, current signer codes are hidden; the dialog can reopen only when a local
+      owner-bound native rotation intent exists and then exposes a retry-only button that
+      cannot prepare another Commit. Orchestration, route and direct/group UI regressions are
+      written but NOT executed here; no Rust, Kotlin or
+      platform build was performed for this change. This does not add/remove installations or
+      people, approve any signer, deploy migrations or satisfy T09 acceptance.
     - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
       `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
       without a plaintext system event. The production participant-version trigger advances the

@@ -48,6 +48,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_revoke
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_button
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_note
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_button
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_note
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_retry_button
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_retry_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_select
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_unchecked
@@ -96,6 +100,13 @@ internal fun MlsDeviceIdentityDialog(
                 enabled = !state.isMlsIdentityLoading &&
                     state.mlsDeviceIdentities.any(MlsDeviceIdentityUi::isCurrentInstallation),
                 loading = state.isMlsIdentityLoading),
+            MetoDialogAction(text = stringResource(if (state.mlsDeviceIdentities.isEmpty())
+                Res.string.chat_mls_epoch_retry_button else Res.string.chat_mls_epoch_update_button),
+                onClick = { onAction(ChatAction.RotateMlsEpoch) },
+                enabled = !state.isMlsIdentityLoading &&
+                    (state.mlsDeviceIdentities.isEmpty() ||
+                        state.mlsDeviceIdentities.any(MlsDeviceIdentityUi::isCurrentInstallation)),
+                loading = state.isMlsIdentityLoading),
             selected?.takeIf { !it.isCurrentInstallation && state.canScanMlsIdentity }?.let { device ->
                 MetoDialogAction(text = stringResource(Res.string.chat_mls_identity_scan),
                     onClick = { onScan(device.userId, device.deviceId) },
@@ -113,10 +124,14 @@ internal fun MlsDeviceIdentityDialog(
         Text(stringResource(Res.string.chat_mls_device_sync_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(if (state.mlsDeviceIdentities.isEmpty() && !state.isMlsIdentityLoading)
+            Res.string.chat_mls_epoch_retry_note else Res.string.chat_mls_epoch_update_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.isMlsIdentityLoading && state.mlsDeviceIdentities.isEmpty()) {
             Text(stringResource(Res.string.chat_mls_identity_loading))
         }
-        if (!state.isMlsIdentityLoading && selected == null) {
+        if (!state.isMlsIdentityLoading && selected == null && state.mlsDeviceIdentities.isNotEmpty()) {
             Text(stringResource(Res.string.chat_mls_identity_select))
         }
         state.mlsDeviceIdentities.forEach { identity ->

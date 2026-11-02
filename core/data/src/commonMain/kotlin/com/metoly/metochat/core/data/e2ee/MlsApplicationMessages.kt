@@ -1223,8 +1223,31 @@ internal class MlsApplicationMessages(
 
     /** Explicit native self-update for the unchanged pinned roster. No membership edit or send
      * permit is inferred. A timeout always reloads the SAME SQLCipher Commit, never a new wire. */
+    /** Local-only availability hint for a recovery button. A stale/missing group never exposes
+     * codes or prepares a new Commit through this read; owner changes invalidate the answer. */
+    suspend fun hasPendingRotation(conversationId: String): Boolean {
+        val userId = owner.userId.value ?: return false
+        val epoch = epochNative ?: return false
+        if (conversationId.isBlank()) return false
+        return try {
+            val pending = epoch.pendingRotations(userId)
+            owner.userId.value == userId && pending.any {
+                it.ownerId == userId && it.prepared.conversationId == conversationId &&
+                    it.prepared.commitId.isNotBlank()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun rotateEpoch(conversationId: String): MlsEpochRotationOutcome =
         rotateEpoch(conversationId, onlyPending = false)
+
+    /** Re-enter only an existing owner-bound native outbox after a lost ACK or process death. */
+    suspend fun retryPendingRotation(conversationId: String): MlsEpochRotationOutcome =
+        rotateEpoch(conversationId, onlyPending = true)
 
     private suspend fun rotateEpoch(
         conversationId: String, onlyPending: Boolean,
@@ -1243,6 +1266,11 @@ internal class MlsApplicationMessages(
                 // Drain old application wires and any earlier Commit before staging a new one.
                 synchronize(userId, conversationId)
                 if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                // A manual self-update may not drive an unfinished person/device change.
+                // Native also serializes both kinds of Commit in the same owner-bound vault.
+                if (membershipNative?.pendingMemberships(userId)?.any {
+                        it.intent.conversationId == conversationId
+                    } == true) return@withLock MlsEpochRotationOutcome.Conflict
                 val pending = epoch.pendingRotations(userId).filter {
                     it.prepared.conversationId == conversationId
                 }
@@ -1262,7 +1290,11 @@ internal class MlsApplicationMessages(
                     epoch.prepareRotation(userId, conversationId, Uuid.random().toString(), state).prepared
                 }
                 if (owner.userId.value != userId || prepared.senderDeviceId != device ||
-                    prepared.conversationId != conversationId || prepared.fromEpoch <= 0 ||
+                    prepared.conversationId != conversationId || prepared.commitId.isBlank() ||
+                    prepared.groupId.isBlank() || prepared.fromEpoch <= 0 ||
+                    prepared.fromEpoch >= Long.MAX_VALUE || prepared.membershipRevision <= 0 ||
+                    prepared.fromMembershipRevision != prepared.membershipRevision ||
+                    prepared.roster.size !in 2..256 || prepared.fromRoster != prepared.roster ||
                     prepared.wireVersion != 1 || prepared.commitWire.isBlank() ||
                     prepared.welcomeWire != null || prepared.welcomeRecipients.isNotEmpty()
                 ) return@withLock MlsEpochRotationOutcome.Conflict
@@ -1299,9 +1331,10 @@ internal class MlsApplicationMessages(
                 }
                 val state = remote.state(conversationId)
                     ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
-                if (state.enabled && state.epoch == published.toEpoch &&
-                    state.groupId == prepared.groupId &&
+                if (state.enabled && !state.transitionPending &&
+                    state.epoch == published.toEpoch && state.groupId == prepared.groupId &&
                     state.membershipRevision == prepared.membershipRevision &&
+                    state.roster == prepared.roster &&
                     transport.confirm(conversationId, prepared.commitId, device)
                         ?.takeIf { matchesRotation(userId, prepared, it) }?.activatedAt != null
                 ) {

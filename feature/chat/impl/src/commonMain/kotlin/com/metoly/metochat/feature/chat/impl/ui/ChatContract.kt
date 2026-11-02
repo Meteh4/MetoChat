@@ -17,6 +17,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.DateLabel
@@ -507,6 +508,10 @@ internal sealed interface ChatAction {
     @Serializable
     data object SyncMlsDevices : ChatAction
 
+    /** User-initiated same-roster MLS self-update; not a device/membership change or send permit. */
+    @Serializable
+    data object RotateMlsEpoch : ChatAction
+
     @Serializable
     data class SelectMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
 
@@ -638,6 +643,10 @@ internal sealed interface ChatEffect {
     /** A device-only Commit is not a verified send; tell the user its actual activation state. */
     @Serializable
     data class MlsDevicesSynced(val result: MlsDeviceSyncResult) : ChatEffect
+
+    /** An epoch self-update is not a trusted-identity or verified-send receipt. */
+    @Serializable
+    data class MlsEpochRotated(val result: MlsEpochUpdateResult) : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

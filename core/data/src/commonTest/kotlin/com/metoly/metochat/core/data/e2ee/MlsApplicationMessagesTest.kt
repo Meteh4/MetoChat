@@ -2531,6 +2531,159 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun explicitSameRosterRotationReservesOneNativeCommitAndNeverGrantsSendPermission() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val epoch = FakeMlsRotationStore(native, alice, canPrepare = true)
+        val membership = FakeMlsMembershipStore(native, alice)
+        val coordinator = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            epochNative = epoch, membershipNative = membership)
+        verified = false
+        assertFalse(coordinator.hasPendingRotation(conversation))
+        assertEquals(MlsEpochRotationOutcome.Unavailable, coordinator.retryPendingRotation(conversation),
+            "a retry-only action may not stage a fresh Commit")
+        assertEquals(0, epoch.preparations)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.rotateEpoch(conversation))
+        assertTrue(coordinator.hasPendingRotation(conversation))
+        val prepared = epoch.pending.single().prepared
+        assertEquals(1, epoch.preparations)
+        assertEquals(roster, prepared.fromRoster)
+        assertEquals(roster, prepared.roster)
+        assertEquals(1, prepared.fromMembershipRevision)
+        assertEquals(1, prepared.membershipRevision)
+        assertNull(membership.reserved, "self-update may not create a group-account/device intent")
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit, coordinator.retryPendingRotation(conversation))
+        assertEquals(1, epoch.preparations, "uncertain transport must reuse the exact native Commit")
+        assertEquals(prepared.commitId, epoch.pending.single().prepared.commitId)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            coordinator.sendText(conversation, client, "epoch change cannot independently verify a signer"))
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun sameRosterRotationWaitsForReceiptsAndClaimsActivationOnlyAfterTheExactCommit() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val epoch = FakeMlsRotationStore(native, alice, canPrepare = true)
+        val now = Instant.parse("2026-12-08T12:00:00Z")
+        val transport = object : FakeMlsEpochEventRemote(emptyList()) {
+            var published: MlsEpochCommitDto? = null
+            var publications = 0
+            var acknowledgments = 0
+            var permitActivation = false
+            var wrongRosterOnActivation = false
+
+            override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto {
+                check(published == null && prepared.fromRoster == prepared.roster)
+                publications++
+                return MlsEpochCommitDto(prepared.conversationId, prepared.commitId, alice,
+                    prepared.senderDeviceId, prepared.groupId, prepared.fromEpoch, prepared.fromEpoch + 1,
+                    prepared.membershipRevision, prepared.membershipRevision, prepared.roster,
+                    prepared.roster, 1, prepared.commitWire, null, emptyList(), 1, now).also {
+                    published = it
+                    remote.current = remote.current?.copy(transitionPending = true)
+                }
+            }
+            override suspend fun confirm(conversationId: String, commitId: String,
+                senderDeviceId: String): MlsEpochCommitDto? = published?.takeIf {
+                it.conversationId == conversationId && it.commitId == commitId &&
+                    it.senderDeviceId == senderDeviceId
+            }
+            override suspend fun eventsAfter(conversationId: String, recipientDeviceId: String,
+                afterDeliveryOrder: Long?, limit: Int): List<MlsEpochEventDto> {
+                val row = published ?: return emptyList()
+                if (recipientDeviceId != device || conversationId != row.conversationId ||
+                    afterDeliveryOrder != null && afterDeliveryOrder >= row.deliveryOrder
+                ) return emptyList()
+                val event = MlsEpochCommitEventDto(row.conversationId, row.commitId, alice,
+                    row.senderDeviceId, row.groupId, row.fromEpoch, row.toEpoch,
+                    row.fromMembershipRevision, row.toMembershipRevision,
+                    row.fromRoster, row.toRoster, row.commitWire, 1, row.deliveryOrder, row.createdAt)
+                return listOf(MlsEpochEventDto("commit", row.deliveryOrder, epochCommit = event))
+            }
+            override suspend fun acknowledgeCommit(conversationId: String, commitId: String,
+                recipientDeviceId: String): Boolean {
+                check(conversationId == this@MlsApplicationMessagesTest.conversation &&
+                    commitId == published?.commitId && recipientDeviceId == device)
+                acknowledgments++
+                return true
+            }
+            override suspend fun activate(conversationId: String, commitId: String,
+                senderDeviceId: String): Boolean {
+                val row = published ?: return false
+                if (!permitActivation || acknowledgments == 0 || conversationId != row.conversationId ||
+                    commitId != row.commitId || senderDeviceId != row.senderDeviceId) return false
+                published = row.copy(activatedAt = now)
+                remote.current = remote.current?.copy(epoch = row.toEpoch,
+                    roster = if (wrongRosterOnActivation) row.toRoster.reversed() else row.toRoster,
+                    transitionPending = false)
+                return true
+            }
+        }
+        val coordinator = service(epochRemote = transport, epochNative = epoch)
+        verified = false
+        assertEquals(MlsEpochRotationOutcome.AwaitingReceipts, coordinator.rotateEpoch(conversation))
+        assertEquals(1, epoch.preparations)
+        assertEquals(1, transport.publications)
+        assertEquals(1, transport.acknowledgments,
+            "only a native-applied Commit can create the sender receipt")
+        assertEquals(1L, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(1L, remote.current?.epoch, "the relay receipt cannot activate the group alone")
+        transport.permitActivation = true
+        transport.wrongRosterOnActivation = true
+        assertEquals(MlsEpochRotationOutcome.AwaitingReceipts, coordinator.rotateEpoch(conversation),
+            "a matching activated Commit is insufficient when server state has a different roster")
+        assertEquals(1, epoch.pending.size, "do not discard the native intent on a mismatched state")
+        transport.wrongRosterOnActivation = false
+        assertEquals(MlsEpochRotationOutcome.Activated(2), coordinator.rotateEpoch(conversation))
+        assertEquals(1, epoch.preparations, "recipient ACK retry cannot stage a new self-update")
+        assertEquals(1, transport.publications)
+        assertEquals(2L, remote.current?.epoch)
+        assertTrue(epoch.pending.isEmpty())
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            coordinator.sendText(conversation, client, "relay activation is not device identity"))
+    }
+
+    @Test
+    fun manualSelfUpdateRejectsPendingMembershipAndTamperedChangedRosterAttempt() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val epoch = FakeMlsRotationStore(native, alice, canPrepare = true)
+        val membership = FakeMlsMembershipStore(native, alice)
+        membership.reserveMembership(alice, conversation, client, remote.current!!, 2,
+            roster + MlsWireRecipientDto("cccccccc-cccc-cccc-cccc-cccccccccccc", 1,
+                "carol-phone-01", "key-three",
+                "metochat:mls:v1:cccccccc-cccc-cccc-cccc-cccccccccccc:carol-phone-01"))
+        val feed = FakeMlsEpochEventRemote(emptyList())
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service(epochRemote = feed, epochNative = epoch, membershipNative = membership)
+                .rotateEpoch(conversation))
+        assertEquals(0, epoch.preparations)
+        epoch.pending = listOf(MlsProtectedRotation(alice, MlsPreparedEpochCommitDto(
+            conversation, client, device, 1, groupId, 1, roster,
+            fromMembershipRevision = 2, fromRoster = roster, commitWire = "changed-revision",
+        )))
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service(epochRemote = feed, epochNative = epoch,
+                membershipNative = FakeMlsMembershipStore(native, alice)).rotateEpoch(conversation))
+        epoch.pending = listOf(MlsProtectedRotation(alice, epoch.pending.single().prepared.copy(
+            fromMembershipRevision = 1, fromRoster = roster.reversed())))
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service(epochRemote = feed, epochNative = epoch,
+                membershipNative = FakeMlsMembershipStore(native, alice)).rotateEpoch(conversation))
+        assertEquals(0, epoch.preparations)
+    }
+
+    @Test
     fun pendingRemoteTransitionStopsNewRotationAndReconciliationBeforeNativePreparation() = runTest {
         val roster = listOf(
             MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
@@ -2585,14 +2738,23 @@ internal class MlsApplicationMessagesTest {
 /** Orchestration-only fake; cryptographic verification is covered by native Rust tests. */
 private class FakeMlsRotationStore(
     private val application: FakeMlsApplicationStore, private val owner: String,
+    private val canPrepare: Boolean = false,
 ) : MlsNativeEpochStore {
     val applied = mutableListOf<String>()
     var pending = emptyList<MlsProtectedRotation>()
+    var preparations = 0
+        private set
     private val awaiting = mutableListOf<MlsRotationReceipt>()
 
     override suspend fun prepareRotation(ownerId: String, conversationId: String, commitId: String,
-        state: com.metoly.metochat.core.network.e2ee.MlsConversationStateDto): MlsProtectedRotation =
-        error("Unused")
+        state: MlsConversationStateDto): MlsProtectedRotation {
+        check(canPrepare && ownerId == owner && pending.isEmpty())
+        preparations++
+        return MlsProtectedRotation(ownerId, MlsPreparedEpochCommitDto(
+            conversationId, commitId, "alice-phone-01", state.epoch, state.groupId,
+            state.membershipRevision, state.roster, commitWire = "opaque-test-rotation",
+        )).also { pending = listOf(it) }
+    }
     override suspend fun pendingRotations(ownerId: String): List<MlsProtectedRotation> = pending
     override suspend fun applyRotation(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
         check(ownerId == owner && row.commitId !in applied)
@@ -2608,8 +2770,10 @@ private class FakeMlsRotationStore(
     override suspend fun markRotationAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
         check(ownerId == owner && awaiting.remove(receipt))
     }
-    override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) =
-        error("Unused")
+    override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) {
+        check(canPrepare && ownerId == owner && pending.singleOrNull()?.prepared?.commitId == receipt.commitId)
+        pending = emptyList()
+    }
 }
 
 /** Only the product ordering/ACK seam is faked; Rust tests cover OpenMLS signatures. */
@@ -2661,7 +2825,7 @@ private class FakeMlsMembershipStore(
         error("Unused")
 }
 
-private class FakeMlsEpochEventRemote(
+private open class FakeMlsEpochEventRemote(
     private val rows: List<MlsEpochEventDto>,
 ) : MlsEpochCommitRemoteDataSource {
     val cursors = mutableListOf<Long?>()

@@ -29,6 +29,13 @@ public enum class MlsDeviceSyncResult {
     UpToDate, Updated, AwaitingReceipts, RetryExactCommit, Conflict, Offline, Unavailable, SessionChanged,
 }
 
+/** Explicit same-roster MLS self-update. A successful activated epoch does not imply any
+ * installation was independently identified or that application sends are permitted. */
+@Serializable
+public enum class MlsEpochUpdateResult {
+    Activated, AwaitingReceipts, RetryExactCommit, Conflict, Offline, Unavailable, SessionChanged,
+}
+
 /** Readable MLS transcript errors are separate from message-send failures. */
 public enum class LocalChatExportError {
     /** No authenticated native history, locked vault, unsupported route, or malformed rows. */
@@ -184,6 +191,16 @@ public interface MessageRepository {
      * must tell the user whether the Commit activated, is awaiting receipts, or needs retry. */
     public suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult =
         MlsDeviceSyncResult.Unavailable
+
+    /** Owner-bound, local-only hint for showing exact-Commit recovery when the current signer
+     * list must be hidden. It never returns codes or grants send/identity permission. */
+    public suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean = false
+
+    /** Manual, online epoch self-update for the exact unchanged signed roster in a native MLS
+     * direct/group chat. retryOnly refuses to prepare a new Commit if codes are unavailable. */
+    public suspend fun rotateMlsEpoch(
+        conversationId: ConversationId, retryOnly: Boolean = false,
+    ): MlsEpochUpdateResult = MlsEpochUpdateResult.Unavailable
 
     /**
      * Authenticate the UI-requested MLS read ID against native history, then return the latest

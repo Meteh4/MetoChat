@@ -5,6 +5,7 @@ package com.metoly.metochat.core.domain.message.usecase
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 
@@ -49,4 +50,13 @@ public class IsSealedConversationUseCase(private val repository: MessageReposito
     /** Does not perform an account membership change or grant a send permission. */
     public suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult =
         repository.syncMlsDevices(conversationId)
+
+    /** Local-only hint: a durable owner-bound self-update awaits exact-Commit recovery. */
+    public suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean =
+        repository.hasPendingMlsEpoch(conversationId)
+
+    /** Exact same-roster MLS self-update; retryOnly never stages a new Commit. */
+    public suspend fun rotateMlsEpoch(
+        conversationId: ConversationId, retryOnly: Boolean = false,
+    ): MlsEpochUpdateResult = repository.rotateMlsEpoch(conversationId, retryOnly)
 }

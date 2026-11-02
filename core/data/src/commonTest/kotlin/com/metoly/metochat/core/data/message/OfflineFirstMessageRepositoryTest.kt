@@ -51,6 +51,7 @@ import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
 import com.metoly.metochat.core.domain.message.PollBallotContext
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -458,18 +459,29 @@ class OfflineFirstMessageRepositoryTest {
         val repository = repository(mlsMessages = mls)
         network.isOnline.value = false
         assertEquals(MlsDeviceSyncResult.Offline, repository.syncMlsDevices(conversationId))
+        assertEquals(MlsEpochUpdateResult.Offline, repository.rotateMlsEpoch(conversationId))
+        assertEquals(MlsEpochUpdateResult.Offline, repository.rotateMlsEpoch(conversationId, retryOnly = true))
+        assertFalse(repository.hasPendingMlsEpoch(conversationId))
         assertTrue(mlsRemote.checked.isEmpty(), "offline actions never fetch the routing table")
         network.isOnline.value = true
         assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
             "a definitely legacy chat cannot run an MLS Commit")
+        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId),
+            "a legacy chat cannot authorize a native self-update")
         mlsRemote.failure = IllegalStateException("unavailable routing")
         assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
             "unknown routing must not be guessed as native MLS")
+        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId))
         mlsRemote.failure = null
         mlsRemote.protectedConversations += CONVERSATION
         native.localGroup = true
         assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
             "MLS without the native membership and Commit transports stops closed")
+        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId),
+            "MLS without the native epoch and Commit transports stops closed")
+        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId, retryOnly = true),
+            "the recovery button cannot stage a new Commit without an existing native intent")
+        assertFalse(repository.hasPendingMlsEpoch(conversationId))
         assertTrue(relay.sent.isEmpty())
         assertTrue(remote.sentRequests.isEmpty())
     }

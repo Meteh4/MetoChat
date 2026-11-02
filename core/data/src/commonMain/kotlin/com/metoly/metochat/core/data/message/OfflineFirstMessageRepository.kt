@@ -50,6 +50,7 @@ import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
 import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
+import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
@@ -798,6 +799,49 @@ internal class OfflineFirstMessageRepository(
             throw cancelled
         } catch (_: Exception) {
             MlsDeviceSyncResult.Unavailable
+        }
+    }
+
+    override suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean {
+        val userId = owner.userId.value ?: return false
+        val coordinator = mlsMessages ?: return false
+        return try {
+            val pending = coordinator.hasPendingRotation(conversationId.value)
+            owner.userId.value == userId && pending
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override suspend fun rotateMlsEpoch(
+        conversationId: ConversationId, retryOnly: Boolean,
+    ): MlsEpochUpdateResult {
+        val userId = owner.userId.value ?: return MlsEpochUpdateResult.SessionChanged
+        if (!network.isOnline.value) return MlsEpochUpdateResult.Offline
+        val coordinator = mlsMessages ?: return MlsEpochUpdateResult.Unavailable
+        return try {
+            if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+                return MlsEpochUpdateResult.Unavailable
+            }
+            if (owner.userId.value != userId) return MlsEpochUpdateResult.SessionChanged
+            val outcome = if (retryOnly) coordinator.retryPendingRotation(conversationId.value)
+                else coordinator.rotateEpoch(conversationId.value)
+            if (owner.userId.value != userId) MlsEpochUpdateResult.SessionChanged
+            else when (outcome) {
+                is MlsEpochRotationOutcome.Activated -> MlsEpochUpdateResult.Activated
+                MlsEpochRotationOutcome.AwaitingReceipts -> MlsEpochUpdateResult.AwaitingReceipts
+                MlsEpochRotationOutcome.RetryExactCommit -> MlsEpochUpdateResult.RetryExactCommit
+                MlsEpochRotationOutcome.Conflict -> MlsEpochUpdateResult.Conflict
+                MlsEpochRotationOutcome.Unavailable,
+                MlsEpochRotationOutcome.AlreadyCurrent -> MlsEpochUpdateResult.Unavailable
+                MlsEpochRotationOutcome.SessionChanged -> MlsEpochUpdateResult.SessionChanged
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsEpochUpdateResult.Unavailable
         }
     }
 
