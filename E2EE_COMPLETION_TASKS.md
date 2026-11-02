@@ -223,6 +223,23 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Synthetic policy/delivery and native ABI regressions were written, not executed. This is
       not an atomic server freshness proof, independent design review, or permission to send:
       `isVerifiedForSend` stays false and T06 acceptance remains OPEN.
+    - [x] **Code written (isolated SQL suite 18/18; new Rust/Kotlin tests NOT run):** native
+      comparison snapshots now reject durable, unactivated changed-roster reservations and
+      self-rotation outboxes, not just OpenMLS pending Commits. The forward-only SQL relay state
+      reports a pending transition for the CURRENT epoch's unpublished group addition/removal
+      intent or published unactivated Commit. Production transport refuses a state without an
+      explicit pending flag and roster; the common live-roster comparator hides the active lock
+      and blocks media/new sends while it is pending, and outbox retries only permit read-only
+      exact-wire confirmation. Roles, new add/remove reservations, automatic reconciliation and
+      new self-rotation also stop before mutating a local store when another transition is pending;
+      the original locally reserved Commit ID can still resume. A lost removal activation reply
+      is reconciled only against its exact prepared native predecessor and removed target, not
+      against an absent server participant alone. Isolated SQL regressions cover a
+      reserved-but-unpublished add and removal, awaiting ACKs, and activation. Initial Welcome
+      activation additionally checks the full frozen roster and absence of a pending transition.
+      New native/Kotlin regressions were written but NOT executed here. The migration is NOT
+      deployed; no independent identity policy or cross-device freshness guarantee was inferred,
+      and `isVerifiedForSend` remains false.
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their

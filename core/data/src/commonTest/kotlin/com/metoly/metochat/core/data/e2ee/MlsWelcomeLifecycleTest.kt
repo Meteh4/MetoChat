@@ -75,7 +75,7 @@ internal class MlsWelcomeLifecycleTest {
         val coordinator = lifecycle(native)
         assertEquals(true, coordinator.synchronizeOnce())
         assertEquals(fixture.bootstrap, intents.saved?.bootstrapId) // Other devices not ready.
-        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4)
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, prepared.roster)
         assertEquals(true, coordinator.synchronizeOnce())
         assertEquals(null, intents.saved)
         assertEquals(emptyList(), remote.claims) // No re-encryption, no new KeyPackage claim.
@@ -90,7 +90,7 @@ internal class MlsWelcomeLifecycleTest {
         intents.saved = MlsBootstrapIntent(fixture.alice, fixture.aliceDevice, fixture.bootstrap)
         remote.confirmed = remote.row(prepared)
         remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last())) // Not for Alice.
-        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4)
+        application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4, prepared.roster)
         assertEquals(false, lifecycle(native).synchronizeOnce())
         assertEquals(null, intents.saved) // Independent owner/device activation still progresses.
         assertEquals(emptyList(), remote.acknowledgements)

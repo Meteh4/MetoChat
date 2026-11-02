@@ -743,8 +743,12 @@ fn authenticated_rotation_reopens_three_devices_and_preserves_old_and_new_epoch_
         device.store.mark_rotation_acknowledged(CONVERSATION, commit_id).unwrap();
     }
     assert_eq!(fixture.alice.store.pending_rotations(), Ok(vec![prepared.clone()]));
+    assert_eq!(fixture.alice.reopen().local_comparison_snapshot(CONVERSATION),
+        Err(crate::verification::IdentityCheckError::Conflict),
+        "a locally merged Commit is not stable until its server activation is confirmed");
     fixture.alice.store.mark_rotation_activated(CONVERSATION, commit_id).unwrap();
     assert!(fixture.alice.reopen().pending_rotations().unwrap().is_empty());
+    assert_eq!(fixture.alice.reopen().local_comparison_snapshot(CONVERSATION).unwrap().epoch, 2);
     assert_eq!(fixture.bob.store.application_history(CONVERSATION, None, 20).unwrap()[0].epoch, 1);
     let next_client = [0x74; 16];
     let next = fixture.alice.store.prepare_application(CONVERSATION, next_client,

@@ -94,6 +94,7 @@ try {
   assert.equal(state.epoch, 1);
   assert.equal(state.membership_revision, revision);
   assert.deepEqual(state.roster, roster, "role changes must not mutate the MLS tree");
+  assert.equal(state.transition_pending, false, "a stable activated group has no pending transition");
   assert.equal((await db.query("select group_sender_key_version as n from conversations where id=$1", [group])).rows[0].n,
     revision, "a role is authorization metadata, not a membership epoch");
   // Supabase may grant table UPDATE by default. A signed-in client still has no UPDATE RLS
@@ -115,6 +116,8 @@ try {
   await db.exec("reset role");
   await db.exec("set role anon");
   await fails(role(bob, "member"), "42501", "anonymous clients cannot execute the RPC");
+  await fails(db.query("select * from get_mls_conversation_state($1)", [group]), "42501",
+    "anonymous clients cannot read the pending transition or signer roster");
   await db.exec("reset role");
   assert.equal(await current(bob), "admin");
 
@@ -122,6 +125,8 @@ try {
     "select * from publish_mls_epoch_commit($1,$2,$3,1::bigint,$4,$5,$6::jsonb,$7,'[]'::jsonb,null,1::smallint)",
     [aliceDevice, group, rotation, groupId, revision, JSON.stringify(roster), wire(12)])).rows[0];
   assert.equal(published.to_epoch, 2);
+  assert.equal((await db.query("select * from get_mls_conversation_state($1)", [group])).rows[0].transition_pending,
+    true, "the old epoch must not appear stable while a Commit awaits ACKs");
   await fails(role(bob, "member"), "ML015", "no admin role changes while a Commit is pending");
   await fails(db.query("update conversation_participants set role='member' where conversation_id=$1 and user_id=$2",
     [group, bob]), "ML039", "privileged direct role writes cannot bypass the MLS RPC");
@@ -131,6 +136,9 @@ try {
   await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, rotation, aliceDevice]);
   assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as activated",
     [aliceDevice, group, rotation])).rows[0].activated, true);
+  const nextState = (await db.query("select * from get_mls_conversation_state($1)", [group])).rows[0];
+  assert.equal(nextState.epoch, 2);
+  assert.equal(nextState.transition_pending, false, "activation makes the successor epoch stable");
   const beforeDemotionSignals = await signalCount();
   assert.equal((await role(bob, "member")).rows[0].changed, true);
   assert.equal(await current(bob), "member");

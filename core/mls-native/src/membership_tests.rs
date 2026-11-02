@@ -40,6 +40,12 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     // A crash before any package claim cannot produce a different Commit ID.
     let reopened = fixture.alice.reopen();
     assert_eq!(reopened.pending_memberships(), Ok(vec![intent.clone()]));
+    assert_eq!(reopened.local_comparison_snapshot(CONVERSATION),
+        Err(crate::verification::IdentityCheckError::Conflict),
+        "even a reserved-but-unstaged group mutation hides the active lock after restart");
+    assert_eq!(reopened.group_device_codes(CONVERSATION),
+        Err(crate::verification::IdentityCheckError::Conflict),
+        "the old roster cannot be presented for approval during a pending mutation");
     let mut different = intent.clone();
     different.commit_id = [0xb1; 16];
     assert_eq!(reopened.reserve_membership(&different), Err(MembershipError::Conflict));

@@ -6,11 +6,15 @@ import { readFile } from "node:fs/promises";
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
   withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
-  withGroupRoles = false,
+  withGroupRoles = false, withPendingState = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
-  const includeCommits = withCommits || withGroupRemovals || withGroupAdditions || withGroupRoles;
+  const includeCommits = withCommits || withGroupRemovals || withGroupAdditions ||
+    withGroupRoles || withPendingState;
+  const includeGroupRemovals = withGroupRemovals || withGroupAdditions ||
+    withGroupRoles || withPendingState;
+  const includeGroupAdditions = withGroupAdditions || withGroupRoles || withPendingState;
   const includeActivation = withActivation || includeNotifications || includeCommits;
   await db.exec(`
 create role anon;
@@ -164,9 +168,10 @@ create trigger conversation_participants_after_insert_notify
       "20261218120000_mls_epoch_commit_transport.sql",
       "20261219120000_mls_membership_state_roster.sql",
     ] : []),
-    ...(withGroupRemovals || withGroupAdditions || withGroupRoles ? ["20261220120000_mls_group_removal.sql"] : []),
-    ...(withGroupAdditions || withGroupRoles ? ["20261221120000_mls_group_addition.sql"] : []),
+    ...(includeGroupRemovals ? ["20261220120000_mls_group_removal.sql"] : []),
+    ...(includeGroupAdditions ? ["20261221120000_mls_group_addition.sql"] : []),
     ...(withGroupRoles ? ["20261222120000_mls_group_roles.sql"] : []),
+    ...(withGroupRoles || withPendingState ? ["20261223120000_mls_pending_state.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

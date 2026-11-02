@@ -15,4 +15,7 @@ public data class MlsConversationStateDto(
     /** Frozen server epoch roster. A missing value (old relay) blocks membership publication;
      * native SQLCipher pins and signed MLS tree remain the actual membership validators. */
     val roster: List<MlsWireRecipientDto> = emptyList(),
+    /** True even before an author has published its reserved changed-roster Commit. Production
+     * transport REQUIRES this field; the default keeps synthetic coordinator fixtures explicit. */
+    @SerialName("transition_pending") val transitionPending: Boolean = false,
 )

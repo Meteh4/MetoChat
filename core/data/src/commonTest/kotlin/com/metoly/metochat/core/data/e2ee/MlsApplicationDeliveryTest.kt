@@ -102,6 +102,16 @@ internal class MlsApplicationDeliveryTest {
     }
 
     @Test
+    fun pendingGroupTransitionCannotTransmitEvenAnOldMatchingRoster() = runTest {
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertEquals(MlsDeliveryOutcome.StaleEpoch, delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent)
+        remote.confirmed = remote.reply()
+        assertEquals(MlsDeliveryOutcome.Confirmed(messageId), delivery.sendCommitted(clientId))
+        assertEquals(emptyList(), remote.sent, "only an exact prior acceptance may be read back")
+    }
+
+    @Test
     fun changedOrMissingRosterAtTheSameEpochOnlyConfirmsExactOldWire() = runTest {
         remote.current = remote.current?.copy(roster = prepared.roster.map { member ->
             member.copy(signatureKey = "substituted-key")

@@ -3,7 +3,7 @@ import { createMlsDb } from "./mls-test-fixture.mjs";
 
 // These are isolated PostgreSQL authorization/ordering assertions with placeholder opaque
 // bytes, NOT a native signature, KeyPackage or recipient Welcome verification test.
-const db = await createMlsDb({ withGroupAdditions: true });
+const db = await createMlsDb({ withGroupAdditions: true, withPendingState: true });
 const alice = "11111111-1111-1111-1111-111111111111";
 const bob = "22222222-2222-2222-2222-222222222222";
 const carol = "33333333-3333-3333-3333-333333333333";
@@ -100,6 +100,8 @@ try {
   assert.deepEqual(planned.to_roster.filter((item) => item.user_id === carol).map((item) => item.device_id),
     [carolDevice, tabletDevice]);
   assert.deepEqual((await state()).roster, oldRoster, "planning changes no participant or epoch");
+  assert.equal((await state()).transition_pending, false,
+    "an unactioned addition plan must not hide a stable group");
   await fails(apply(addition, 1, revision, carol, planned.to_roster.map((item) =>
     item.user_id === bob ? { ...item, signature_key: key(9) } : item)), "ML017");
   await fails(apply(addition, 1, revision - 1, carol, planned.to_roster), "ML017");
@@ -108,6 +110,8 @@ try {
     "a lost participant-mutation reply retries the same Commit ID");
   await fails(apply(wrongCommit, 1, revision, carol, planned.to_roster), "ML032");
   assert.deepEqual((await state()).roster, oldRoster, "MLS predecessor remains frozen until activation");
+  assert.equal((await state()).transition_pending, true,
+    "the changed-roster reservation must close the old lock even before a Commit exists");
   assert.deepEqual(await roster(), planned.to_roster);
   assert.equal((await db.query("select group_sender_key_version as n from conversations where id=$1", [group])).rows[0].n,
     revision + 1);
@@ -145,6 +149,8 @@ try {
     [aliceDevice, group, addition, groupId, revision + 1,
       JSON.stringify(planned.to_roster), wire(18), JSON.stringify(targets), wire(19)])).rows[0];
   assert.ok(published.delivery_order > oldMessage.delivery_order);
+  assert.equal((await state()).transition_pending, true,
+    "the published addition Commit remains pending while target Welcomes are unacked");
   await as(carol, carolSession);
   assert.equal((await db.query("select * from get_mls_epoch_welcome($1,$2,$3)",
     [group, addition, carolDevice])).rows[0].welcome_wire, wire(19));
@@ -161,6 +167,8 @@ try {
     [aliceDevice, group, addition])).rows[0].activate_mls_epoch_commit, true);
   assert.deepEqual((await state()).roster, planned.to_roster);
   assert.equal((await state()).epoch, 2);
+  assert.equal((await state()).transition_pending, false,
+    "an activated addition no longer blocks the successor roster");
   const newMessage = (await db.query(
     "select * from send_mls_application_message($1,$2,$3,$4,2::bigint,$5,$6::jsonb,$7,1::smallint)",
     [aliceDevice, group, "99999999-9999-9999-9999-999999999999", groupId,

@@ -82,7 +82,8 @@ internal class MlsConversationProvisionerTest {
     fun exactPublishedAndActivatedNativeGroupMayOpenComposer() = runTest {
         welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
         welcome.onActivate = {
-            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4)
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
         }
         assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
             provisioner().createDirect(fixture.bob))

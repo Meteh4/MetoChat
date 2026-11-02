@@ -804,6 +804,7 @@ internal class MlsApplicationMessages(
                     if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE) {
                         return@withLock MlsEpochRotationOutcome.Unavailable
                     }
+                    if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
                     // This is a protocol rotation, not a text/media send; verify-before-send
                     // remains independently false until identity and device trust are implemented.
                     epoch.prepareRotation(userId, conversationId, Uuid.random().toString(), state).prepared
@@ -920,6 +921,7 @@ internal class MlsApplicationMessages(
                 if (localPending) return@withLock MlsGroupRoleOutcome.AwaitingCommit
                 val state = remote.state(conversationId)
                     ?: return@withLock MlsGroupRoleOutcome.Unavailable
+                if (state.transitionPending) return@withLock MlsGroupRoleOutcome.AwaitingCommit
                 if (!state.enabled || state.epoch <= 0 || state.membershipRevision <= 0 ||
                     state.roster.size !in 2..256 || state.roster.none {
                         it.userId == userId && it.deviceId == device && !it.signatureKey.isNullOrBlank()
@@ -960,18 +962,41 @@ internal class MlsApplicationMessages(
                 synchronize(userId, conversationId)
                 val state = remote.state(conversationId)
                     ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
-                if (!state.enabled || state.roster.size < 3 || state.epoch <= 0 ||
-                    state.membershipRevision <= 0 || state.membershipRevision == Int.MAX_VALUE
-                ) return@withLock MlsEpochRotationOutcome.Conflict
-                val desired = state.roster.filterNot { it.userId == targetUserId }
-                if (desired.size !in 2..255 || desired.size == state.roster.size ||
-                    desired.none { it.userId == userId && it.deviceId == device }
+                if (!state.enabled || state.epoch <= 0 ||
+                    state.membershipRevision <= 0
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 val pending = membership.pendingMemberships(userId)
                     .filter { it.intent.conversationId == conversationId }
                 if (pending.size > 1 || pending.any { it.ownerId != userId }) {
                     return@withLock MlsEpochRotationOutcome.Conflict
                 }
+                if (state.roster.none { it.userId == targetUserId }) {
+                    // A lost activation response leaves the exact native outbox pending, even
+                    // though the server already advanced. Confirm only THAT prior removal; do
+                    // not reserve a second ID or infer success from a missing participant alone.
+                    val intent = pending.singleOrNull()?.intent
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    val prepared = membership.loadPreparedMembership(userId, conversationId)?.prepared
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    if (intent.groupId != state.groupId || intent.fromEpoch >= Long.MAX_VALUE - 1 ||
+                        state.epoch != intent.fromEpoch + 1 ||
+                        state.membershipRevision != intent.toMembershipRevision ||
+                        state.roster != intent.toRoster || prepared.commitId != intent.commitId ||
+                        prepared.fromEpoch != intent.fromEpoch ||
+                        prepared.fromMembershipRevision != intent.fromMembershipRevision ||
+                        prepared.membershipRevision != intent.toMembershipRevision ||
+                        prepared.fromRoster.none { it.userId == targetUserId } ||
+                        prepared.fromRoster.filterNot { it.userId == targetUserId } != intent.toRoster
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                    return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                }
+                if (state.roster.size < 3 || state.membershipRevision == Int.MAX_VALUE) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                val desired = state.roster.filterNot { it.userId == targetUserId }
+                if (desired.size !in 2..255 ||
+                    desired.none { it.userId == userId && it.deviceId == device }
+                ) return@withLock MlsEpochRotationOutcome.Conflict
                 if (pending.isNotEmpty()) {
                     val intent = pending.single().intent
                     if (intent.groupId != state.groupId || intent.fromEpoch != state.epoch ||
@@ -980,6 +1005,9 @@ internal class MlsApplicationMessages(
                         intent.toRoster != desired
                     ) return@withLock MlsEpochRotationOutcome.Conflict
                 } else {
+                    // An OTHER installation may already own the server reservation. Do not
+                    // persist a competing local intent; only our exact earlier ID may resume.
+                    if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
                     val live = completeMembershipRoster(directoryRemote.fetchDirectory(conversationId), userId, device)
                         ?: return@withLock MlsEpochRotationOutcome.Conflict
                     if (live.first != state.roster || live.second != state.membershipRevision) {
@@ -1055,6 +1083,7 @@ internal class MlsApplicationMessages(
                         intent.toRoster.none { it.userId == targetUserId }
                     ) return@withLock MlsEpochRotationOutcome.Conflict
                 } else {
+                    if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
                     val live = completeMembershipRoster(directory.fetchDirectory(conversationId), userId, device)
                         ?: return@withLock MlsEpochRotationOutcome.Conflict
                     if (live.first != state.roster || live.second != state.membershipRevision) {
@@ -1155,6 +1184,7 @@ internal class MlsApplicationMessages(
                 }
                 val intent = resumed ?: run {
                     if (onlyPending) return@withLock MlsEpochRotationOutcome.Unavailable
+                    if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
                     val directoryRows = directory.fetchDirectory(conversationId)
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                     val target = completeMembershipRoster(directoryRows, userId, device)

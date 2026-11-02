@@ -17,7 +17,8 @@ internal object MlsDeviceRosterComparison {
     fun compare(
         ownerId: String, local: MlsNativeComparisonSnapshot, live: MlsConversationStateDto,
     ): MlsComparisonStatus? {
-        if (!live.enabled || local.groupId.isBlank() || local.groupId != live.groupId ||
+        if (!live.enabled || live.transitionPending ||
+            local.groupId.isBlank() || local.groupId != live.groupId ||
             local.epoch <= 0 || local.epoch != live.epoch ||
             local.membershipRevision <= 0 || local.membershipRevision != live.membershipRevision ||
             local.roster.size !in 2..256 || local.checked.size != local.roster.size ||

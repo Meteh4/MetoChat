@@ -788,6 +788,10 @@ internal class MlsApplicationMessagesTest {
             activated.roster, listOf(false, false))
         assertTrue(service.hasActiveGroupEncryption(conversation))
         assertEquals(MlsComparisonStatus(0, 1), service.comparisonStatus(conversation))
+        remote.current = activated.copy(transitionPending = true)
+        assertFalse(service.hasActiveGroupEncryption(conversation),
+            "the old roster is not an active cipher during a reserved group transition")
+        assertEquals(null, service.comparisonStatus(conversation))
         remote.current = activated.copy(epoch = 2)
         assertFalse(service.hasActiveGroupEncryption(conversation), "a later server epoch needs a signed native Commit")
         remote.current = activated.copy(membershipRevision = 2)
@@ -894,10 +898,17 @@ internal class MlsApplicationMessagesTest {
         val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
             membershipNative = membership, directoryRemote = directory,
             groupAdditionRemote = addition)
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.addGroupMember(conversation, carol))
+        assertEquals(0, plans)
+        assertEquals(0, membership.reservationCalls)
+        remote.current = remote.current?.copy(transitionPending = false)
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.addGroupMember(conversation, carol))
         assertEquals(1, plans)
         assertEquals(1, membership.reservationCalls)
+        remote.current = remote.current?.copy(transitionPending = true)
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.addGroupMember(conversation, carol))
         assertEquals(1, plans, "a resumed intent must not ask for a second prospective roster")
@@ -985,16 +996,42 @@ internal class MlsApplicationMessagesTest {
         val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
             membershipNative = membership, directoryRemote = directory,
             groupRemovalRemote = mutation)
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.removeGroupMember(conversation, bob))
+        assertEquals(0, membership.reservationCalls)
+        assertEquals(0, calls.size, "another device's reservation must not create a local intent")
+        remote.current = remote.current?.copy(transitionPending = false)
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.removeGroupMember(conversation, bob))
         assertEquals(1, membership.reservationCalls)
         assertEquals(1, calls.size)
+        remote.current = remote.current?.copy(transitionPending = true)
         // The fake cannot construct a real OpenMLS Commit; production native tests cover that
         // stage. The retry reaches this stage using the SAME server mutation and Commit ID.
         assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
             service.removeGroupMember(conversation, bob))
         assertEquals(1, membership.reservationCalls)
         assertEquals(listOf(calls.first(), calls.first()), calls)
+        val remaining = roster.filterNot { it.userId == bob }
+        remote.current = MlsConversationStateDto(true, groupId, 2, 2, remaining)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.removeGroupMember(conversation, bob),
+            "a missing participant alone is not proof of our prior removal")
+        membership.preparedForRecovery = MlsProtectedMembership(alice, MlsPreparedEpochCommitDto(
+            conversation, calls.first(), device, 1, groupId, 2, remaining,
+            fromMembershipRevision = 1, fromRoster = roster, commitWire = "opaque-test-commit",
+        ))
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.removeGroupMember(conversation, bob),
+            "recovery may confirm only the same prepared native predecessor removal")
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(2, calls.size, "no server participant mutation after activation")
+        membership.preparedForRecovery = membership.preparedForRecovery?.copy(
+            prepared = membership.preparedForRecovery!!.prepared.copy(fromRoster = remaining))
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.removeGroupMember(conversation, bob),
+            "an unrelated native Commit must not be mistaken for removing this account")
     }
 
     @Test
@@ -1025,6 +1062,11 @@ internal class MlsApplicationMessagesTest {
         assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
             service.sendText(conversation, client, "still unverified"))
         assertEquals(0, native.prepareCalls)
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertEquals(MlsGroupRoleOutcome.AwaitingCommit,
+            service.updateGroupMemberRole(conversation, bob, "member"))
+        assertEquals(1, calls.size, "a reservation on another device prevents the role RPC")
+        remote.current = remote.current?.copy(transitionPending = false)
         epoch.pending = listOf(MlsProtectedRotation(alice, MlsPreparedEpochCommitDto(
             conversation, client, device, 1, groupId, 1, roster,
             fromMembershipRevision = 1, fromRoster = roster, commitWire = "unpublished-commit",
@@ -1082,6 +1124,25 @@ internal class MlsApplicationMessagesTest {
         assertEquals(MlsGroupRoleOutcome.Unavailable,
             rejected.updateGroupMemberRole(conversation, bob, "admin"))
         assertEquals(0, mutations, "a malformed server Commit cannot be skipped for a role write")
+    }
+
+    @Test
+    fun pendingRemoteTransitionStopsNewRotationAndReconciliationBeforeNativePreparation() = runTest {
+        val roster = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, roster,
+            transitionPending = true)
+        val nativeEpoch = FakeMlsRotationStore(native, alice)
+        val nativeMembership = FakeMlsMembershipStore(native, alice)
+        val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            epochNative = nativeEpoch, membershipNative = nativeMembership,
+            directoryRemote = FakeMlsDirectory())
+        assertEquals(MlsEpochRotationOutcome.Conflict, service.rotateEpoch(conversation))
+        assertEquals(MlsEpochRotationOutcome.Conflict, service.reconcileMembership(conversation))
+        assertEquals(0, nativeMembership.reservationCalls,
+            "an observed server mutation cannot become an independent local intent")
     }
 
     @Test

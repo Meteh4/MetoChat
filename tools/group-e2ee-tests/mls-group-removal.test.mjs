@@ -3,7 +3,7 @@ import { createMlsDb } from "./mls-test-fixture.mjs";
 
 // Real PostgreSQL functions/triggers in an isolated PGlite database; wire bytes are placeholders
 // and do NOT prove that OpenMLS processed a Commit or that a native sender reserved its intent.
-const db = await createMlsDb({ withGroupRemovals: true });
+const db = await createMlsDb({ withGroupRemovals: true, withPendingState: true });
 const alice = "11111111-1111-1111-1111-111111111111";
 const bob = "22222222-2222-2222-2222-222222222222";
 const outsider = "33333333-3333-3333-3333-333333333333";
@@ -88,12 +88,14 @@ try {
   await as(alice, aliceSession);
   await db.query("select activate_mls_initial_conversation($1,$2,$3)", [aliceDevice, group, bootstrap]);
   assert.deepEqual((await state()).roster, original);
+  assert.equal((await state()).transition_pending, false);
 
   const to = original.filter((item) => item.user_id !== bob);
   await fails(db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, bob]), "ML039");
   await fails(db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, outsider]), "ML039");
   await fails(db.query("update conversation_participants set user_id=$1 where conversation_id=$2 and user_id=$3", [outsider, group, bob]), "ML039");
   await as(outsider, outsiderSession);
+  await fails(state(), "ML006", "outsiders cannot inspect a reserved group transition");
   await fails(remove(removal, fromRevision, bob, to, outsiderDevice), "MC013");
   await as(bob, bobSession);
   await fails(remove(removal, fromRevision, alice, to, bobDevice), "MC013");
@@ -106,6 +108,8 @@ try {
   assert.equal((await remove(removal, fromRevision, bob, to)).rows[0].done, true);
   assert.equal((await remove(removal, fromRevision, bob, to)).rows[0].done, true, "lost result retries exact ID");
   assert.deepEqual((await state()).roster, original, "the predecessor roster remains frozen until activation");
+  assert.equal((await state()).transition_pending, true,
+    "a reserved removal must hide the active old roster BEFORE its Commit is published");
   assert.deepEqual(await roster(), to);
   assert.equal((await db.query("select group_sender_key_version as version from conversations where id=$1", [group])).rows[0].version, fromRevision + 1);
   await fails(remove(hijack, fromRevision, bob, to), "ML032");
@@ -114,6 +118,7 @@ try {
   const commit = (await publish(removal, fromRevision + 1, to)).rows[0];
   assert.equal(commit.from_membership_revision, fromRevision);
   assert.equal(commit.to_membership_revision, fromRevision + 1);
+  assert.equal((await state()).transition_pending, true, "published removal remains pending until activation");
   await as(alice, tabletSession);
   await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, removal, tablet]);
   await as(alice, aliceSession);
@@ -121,6 +126,8 @@ try {
   assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as activated", [aliceDevice, group, removal])).rows[0].activated, true);
   assert.deepEqual((await state()).roster, to);
   assert.equal((await state()).epoch, 2);
+  assert.equal((await state()).transition_pending, false,
+    "the completed removal's intent belongs to the predecessor epoch only");
   assert.equal((await remove(removal, fromRevision, bob, to)).rows[0].done, true);
   assert.equal((await db.query("select count(*)::integer as n from messages where conversation_id=$1", [group])).rows[0].n, 0);
   await as(bob, bobSession);

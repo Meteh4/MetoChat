@@ -110,6 +110,20 @@ impl MlsDeviceStore {
             params![conversation.as_slice()], |row| row.get(0),
         ).optional()?.ok_or(IdentityCheckError::MissingGroup)?;
         let group: [u8; 32] = group.try_into().map_err(|_| IdentityCheckError::Storage)?;
+        // A durable changed-roster reservation can precede both the server participant mutation
+        // and the OpenMLS pending Commit. A self-update may also have merged locally before the
+        // server confirmed activation. Neither state is a stable, displayable/sendable tree.
+        let transitioning: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_membership_intent i
+                left join mls_membership_outbox o on o.commit_id=i.commit_id and
+                    o.conversation_id=i.conversation_id
+                where i.conversation_id=?1 and
+                    (o.commit_id is null or o.activation_confirmed=0))
+                or exists(select 1 from mls_rotation_outbox o
+                    where o.conversation_id=?1 and o.activation_confirmed=0)",
+            params![conversation.as_slice()], |row| row.get(0),
+        )?;
+        if transitioning != 0 { return Err(IdentityCheckError::Conflict); }
         let snapshot = self.current_epoch_snapshot(conversation, group)?;
         let mls = self.open_current_group(group, &snapshot)?;
         if mls.pending_commit().is_some() || mls.pending_proposals().next().is_some() {

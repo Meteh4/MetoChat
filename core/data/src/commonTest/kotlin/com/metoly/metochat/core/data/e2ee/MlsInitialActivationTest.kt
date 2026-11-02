@@ -52,6 +52,12 @@ internal class MlsInitialActivationTest {
         application.current = state().copy(groupId = "unexpected")
         assertEquals(MlsInitialActivationOutcome.ConfirmationUnknown,
             activation.activate(fixture.conversation, fixture.aliceDevice))
+        application.current = state().copy(roster = prepared.roster.dropLast(1))
+        assertEquals(MlsInitialActivationOutcome.ConfirmationUnknown,
+            activation.activate(fixture.conversation, fixture.aliceDevice))
+        application.current = state().copy(transitionPending = true)
+        assertEquals(MlsInitialActivationOutcome.ConfirmationUnknown,
+            activation.activate(fixture.conversation, fixture.aliceDevice))
     }
 
     @Test
@@ -86,7 +92,8 @@ internal class MlsInitialActivationTest {
         assertEquals(0, application.reads)
     }
 
-    private fun state() = MlsConversationStateDto(true, prepared.groupId, 1, prepared.membershipRevision)
+    private fun state() = MlsConversationStateDto(true, prepared.groupId, 1,
+        prepared.membershipRevision, prepared.roster)
 
     private inner class FakeApplication : MlsApplicationRemoteDataSource {
         var current: MlsConversationStateDto? = null

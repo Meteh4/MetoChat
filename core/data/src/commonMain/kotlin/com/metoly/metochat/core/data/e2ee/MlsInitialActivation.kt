@@ -96,7 +96,8 @@ internal class MlsInitialActivation(
         if (owner.userId.value != userId) return MlsInitialActivationOutcome.SessionChanged
         if (state?.enabled != true) return MlsInitialActivationOutcome.RetryActivation
         if (state.groupId != prepared.groupId || state.epoch != 1L ||
-            state.membershipRevision != prepared.membershipRevision
+            state.membershipRevision != prepared.membershipRevision ||
+            state.roster != prepared.roster || state.transitionPending
         ) return MlsInitialActivationOutcome.ConfirmationUnknown
         // The network read cannot replace native ratchet/pin state. Reopen once more before
         // reporting enabled, including when the RPC result was lost but state was activated.

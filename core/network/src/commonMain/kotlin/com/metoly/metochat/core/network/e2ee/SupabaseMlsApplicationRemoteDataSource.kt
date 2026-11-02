@@ -10,6 +10,9 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -19,10 +22,12 @@ import kotlinx.serialization.json.put
 internal class SupabaseMlsApplicationRemoteDataSource(
     private val supabase: SupabaseClient,
 ) : MlsApplicationRemoteDataSource {
-    override suspend fun state(conversationId: String): MlsConversationStateDto? =
-        supabase.postgrest.rpc("get_mls_conversation_state", buildJsonObject {
+    override suspend fun state(conversationId: String): MlsConversationStateDto? {
+        val reply = supabase.postgrest.rpc("get_mls_conversation_state", buildJsonObject {
             put("p_conversation_id", conversationId)
-        }).decodeList<MlsConversationStateDto>().singleOrNull()
+        }).decodeAs<JsonElement>()
+        return decodeMlsConversationStatePage(reply)
+    }
 
     override suspend fun send(prepared: MlsPreparedWireDto): MlsApplicationMessageDto {
         val response = supabase.postgrest.rpc("send_mls_application_message", buildJsonObject {
@@ -72,4 +77,19 @@ internal class SupabaseMlsApplicationRemoteDataSource(
             put("p_after_delivery_order", afterDeliveryOrder)
             put("p_limit", limit)
         }).decodeList<MlsApplicationMessageDto>()
+}
+
+/** The synthetic DTO default must NEVER turn an old relay into an apparently stable group. */
+internal fun decodeMlsConversationStatePage(reply: JsonElement): MlsConversationStateDto? {
+    val rows = reply as? JsonArray ?: error("Invalid MLS conversation state page")
+    check(rows.size <= 1) { "Ambiguous MLS conversation state" }
+    val row = rows.singleOrNull() ?: return null
+    val fields = row as? JsonObject ?: error("Invalid MLS conversation state")
+    val flag = fields["transition_pending"] as? JsonPrimitive
+    // A quoted "false" is not the server's boolean flag. Require a real JSON boolean and a
+    // present roster array; a missing or null value cannot silently use a DTO default.
+    check(fields["roster"] is JsonArray && flag != null && !flag.isString &&
+        flag.booleanOrNull != null
+    ) { "MLS pending transition state is unavailable" }
+    return SupabaseJson.decodeFromJsonElement(MlsConversationStateDto.serializer(), row)
 }

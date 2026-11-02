@@ -86,8 +86,9 @@ internal class MlsApplicationDelivery(
         // The group/epoch/FULL signer roster cannot be retargeted after the native ratchet
         // advanced. A changed or missing roster under the SAME epoch is also stale; only read
         // back an exact already-committed wire by client ID, never post it a second time.
-        if (state.groupId != prepared.groupId || state.epoch != prepared.epoch ||
-            state.membershipRevision != prepared.membershipRevision || state.roster != prepared.roster
+        if (state.transitionPending || state.groupId != prepared.groupId ||
+            state.epoch != prepared.epoch || state.membershipRevision != prepared.membershipRevision ||
+            state.roster != prepared.roster
         ) {
             return when (val confirmed = confirm(prepared)) {
                 is Confirmation.Found -> acknowledgeIfExact(userId, attempt, confirmed.message)
