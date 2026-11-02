@@ -5,10 +5,11 @@ import { readFile } from "node:fs/promises";
 // migrations. No fake SQL logic: all MLS directory and transport functions/triggers run as written.
 export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
+  withCommits = false,
 } = {}) {
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
-  const includeActivation = withActivation || includeNotifications;
+  const includeActivation = withActivation || includeNotifications || withCommits;
   await db.exec(`
 create role anon;
 create role authenticated;
@@ -136,7 +137,9 @@ create trigger conversation_participants_after_insert_notify
     ] : []),
     ...(includeNotifications ? ["20261210120000_mls_notifications_and_reads.sql"] : []),
     "20261211120000_mls_key_package_availability.sql",
+    ...(withCommits ? ["20261212120000_mls_encrypted_media.sql"] : []),
     ...(withExport ? ["20261213120000_mls_opaque_export.sql"] : []),
+    ...(withCommits ? ["20261218120000_mls_epoch_commit_transport.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

@@ -1,0 +1,50 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.network.e2ee
+
+import kotlin.time.Instant
+
+/** Per-installation, opaque Commit/Welcome relay, not an MLS validator or a send permit.
+ * A future native product coordinator must check previous epoch, all frozen signer pins,
+ * exact KeyPackage references and durable merge/join before calling either ACK. SQL receipts
+ * cannot attest those native transitions; verify-before-send remains independent. */
+public interface MlsEpochCommitRemoteDataSource {
+    /** Claim exactly one new member's package, bound to this conversation, Commit ID and sender
+     * installation. Retry the exact claim, never substitute a consumed package. */
+    public suspend fun claimPackage(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        recipientUserId: String, recipientDeviceId: String, expectedRevision: Long,
+        expectedSignatureKey: String,
+    ): MlsClaimedKeyPackageDto
+
+    /** Native must persist its pending Commit, Welcome and outbox before publication. */
+    public suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto
+
+    /** Resolve an uncertain publish result by comparing every byte/field with the native row. */
+    public suspend fun confirm(conversationId: String, commitId: String, senderDeviceId: String): MlsEpochCommitDto?
+
+    /** Read only the matching target installation's Welcome. Never return it to other members. */
+    public suspend fun welcome(conversationId: String, commitId: String, recipientDeviceId: String): MlsEpochWelcomeDto?
+
+    public suspend fun welcomeInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant? = null,
+        beforeCommitId: String? = null, limit: Int = 50,
+    ): List<MlsEpochWelcomeDto>
+
+    /** Only AFTER the native previous group processes and durably merges the exact Commit. */
+    public suspend fun acknowledgeCommit(conversationId: String, commitId: String, recipientDeviceId: String): Boolean
+
+    /** Only AFTER the native added installation durably validates/joins its exact Welcome. */
+    public suspend fun acknowledgeWelcome(conversationId: String, commitId: String, recipientDeviceId: String): Boolean
+
+    /** The original sender confirms all target receipts after its own native transition. This
+     * cannot prove any ciphertext's cryptographic validity or enable unverified sends. */
+    public suspend fun activate(conversationId: String, commitId: String, senderDeviceId: String): Boolean
+
+    /** Order is shared across application wires and Commits. A bad tuple/kind must STOP native
+     * processing; no timestamp sort, skipping, advance-on-receipt or plaintext fallback. */
+    public suspend fun eventsAfter(
+        conversationId: String, recipientDeviceId: String,
+        afterDeliveryOrder: Long? = null, limit: Int = 50,
+    ): List<MlsEpochEventDto>
+}

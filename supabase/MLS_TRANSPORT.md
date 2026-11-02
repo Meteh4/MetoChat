@@ -2,9 +2,10 @@
 
 These migrations are **not deployed to the linked Supabase project**. They are not a messaging
 security approval, a release switch, or a replacement for `verify_before_send`. Do not apply
-or enable them in production until native Android, iOS and Desktop implementations, a complete
-membership-Commit protocol, independently verified encrypted-media handling, authenticated
-per-device identity, and full end-to-end tests exist. In particular, a database cannot prove an opaque MLS Welcome is valid.
+or enable them in production until native Android, iOS and Desktop implementations, native
+membership-Commit processing and recovery, independently verified encrypted-media handling,
+authenticated per-device identity, and full end-to-end tests exist. In particular, a database
+cannot prove an opaque MLS Welcome or Commit is valid.
 
 - `20261202120000_mls_device_key_packages.sql`: current GoTrue installation directory, Ed25519
   key registration and single-use KeyPackage publication/claim. An unregistered or new session
@@ -23,8 +24,9 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
   and legacy message/media/title/URL-unfurl guards **from creation onward** (including while a
   Welcome is pending). A former legacy conversation cannot be relabelled MLS-only. A group must
   use a future native-encrypted title path. A session cannot be inserted without a matching
-  initial Welcome or advanced beyond epoch 1 before an ordered Commit transport exists. These
-  are server-side *downgrade checks*, not a proof of MLS validity or readiness to activate.
+  initial Welcome or advanced beyond epoch 1 until the later ordered Commit transport and its
+  exact receipt-gated successor epoch are present. These are server-side *downgrade checks*, not
+  a proof of MLS validity or readiness to activate.
 - `20261206120000_mls_client_routing_requirement.sql`: participant-scoped, fail-closed client
   routing for MLS-only conversations, including the interval before the first Welcome.
 - `20261207120000_mls_initial_activation.sql`: only the enrolled original sender can activate
@@ -77,6 +79,26 @@ per-device identity, and full end-to-end tests exist. In particular, a database 
   receipts do not update the OS. The isolated PGlite read suite passed, but the migration was not
   deployed and Kotlin/platform wiring has not been compiled or device-accepted here; iOS may
   still show a delayed APNs alert while suspended.
+- `20261218120000_mls_epoch_commit_transport.sql`: the first forward-only, **server-side**
+  successor-epoch relay. A native author claims one-time KeyPackages bound to its device,
+  conversation and Commit ID for each new installation. A Commit shares the same committed
+  delivery-order sequence as application wires; removed devices are not targets, retained
+  devices (including the author) get an ordered Commit, and newly added devices obtain a
+  target-only encrypted Welcome. The old application-only receive RPC is disabled for that chat
+  as soon as a Commit is published, even if an old client guesses a cursor beyond it. Publication
+  freezes old/new rosters, sender keys, revisions, version and
+  exact opaque wires. New application messages and private-media uploads pause while an epoch
+  is pending; receipt-gated activation advances exactly one epoch and refuses roster drift,
+  missing/forged targets, stale authors and skipped epochs. Joins/rejoins record the latest
+  Commit or message position; changed or revoked installations cannot use the app feed or
+  private-media policy to fetch later wires. RPC grants and private tables require the exact
+  active installation. Neither the SQL receipt nor the opaque wire is proof that OpenMLS
+  performed a transition. The product Kotlin receiver now requests the unified event feed but
+  **stops before a Commit**: the native SQLCipher engine cannot yet process successor epochs,
+  prepare an authenticated Commit/Welcome or maintain a mixed-event cursor. Do not call its ACK
+  RPCs or activate a real conversation based only on server state. PGlite tests cover the relay
+  and role stubs; live PostgreSQL concurrency, native processing, Kotlin builds and device
+  acceptance remain open. This migration has NOT been deployed.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -111,8 +133,9 @@ rather than appearing empty.
 Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
 suite ran; this is
 **not** a cross-installation product acceptance, security review or approval to send before
-independent identity verification. Ordered membership Commits, recovery and epoch rotation
-are still missing; `verify_before_send` remains false. `tools/openmls-feasibility/` is an
+independent identity verification. Native membership Commits, recovery and epoch rotation
+are still missing even though the server relay now has Commit RPCs; `verify_before_send`
+remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.
 
 The composer now prepares MLS media in a cache-only scratch directory after native verification,
@@ -140,6 +163,10 @@ The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verifi
 npm test --prefix tools/group-e2ee-tests
 ```
 
+The `mls-epoch-commit-transport.test.mjs` suite uses placeholder wires to check the shared
+delivery order, bound KeyPackage claims, exact retries, per-device Welcome permission,
+receipt-gated successor epochs, pending-send/media stops, add/remove/rejoin boundaries and
+role denial. It cannot prove native OpenMLS verification or live PostgreSQL concurrency.
 The `mls-initial-welcomes.test.mjs` suite checks multiple installations, cross-conversation and
 unbound KeyPackage rejection, exact retry, target permissions, inbox pagination, stale roster,
 revocation and **non-activation before the cutover RPC**. `mls-initial-activation.test.mjs` checks

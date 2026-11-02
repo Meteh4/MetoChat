@@ -23,6 +23,13 @@ import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,11 +65,13 @@ internal class MlsApplicationMessagesTest {
 
     private fun TestScope.service(
         hasLocalVault: (suspend (String) -> Boolean)? = null,
+        epochRemote: MlsEpochCommitRemoteDataSource? = null,
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
         owner = owner, applicationScope = backgroundScope, verifiedForSend = checkVerified,
-        hasLocalVault = hasLocalVault,
+        hasLocalVault = hasLocalVault, epochRemote = epochRemote,
+        installationId = { device },
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -613,6 +622,35 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun productEventFeedStopsAtCommitWithoutSkippingOrOpeningNextEpoch() = runTest {
+        val first = remote.row("99999999-9999-9999-9999-999999999990", client, conversation, bob)
+        val nextClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        val successor = remote.row("99999999-9999-9999-9999-999999999991", nextClient,
+            conversation, bob, deliveryOrder = 3).copy(epoch = 2)
+        native.incomingContent[first.id] = text(client, "prior epoch")
+        native.incomingContent[successor.id] = text(nextClient, "must wait")
+        val commit = MlsEpochCommitEventDto(
+            conversationId = conversation, commitId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            senderId = bob, senderDeviceId = "bob-phone-01", groupId = groupId,
+            fromEpoch = 1, toEpoch = 2, fromMembershipRevision = 1, toMembershipRevision = 1,
+            fromRoster = first.roster, toRoster = first.roster, commitWire = "opaque",
+            wireVersion = 1, deliveryOrder = 2, createdAt = first.createdAt,
+        )
+        val feed = FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("application", 1, applicationMessage = first),
+            MlsEpochEventDto("commit", 2, epochCommit = commit),
+            MlsEpochEventDto("application", 3, applicationMessage = successor),
+        ))
+        val results = watch(service(epochRemote = feed))
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertEquals(listOf(first.id), native.completed)
+        assertEquals(1, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(emptyList(), remote.fetchCursors, "Product must use the Commit-aware feed")
+        assertEquals(listOf(null), feed.cursors)
+        assertEquals(listOf(device), feed.devices)
+    }
+
+    @Test
     fun ownerChangeDuringFetchDoesNotCommitAnotherAccountsWire() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999993", client, conversation, bob)
         remote.rows += row
@@ -622,4 +660,40 @@ internal class MlsApplicationMessagesTest {
         assertEquals(emptyList(), native.completed)
         assertEquals(null, native.receiveCursor(alice, conversation))
     }
+}
+
+private class FakeMlsEpochEventRemote(
+    private val rows: List<MlsEpochEventDto>,
+) : MlsEpochCommitRemoteDataSource {
+    val cursors = mutableListOf<Long?>()
+    val devices = mutableListOf<String>()
+
+    override suspend fun eventsAfter(
+        conversationId: String, recipientDeviceId: String,
+        afterDeliveryOrder: Long?, limit: Int,
+    ): List<MlsEpochEventDto> {
+        cursors += afterDeliveryOrder
+        devices += recipientDeviceId
+        return rows.filter { afterDeliveryOrder == null || it.deliveryOrder > afterDeliveryOrder }.take(limit)
+    }
+
+    override suspend fun claimPackage(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        recipientUserId: String, recipientDeviceId: String, expectedRevision: Long,
+        expectedSignatureKey: String,
+    ): MlsClaimedKeyPackageDto = error("Unused")
+
+    override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto = error("Unused")
+    override suspend fun confirm(conversationId: String, commitId: String,
+        senderDeviceId: String): MlsEpochCommitDto? = error("Unused")
+    override suspend fun welcome(conversationId: String, commitId: String,
+        recipientDeviceId: String): MlsEpochWelcomeDto? = error("Unused")
+    override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+        beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> = error("Unused")
+    override suspend fun acknowledgeCommit(conversationId: String, commitId: String,
+        recipientDeviceId: String): Boolean = error("Unused")
+    override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
+        recipientDeviceId: String): Boolean = error("Unused")
+    override suspend fun activate(conversationId: String, commitId: String,
+        senderDeviceId: String): Boolean = error("Unused")
 }

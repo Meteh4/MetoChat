@@ -24,6 +24,8 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +73,10 @@ internal class MlsApplicationMessages(
     // Null in synthetic tests only. A never-provisioned installation has no native stars;
     // a corrupt/locked existing vault must throw rather than masquerade as an empty page.
     private val hasLocalVault: (suspend (ownerId: String) -> Boolean)? = null,
+    // Production consumes the unified application/Commit feed. Until native Commit handling is
+    // available, stop at its exact order: never skip a Commit or try an old-epoch app wire.
+    private val epochRemote: MlsEpochCommitRemoteDataSource? = null,
+    private val installationId: (() -> String)? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -669,10 +675,29 @@ internal class MlsApplicationMessages(
             throw MlsServerOrderRejected()
         }
         while (owner.userId.value == userId) {
-            val batch = remote.fetchAfter(conversationId, cursor?.deliveryOrder, PAGE_SIZE)
+            val batch = if (epochRemote != null) {
+                val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+                    ?: throw MlsServerOrderRejected()
+                epochRemote.eventsAfter(conversationId, device, cursor?.deliveryOrder, PAGE_SIZE)
+            } else {
+                // Synthetic tests of epoch-1 native history use their older fake application
+                // feed. Product DI always provides the Commit-aware transport and installation.
+                remote.fetchAfter(conversationId, cursor?.deliveryOrder, PAGE_SIZE).map { row ->
+                    MlsEpochEventDto("application", row.deliveryOrder, applicationMessage = row)
+                }
+            }
             if (batch.size > PAGE_SIZE) throw MlsServerOrderRejected()
-            for (row in batch) {
+            for (event in batch) {
                 if (owner.userId.value != userId) return
+                // The current native store supports epoch 1 only. Even if the server reports
+                // activated=true, a routing receipt CANNOT be treated as a verified ratchet.
+                // Keep the cursor on the last fully authenticated application wire until native
+                // can process and persist this exact Commit under the same SQLCipher transaction.
+                if (event.eventType != "application") throw MlsContentRejected()
+                val row = event.applicationMessage ?: throw MlsServerOrderRejected()
+                if (event.epochCommit != null || event.deliveryOrder != row.deliveryOrder) {
+                    throw MlsServerOrderRejected()
+                }
                 val next = MlsReceiveCursor(row.deliveryOrder, row.id)
                 if (row.conversationId != conversationId || row.id.isBlank() ||
                     row.clientId.isBlank() || row.wireVersion != 1 || row.deliveryOrder <= 0 ||

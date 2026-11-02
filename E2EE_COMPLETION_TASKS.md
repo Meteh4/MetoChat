@@ -208,6 +208,24 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       proposals/commits and stale/offline senders.
     - **Acceptance:** group add/remove and a new/revoked account installation work while messages
       are in flight, with no epoch skip, stale-roster send, or old-member access to later messages.
+    - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
+      `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
+      delivery-order sequence and a separately permissioned, exact-package Welcome for each new
+      installation. Claim/publish/retry/inbox/recipient ACK/activation RPCs bind the old and new
+      rosters, signer devices, epoch and member revision. Pending transitions block new application
+      wires and MLS uploads; activation atomically advances one epoch only after every retained
+      device (including the author) and new target has acknowledged. Removed installations lose
+      application-feed, Welcome and private media access; joins/rejoins record the Commit order.
+      The old application-only receive RPC is disabled after publication even with a cursor
+      beyond the Commit. The KMP RPC transport and
+      product application reader now fetch the unified event feed and stop at an unsupported
+      native Commit without moving the cursor past it. The isolated suite is **15/15** including
+      additions, removals, account joins/rejoins, replay, stale writers, role and target checks.
+      This is NOT T15 acceptance: the native engine is still epoch-1-only, no native Commit/Welcome
+      join or authenticated recipient transition is wired, and the new Kotlin tests were not built
+      here. PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
+      these migrations are not deployed. Never treat SQL receipts as native verification or lift
+      `verify_before_send` because a server epoch advanced.
 
 ## 3. Connect the engine to the actual apps — blocking
 
