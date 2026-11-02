@@ -11,6 +11,7 @@ import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -107,6 +108,44 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun groupTitleUsesBoundNativeOutboxAndCannotBeForgedThroughInlineSystemSend() = runTest {
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendGroupTitle(conversation, "  Family plans  ", alice))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, remote.sent.size)
+        val reopened = native.history(alice, conversation, null, 10).single().toMessage(conversation)
+        val event = assertIs<MessageContent.System>(reopened.content).event
+        assertEquals(GroupMembershipEvent.Kind.TitleChanged, event.kind)
+        assertEquals("Family plans", event.newTitle)
+        assertEquals("", event.actorName)
+        assertEquals("", event.memberName)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, client, MessageContent.System(event),
+        ))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, remote.sent.size)
+    }
+
+    @Test
+    fun titleRefusesToPrepareWhenIndependentVerificationIsMissing() = runTest {
+        verified = false
+        val result = service().sendGroupTitle(conversation, "Family plans", alice)
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired), result)
+        assertEquals(0, native.prepareCalls)
+        assertTrue(remote.sent.isEmpty())
+    }
+
+    @Test
+    fun titleCannotUseANewAccountAfterAdministratorCheck() = runTest {
+        val service = service()
+        owner.userId.value = bob
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.SessionExpired),
+            service.sendGroupTitle(conversation, "Private plans", alice))
+        assertEquals(0, native.prepareCalls)
+        assertTrue(remote.sent.isEmpty())
+    }
 
     @Test
     fun textSendUsesNativeProtectedOutboxAndShowsOnlyProtectedHistory() = runTest {

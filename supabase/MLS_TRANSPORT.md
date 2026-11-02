@@ -115,9 +115,13 @@ The group repository refuses a new group with a plaintext title instead of silen
 its name or using a legacy RPC. An admin removal or single-friend addition now reserves a native
 Commit intent before the role-checked, no-plaintext mutation RPC and uses the common feed/ACK/
 activation retry. A separate admin-authorized role-only path changes no MLS tree or content.
-Multi-selection, self-leave, plaintext group-title/photo upload and protected group metadata
-writes remain blocked. This is **not a usable first-public-release group
-experience**; the native verification gate still blocks sends.
+Multi-selection, self-leave and plaintext group-title/photo upload remain blocked. A protected
+rename now prepares a bound MLS title event only after native group, MLS routing, admin and
+independent sender-verification checks; the opened title is projected in memory from a bounded
+SQLCipher history, never from the relay/Room title. This Kotlin path has not been compiled or
+run on devices. Named group creation, protected photo metadata, historical title indexing and
+recipient-side authenticated admin authorization are not implemented. This is **not a usable
+first-public-release group experience**; the native verification gate still blocks sends.
 
 - `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
   participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
@@ -188,7 +192,9 @@ historical messages bound to their OWN signed epoch roster. The common product f
 coordinator are wired, but server group mutation UI, independent identity verification,
 concurrent Commit resolution and cross-platform build/device tests remain missing. Admin
 removal, one-account addition and role-only changes have protected product triggers; self-leave,
-independent verification and encrypted group title/photo still fail closed.
+independent verification and named group creation/encrypted photo still fail closed. Encrypted
+rename has a Kotlin sender/read path, but cannot send with the current closed verification gate
+and does not yet authenticate historical administrator authorization to recipients.
 `verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.

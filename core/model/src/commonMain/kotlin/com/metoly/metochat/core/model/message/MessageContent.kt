@@ -48,7 +48,7 @@ public sealed interface MessageContent {
     @Serializable
     public data class Poll(val poll: MessagePoll) : MessageContent
 
-    /** Server-authored group activity, such as a member joining or leaving. */
+    /** Legacy server-authored membership activity or a native-authenticated MLS title change. */
     @Serializable
     public data class System(val event: GroupMembershipEvent) : MessageContent
 

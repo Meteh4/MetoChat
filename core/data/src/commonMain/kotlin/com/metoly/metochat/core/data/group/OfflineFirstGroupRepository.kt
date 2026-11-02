@@ -19,6 +19,8 @@ import com.metoly.metochat.core.data.e2ee.MlsEpochRotationOutcome
 import com.metoly.metochat.core.data.e2ee.MlsGroupRoleOutcome
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
+import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
+import com.metoly.metochat.core.data.e2ee.normalizedMlsGroupTitle
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.media.LocalFileStore
@@ -42,6 +44,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
@@ -256,10 +259,58 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Failure(GroupError.EncryptionUnavailable)
     }
 
-    // MLS group metadata must be published as an authenticated native event. A legacy title or
-    // raw JPEG cannot be prepared/uploaded first and rejected only after Storage has seen it.
-    override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> =
-        AppResult.Failure(GroupError.EncryptionUnavailable)
+    /** Never write the new title to a relay group row, Room or a legacy system-message RPC.
+     * An independently verified native sender publishes it as a bound MLS application event;
+     * an unavailable vault, server route, role or signer stops before preparing any ciphertext. */
+    override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> {
+        val normalized = normalizedMlsGroupTitle(title) ?: return AppResult.Failure(GroupError.InvalidTitle)
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        val sender = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val native = nativeGroups ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        val exists = try {
+            native.hasLocalGroup(userId, conversationId.value)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        if (!exists) return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val group = try {
+            remote.fetchGroup(conversationId.value) ?: return AppResult.Failure(GroupError.NotFound)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return AppResult.Failure(error.toGroupError())
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        if (group.conversationId != conversationId.value || group.conversationKind != ConversationKind.Group.value) {
+            return AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+        if (group.currentUserRole != ConversationRole.Admin.value) {
+            return AppResult.Failure(GroupError.PermissionDenied)
+        }
+        return when (val result = sender.sendGroupTitle(conversationId.value, normalized, userId)) {
+            is MlsTextSendOutcome.Confirmed -> {
+                if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+                refreshCachedGroup(conversationId.value, userId)
+                if (owner.userId.value == userId) AppResult.Success(Unit)
+                else AppResult.Failure(GroupError.SessionExpired)
+            }
+            is MlsTextSendOutcome.Failed -> AppResult.Failure(when (result.reason) {
+                MessageError.SessionExpired -> GroupError.SessionExpired
+                MessageError.VerificationRequired -> GroupError.VerificationRequired
+                MessageError.Network -> GroupError.Network
+                MessageError.ConfirmationUnknown -> GroupError.ConfirmationUnknown
+                MessageError.KeyChangedDuringSend -> GroupError.AwaitingEncryption
+                else -> GroupError.EncryptionUnavailable
+            })
+        }
+    }
 
     override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
         try {

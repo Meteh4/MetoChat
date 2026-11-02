@@ -11,6 +11,7 @@ import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -288,6 +289,19 @@ internal class MlsApplicationMessages(
     suspend fun sendText(conversationId: String, clientId: String, text: String): MlsTextSendOutcome =
         sendInline(conversationId, clientId, MessageContent.Text(text))
 
+    /** The title is a bound MLS application event, never a relay row, plaintext system event,
+     * Room draft or Storage upload. The group repository checks administrator status first;
+     * the same independent device verification and full-roster sender guard still apply here. */
+    suspend fun sendGroupTitle(
+        conversationId: String, title: String, expectedOwnerId: String,
+    ): MlsTextSendOutcome {
+        val normalized = normalizedMlsGroupTitle(title)
+            ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        return sendContent(conversationId, Uuid.random().toString(), MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", normalized),
+        ), null, emptyList(), media = false, expectedOwnerId = expectedOwnerId, groupTitle = true)
+    }
+
     /** Check the native trust policy *before* preparing or uploading a single media byte.
      * The final send repeats these checks after the upload; this is not an authorization token. */
     suspend fun preflightMediaUpload(conversationId: String, clientId: String): MessageError? {
@@ -347,7 +361,7 @@ internal class MlsApplicationMessages(
     private suspend fun sendContent(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
-        expectedOwnerId: String? = null,
+        expectedOwnerId: String? = null, groupTitle: Boolean = false,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (expectedOwnerId != null && userId != expectedOwnerId) {
@@ -370,6 +384,11 @@ internal class MlsApplicationMessages(
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
+            is MessageContent.System -> if (groupTitle && !media && replyTo == null && mentions.isEmpty() &&
+                plaintext.event.kind == GroupMembershipEvent.Kind.TitleChanged &&
+                plaintext.event.actorName.isEmpty() && plaintext.event.memberName.isEmpty() &&
+                plaintext.event.newTitle?.let { normalizedMlsGroupTitle(it) == it } == true
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             else -> if (media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId)) {
                 plaintext
             } else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)

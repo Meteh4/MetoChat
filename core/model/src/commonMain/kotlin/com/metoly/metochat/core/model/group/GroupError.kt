@@ -47,6 +47,14 @@ public sealed interface GroupError {
     @Serializable
     public data object AwaitingEncryption : GroupError
 
+    /** The native wire was committed; its relay outcome is ambiguous. Never assume it failed. */
+    @Serializable
+    public data object ConfirmationUnknown : GroupError
+
+    /** Compare every other installation's MLS code independently before sending group content. */
+    @Serializable
+    public data object VerificationRequired : GroupError
+
     /** The required native/metadata operation cannot be performed securely yet. */
     @Serializable
     public data object EncryptionUnavailable : GroupError

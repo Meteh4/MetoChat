@@ -20,6 +20,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.SealedContent
@@ -166,6 +167,38 @@ internal class MlsNativePreviewOpenerTest {
         val group = preview(kind = ConversationKind.Group)
         assertEquals("Opened only locally second line", opener().open(group).lastMessage?.text)
         assertNull(opener().open(group.copy(participants = emptyList())).lastMessage)
+    }
+
+    @Test
+    fun openedTitleSurvivesNewerMessagesWithoutTrustingTheRelayOrRoom() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Private family plans",
+        )))
+        val nextId = "66666666-6666-6666-6666-666666666667"
+        val nextClient = "55555555-5555-5555-5555-555555555557"
+        val next = remote.row(nextId, nextClient, chat, peer,
+            createdAt = Instant.parse("2026-12-08T14:01:00Z"), deliveryOrder = 2)
+        native.incomingContent[nextId] = SealedContent.encodeMls(
+            MessageContent.Text("newer line"), SealedContent.Context(chat, nextClient))
+        native.stage(me, next)
+        native.complete(me, next)
+        val source = preview(kind = ConversationKind.Group).copy(
+            title = "Forged relay title", groupPhotoPath = "relay/photo.jpg")
+        val opened = opener().open(source)
+        assertEquals("Private family plans", opened.title)
+        assertEquals("newer line", opened.lastMessage?.text)
+        assertNull(opened.groupPhotoPath)
+        assertEquals("Forged relay title", source.title)
+    }
+
+    @Test
+    fun malformedNativeTitleCannotReviveARelayTitle() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "forged actor", "", "Private family plans",
+        )))
+        val opened = opener().open(preview(kind = ConversationKind.Group))
+        assertNull(opened.title)
+        assertNull(opened.lastMessage)
     }
 
     @Test

@@ -7,6 +7,9 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.conversation.MlsNativePreviewOpener
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.toMessage
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
@@ -28,6 +31,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
@@ -61,6 +65,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         nativeGroups: MlsNativeApplicationStore? = null,
         nativePreviews: MlsNativePreviewOpener? = null,
         groupRemote: GroupRemoteDataSource = NoGroupRemote(),
+        mlsMessages: MlsApplicationMessages? = null,
     ) = OfflineFirstGroupRepository(
         remote = groupRemote, // All other legacy group RPCs throw in these tests.
         media = FakeMediaRemoteDataSource(),
@@ -73,6 +78,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         mlsRouting = MlsRoutingGate(routingRemote, owner),
         nativeGroups = nativeGroups,
         nativePreviews = nativePreviews,
+        mlsMessages = mlsMessages,
     )
 
     @Test
@@ -157,6 +163,62 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
             repo.updateMemberRole(chatId, UserId("peer"), ConversationRole.Admin))
         assertEquals(listOf(chatId.value), routingRemote.checked) // Positive MLS routing is sticky.
+    }
+
+    @Test
+    fun renamedMlsGroupUsesNativeSenderWithoutWritingItsTitleToServerOrRoom() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")
+        val transport = FakeMlsApplicationRemote(userId, "test-group")
+        val checked: suspend (String, String) -> Boolean = { user, chat -> user == userId && chat == chatId.value }
+        val sender = MlsApplicationMessages(native, transport,
+            MlsApplicationDelivery(native, transport, owner, checked), owner, backgroundScope, checked)
+        val groupRemote = GroupPages(listOf(groupRow(0, "Untrusted old server title")
+            .copy(conversationId = chatId.value, currentUserRole = "admin")))
+        val result = repository(nativeGroups = native, groupRemote = groupRemote,
+            mlsMessages = sender).renameGroup(chatId, "  Private family plans  ")
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(1, transport.sent.size)
+        assertEquals(1, native.prepareCalls)
+        assertNull(cached.get(chatId.value)?.title)
+        assertEquals("Private family plans", (native.history(userId, chatId.value, null, 1)
+            .single().toMessage(chatId.value)
+            .content as MessageContent.System).event.newTitle)
+    }
+
+    @Test
+    fun renamedMlsGroupWaitsForVerificationWithoutTouchingLegacyWriters() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")
+        val transport = FakeMlsApplicationRemote(userId, "test-group")
+        val neverVerified: suspend (String, String) -> Boolean = { _, _ -> false }
+        val sender = MlsApplicationMessages(native, transport,
+            MlsApplicationDelivery(native, transport, owner, neverVerified), owner, backgroundScope, neverVerified)
+        val groupRemote = GroupPages(listOf(groupRow(0, "Untrusted title")
+            .copy(conversationId = chatId.value, currentUserRole = "admin")))
+        val result = repository(nativeGroups = native, groupRemote = groupRemote,
+            mlsMessages = sender).renameGroup(chatId, "Private family plans")
+        assertEquals(AppResult.Failure(GroupError.VerificationRequired), result)
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), transport.sent)
+        assertNull(cached.get(chatId.value))
+    }
+
+    @Test
+    fun nonAdministratorCannotPrepareAnMlsGroupRename() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "alice-phone-01", "test-group")
+        val transport = FakeMlsApplicationRemote(userId, "test-group")
+        val checked: suspend (String, String) -> Boolean = { _, _ -> true }
+        val sender = MlsApplicationMessages(native, transport,
+            MlsApplicationDelivery(native, transport, owner, checked), owner, backgroundScope, checked)
+        val remote = GroupPages(listOf(groupRow(0, "Untrusted title")
+            .copy(conversationId = chatId.value, currentUserRole = "member")))
+        assertEquals(AppResult.Failure(GroupError.PermissionDenied),
+            repository(nativeGroups = native, groupRemote = remote,
+                mlsMessages = sender).renameGroup(chatId, "Private plans"))
+        assertEquals(0, native.prepareCalls)
+        assertEquals(emptyList(), transport.sent)
     }
 
     @Test
@@ -265,6 +327,35 @@ internal class OfflineFirstGroupCreationSecurityTest {
     }
 
     @Test
+    fun searchMatchesOnlyTheNativeOpenedGroupTitleWithoutPersistingIt() = runTest {
+        val id = groupId(0)
+        routingRemote.protectedConversations += id
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        native.groupConversations = setOf(id)
+        val row = FakeMlsApplicationRemote(userId, "test-group").row(
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            id, userId,
+        )
+        native.incomingContent[row.id] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, "", "", "Private plans"),
+        ), SealedContent.Context(id, row.clientId))
+        native.stage(userId, row)
+        native.complete(userId, row)
+        val e2ee = E2eeKeyManager(CryptoPlatform(), FakeDeviceKeyRemoteDataSource(),
+            cached::get, FakeMetadataDao(), owner, backgroundScope)
+        val opener = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2ee, owner), network,
+            MlsRoutingGate(routingRemote, owner))
+        val repo = repository(native, opener, GroupPages(listOf(groupRow(0, "Forged public title"))))
+        val matches = assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("private", null)).data.items
+        assertEquals(listOf("Private plans"), matches.map { it.title })
+        assertNull(cached.get(id)?.title)
+        assertEquals(emptyList(), assertIs<AppResult.Success<SearchPage<ConversationPreview, ConversationCursor>>>(
+            repo.searchGroups("forged", null)).data.items)
+    }
+
+    @Test
     fun searchNeverMatchesAServerSuppliedTitleForAMlsGroup() = runTest {
         val remote = GroupPages(listOf(
             groupRow(0, "Private server-supplied MLS name"),
@@ -302,6 +393,9 @@ internal class OfflineFirstGroupCreationSecurityTest {
     private class GroupPages(private val rows: List<ConversationPreviewDto>) : GroupRemoteDataSource by NoGroupRemote() {
         val requests = mutableListOf<ConversationCursorDto?>()
         var afterFetch: (() -> Unit)? = null
+
+        override suspend fun fetchGroup(conversationId: String): ConversationPreviewDto? =
+            rows.singleOrNull { it.conversationId == conversationId }
 
         override suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> {
             requests += before

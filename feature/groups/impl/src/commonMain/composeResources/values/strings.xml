@@ -60,6 +60,8 @@
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
     <string name="groups_error_encryption_unavailable">This secure group action could not finish. The app will not fall back to an unencrypted change.</string>
+    <string name="groups_error_verification_required">Compare the security codes of every other installation, including yours, before changing the group name.</string>
+    <string name="groups_error_confirmation_unknown">The name change may have succeeded. Refresh this group before trying again.</string>
     <string name="groups_settings_summary">%1$s · %2$s</string>
     <string name="groups_admin_count_one">1 administrator</string>
     <string name="groups_admin_count_many">%1$d administrators</string>

@@ -21,6 +21,8 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_error_session
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_too_many_members
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_encryption_unavailable
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_verification_required
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_confirmation_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_awaiting_encryption
 import com.metoly.metochat.core.model.friend.FriendError
 import org.jetbrains.compose.resources.StringResource
@@ -38,6 +40,8 @@ internal fun GroupError.message(): StringResource = when (this) {
     GroupError.SessionExpired -> Res.string.groups_error_session
     GroupError.Network -> Res.string.groups_error_network
     GroupError.AwaitingEncryption -> Res.string.groups_error_awaiting_encryption
+    GroupError.VerificationRequired -> Res.string.groups_error_verification_required
+    GroupError.ConfirmationUnknown -> Res.string.groups_error_confirmation_unknown
     GroupError.EncryptionUnavailable -> Res.string.groups_error_encryption_unavailable
     GroupError.Unknown -> Res.string.groups_error_unknown
 }

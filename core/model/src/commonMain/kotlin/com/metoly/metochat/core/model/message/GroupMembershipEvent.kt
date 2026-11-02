@@ -4,12 +4,14 @@ package com.metoly.metochat.core.model.message
 
 import kotlinx.serialization.Serializable
 
-/** A server-recorded change to a group's membership. */
+/** Legacy membership event or native-authenticated MLS group-title event. */
 @Serializable
 public data class GroupMembershipEvent(
     val kind: Kind,
     val actorName: String,
     val memberName: String,
+    /** MLS-only title change. Never copied to a relay conversation row or legacy system event. */
+    val newTitle: String? = null,
 ) {
     @Serializable
     public enum class Kind {
@@ -21,5 +23,8 @@ public data class GroupMembershipEvent(
 
         /** [memberName] left the group themselves. */
         MemberLeft,
+
+        /** Authenticated MLS application event; the new title is encrypted inside [newTitle]. */
+        TitleChanged,
     }
 }

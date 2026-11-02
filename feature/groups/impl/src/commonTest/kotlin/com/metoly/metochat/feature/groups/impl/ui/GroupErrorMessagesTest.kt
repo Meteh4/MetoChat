@@ -10,6 +10,8 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_encryption_unavailable
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_awaiting_encryption
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_verification_required
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_confirmation_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_network
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,6 +39,14 @@ class GroupErrorMessagesTest {
         assertEquals(Res.string.groups_error_awaiting_encryption,
             GroupError.AwaitingEncryption.message())
         assertEquals(Res.string.groups_error_network, GroupError.Network.message())
+    }
+
+    @Test
+    fun `a group title change asks for independent device verification`() {
+        assertEquals(Res.string.groups_error_verification_required,
+            GroupError.VerificationRequired.message())
+        assertEquals(Res.string.groups_error_confirmation_unknown,
+            GroupError.ConfirmationUnknown.message())
     }
 
     @Test

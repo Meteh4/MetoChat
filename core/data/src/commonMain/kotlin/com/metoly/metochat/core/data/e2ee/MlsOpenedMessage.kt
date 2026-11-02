@@ -6,6 +6,7 @@ import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
@@ -37,7 +38,14 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         is MessageContent.Image, is MessageContent.MultiImage, is MessageContent.Video,
         is MessageContent.Audio, is MessageContent.AudioFile, is MessageContent.Document ->
             value.takeIf { MlsMediaContent.valid(it, conversationId, senderId, clientId) }
-        else -> null // Forged system event, unimplemented poll ballot or unknown content.
+        is MessageContent.System -> value.takeIf {
+            val event = it.event
+            event.kind == GroupMembershipEvent.Kind.TitleChanged &&
+                event.actorName.isEmpty() && event.memberName.isEmpty() &&
+                event.newTitle?.let { title -> normalizedMlsGroupTitle(title) == title } == true &&
+                opened.replyTo == null && opened.mentions.isEmpty()
+        }
+        else -> null // Forged membership event, unimplemented poll ballot or unknown content.
     } ?: throw MlsContentRejected()
     if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
         opened.mentions.distinct().size != opened.mentions.size ||
@@ -49,6 +57,10 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         content = checked, sentAt = createdAt, replyTo = opened.replyTo,
         mentions = opened.mentions, isStarred = isStarred,
     )
+}
+
+internal fun normalizedMlsGroupTitle(value: String): String? = value.trim().takeIf { title ->
+    title.length in 1..64 && title.none { it in '\u0000'..'\u001F' || it == '\u007F' }
 }
 
 internal const val MAX_MLS_LOCATION_LABEL: Int = 200

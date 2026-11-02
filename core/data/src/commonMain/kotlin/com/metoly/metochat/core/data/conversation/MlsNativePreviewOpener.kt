@@ -4,6 +4,8 @@ package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationStore
+import com.metoly.metochat.core.data.e2ee.MlsOpenedApplicationMessage
+import com.metoly.metochat.core.data.e2ee.MlsHistoryCursor
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.e2ee.toMessage
@@ -13,6 +15,8 @@ import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.kind
 import kotlinx.coroutines.CancellationException
 
@@ -56,10 +60,15 @@ internal class MlsNativePreviewOpener(
         // A native history entry is verified and completed in the SQLCipher/MLS store, then its
         // bound v2 content is checked by the exact decoder the chat timeline uses. Server list
         // fields (including an old Room plaintext body) are never used to create this preview.
-        val last = try {
-            val rows = store.history(userId, conversation.id.value, before = null, limit = 1)
-            if (rows.size > 1) throw IllegalStateException("Invalid native preview history page")
-            rows.singleOrNull()?.toMessage(conversation.id.value)
+        val (last, openedTitle) = try {
+            val limit = if (conversation.kind == ConversationKind.Group) TITLE_PAGE_SIZE else 1
+            val rows = store.history(userId, conversation.id.value, before = null, limit = limit)
+            if (rows.size > limit) throw IllegalStateException("Invalid native preview history page")
+            val recent = rows.firstOrNull()?.toMessage(conversation.id.value)
+            val title = if (conversation.kind == ConversationKind.Group) {
+                latestAuthenticatedTitle(store, userId, conversation.id.value, rows)
+            } else null
+            recent to title
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -67,13 +76,35 @@ internal class MlsNativePreviewOpener(
             return conversation.withoutUntrustedMlsMetadata()
         }
         ensureOwner(userId)
-        if (last == null) return conversation.withoutUntrustedMlsMetadata()
-        if (!senderBelongsToConversation(last, conversation, userId)) {
-            return conversation.withoutUntrustedMlsMetadata()
+        val shown = last?.takeIf { senderBelongsToConversation(it, conversation, userId) }
+            ?.toPreview(userId)
+        return conversation.withoutUntrustedMlsMetadata(shown, openedTitle)
+    }
+
+    /** The title is never read from the relay, Room or widget JSON. Old native history stays
+     * authenticated at its original epoch even if its author has since left. Bound the scan so
+     * a very long or damaged history cannot stall a group-list frame; absent title stays generic. */
+    private suspend fun latestAuthenticatedTitle(
+        store: MlsNativeApplicationStore, userId: String, conversationId: String,
+        firstPage: List<MlsOpenedApplicationMessage>,
+    ): String? {
+        var page = firstPage
+        var before: MlsHistoryCursor? = null
+        repeat(MAX_TITLE_PAGES) { index ->
+            if (index > 0) page = store.history(userId, conversationId,
+                before = before ?: return null, limit = TITLE_PAGE_SIZE)
+            if (page.size > TITLE_PAGE_SIZE) throw IllegalStateException("Invalid MLS title page")
+            for (row in page) {
+                val message = row.toMessage(conversationId)
+                val event = (message.content as? MessageContent.System)?.event
+                if (event?.kind == GroupMembershipEvent.Kind.TitleChanged) return event.newTitle
+            }
+            if (page.size < TITLE_PAGE_SIZE) return null
+            val oldest = page.last()
+            before = MlsHistoryCursor(oldest.createdAt, oldest.messageId)
+            ensureOwner(userId)
         }
-        val shown = last.toPreview(userId)
-        ensureOwner(userId)
-        return conversation.withoutUntrustedMlsMetadata(shown)
+        return null
     }
 
     /** No local group is not proof of a legacy chat (e.g. an unjoined MLS device). The server
@@ -85,14 +116,14 @@ internal class MlsNativePreviewOpener(
         return legacy(conversation, userId)
     }
 
-    /** MLS group titles/photos are not authenticated by the server's list row. The current
-     * native protocol has no encrypted metadata event yet; show no title/photo rather than
-     * relabeling a verified group with a server-authored value. Legacy groups retain theirs. */
+    /** Only a native-authenticated MLS title event can name a protected group. The photo still
+     * has no encrypted metadata event and must never come from a relay/Room field. */
     private fun ConversationPreview.withoutUntrustedMlsMetadata(
         openedLastMessage: LastMessagePreview? = null,
+        openedTitle: String? = null,
     ): ConversationPreview = copy(
         lastMessage = openedLastMessage,
-        title = if (kind == ConversationKind.Group) null else title,
+        title = if (kind == ConversationKind.Group) openedTitle else title,
         groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
     )
 
@@ -134,5 +165,7 @@ internal class MlsNativePreviewOpener(
     private companion object {
         val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
         const val MAX_TEXT_LENGTH: Int = 160
+        const val TITLE_PAGE_SIZE: Int = 100
+        const val MAX_TITLE_PAGES: Int = 5
     }
 }

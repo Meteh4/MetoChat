@@ -505,8 +505,20 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       decrypt/share and forwarding likewise refuse a stale Room row unless the route is
       explicitly legacy, while authenticated native history remains readable offline. Race and
       stale-cache regressions were written but NOT run.
-      Encrypted MLS group metadata is NOT implemented yet, so an MLS group still has no
-      searchable title or photo; device tests have not run here.
+      MLS group photo metadata is still unavailable; device tests have not run here.
+    - [x] **Code written (Kotlin/device tests not run):** an MLS-only group rename now checks the
+      local native group, explicit MLS route, signed-in owner and current administrator role before
+      sending a normalized 1–64 character title as a conversation/client-bound MLS application
+      event via the protected outbox. Generic inline/system sends still reject it; the receive
+      decoder rejects malformed or forged membership events, unbound titles, replies and mentions.
+      Group lists, detail and on-device title search project the most recent opened native title
+      from bounded SQLCipher history into memory only; relay/Room titles still remain blank for
+      MLS groups. A missing independent device comparison refuses preparation with a distinct UI
+      error, not a legacy RPC fallback. Kotlin sender, repository, preview and UI regressions are
+      written but NOT run. This is only partial encrypted group metadata: named group creation,
+      group photos, a persistent title index for histories beyond 500 entries, authenticated
+      administrator authorization on recipients, live multi-device interoperability and the
+      closed product send gate remain open. Do not count this as complete T12 acceptance.
     - [x] **Code written (Kotlin/device tests not run):** forwarding a native-authenticated MLS
       text, location or bundled sticker to another MLS chat generates a fresh conversation-bound
       ciphertext and drops the source quote/mentions. File-bearing MLS image/album, video,
