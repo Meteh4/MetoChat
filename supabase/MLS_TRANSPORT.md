@@ -116,11 +116,11 @@ client-ID-bound MLS title sender and idempotent MLS-from-birth RPC. No UI succes
 until the native history contains the exact acknowledged title. It never drops the name to
 create an unnamed legacy group; an absent vault, activation/verification wait or uncertain
 confirmation leaves a retryable protected intent and reports an error. The foreground lifecycle
-retries it under the same account and installation. An admin removal or single-friend addition
-reserves a native Commit intent before the role-checked, no-plaintext mutation RPC and uses the
-common feed/ACK/activation retry. A separate admin-authorized role-only path changes no MLS
-tree or content. Multi-selection, self-leave and plaintext group-title/photo upload remain
-blocked. Protected rename likewise prepares a bound MLS event only after native group, MLS
+retries it under the same account and installation. An admin removal or single-/multi-friend
+addition reserves a native Commit intent before the role-checked, no-plaintext mutation RPC
+and uses the common feed/ACK/activation retry. A separate admin-authorized role-only path
+changes no MLS tree or content. Self-leave and plaintext group-photo upload remain blocked.
+Protected rename likewise prepares a bound MLS event only after native group, MLS
 routing, admin and independent sender-verification checks; opened titles are projected in memory
 from owner-bound SQLCipher, never relay/Room title. The v12 native opaque-reference index now
 looks up authenticated title records beyond the former 500-message preview scan, skips locally
@@ -161,8 +161,22 @@ independent device identity proof. The native verification gate still blocks sen
   PGlite suite passed, including the two-installation target, permission denial, exact retry,
   rival claim, Welcome/ACK/activation and pre-join access boundary. SQL cannot verify the
   opaque bytes are a signed OpenMLS Commit or attest the local reservation/real human identity.
-  The Kotlin group UI allows exactly one friend via that reservation; it has NOT been compiled
-  or exercised on a device. This migration has NOT been deployed.
+  The original single-friend Kotlin path remains supported; the batch extension described
+  below supersedes its former one-person picker. It has NOT been compiled or exercised on a
+  device. This migration has NOT been deployed.
+- `20270103120000_mls_atomic_group_multi_add.sql`: the authenticated admin can plan a
+  canonical set of two or more accepted friends with every enrolled installation, then use ONE
+  owner-bound native Commit reservation and ONE atomic participant mutation to add all of them.
+  The single-target route stays available. The existing protected addition ledger binds the
+  sorted account IDs, old/new rosters, epoch, author/device and revision increment by target
+  count; the KeyPackage claim guard admits only the frozen target devices for the same Commit.
+  An unknown RPC reply retries that identical Commit, not a new plan or partial participant
+  insert. The common Commit/Welcome feed and ACK/activation path is unchanged. The picker and
+  repository pass their entire selection to the Kotlin coordinator, but Kotlin/native builds
+  and product multi-device tests have NOT run. The isolated real-migration SQL test and full
+  manual PGlite chain passed 22/22 groups; this does NOT attest MLS signatures or live
+  PostgreSQL concurrency. This migration has NOT been deployed. `verify_before_send` remains
+  closed; no plaintext group system event or independent device approval is introduced.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
@@ -269,10 +283,10 @@ cursor. Product KMP retries lost recipient ACKs and sender activation without cr
 Commit. A fresh installation's successor Welcome can now be opened on the same native store,
 with rollback-safe first-observed pins, a shared cursor and retryable target ACK. A v8 local
 Commit intent survives partial claims, and changed-roster native sender/receiver code keeps
-historical messages bound to their OWN signed epoch roster. The common product feed and retry
-coordinator are wired, but server group mutation UI, independent identity verification,
-concurrent Commit resolution and cross-platform build/device tests remain missing. Admin
-removal, one-account addition and role-only changes have protected product triggers; self-leave,
+historical messages bound to their OWN signed epoch roster. The common product feed, retry
+coordinator and admin group mutation UI are wired in source, but independent identity
+verification, concurrent Commit resolution and cross-platform build/device tests remain missing.
+Admin removal, single-/multi-account addition and role-only changes have protected product triggers; self-leave,
 independent verification and encrypted photo still fail closed. Named group creation and encrypted
 rename are wired in source, but cannot send with the current closed verification gate. Recipients
 now bind historical administrator authorization to a server-frozen send-time role snapshot and

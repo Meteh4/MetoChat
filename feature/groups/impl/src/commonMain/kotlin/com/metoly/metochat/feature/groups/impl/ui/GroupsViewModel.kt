@@ -623,12 +623,12 @@ internal class GroupsViewModel(
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage || !manageUi.isAddingMembers || manageUi.isSavingMembers) return
         val friend = manageUi.friends.firstOrNull { it.id == friendId }
-        // One account per native MLS Commit. Replacing a choice never partially sends an
-        // earlier selection to the server; the repository enforces the same limit independently.
+        // Keep the whole selection until confirmation: the repository reserves one native MLS
+        // Commit for all chosen accounts and never sends a partial subset to the server.
         updateManage {
             copy(selectedFriends = when {
-                friendId in selectedFriends -> emptyMap()
-                friend != null -> mapOf(friendId to friend)
+                friendId in selectedFriends -> selectedFriends - friendId
+                friend != null && selectedFriends.size < 99 -> selectedFriends + (friendId to friend)
                 else -> selectedFriends
             })
         }

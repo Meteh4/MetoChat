@@ -179,6 +179,74 @@ fn second_epoch_transition_adds_new_device_and_welcome_cannot_import_old_keys() 
 }
 
 #[test]
+fn one_native_commit_adds_two_accounts_and_three_installations_with_one_welcome() {
+    let fixture = Fixture::new();
+    let group = initial_group(&fixture).group_id;
+    let carol = [0x55; 16];
+    let dave = [0x66; 16];
+    let newcomers = [
+        Device::new(fixture._directory.path(), "carol-phone", carol, 0x95, "carol-phone-01", 3),
+        Device::new(fixture._directory.path(), "carol-tablet", carol, 0x96, "carol-tablet-02", 3),
+        Device::new(fixture._directory.path(), "dave-phone", dave, 0x97, "dave-phone-01", 6),
+    ];
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let packages: Vec<_> = newcomers.iter().map(|device|
+        device.store.generate_packages(1, now + 3600, now).unwrap().remove(0)).collect();
+    let mut roster = fixture.members.clone();
+    roster.extend(newcomers.iter().map(|device| device.member.clone()));
+    let intent = MembershipIntent { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, from_epoch: 1, from_revision: REVISION, to_revision: REVISION + 2,
+        to_roster: roster.clone() };
+    assert_eq!(fixture.alice.store.reserve_membership(&intent), Ok(intent.clone()));
+    let reopened = fixture.alice.reopen();
+    assert_eq!(reopened.pending_memberships(), Ok(vec![intent.clone()]));
+    let mut changed = intent.clone();
+    changed.to_roster.pop();
+    assert_eq!(reopened.reserve_membership(&changed), Err(MembershipError::Conflict),
+        "a lost reply cannot replace the reserved account set or Commit");
+    let claimed: Vec<_> = newcomers.iter().zip(packages.iter()).map(|(device, package)|
+        ClaimedPackage { target: PackageTarget {
+            member: device.member.clone(), package_ref: package.reference,
+        }, wire: package.wire.clone() }).collect();
+    let prepared = reopened.prepare_membership(CONVERSATION, &claimed).unwrap();
+    assert_eq!(prepared.intent, intent);
+    assert_eq!(prepared.recipients.len(), 3);
+    assert!(prepared.welcome_wire.is_some(), "one Commit carries one Welcome for all new leaves");
+    assert_eq!(reopened.prepare_membership(CONVERSATION, &claimed), Ok(prepared.clone()),
+        "recovery reuses the same native Commit and Welcome bytes");
+
+    let row = MembershipDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, sender_id: ALICE, sender_device_id: &fixture.alice.member.device_id,
+        from_epoch: 1, to_epoch: 2, from_revision: REVISION, to_revision: REVISION + 2,
+        from_roster: &fixture.members, to_roster: &roster,
+        commit_wire: &prepared.commit_wire, wire_version: 1, delivery_order: 15 };
+    for old in [&fixture.bob, &fixture.tablet] {
+        assert_eq!(old.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+        assert_eq!(old.store.epoch_snapshot(CONVERSATION, group, 2).unwrap().members.len(), 6);
+    }
+    assert_eq!(reopened.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    for (device, package) in newcomers.iter().zip(packages.iter()) {
+        let welcome = EpochWelcomeDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+            group_id: group, sender_id: ALICE,
+            sender_device_id: &fixture.alice.member.device_id,
+            from_epoch: 1, to_epoch: 2, from_revision: REVISION, to_revision: REVISION + 2,
+            from_roster: &fixture.members, to_roster: &roster,
+            own_package_ref: package.reference, welcome_wire: prepared.welcome_wire.as_ref().unwrap(),
+            wire_version: 1, delivery_order: 15 };
+        assert_eq!(device.store.accept_epoch_welcome(&welcome), Ok(JoinOutcome::Applied));
+        let signed = device.store.epoch_snapshot(CONVERSATION, group, 2).unwrap();
+        assert_eq!(signed.members.len(), 6);
+        assert_eq!(signed.revision, REVISION + 2);
+    }
+    assert_eq!(reopened.mark_membership_activated(CONVERSATION, ADD), Ok(()));
+    assert!(reopened.pending_memberships().unwrap().is_empty());
+    let comparison = reopened.local_comparison_snapshot(CONVERSATION).unwrap();
+    assert_eq!(comparison.roster, roster);
+    assert!(comparison.checked.iter().all(|checked| !checked),
+        "a signed batch Commit must never independently approve new identities");
+}
+
+#[test]
 fn historical_ciphertext_remains_bound_to_old_signed_roster_after_device_removal() {
     let fixture = Fixture::new();
     let group = initial_group(&fixture).group_id;

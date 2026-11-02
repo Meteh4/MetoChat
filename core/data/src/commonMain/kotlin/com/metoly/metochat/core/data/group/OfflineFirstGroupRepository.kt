@@ -513,14 +513,15 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
-    // One account per durable MLS Commit. Do not partially apply a multi-selection: an
-    // unverified or missing recipient installation must block the entire proposed change.
-    // The server sees no plaintext member-added system message, and the native Welcome remains
-    // an unverified first contact until an independent out-of-band trust ceremony exists.
+    // All selected accounts share ONE durable MLS Commit and one atomic server mutation.
+    // A missing or unenrolled target installation blocks the entire proposal; newly joined
+    // signers remain unverified, so application sends stay separately gated. No partial adds,
+    // plaintext member-added system events or automatic first-contact approval.
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> {
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
-        if (memberIds.size != 1 || memberIds.single().value == userId) {
+        val targets = memberIds.map(UserId::value)
+        if (targets.size !in 1..99 || targets.distinct().size != targets.size || userId in targets) {
             return AppResult.Failure(GroupError.EncryptionUnavailable)
         }
         val coordinator = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
@@ -537,7 +538,7 @@ internal class OfflineFirstGroupRepository(
         }
         if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
         if (role != ConversationRole.Admin.value) return AppResult.Failure(GroupError.PermissionDenied)
-        return when (coordinator.addGroupMember(conversationId.value, memberIds.single().value)) {
+        return when (coordinator.addGroupMembers(conversationId.value, targets)) {
             is MlsEpochRotationOutcome.Activated -> {
                 refreshCachedGroup(conversationId.value, userId)
                 AppResult.Success(Unit)

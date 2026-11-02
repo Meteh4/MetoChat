@@ -136,9 +136,43 @@ class GroupsPresenceViewModelTest {
             assertFalse(updatedDialog.friends.single { it.id == "leo" }.isOnline)
         }
 
+    @Test
+    fun `group picker passes every selected friend in one add call`() = runTest(dispatcher) {
+        val group = ConversationPreview(
+            id = ConversationId("design-circle"),
+            kind = ConversationKind.Group,
+            title = "Design Circle",
+            currentUserRole = ConversationRole.Admin,
+            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
+        )
+        val calls = mutableListOf<List<UserId>>()
+        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
+            onAddMembers = { id, members ->
+                assertEquals(group.id, id)
+                calls += members
+                AppResult.Success(Unit)
+            })
+        backgroundScope.launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+        viewModel.onAction(GroupsAction.ToggleAddMembers)
+        advanceUntilIdle()
+        viewModel.onAction(GroupsAction.ToggleAddFriend(riley.id.value))
+        viewModel.onAction(GroupsAction.ToggleAddFriend(sana.id.value))
+        advanceUntilIdle()
+        val selected = viewModel.state.value.dialog as GroupDialogUi.Manage
+        assertEquals(setOf(riley.id.value, sana.id.value), selected.selectedFriendIds)
+        viewModel.onAction(GroupsAction.ConfirmAddMembers)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf(riley.id, sana.id)), calls)
+        val completed = viewModel.state.value.dialog as GroupDialogUi.Manage
+        assertFalse(completed.isAddingMembers)
+        assertTrue(completed.selectedFriendIds.isEmpty())
+    }
+
     private fun createViewModel(
         groupPreview: ConversationPreview,
         onlineUsers: MutableStateFlow<Set<UserId>>,
+        onAddMembers: suspend (ConversationId, List<UserId>) -> EmptyResult<GroupError> = { _, _ -> error("Unused") },
     ): GroupsViewModel {
         val groupRepository = object : GroupRepository {
             override fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>> =
@@ -159,7 +193,7 @@ class GroupsPresenceViewModelTest {
             override suspend fun addMembers(
                 conversationId: ConversationId,
                 memberIds: List<UserId>,
-            ): EmptyResult<GroupError> = error("Unused")
+            ): EmptyResult<GroupError> = onAddMembers(conversationId, memberIds)
             override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> =
                 error("Unused")
             override suspend fun updateMemberRole(

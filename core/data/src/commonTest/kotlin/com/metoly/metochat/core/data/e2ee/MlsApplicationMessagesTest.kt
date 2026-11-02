@@ -2257,6 +2257,12 @@ internal class MlsApplicationMessagesTest {
         val commits = mutableListOf<String>()
         var plans = 0
         val addition = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun planBatch(senderDeviceId: String, conversationId: String,
+                targetUserIds: List<String>): MlsGroupAdditionPlanDto = error("No batch requested")
+            override suspend fun addMembers(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                targetUserIds: List<String>, toRoster: List<MlsWireRecipientDto>): Boolean =
+                error("No batch requested")
             override suspend fun plan(senderDeviceId: String, conversationId: String,
                 targetUserId: String): MlsGroupAdditionPlanDto {
                 assertEquals(carol, targetUserId)
@@ -2316,6 +2322,139 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun multiAccountAdditionReservesOneNativeCommitAndRetriesOnlyItsExactTargetSet() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val dave = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        val next = old + listOf(
+            MlsWireRecipientDto(carol, 1, "carol-phone-01", "key-three",
+                "metochat:mls:v1:$carol:carol-phone-01"),
+            MlsWireRecipientDto(carol, 1, "carol-tablet-02", "key-four",
+                "metochat:mls:v1:$carol:carol-tablet-02"),
+            MlsWireRecipientDto(dave, 1, "dave-phone-01", "key-five",
+                "metochat:mls:v1:$dave:dave-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val mutations = mutableListOf<String>()
+        var plans = 0
+        val addition = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun plan(senderDeviceId: String, conversationId: String,
+                targetUserId: String): MlsGroupAdditionPlanDto = error("No partial single add")
+            override suspend fun addMember(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int, targetUserId: String,
+                toRoster: List<MlsWireRecipientDto>): Boolean = error("No partial single add")
+            override suspend fun planBatch(senderDeviceId: String, conversationId: String,
+                targetUserIds: List<String>): MlsGroupAdditionPlanDto {
+                assertEquals(listOf(carol, dave), targetUserIds)
+                assertEquals(null, membership.reserved)
+                plans++
+                return MlsGroupAdditionPlanDto(groupId, 1, 1, 3, old, next)
+            }
+            override suspend fun addMembers(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                targetUserIds: List<String>, toRoster: List<MlsWireRecipientDto>): Boolean {
+                assertEquals(listOf(carol, dave), targetUserIds)
+                assertEquals(next, toRoster)
+                assertEquals(1L, fromEpoch)
+                assertEquals(1, fromRevision)
+                assertEquals(membership.reserved?.intent?.commitId, commitId,
+                    "native reservation MUST precede the atomic participant mutation")
+                mutations += commitId
+                if (mutations.size == 1) {
+                    directory.rows = next.map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                        it.deviceId, it.signatureKey, it.credentialIdentity, 3) }
+                    error("server added both accounts but its reply vanished")
+                }
+                return true
+            }
+        }
+        val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory,
+            groupAdditionRemote = addition)
+        assertEquals(MlsEpochRotationOutcome.Unavailable,
+            service.addGroupMembers(conversation, listOf(carol, carol)))
+        assertEquals(0, plans)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMembers(conversation, listOf(dave, carol)))
+        assertEquals(1, plans)
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(3, membership.reserved?.intent?.toMembershipRevision)
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.addGroupMembers(conversation, listOf(carol, "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")),
+            "a different selection must not repurpose the reserved native Commit")
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMembers(conversation, listOf(carol, dave)))
+        assertEquals(1, plans)
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(2, mutations.size)
+        assertEquals(mutations.first(), mutations.last())
+
+        // A concurrent, already-activated roster is not proof of the user's selection.
+        // This pending Commit added Carol and Dave, NOT old participant Bob and Carol.
+        membership.preparedForRecovery = MlsProtectedMembership(alice, MlsPreparedEpochCommitDto(
+            conversation, mutations.first(), device, 1, groupId, 3, next,
+            fromMembershipRevision = 1, fromRoster = old, commitWire = "opaque-test-commit",
+        ))
+        remote.current = MlsConversationStateDto(true, groupId, 2, 3, next)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.addGroupMembers(conversation, listOf(bob, carol)))
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.addGroupMembers(conversation, listOf(dave, carol)))
+        assertEquals(2, mutations.size, "activation recovery cannot mutate participants again")
+    }
+
+    @Test
+    fun multiAccountAdditionRejectsAReplacedSignerWithoutReservingOrMutating() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val dave = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, old)
+        val directory = FakeMlsDirectory().apply {
+            rows = old.map { MlsDeviceDirectoryRowDto(it.userId, it.revision, it.deviceId,
+                it.signatureKey, it.credentialIdentity, 1) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        val tampered = old.map { if (it.userId == bob) it.copy(signatureKey = "replacement") else it } +
+            listOf(carol, dave).map { MlsWireRecipientDto(it, 1, "phone", "new-$it",
+                "metochat:mls:v1:$it:phone") }
+        var mutationCalls = 0
+        val addition = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun plan(senderDeviceId: String, conversationId: String,
+                targetUserId: String): MlsGroupAdditionPlanDto = error("No single add")
+            override suspend fun addMember(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int, targetUserId: String,
+                toRoster: List<MlsWireRecipientDto>): Boolean = error("No single add")
+            override suspend fun planBatch(senderDeviceId: String, conversationId: String,
+                targetUserIds: List<String>): MlsGroupAdditionPlanDto =
+                MlsGroupAdditionPlanDto(groupId, 1, 1, 3, old, tampered)
+            override suspend fun addMembers(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                targetUserIds: List<String>, toRoster: List<MlsWireRecipientDto>): Boolean {
+                mutationCalls++
+                return true
+            }
+        }
+        val outcome = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory,
+            groupAdditionRemote = addition).addGroupMembers(conversation, listOf(carol, dave))
+        assertEquals(MlsEpochRotationOutcome.Conflict, outcome)
+        assertEquals(0, membership.reservationCalls)
+        assertEquals(0, mutationCalls)
+    }
+
+    @Test
     fun groupAdditionRejectsAPlanThatReplacesAnExistingSignerBeforeAnyReservation() = runTest {
         val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
         val old = listOf(
@@ -2329,6 +2468,12 @@ internal class MlsApplicationMessagesTest {
         }
         val membership = FakeMlsMembershipStore(native, alice)
         val fakePlan = object : MlsGroupAdditionRemoteDataSource {
+            override suspend fun planBatch(senderDeviceId: String, conversationId: String,
+                targetUserIds: List<String>): MlsGroupAdditionPlanDto = error("No batch requested")
+            override suspend fun addMembers(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                targetUserIds: List<String>, toRoster: List<MlsWireRecipientDto>): Boolean =
+                error("No batch requested")
             override suspend fun plan(senderDeviceId: String, conversationId: String,
                 targetUserId: String): MlsGroupAdditionPlanDto = MlsGroupAdditionPlanDto(
                 groupId, 1, 1, 2, old, listOf(old.first(),

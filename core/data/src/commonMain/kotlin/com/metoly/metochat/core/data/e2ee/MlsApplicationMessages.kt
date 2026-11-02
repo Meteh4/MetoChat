@@ -1531,17 +1531,27 @@ internal class MlsApplicationMessages(
         return reconcileMembership(conversationId, onlyPending = true)
     }
 
-    /** Add ONE account with every enrolled installation. The read-only prospective roster is
-     * rechecked on the server after this owner's native SQLCipher reservation, BEFORE any
-     * package is consumed. Its first-observed identities remain UNVERIFIED: this operation
-     * never weakens the independent verify-before-send policy. */
-    suspend fun addGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome {
+    /** Preserve the original single-person entry point; the selected accounts below share
+     * ONE immutable native MLS Commit and ONE atomic participant mutation. */
+    suspend fun addGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome =
+        addGroupMembers(conversationId, listOf(targetUserId))
+
+    /** Add every selected account and its enrolled installations with ONE Commit. The server
+     * rechecks the entire prospective roster after SQLCipher reserves the exact Commit ID,
+     * BEFORE any single-use KeyPackage is claimed. New signers remain UNVERIFIED; this never
+     * weakens the independent verify-before-send policy or performs partial group adds. */
+    suspend fun addGroupMembers(conversationId: String, targetUserIds: List<String>): MlsEpochRotationOutcome {
         val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
         val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
         val addition = groupAdditionRemote ?: return MlsEpochRotationOutcome.Unavailable
         val directory = directoryRemote ?: return MlsEpochRotationOutcome.Unavailable
-        if (epochRemote == null || targetUserId.isBlank() || targetUserId == userId ||
-            conversationId.isBlank()) return MlsEpochRotationOutcome.Unavailable
+        if (epochRemote == null || targetUserIds.size !in 1..99 || conversationId.isBlank() ||
+            targetUserIds.distinct().size != targetUserIds.size ||
+            targetUserIds.any { target -> target == userId ||
+                !runCatching { Uuid.parse(target).toString() == target }.getOrDefault(false) }
+        ) return MlsEpochRotationOutcome.Unavailable
+        val selected = targetUserIds.toSet()
+        val targets = targetUserIds.sorted()
         val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
             ?: return MlsEpochRotationOutcome.Unavailable
         val reserved = lockFor(userId, conversationId).withLock {
@@ -1560,29 +1570,45 @@ internal class MlsApplicationMessages(
                 if (pending.size > 1 || pending.any { it.ownerId != userId }) {
                     return@withLock MlsEpochRotationOutcome.Conflict
                 }
-                if (state.roster.any { it.userId == targetUserId }) {
+                if (state.roster.any { it.userId in selected }) {
                     // The server may have activated while our last response was lost. Only an
                     // EXACT still-pending native intent may re-enter the confirm/mark path; a
                     // different admin's already-added account is not a second addition request.
                     val intent = pending.singleOrNull()?.intent
                         ?: return@withLock MlsEpochRotationOutcome.Conflict
-                    if (intent.groupId != state.groupId || intent.fromEpoch >= Long.MAX_VALUE - 1 ||
+                    // An activated roster alone cannot identify WHICH accounts this Commit
+                    // added. Compare the native saved predecessor, not just the target count:
+                    // a selection mixing an old member with a newly added one is NOT ours.
+                    val prepared = membership.loadPreparedMembership(userId, conversationId)?.prepared
+                        ?: return@withLock MlsEpochRotationOutcome.Conflict
+                    val newlyAdded = intent.toRoster.map { it.userId }.toSet() -
+                        prepared.fromRoster.map { it.userId }.toSet()
+                    if (prepared.commitId != intent.commitId ||
+                        prepared.conversationId != conversationId ||
+                        prepared.fromEpoch != intent.fromEpoch ||
+                        prepared.fromMembershipRevision != intent.fromMembershipRevision ||
+                        prepared.membershipRevision != intent.toMembershipRevision ||
+                        prepared.roster != intent.toRoster ||
+                        intent.groupId != state.groupId || intent.fromEpoch >= Long.MAX_VALUE - 1 ||
                         state.epoch != intent.fromEpoch + 1 ||
+                        intent.toMembershipRevision.toLong() - intent.fromMembershipRevision != targets.size.toLong() ||
                         state.membershipRevision != intent.toMembershipRevision ||
-                        state.roster != intent.toRoster
+                        state.roster != intent.toRoster || newlyAdded != selected
                     ) return@withLock MlsEpochRotationOutcome.Conflict
                     return@withLock MlsEpochRotationOutcome.RetryExactCommit
                 }
-                if (state.roster.size == 256 || state.membershipRevision == Int.MAX_VALUE) {
+                if (state.roster.size == 256 ||
+                    state.membershipRevision > Int.MAX_VALUE - targets.size) {
                     return@withLock MlsEpochRotationOutcome.Conflict
                 }
                 if (pending.isNotEmpty()) {
                     val intent = pending.single().intent
                     if (intent.groupId != state.groupId || intent.fromEpoch != state.epoch ||
                         intent.fromMembershipRevision != state.membershipRevision ||
-                        intent.toMembershipRevision != state.membershipRevision + 1 ||
-                        intent.toRoster.filterNot { it.userId == targetUserId } != state.roster ||
-                        intent.toRoster.none { it.userId == targetUserId }
+                        intent.toMembershipRevision != state.membershipRevision + targets.size ||
+                        intent.toRoster.filterNot { it.userId in selected } != state.roster ||
+                        intent.toRoster.map { it.userId }.toSet() -
+                            state.roster.map { it.userId }.toSet() != selected
                     ) return@withLock MlsEpochRotationOutcome.Conflict
                 } else {
                     if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict
@@ -1591,16 +1617,20 @@ internal class MlsApplicationMessages(
                     if (live.first != state.roster || live.second != state.membershipRevision) {
                         return@withLock MlsEpochRotationOutcome.Conflict
                     }
-                    val planned = addition.plan(device, conversationId, targetUserId)
+                    val planned = if (targets.size == 1) addition.plan(device, conversationId, targets.single())
+                        else addition.planBatch(device, conversationId, targets)
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                     val next = planned.toRoster
-                    val newMembers = next.filter { it.userId == targetUserId }
+                    val newMembers = next.filter { it.userId in selected }
                     if (planned.groupId != state.groupId || planned.fromEpoch != state.epoch ||
                         planned.fromMembershipRevision != state.membershipRevision ||
-                        planned.toMembershipRevision != state.membershipRevision + 1 ||
+                        planned.toMembershipRevision != state.membershipRevision + targets.size ||
                         planned.fromRoster != state.roster || next.size !in 3..256 ||
-                        next.filterNot { it.userId == targetUserId } != state.roster ||
-                        newMembers.isEmpty() || newMembers.map { it.revision }.distinct().size != 1 ||
+                        next.filterNot { it.userId in selected } != state.roster ||
+                        newMembers.map { it.userId }.toSet() != selected ||
+                        newMembers.groupBy { it.userId }.values.any { devices ->
+                            devices.map { it.revision }.distinct().size != 1
+                        } ||
                         newMembers.any { it.revision <= 0 || it.deviceId.isNullOrBlank() ||
                             it.signatureKey.isNullOrBlank() ||
                             it.credentialIdentity != "metochat:mls:v1:${it.userId}:${it.deviceId}" } ||
@@ -1755,14 +1785,19 @@ internal class MlsApplicationMessages(
                 }
                 val addedAccounts = intent.toRoster.map { it.userId }.toSet() -
                     state.roster.map { it.userId }.toSet()
-                if (addedAccounts.size == 1 && intent.toMembershipRevision == state.membershipRevision + 1 &&
-                    intent.toRoster.filterNot { it.userId == addedAccounts.single() } == state.roster
+                if (addedAccounts.isNotEmpty() && addedAccounts.size <= 99 &&
+                    state.membershipRevision <= Int.MAX_VALUE - addedAccounts.size &&
+                    intent.toMembershipRevision == state.membershipRevision + addedAccounts.size &&
+                    intent.toRoster.filterNot { it.userId in addedAccounts } == state.roster
                 ) {
                     val mutation = groupAdditionRemote ?: return@withLock MlsEpochRotationOutcome.Unavailable
-                    if (!mutation.addMember(device, conversationId, intent.commitId,
-                            intent.fromEpoch, intent.fromMembershipRevision,
-                            addedAccounts.single(), intent.toRoster)
-                    ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    val targets = addedAccounts.sorted()
+                    val applied = if (targets.size == 1) mutation.addMember(device, conversationId,
+                        intent.commitId, intent.fromEpoch, intent.fromMembershipRevision,
+                        targets.single(), intent.toRoster)
+                    else mutation.addMembers(device, conversationId, intent.commitId,
+                        intent.fromEpoch, intent.fromMembershipRevision, targets, intent.toRoster)
+                    if (!applied) return@withLock MlsEpochRotationOutcome.RetryExactCommit
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 }
                 val existing = membership.loadPreparedMembership(userId, conversationId)

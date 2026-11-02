@@ -499,18 +499,37 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       the new member's packages around the Commit-ID guard. SQL regression covers the
       two-device target, all three bypass attempts, retries, Welcome/ACK/activation,
       prior-epoch isolation and unchanged plaintext feed.
-      The group repository's **addMembers** handles exactly one person via this native/SQL/feed
-      path. Its picker now selects one friend at a time, and the repository still refuses a
-      multi-selection without partial adds. Pending recipient/device ACKs are shown as waiting
-      for encryption, not as a successful change or a spurious offline error. Kotlin fakes cover
-      native reservation, a tampered plan, lost-RPC-response/activation retry with the same ID
-      and the active native+relay header lock; they have NOT been compiled here.
+      The original single-friend native/SQL/feed path remains supported; the multi-account
+      extension below now supersedes its former one-person picker/repository restriction.
+      Pending recipient/device ACKs are shown as waiting for encryption, not as a successful
+      change or a spurious offline error. Kotlin fakes cover native reservation, a tampered
+      plan, lost-RPC-response/activation retry with the same ID and the active native+relay
+      header lock; they have NOT been compiled here.
       The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
       creation acceptance, self-leave and account/device reconciliation under concurrency remain
       blocked; MLS title/photo editing has separate code paths but not cross-device acceptance.
       Native build, real multi-device interoperability,
       independent identity approval and live migration remain outstanding.
       `isVerifiedForSend` remains false. Do not mark T09 accepted.
+    - [x] **Code written (isolated SQL suite 22/22; new Kotlin tests NOT compiled/run):**
+      `20270103120000_mls_atomic_group_multi_add.sql` extends the protected addition ledger
+      for a sorted, distinct batch of 2–99 friends. The admin-only planner validates every
+      enrolled target device, and the apply RPC inserts ALL participants in one transaction,
+      advancing the revision by the exact account count. It binds one native-reserved Commit ID,
+      complete old/new signer rosters and the exact target set; a lost reply retries that SAME
+      reservation, never a partial add. The updated KeyPackage guard allows only those target
+      devices for that author/Commit. The existing one-account RPC remains supported. The group
+      picker, repository, Supabase transport and owner-bound MLS coordinator now use this batch
+      route for multiple selections and refuse a tampered plan or a changed selection on retry.
+      A locally saved predecessor distinguishes the actual added accounts from pre-existing group
+      members after activation. The isolated real-migration regression covers atomic inserts,
+      canonical input, plan refusal, exact retries, claims, Welcome/Commit/ACK/activation and no
+      plaintext system event; the full manual PGlite chain passed 22/22. Kotlin/UI and native
+      two-account/three-installation Commit/Welcome regressions were written and syntax parsed,
+      but NOT compiled or run. The SQL fixture relays placeholder bytes, NOT native OpenMLS
+      signatures. The migration is NOT deployed; no native build, multi-installation product
+      test or concurrency acceptance was performed. Independent
+      `verify_before_send` and self-leave remain closed.
     - [x] **Code written (isolated SQL suite 18/18; Kotlin/native builds and devices NOT run):**
       `20261222120000_mls_group_roles.sql` permits an admin-only, role-only metadata change
       **without** an MLS roster mutation, plaintext system message or group title. Its separate
