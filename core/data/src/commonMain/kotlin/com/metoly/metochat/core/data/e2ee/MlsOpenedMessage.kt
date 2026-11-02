@@ -29,7 +29,8 @@ internal fun MlsOpenedApplicationMessage.toVisibleMessage(expectedConversationId
  * never authorize display. Do not feed this result into Room or a widget snapshot. */
 internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: String): Message {
     if (messageId.isBlank() || conversationId != expectedConversationId || clientId.isBlank() ||
-        senderId.isBlank() || senderDeviceId.isBlank() || groupId.isBlank() || epoch <= 0
+        senderId.isBlank() || senderDeviceId.isBlank() || groupId.isBlank() || epoch <= 0 ||
+        (deliveryOrder != null && deliveryOrder <= 0)
     ) throw MlsContentRejected()
     val opened = SealedContent.openMls(content, SealedContent.Context(conversationId, clientId))
         as? SealedContent.Opened.Content ?: throw MlsContentRejected()
@@ -98,6 +99,7 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
         conversationId = ConversationId(conversationId), senderId = UserId(senderId),
         content = checked, sentAt = createdAt, replyTo = opened.replyTo,
         mentions = opened.mentions, isStarred = isStarred,
+        isNativeMls = true, mlsDeliveryOrder = deliveryOrder,
     )
 }
 

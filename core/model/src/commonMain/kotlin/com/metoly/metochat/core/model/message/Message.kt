@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * A message stored on the server.
@@ -18,6 +19,9 @@ import kotlinx.serialization.Serializable
  * @property isStarred whether the signed-in user starred the message (personal, never sent to others).
  * @property mentions the members of a group this message calls by name (ADR 0040), as a set: the
  *   text holds the order they were written in; empty for every other message.
+ * @property isNativeMls marks a native-history message so a missing delivery order cannot fall
+ *   back to legacy timestamp receipts. UI-only; not serialized into Room or SavedState.
+ * @property mlsDeliveryOrder exact relay position of a committed native message, if known.
  */
 @Serializable
 public data class Message(
@@ -35,6 +39,8 @@ public data class Message(
     val isStarred: Boolean = false,
     val mentions: List<UserId> = emptyList(),
     val linkPreview: LinkPreview? = null,
+    @Transient val isNativeMls: Boolean = false,
+    @Transient val mlsDeliveryOrder: Long? = null,
 )
 
 /** `true` when the message was deleted for everyone and only a placeholder remains. */

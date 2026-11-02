@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * A profile, role and read cursor included in a group-conversation RPC response. An older server
@@ -22,4 +23,7 @@ public data class ConversationParticipantDto(
     @SerialName("last_read_at") val lastReadAt: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("joined_at") val joinedAt: Instant? = null,
+    /** Enriched from the membership-scoped MLS cursor RPC, never inferred from last_read_at. */
+    @Transient val mlsReadDeliveryOrder: Long? = null,
+    @Transient val mlsJoinDeliveryOrder: Long? = null,
 )

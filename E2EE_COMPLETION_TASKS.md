@@ -647,6 +647,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       and Kotlin adapter/projection tests were written; none were compiled or run in this sandbox.
       Real cross-device ordering, backend inspection, performance, security review and the
       independent send gate remain open; this is not T12 acceptance.
+    - [x] **Code written (isolated SQL test passed; Kotlin/device tests NOT run):** group
+      “seen by” now uses the v13 native message's exact positive delivery order and a new,
+      bounded current-member-only server RPC for each participant's MLS read and join orders.
+      The list/group remotes batch and merge these metadata cursors only when the complete
+      membership snapshot matches; unknown RPC, absent order, old v12 ACK and partial member
+      data cannot claim a read via legacy wall-clock timestamps. Native message protocol/order
+      tags are UI-only and not serialized into Room or SavedState; participant cursor metadata
+      can be cached in Room for offline display. The existing legacy timestamp receipts remain
+      unchanged. Isolated PostgreSQL tests passed for confirmed reads, reversed timestamps,
+      revoked/nonmembers, invalid batches and anonymous denial; Kotlin DTO/UI regressions were
+      added but not run. The new migration is NOT deployed, offline receipts can be stale,
+      direct-chat MLS “seen” is still not implemented, and no live cross-device/device acceptance
+      or independent verification is claimed. T12 remains open.
     - [x] **Code written (Kotlin/device tests NOT run):** own MLS text and media-caption edits now
       send only the new text/null-caption and original UUID inside a fresh conversation/client-bound
       protected application event. The original signed media row and its file key stay immutable;

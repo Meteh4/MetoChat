@@ -50,6 +50,8 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
                 role = ConversationRole.fromValue(participant.role),
                 lastReadAt = participant.lastReadAt,
                 joinedAt = participant.joinedAt,
+                mlsReadDeliveryOrder = participant.mlsReadDeliveryOrder,
+                mlsJoinDeliveryOrder = participant.mlsJoinDeliveryOrder,
             )
         },
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },

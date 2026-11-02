@@ -114,7 +114,10 @@ internal fun buildChatItems(
     }
     timeline.messages.forEach { message ->
         val isMine = message.senderId.value == viewer
-        val receipt = if (isMine && !message.isDeleted) groupReceiptFor(message.sentAt, readers) else null
+        val receipt = if (isMine && !message.isDeleted) {
+            if (message.isNativeMls) message.mlsDeliveryOrder?.let { groupReceiptForMls(it, readers) }
+            else groupReceiptFor(message.sentAt, readers)
+        } else null
         entries += entry(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
@@ -137,6 +140,9 @@ internal fun buildChatItems(
                     receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
                     else -> MessageStatusUi.Sent
                 }
+                // Legacy timestamps cannot attest an MLS read, including a pre-v13 sender row
+                // whose exact relay order has not yet been recovered.
+                message.isNativeMls -> MessageStatusUi.Sent
                 peerLastReadAt != null && message.sentAt <= peerLastReadAt -> MessageStatusUi.Seen
                 else -> MessageStatusUi.Sent
             },
@@ -249,6 +255,22 @@ private fun groupReceiptFor(sentAt: Instant, readers: List<ConversationParticipa
             .sortedWith(compareByDescending<ConversationParticipant> { it.lastReadAt })
             .map { it.toGroupReaderUi() }
             .toImmutableList(),
+        notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
+    )
+}
+
+/** Only an exact native order and a COMPLETE current member cursor snapshot can produce a
+ * positive MLS receipt. Both joins and reads are ordered by relay commit, not by wall clock. */
+private fun groupReceiptForMls(order: Long, readers: List<ConversationParticipant>): GroupReceiptUi? {
+    if (order <= 0 || readers.isEmpty() || readers.any {
+        (it.mlsJoinDeliveryOrder ?: -1L) < 0L || (it.mlsReadDeliveryOrder ?: -1L) < 0L
+    }) return null
+    val present = readers.filter { it.mlsJoinDeliveryOrder!! < order }
+    val seen = present.filter { it.mlsReadDeliveryOrder!! >= order }
+    val notSeen = present.filter { it.mlsReadDeliveryOrder!! < order }
+    return GroupReceiptUi(
+        seen = seen.sortedWith(compareByDescending<ConversationParticipant> { it.mlsReadDeliveryOrder })
+            .map { it.toGroupReaderUi() }.toImmutableList(),
         notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
     )
 }

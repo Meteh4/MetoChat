@@ -116,6 +116,22 @@ internal class MlsApplicationMessagesTest {
     )
 
     @Test
+    fun visibleNativeMessageCarriesExactRelayOrderWithoutInventingOneForOldAck() {
+        val row = remote.row("55555555-5555-5555-5555-555555555555", client, conversation, bob)
+        val opened = MlsOpenedApplicationMessage(
+            messageId = row.id, conversationId = conversation, clientId = row.clientId,
+            senderId = bob, senderDeviceId = row.senderDeviceId, groupId = groupId, epoch = 1,
+            createdAt = row.createdAt, content = text(row.clientId, "ordered"), deliveryOrder = 70,
+        )
+        val visible = opened.toMessage(conversation)
+        assertTrue(visible.isNativeMls)
+        assertEquals(70L, visible.mlsDeliveryOrder)
+        assertEquals(null, opened.copy(deliveryOrder = null).toMessage(conversation).mlsDeliveryOrder,
+            "A pre-v13 sender ACK has no guessed receipt position")
+        assertFailsWith<MlsContentRejected> { opened.copy(deliveryOrder = 0).toMessage(conversation) }
+    }
+
+    @Test
     fun localReadableExportUsesOnlyCompletedNativeHistoryAndProjectedEditsOffline() = runTest {
         val targetId = "10000000-0000-4000-8000-000000000001"
         val targetClient = "20000000-0000-4000-8000-000000000001"

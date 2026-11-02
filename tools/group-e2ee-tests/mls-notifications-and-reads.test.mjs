@@ -7,6 +7,7 @@ import { createMlsDb } from "./mls-test-fixture.mjs";
 const db = await createMlsDb({ withNotifications: true });
 const confirmedReadMigration = new URL("../../supabase/migrations/20261215120000_mls_confirmed_read.sql", import.meta.url);
 await db.exec(await readFile(confirmedReadMigration, "utf8"));
+await db.exec(await readFile(new URL("../../supabase/migrations/20261229120000_mls_group_read_receipts.sql", import.meta.url), "utf8"));
 const alice = "11111111-1111-1111-1111-111111111111";
 const bob = "22222222-2222-2222-2222-222222222222";
 const charlie = "33333333-3333-3333-3333-333333333333";
@@ -98,13 +99,36 @@ const listCounts = async (ids) => (await db.query(
   "select conversation_id,unread_count from get_my_mls_unread_counts($1::uuid[]) order by conversation_id",
   [ids],
 )).rows;
+const groupCursors = async (ids) => (await db.query(
+  "select conversation_id,user_id,read_delivery_order,join_delivery_order " +
+    "from get_my_mls_group_read_cursors($1::uuid[]) order by conversation_id,user_id",
+  [ids],
+)).rows;
 
+assert.deepEqual(await groupCursors([group, legacy]), [alice, bob].map((user_id) => ({
+  conversation_id: group, user_id, read_delivery_order: 0, join_delivery_order: 0,
+})), "A legacy conversation never exposes MLS receipt metadata");
+await db.exec("set role authenticated");
+assert.equal((await groupCursors([group])).length, 2,
+  "A signed-in current group member can read the bounded metadata RPC");
+await db.exec("reset role");
+await as(charlie, charlieSession);
+assert.deepEqual(await groupCursors([group]), [], "A nonmember must not see another group's cursors");
+await fails(groupCursors([group, group]), "22023");
+await fails(groupCursors([]), "22023");
+await fails(groupCursors([group, null]), "22023");
+await fails(db.query("select * from get_my_mls_group_read_cursors(array_fill($1::uuid, array[101]))",
+  [group]), "22023");
 await as(bob, bobSession);
 assert.deepEqual(await listCounts([group, legacy]), [
   { conversation_id: group, unread_count: 1 },
   { conversation_id: legacy, unread_count: 0 },
 ]);
 assert.equal(await confirmedRead(group, first.id), first.delivery_order);
+assert.deepEqual(await groupCursors([group]), [
+  { conversation_id: group, user_id: alice, read_delivery_order: 0, join_delivery_order: 0 },
+  { conversation_id: group, user_id: bob, read_delivery_order: first.delivery_order, join_delivery_order: 0 },
+], "Only the reader's monotonic relay cursor advances");
 assert.equal(await confirmedRead(group, first.id), first.delivery_order,
   "An exact retry confirms an already committed read without emitting another push");
 assert.equal(await badge(bob), 0);
@@ -196,6 +220,8 @@ assert.equal(await badge(bob), 1);
 assert.equal((await readEvents()).length, 2, "An old read must not dismiss the new alert");
 assert.equal(await signalCount(), beforeSecondReadSignal);
 assert.equal(await confirmedRead(group, second.id), second.delivery_order);
+assert.equal((await groupCursors([group])).find((row) => row.user_id === bob).read_delivery_order,
+  second.delivery_order, "A reversed wall clock cannot make a newer receipt look older");
 assert.equal(await badge(bob), 0);
 assert.deepEqual(await listCounts([group]), [{ conversation_id: group, unread_count: 0 }]);
 assert.equal(await signalCount(), beforeSecondReadSignal + 1);
@@ -205,8 +231,15 @@ assert.deepEqual((await readEvents()).at(-1), {
 });
 
 // A late webhook or read ID from before Charlie's join cannot give him the old wire or a badge.
+// This fixture inserts a participant directly to exercise the SQL join trigger, NOT a signed
+// MLS membership Commit. Real multi-device addition remains unaccepted.
 await db.query("insert into conversation_participants(conversation_id,user_id) values($1,$2)", [group, charlie]);
+assert.deepEqual((await groupCursors([group])).find((row) => row.user_id === charlie), {
+  conversation_id: group, user_id: charlie, read_delivery_order: 0,
+  join_delivery_order: second.delivery_order,
+});
 await as(charlie, charlieSession);
+assert.equal((await groupCursors([group])).length, 3);
 assert.equal(await badge(charlie), 0);
 await read(group, second.id);
 assert.equal(await confirmedRead(group, second.id), 0,
@@ -225,6 +258,7 @@ await db.query("delete from auth.sessions where id=$1", [charlieSession]);
 await fails(read(group, second.id), "MC028");
 await fails(confirmedRead(group, second.id), "MC028");
 await fails(listCounts([group]), "MC028");
+await fails(groupCursors([group]), "MC028");
 
 // The old group-invite trigger still runs for legacy groups, but never leaks an MLS group's
 // membership (nor sends a premature invite before its first Welcome).
@@ -245,9 +279,11 @@ await as(bob, bobSession);
 await db.exec("set role authenticated");
 assert.equal(await confirmedRead(group, second.id), 0,
   "A removed participant's void legacy read might succeed, but it cannot confirm a current read");
+assert.deepEqual(await groupCursors([group]), [], "A removed member cannot read current receipts");
 await db.exec("reset role");
 await db.exec("set role anon");
 await fails(confirmedRead(group, second.id), "42501");
+await fails(groupCursors([group]), "42501");
 await db.exec("reset role");
 await db.close();
 console.log("MLS push event, confirmed/ordered read, clear, legacy receipt and badge tests passed");
