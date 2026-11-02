@@ -14,6 +14,7 @@ import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -112,6 +113,241 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun pollVotesAreSignedReplacementEventsAndNeverSeparateMessages() = runTest {
+        val pollClient = client
+        val question = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Where?", listOf("Park", "Cafe"), multiple = true), pollClient))
+        val service = service()
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
+            service.sendInline(conversation, pollClient, question))
+        assertEquals(0, native.prepareCalls)
+        verified = true
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(conversation, pollClient, question))
+        val pollId = remote.rows.single().id
+        val observed = watch(service)
+        fun poll() = assertIs<MessageContent.Poll>(assertNotNull(service.loadedMessage(pollId)).content).poll
+        assertEquals(listOf("$pollClient/0", "$pollClient/1"), poll().options.map { it.id })
+        assertEquals(listOf(0, 0), poll().options.map { it.votes })
+        assertTrue(poll().votesAvailable)
+        val first = poll().options[0].id
+        val second = poll().options[1].id
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.EncryptionFailed), service.sendInline(
+            conversation, "55555555-5555-5555-5555-555555555555",
+            MessageContent.PollVote(MessageId(pollId), listOf(first))))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.InvalidPoll), service.sendPollVote(
+            pollId, listOf(first, first), alice))
+        verified = false
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired), service.sendPollVote(
+            pollId, listOf(first), alice, "55555555-5555-5555-5555-555555555555"))
+        assertEquals(1, native.prepareCalls)
+        verified = true
+        val sent = assertIs<MlsTextSendOutcome.Confirmed>(service.sendPollVote(
+            pollId, listOf(second, first), alice, "55555555-5555-5555-5555-555555555555"))
+        assertEquals(MessageContent.PollVote(MessageId(pollId), listOf(first, second)),
+            native.authenticatedRecord(alice, conversation, sent.messageId)?.toMessage(conversation)?.content)
+        assertEquals(listOf(1, 1), poll().options.map { it.votes })
+        assertTrue(poll().options.all { it.selected })
+        assertNull(service.loadedMessage(sent.messageId), "Ballots are events, never message bubbles")
+        assertFalse(service.hasAuthenticatedMessage(conversation, sent.messageId) == true)
+        assertEquals(listOf(pollId), assertIs<AppResult.Success<MessageTimeline>>(
+            observed.last()).data.messages.map { it.id.value })
+        assertEquals(listOf(pollId), assertIs<AppResult.Success<SearchPage<Message, MessageCursor>>>(
+            service.search(conversation, "Where?", null)).data.items.map { it.id.value })
+        assertEquals(AppResult.Success(Unit), service.setStarred(pollId, true))
+        assertEquals(listOf(1, 1), assertIs<MessageContent.Poll>(assertIs<AppResult.Success<List<Message>>>(
+            service.starred(null, 10)).data.single().content).poll.options.map { it.votes })
+        val metadata = NativeMlsWidgetMetadataSource(native, owner).recent(
+            alice, listOf(conversation), 3).single()
+        assertEquals(pollId, metadata.newest?.messageId)
+        assertTrue(metadata.incoming.isEmpty())
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendPollVote(
+            pollId, emptyList(), alice, "66666666-6666-6666-6666-666666666666"))
+        assertEquals(listOf(0, 0), poll().options.map { it.votes })
+        assertTrue(poll().options.none { it.selected })
+        assertEquals(3, native.prepareCalls)
+        assertEquals(3, remote.sent.size)
+    }
+
+    @Test
+    fun peerAndSecondInstallationVotesAreTalliedOncePerAccountFromCompletedHistory() = runTest {
+        val pollClient = client
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Which?", listOf("First", "Second"), multiple = false), pollClient))
+        val service = service()
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(conversation, pollClient, poll))
+        val pollId = remote.rows.single().id
+        watch(service)
+        val first = poll.poll.options[0].id
+        val second = poll.poll.options[1].id
+        val preTargetId = "11111111-2222-3333-4444-555555555555"
+        val preClient = "11111111-2222-3333-4444-666666666666"
+        remote.rows += remote.row(preTargetId, preClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T11:59:00Z"))
+        native.incomingContent[preTargetId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(first)),
+            SealedContent.Context(conversation, preClient))
+        val bobId = "22222222-2222-3333-4444-555555555555"
+        val bobClient = "22222222-2222-3333-4444-666666666666"
+        remote.rows += remote.row(bobId, bobClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[bobId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(second)),
+            SealedContent.Context(conversation, bobClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        fun result() = assertIs<MessageContent.Poll>(assertNotNull(service.loadedMessage(pollId)).content).poll
+        assertEquals(listOf(0, 1), result().options.map { it.votes },
+            "An event predating its target cannot contribute a ballot")
+        val aliceId = "33333333-2222-3333-4444-555555555555"
+        val aliceClient = "33333333-2222-3333-4444-666666666666"
+        remote.rows += remote.row(aliceId, aliceClient, conversation, alice,
+            senderDeviceId = "alice-tablet-02", createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[aliceId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(first)),
+            SealedContent.Context(conversation, aliceClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(listOf(1, 1), result().options.map { it.votes })
+        assertTrue(result().options.first().selected)
+        val aliceNewId = "44444444-2222-3333-4444-555555555555"
+        val aliceNewClient = "44444444-2222-3333-4444-666666666666"
+        remote.rows += remote.row(aliceNewId, aliceNewClient, conversation, alice,
+            senderDeviceId = "alice-laptop-03", createdAt = Instant.parse("2026-12-08T12:03:00Z"))
+        native.incomingContent[aliceNewId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf(second)),
+            SealedContent.Context(conversation, aliceNewClient))
+        // A newer malformed cross-poll choice is ignored; do not suppress the earlier valid vote.
+        val badId = "55555555-2222-3333-4444-555555555555"
+        val badClient = "55555555-2222-3333-4444-666666666666"
+        remote.rows += remote.row(badId, badClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:04:00Z"))
+        native.incomingContent[badId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf("77777777-7777-7777-7777-777777777777/0")),
+            SealedContent.Context(conversation, badClient))
+        changes.tryEmit(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 2), result().options.map { it.votes })
+        assertEquals(listOf(false, true), result().options.map { it.selected })
+        assertFalse(service.hasAuthenticatedMessage(conversation, badId) == true)
+        val cold = service()
+        watch(cold)
+        assertEquals(listOf(0, 2), assertIs<MessageContent.Poll>(
+            assertNotNull(cold.loadedMessage(pollId)).content).poll.options.map { it.votes },
+            "A cold window rebuilds counts from native history, not the previous UI state")
+        assertEquals(1, native.prepareCalls, "Receiving votes prepares no wires beyond the poll itself")
+        assertTrue(remote.sent.size == 1)
+    }
+
+    @Test
+    fun retractedPollCannotBeVotedOnOrKeepVisibleCounts() = runTest {
+        val service = service()
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Which?", listOf("Yes", "No"), multiple = false), client))
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendInline(conversation, client, poll))
+        val pollId = remote.rows.single().id
+        watch(service)
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendPollVote(pollId,
+            listOf(poll.poll.options.first().id), alice,
+            "55555555-5555-5555-5555-555555555555"))
+        val deleted = assertIs<MlsTextSendOutcome.Confirmed>(service.sendRetraction(
+            pollId, alice, Instant.parse("2026-12-08T12:05:00Z"),
+            "66666666-6666-6666-6666-666666666666"))
+        assertEquals(MessageContent.Deleted, service.loadedMessage(pollId)?.content)
+        assertNull(service.loadedMessage(deleted.messageId))
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.sendPollVote(
+            pollId, listOf(poll.poll.options.last().id), alice))
+        assertEquals(3, native.prepareCalls)
+    }
+
+    @Test
+    fun pollAndVoteDecoderRejectsForgedCountsIdsQuotesAndUnboundTargets() {
+        val pollClient = client
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Where?", listOf("Here", "There"), multiple = false), pollClient))
+        val pollId = "99999999-9999-9999-9999-000000000001"
+        val voteId = "99999999-9999-9999-9999-000000000002"
+        fun opened(id: String, clientId: String, value: MessageContent,
+                   reply: ReplyPreview? = null, mentions: List<UserId> = emptyList()): MlsOpenedApplicationMessage =
+            MlsOpenedApplicationMessage(id, conversation, clientId, bob, "peer-phone-01",
+                groupId, 1, Instant.parse("2026-12-08T12:01:00Z"), SealedContent.encodeMls(
+                    value, SealedContent.Context(conversation, clientId), reply, mentions))
+        assertEquals(poll, opened(pollId, pollClient, poll).toMessage(conversation).content)
+        assertFailsWith<MlsContentRejected> {
+            opened(pollId, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", poll).toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(pollId, pollClient, poll.copy(poll = poll.poll.copy(options =
+                poll.poll.options.mapIndexed { index, option ->
+                    if (index == 0) option.copy(votes = 1) else option
+                }))).toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(pollId, pollClient, poll.copy(poll = poll.poll.copy(votesAvailable = true)))
+                .toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(pollId, pollClient, poll.copy(poll = poll.poll.copy(question = " untrimmed ")))
+                .toMessage(conversation)
+        }
+        val vote = MessageContent.PollVote(MessageId(pollId), listOf(poll.poll.options.first().id))
+        assertEquals(vote, opened(voteId, "88888888-8888-8888-8888-888888888888", vote)
+            .toMessage(conversation).content)
+        for (bad in listOf(
+            vote.copy(targetMessageId = MessageId("not-a-uuid")),
+            vote.copy(targetMessageId = MessageId(voteId)),
+            vote.copy(optionIds = listOf("oversized")),
+            vote.copy(optionIds = listOf(vote.optionIds.first(), vote.optionIds.first())),
+        )) assertFailsWith<MlsContentRejected> {
+            opened(voteId, "88888888-8888-8888-8888-888888888888", bad)
+                .toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(voteId, "88888888-8888-8888-8888-888888888888", vote,
+                ReplyPreview(MessageId(pollId), UserId(bob), MessageKind.Poll, "question"))
+                .toMessage(conversation)
+        }
+        assertFailsWith<MlsContentRejected> {
+            opened(voteId, "88888888-8888-8888-8888-888888888888", vote,
+                mentions = listOf(UserId(alice))).toMessage(conversation)
+        }
+        assertNull(MlsPollContent.canonicalChoices(poll.poll, poll.poll.options.map { it.id }),
+            "A single-choice poll cannot accept two options in one ballot")
+        assertEquals(emptyList(), MlsPollContent.canonicalChoices(poll.poll, emptyList()))
+        assertNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Where?", listOf("Same", "Same"), multiple = false), pollClient))
+        assertNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Where?", listOf("Here", "There"), multiple = false), "not-a-uuid"))
+    }
+
+    @Test
+    fun malformedIncomingBallotStopsOrderedNativeCursorBeforeFollowingMessages() = runTest {
+        val pollId = "99999999-9999-9999-9999-000000000001"
+        val voteId = "99999999-9999-9999-9999-000000000002"
+        val nextId = "99999999-9999-9999-9999-000000000003"
+        remote.rows += remote.row(pollId, client, conversation, bob)
+        native.incomingContent[pollId] = SealedContent.encodeMls(requireNotNull(
+            MlsPollContent.fromDraft(MessageDraft.Poll("Lunch?", listOf("Yes", "No"), false), client)),
+            SealedContent.Context(conversation, client))
+        val voteClient = "55555555-5555-5555-5555-555555555555"
+        remote.rows += remote.row(voteId, voteClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:01:00Z"))
+        native.incomingContent[voteId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(pollId), listOf("bad-id/0")),
+            SealedContent.Context(conversation, voteClient))
+        val nextClient = "66666666-6666-6666-6666-666666666666"
+        remote.rows += remote.row(nextId, nextClient, conversation, bob,
+            createdAt = Instant.parse("2026-12-08T12:02:00Z"))
+        native.incomingContent[nextId] = text(nextClient, "must not skip ballot")
+        val service = service()
+        val results = watch(service)
+        assertEquals(listOf(pollId), native.completed)
+        assertEquals(1L, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertNull(service.loadedMessage(nextId))
+        assertTrue(results.any { it is AppResult.Failure }, "A bad signed wire is not silently skipped")
+    }
 
     @Test
     fun ownEditUsesVerifiedNativeOutboxAndUpdatesTimelineSearchAndLaterReactions() = runTest {

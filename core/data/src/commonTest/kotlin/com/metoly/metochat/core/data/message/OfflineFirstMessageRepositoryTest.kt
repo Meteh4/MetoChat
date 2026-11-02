@@ -766,7 +766,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun `MLS poll is blocked before its unimplemented ballot can escape to a legacy RPC`() = runTest {
+    fun `MLS poll and replacement ballots use only the native outbox and local count`() = runTest {
         mlsRemote.protectedConversations += CONVERSATION
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
         val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
@@ -775,14 +775,37 @@ class OfflineFirstMessageRepositoryTest {
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> true },
             owner, backgroundScope, verifiedForSend = { _, _ -> true },
         )
-        val repository = repository(mlsMessages = mls)
+        val client = "44444444-4444-4444-4444-000000000001"
+        val repository = repository(mlsMessages = mls, clientIds = { client },
+            legacyWriteFixturesEnabled = false)
         observe(repository)
         repository.sendMessage(conversationId, MessageDraft.Poll("Lunch?", listOf("Yes", "No"), false))
         runCurrent()
-        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
-        assertTrue(relay.sent.isEmpty())
+        assertTrue(latest.outgoing.isEmpty())
+        val poll = latest.messages.single()
+        assertEquals(listOf("$client/0", "$client/1"),
+            (poll.content as MessageContent.Poll).poll.options.map { it.id })
+        assertEquals(listOf(0, 0), (poll.content as MessageContent.Poll).poll.options.map { it.votes })
+        assertTrue((poll.content as MessageContent.Poll).poll.votesAvailable)
+        assertEquals(AppResult.Failure(MessageError.InvalidPoll), repository.voteOnPoll(
+            conversationId, poll.id, listOf("foreign-poll/0")))
+        assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id,
+            listOf("$client/0")))
+        runCurrent()
+        assertEquals(listOf(1, 0), (latest.messages.single().content as MessageContent.Poll)
+            .poll.options.map { it.votes })
+        assertTrue((latest.messages.single().content as MessageContent.Poll).poll.options.first().selected)
+        assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id, emptyList()))
+        runCurrent()
+        assertEquals(listOf(0, 0), (latest.messages.single().content as MessageContent.Poll)
+            .poll.options.map { it.votes })
+        assertEquals(3, native.prepareCalls)
+        assertEquals(3, relay.sent.size)
         assertTrue(remote.sentRequests.isEmpty())
-        assertTrue(outboxDao.rows.value.isEmpty())
+        assertTrue(remote.votes.isEmpty())
+        assertTrue(remote.encryptedBallots.isEmpty())
+        assertTrue(remote.stored.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty(), "No poll question or choice enters the Room outbox")
     }
 
     @Test

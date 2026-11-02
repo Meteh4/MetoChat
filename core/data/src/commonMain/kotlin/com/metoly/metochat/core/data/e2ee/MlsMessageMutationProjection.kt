@@ -13,10 +13,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.yield
 
 /**
- * Reconstruct edits, reactions and visible retractions from completed native MLS events. Mutations
- * do not rewrite another sender's protected message, copy a media key or create a plaintext
- * server sidecar. The signed native sender is the ONLY actor; a relay row cannot authorize an
- * edit or deletion. No event is itself a timeline bubble, search hit or inbox preview.
+ * Reconstruct edits, reactions, visible retractions and poll tallies from completed native MLS
+ * history. Mutations do not rewrite another sender's protected message, copy a media key or create
+ * a plaintext server sidecar. The signed native sender is the ONLY actor; a relay row cannot
+ * authorize an edit/deletion or contribute a ballot. Events are not timeline bubbles, search hits
+ * or inbox previews.
  *
  * A page of old messages may have changes in ANY later native page. Walk from newest completed
  * history to the oldest selected target. This works on restart and after an uncertain sender
@@ -30,13 +31,15 @@ internal object MlsMessageMutationProjection {
         if (items.isEmpty()) return items
         if (owner.userId.value != userId || items.any { it.conversationId.value != conversationId ||
                 it.content is MessageContent.Reaction || it.content is MessageContent.Edit ||
-                it.content is MessageContent.Retraction
+                it.content is MessageContent.Retraction || it.content is MessageContent.PollVote
             }) throw MlsContentRejected()
-        // An older page can contain an already edited/retracted UI copy. Restore the ORIGINAL
-        // completed native row before choosing eligible targets, so a hidden mutation can be
-        // revoked locally without keeping the old projected state in the in-memory window.
+        // An older page can contain an already projected UI copy. Restore the ORIGINAL completed
+        // native row, including an untallied poll, before choosing targets. Otherwise reloading
+        // a page could add votes twice or keep a hidden mutation in the in-memory window.
         val originals = items.map { selected ->
-            if (selected.editedAt == null && selected.content !is MessageContent.Deleted) selected else {
+            if (selected.editedAt == null && selected.content !is MessageContent.Deleted &&
+                selected.content !is MessageContent.Poll
+            ) selected else {
                 if (owner.userId.value != userId) throw CancellationException("MLS mutation owner changed")
                 val record = native.authenticatedRecord(userId, conversationId, selected.id.value)
                     ?.takeUnless { it.isHidden } ?: throw MlsContentRejected()
@@ -52,11 +55,12 @@ internal object MlsMessageMutationProjection {
         val oldest = targets.values.minWithOrNull(compareBy<Message> { it.sentAt }.thenBy { it.id.value })
             ?: return originals
         val end = MlsHistoryCursor(oldest.sentAt, oldest.id.value)
-        // A null reaction is a real removal, not an absent entry. The first valid event in
-        // descending server-frozen history wins for a (message, account), own edit or retraction.
+        // A null reaction and an empty ballot are real removals, not absent entries. The first
+        // VALID event in descending server-frozen history wins for each (message, account).
         val reactions = mutableMapOf<String, MutableMap<UserId, String?>>()
         val edits = mutableMapOf<String, Message>()
         val retractions = mutableMapOf<String, Message>()
+        val pollVotes = mutableMapOf<String, MutableMap<UserId, List<String>>>()
         var cursor: MlsHistoryCursor? = null
         while (true) {
             if (owner.userId.value != userId) throw CancellationException("MLS mutation owner changed")
@@ -68,7 +72,7 @@ internal object MlsMessageMutationProjection {
                     position.createdAt == cursor.createdAt && position.messageId >= cursor.messageId)
                 ) throw MlsContentRejected()
                 if (!after(position, end)) {
-                    return materialize(originals, reactions, edits, retractions)
+                    return materialize(originals, userId, reactions, edits, retractions, pollVotes)
                 }
                 cursor = position
                 val event = row.toVisibleMessage(conversationId) ?: continue
@@ -96,11 +100,22 @@ internal object MlsMessageMutationProjection {
                         ) continue
                         retractions[target.id.value] = event
                     }
+                    is MessageContent.PollVote -> {
+                        val target = targets[content.targetMessageId.value] ?: continue
+                        val poll = (target.content as? MessageContent.Poll)?.poll ?: continue
+                        if (!after(position, MlsHistoryCursor(target.sentAt, target.id.value)) ||
+                            MlsPollContent.canonicalChoices(poll, content.optionIds) != content.optionIds
+                        ) continue
+                        val votes = pollVotes.getOrPut(target.id.value) { mutableMapOf() }
+                        // The credential is attributed to its account, not to a device ID supplied
+                        // by the relay. Several installations of one account still get ONE ballot.
+                        if (!votes.containsKey(event.senderId)) votes[event.senderId] = content.optionIds
+                    }
                     else -> Unit
                 }
             }
             if (rows.size < PAGE_SIZE) {
-                return materialize(originals, reactions, edits, retractions)
+                return materialize(originals, userId, reactions, edits, retractions, pollVotes)
             }
             yield()
         }
@@ -110,8 +125,9 @@ internal object MlsMessageMutationProjection {
         a.createdAt > b.createdAt || a.createdAt == b.createdAt && a.messageId > b.messageId
 
     private fun materialize(
-        items: List<Message>, reactions: Map<String, Map<UserId, String?>>,
+        items: List<Message>, userId: String, reactions: Map<String, Map<UserId, String?>>,
         edits: Map<String, Message>, retractions: Map<String, Message>,
+        pollVotes: Map<String, Map<UserId, List<String>>>,
     ): List<Message> = items.map { message ->
         val removed = retractions.containsKey(message.id.value)
         val latest = edits[message.id.value]
@@ -120,12 +136,25 @@ internal object MlsMessageMutationProjection {
         val applied = choices.mapNotNull { (senderId, emoji) ->
             emoji?.let { MessageReaction(senderId, it) }
         }.sortedBy { it.userId.value }
+        val content = when {
+            removed -> MessageContent.Deleted
+            latest != null -> message.content.withEditedText(newText)
+            else -> message.content
+        }
+        val poll = content as? MessageContent.Poll
+        val tallied = if (poll != null) {
+            val votes = pollVotes[message.id.value].orEmpty()
+            val own = votes[UserId(userId)].orEmpty()
+            poll.copy(poll = poll.poll.copy(
+                options = poll.poll.options.map { option -> option.copy(
+                    votes = votes.values.count { option.id in it },
+                    selected = option.id in own,
+                ) },
+                votesAvailable = true,
+            ))
+        } else content
         message.copy(
-            content = when {
-                removed -> MessageContent.Deleted
-                latest != null -> message.content.withEditedText(newText)
-                else -> message.content
-            },
+            content = tallied,
             editedAt = if (removed) null else latest?.sentAt,
             reactions = if (removed) emptyList() else applied,
             replyTo = if (removed) null else message.replyTo,

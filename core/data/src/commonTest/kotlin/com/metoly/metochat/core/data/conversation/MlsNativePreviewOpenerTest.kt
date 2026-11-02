@@ -7,6 +7,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsGroupPhotoInline
+import com.metoly.metochat.core.data.e2ee.MlsPollContent
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
@@ -21,6 +22,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
@@ -201,6 +203,28 @@ internal class MlsNativePreviewOpenerTest {
         val visible = opener().open(preview())
         assertEquals(id, visible.lastMessage?.id?.value)
         assertEquals("Opened only locally second line", visible.lastMessage?.text)
+    }
+
+    @Test
+    fun aPollVoteDoesNotReplaceTheNativePollInTheConversationPreview() = runTest {
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Private question?", listOf("One", "Two"), false), client))
+        completed(poll)
+        val eventId = "77777777-7777-7777-7777-777777777777"
+        val eventClient = "88888888-8888-8888-8888-888888888888"
+        val event = remote.row(eventId, eventClient, chat, peer,
+            createdAt = Instant.parse("2026-12-08T14:01:00Z"), deliveryOrder = 2)
+        native.incomingContent[eventId] = SealedContent.encodeMls(
+            MessageContent.PollVote(MessageId(id), listOf(poll.poll.options.first().id)),
+            SealedContent.Context(chat, eventClient))
+        native.stage(me, event)
+        native.complete(me, event)
+        network.isOnline.value = false
+        val visible = opener().open(preview())
+        assertEquals(id, visible.lastMessage?.id?.value)
+        assertEquals(MessageKind.Poll, visible.lastMessage?.kind)
+        assertEquals("", visible.lastMessage?.text)
+        assertEquals(date, visible.lastMessage?.sentAt)
     }
 
     @Test

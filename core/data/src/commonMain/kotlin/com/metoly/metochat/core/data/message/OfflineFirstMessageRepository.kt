@@ -16,6 +16,7 @@ import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsMediaContent
+import com.metoly.metochat.core.data.e2ee.MlsPollContent
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsRoutingMode
 import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
@@ -1183,22 +1184,42 @@ internal class OfflineFirstMessageRepository(
         messageId: MessageId,
         optionIds: List<String>,
     ): EmptyResult<MessageError> {
-        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val native = mlsMessages
+        val opened = native?.loadedMessage(messageId.value)
+        if (opened != null) {
+            if (opened.conversationId != conversationId) return AppResult.Failure(MessageError.MessageNotFound)
+            if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+            val mode = try {
+                mlsMode(conversationId.value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return AppResult.Failure(MessageError.EncryptionFailed)
+            }
+            if (mode != MlsRoutingMode.MlsOnly) return AppResult.Failure(MessageError.EncryptionFailed)
+            return when (val result = native.sendPollVote(messageId.value, optionIds, userId)) {
+                is MlsTextSendOutcome.Confirmed -> AppResult.Success(Unit)
+                is MlsTextSendOutcome.Failed -> AppResult.Failure(result.reason)
+            }
+        }
+        // No MLS target may fall through to a plaintext/legacy poll RPC, even in a test build.
         if (!legacyWriteFixturesEnabled) return AppResult.Failure(MessageError.EncryptionFailed)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         if (mlsMode(conversationId.value) != MlsRoutingMode.Legacy) {
             return AppResult.Failure(MessageError.EncryptionFailed)
         }
-        val before = messages.get(messageId.value)
-        val stored = before?.toDomain()
-        if (stored?.content is MessageContent.Encrypted) {
+        val before = messages.get(messageId.value) ?: return AppResult.Failure(MessageError.MessageNotFound)
+        val stored = before.toDomain()
+        if (stored.conversationId != conversationId) return AppResult.Failure(MessageError.MessageNotFound)
+        if (stored.content is MessageContent.Encrypted) {
             return voteEncryptedPoll(conversationId, stored, optionIds)
         }
-        val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
+        val previewed = stored.withVotes(optionIds)?.toEntity()
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
             log.w(error) { "Voting on a poll failed" }
-            if (before != null && previewed != null) restoreUnlessChanged(previewed, before)
+            if (previewed != null) restoreUnlessChanged(previewed, before)
             return AppResult.Failure(error.toMessageError())
         }
         // The counts changed on the server: pull them now rather than at the next sync.
@@ -1744,11 +1765,12 @@ internal class OfflineFirstMessageRepository(
                     return
                 }
                 val native = mlsMessages
-                if (native == null || initial.plan?.poll != null || initial.sealedContent != null ||
+                if (native == null || initial.plan?.poll != null && initial.draft !is MessageDraft.Poll ||
+                    initial.sealedContent != null ||
                     initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null
                 ) {
-                    // A poll ballot or a pre-upgrade ciphertext cannot enter the MLS application
-                    // protocol. Neither one may take the old sender/Storage path either.
+                    // A mismatched pre-upgrade poll plan or an earlier ciphertext cannot enter
+                    // MLS. Neither one may take the old sender/Storage path either.
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
@@ -1769,7 +1791,8 @@ internal class OfflineFirstMessageRepository(
                     }
                 }
                 val plan = initial.plan ?: prepareMls(store, clientId, initial.draft) ?: return
-                if (plan.poll != null || (needsFiles && plan.uploads.isEmpty())) {
+                if ((plan.poll != null) != (initial.draft is MessageDraft.Poll) ||
+                    (needsFiles && plan.uploads.isEmpty())) {
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
@@ -1786,13 +1809,22 @@ internal class OfflineFirstMessageRepository(
                     fail(store, clientId, MessageError.EncryptionFailed)
                     return
                 }
+                // The preparer's legacy poll option IDs are only an optimistic view. Derive
+                // canonical IDs from this SAME client ID inside the sealed MLS body; the legacy
+                // create_poll request in the plan is never sent, stored in Room or used to vote.
+                val inlineContent = if (initial.draft is MessageDraft.Poll) {
+                    MlsPollContent.fromDraft(initial.draft, clientId.value) ?: run {
+                        fail(store, clientId, MessageError.InvalidPoll)
+                        return
+                    }
+                } else plan.content
                 if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
                 val quote = initial.replyTo?.copy(thumbnail = null) // Never put an old raw thumbnail in MLS.
                 val result = if (mediaContent != null) {
                     native.sendMedia(store.conversationId.value, clientId.value, mediaContent, quote)
                 } else {
                     native.sendInline(
-                        store.conversationId.value, clientId.value, plan.content,
+                        store.conversationId.value, clientId.value, inlineContent,
                         replyTo = quote, mentions = (initial.draft as? MessageDraft.Text)?.mentions.orEmpty(),
                     )
                 }

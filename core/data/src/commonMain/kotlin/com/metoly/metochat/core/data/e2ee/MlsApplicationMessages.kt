@@ -357,6 +357,27 @@ internal class MlsApplicationMessages(
             expectedOwnerId = userId, reaction = true)
     }
 
+    /** Replace this account's entire ballot in an authenticated poll. A UI row alone cannot
+     * authorize the send: reopen its completed native source, enforce the option set, then use
+     * the ordinary verified, exact-ACK MLS application outbox. Never call the legacy vote RPC. */
+    suspend fun sendPollVote(
+        messageId: String, optionIds: List<String>, expectedOwnerId: String,
+        clientId: String = Uuid.random().toString(),
+    ): MlsTextSendOutcome {
+        val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        if (userId != expectedOwnerId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        val target = authenticatedForwardSource(messageId, userId)
+            ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        val poll = (target.content as? MessageContent.Poll)?.poll
+            ?: return MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+        val choices = MlsPollContent.canonicalChoices(poll, optionIds)
+            ?: return MlsTextSendOutcome.Failed(MessageError.InvalidPoll)
+        if (owner.userId.value != userId) return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
+        return sendContent(target.conversationId.value, clientId,
+            MessageContent.PollVote(target.id, choices), null, emptyList(), media = false,
+            expectedOwnerId = userId, pollVote = true)
+    }
+
     /** Edit an own completed message without re-encrypting its original media objects. The
      * replacement body/caption and target are inside a fresh bound MLS application wire. The
      * original native row, current projected view and time window must agree before preparation;
@@ -478,8 +499,8 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** File-free MLS content. Poll ballots remain unavailable until their authenticated vote
-     * protocol exists. Quotes and mentions travel only in the bound v2 MLS ciphertext. */
+    /** File-free MLS content. Quotes and mentions travel only in the bound v2 MLS ciphertext.
+     * A vote event requires [sendPollVote]'s authenticated target, never this generic entrypoint. */
     suspend fun sendInline(
         conversationId: String, clientId: String, plaintext: MessageContent,
         replyTo: ReplyPreview? = null, mentions: List<UserId> = emptyList(),
@@ -513,7 +534,7 @@ internal class MlsApplicationMessages(
         replyTo: ReplyPreview?, mentions: List<UserId>, media: Boolean,
         expectedOwnerId: String? = null, groupTitle: Boolean = false, groupPhoto: Boolean = false,
         reaction: Boolean = false, edit: Boolean = false, editAt: Instant? = null,
-        retract: Boolean = false, retractAt: Instant? = null,
+        retract: Boolean = false, retractAt: Instant? = null, pollVote: Boolean = false,
     ): MlsTextSendOutcome {
         val userId = owner.userId.value ?: return MlsTextSendOutcome.Failed(MessageError.SessionExpired)
         if (expectedOwnerId != null && userId != expectedOwnerId) {
@@ -536,6 +557,15 @@ internal class MlsApplicationMessages(
                 media && MlsMediaContent.valid(plaintext, conversationId, userId, clientId) -> plaintext
                 else -> return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             }
+            is MessageContent.Poll -> if (!media && !reaction && !edit && !retract &&
+                !pollVote && !groupTitle && !groupPhoto && MlsPollContent.valid(plaintext, clientId)
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.InvalidPoll)
+            is MessageContent.PollVote -> if (pollVote && !reaction && !edit && !retract &&
+                !media && !groupTitle && !groupPhoto && replyTo == null && mentions.isEmpty() &&
+                MlsPollContent.validVoteEnvelope(plaintext) &&
+                runCatching { Uuid.parse(plaintext.targetMessageId.value).toString() ==
+                    plaintext.targetMessageId.value }.getOrDefault(false)
+            ) plaintext else return MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
             is MessageContent.Reaction -> if (reaction && !edit && !retract && !media && !groupTitle && !groupPhoto &&
                 replyTo == null && mentions.isEmpty() &&
                 plaintext.targetMessageId.value.isNotBlank() &&
@@ -597,11 +627,12 @@ internal class MlsApplicationMessages(
                     // A local hide can race the earlier UI/source preflight. Reopen the immutable
                     // authenticated target under the SAME lock used by hide/sync before preparing
                     // a new ratchet step. An already committed attempt retries only its exact wire.
-                    if (reaction || edit || retract) {
+                    if (reaction || edit || retract || pollVote) {
                         val targetId = when (supported) {
                             is MessageContent.Reaction -> supported.targetMessageId.value
                             is MessageContent.Edit -> supported.targetMessageId.value
                             is MessageContent.Retraction -> supported.targetMessageId.value
+                            is MessageContent.PollVote -> supported.targetMessageId.value
                             else -> return@withLock MlsTextSendOutcome.Failed(MessageError.EncryptionFailed)
                         }
                         val original = try {
@@ -623,6 +654,22 @@ internal class MlsApplicationMessages(
                             retract && (retractAt == null || retractAt < original.sentAt ||
                                 !MessageActionPolicy.canDeleteForEveryone(original, UserId(userId), retractAt))
                         ) return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+                        if (pollVote) {
+                            // A retraction or local hide since the UI preflight must not prepare
+                            // another ratchet step for a poll that is no longer actionable.
+                            val projected = try {
+                                MlsMessageMutationProjection.apply(native, owner, userId,
+                                    conversationId, listOf(original)).single()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                return@withLock MlsTextSendOutcome.Failed(MessageError.ConfirmationUnknown)
+                            }
+                            val poll = (projected.content as? MessageContent.Poll)?.poll
+                            if (poll == null || MlsPollContent.canonicalChoices(poll,
+                                    (supported as MessageContent.PollVote).optionIds) != supported.optionIds
+                            ) return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
+                        }
                     }
                     // The old verify-before-send policy is not a UI decoration. An initial Welcome
                     // or a server directory result cannot authorize a new native ratchet step.
@@ -696,7 +743,7 @@ internal class MlsApplicationMessages(
                             metadataAckError(userId, conversationId, clientId, result.messageId, supported)
                                 ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
-                        if (edit || retract) {
+                        if (edit || retract || pollVote) {
                             mutationAckError(userId, conversationId, clientId, result.messageId, supported)
                                 ?.let { return@withLock MlsTextSendOutcome.Failed(it) }
                         }
@@ -927,7 +974,7 @@ internal class MlsApplicationMessages(
             ) throw MlsContentRejected()
             val base = rows.mapNotNull { it.toVisibleMessage(it.conversationId) }
                 .filterNot { it.content is MessageContent.Reaction || it.content is MessageContent.Edit ||
-                    it.content is MessageContent.Retraction }
+                    it.content is MessageContent.Retraction || it.content is MessageContent.PollVote }
             val projected = mutableMapOf<String, Message>()
             for ((conversationId, selected) in base.groupBy { it.conversationId.value }) {
                 for (message in MlsMessageMutationProjection.apply(native, owner, userId,
@@ -965,7 +1012,8 @@ internal class MlsApplicationMessages(
                 if (owner.userId.value == userId) {
                     (visible != null && visible.content !is MessageContent.Reaction &&
                         visible.content !is MessageContent.Edit &&
-                        visible.content !is MessageContent.Retraction) || allowSuppressedTitle
+                        visible.content !is MessageContent.Retraction &&
+                        visible.content !is MessageContent.PollVote) || allowSuppressedTitle
                 } else null
             }
         } catch (cancelled: CancellationException) {
@@ -1068,7 +1116,8 @@ internal class MlsApplicationMessages(
                         scanned++
                         if (message != null && message.content !is MessageContent.Reaction &&
                             message.content !is MessageContent.Edit &&
-                            message.content !is MessageContent.Retraction
+                            message.content !is MessageContent.Retraction &&
+                            message.content !is MessageContent.PollVote
                         ) candidates += position to message
                     }
                     val projected = MlsMessageMutationProjection.apply(native, owner, userId,
@@ -1886,7 +1935,8 @@ internal class MlsApplicationMessages(
                 cursor = position
                 if (message != null && message.content !is MessageContent.Reaction &&
                     message.content !is MessageContent.Edit &&
-                    message.content !is MessageContent.Retraction) items += message
+                    message.content !is MessageContent.Retraction &&
+                    message.content !is MessageContent.PollVote) items += message
                 if (items.size == wanted) {
                     return VisibleHistoryPage(items, cursor, index < rows.lastIndex || rows.size == PAGE_SIZE)
                 }
@@ -1968,6 +2018,7 @@ internal class MlsApplicationMessages(
         val targetId = when (expected) {
             is MessageContent.Edit -> expected.targetMessageId
             is MessageContent.Retraction -> expected.targetMessageId
+            is MessageContent.PollVote -> expected.targetMessageId
             else -> return MessageError.ConfirmationUnknown
         }
         val event = try {
@@ -1999,6 +2050,21 @@ internal class MlsApplicationMessages(
                 (expected.newText != null || target.content !is MessageContent.Text)
             is MessageContent.Retraction -> MessageActionPolicy.canDeleteForEveryone(
                 target, UserId(userId), event.sentAt)
+            is MessageContent.PollVote -> {
+                // The original row remains a poll after a retraction. Do not report a vote as
+                // applied if completed native history already shows the target was withdrawn.
+                val visible = try {
+                    MlsMessageMutationProjection.apply(native, owner, userId,
+                        conversationId, listOf(target)).single()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return MessageError.ConfirmationUnknown
+                }
+                (visible.content as? MessageContent.Poll)?.poll?.let { poll ->
+                    MlsPollContent.canonicalChoices(poll, expected.optionIds) == expected.optionIds
+                } == true
+            }
             else -> false
         }
         return if (authorized) null else MessageError.ActionNotAllowed

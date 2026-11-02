@@ -61,6 +61,14 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
             opened.replyTo == null && opened.mentions.isEmpty() &&
                 validMlsActionTarget(event.targetMessageId, messageId)
         }
+        is MessageContent.Poll -> value.takeIf { poll ->
+            opened.mentions.isEmpty() && MlsPollContent.valid(poll, clientId)
+        }
+        is MessageContent.PollVote -> value.takeIf { vote ->
+            opened.replyTo == null && opened.mentions.isEmpty() &&
+                validMlsActionTarget(vote.targetMessageId, messageId) &&
+                MlsPollContent.validVoteEnvelope(vote)
+        }
         is MessageContent.System -> value.takeIf {
             val event = it.event
             event.actorName.isEmpty() && event.memberName.isEmpty() &&
@@ -73,7 +81,7 @@ internal fun MlsOpenedApplicationMessage.toMessage(expectedConversationId: Strin
                     else -> false // A member may not forge a legacy server system event.
                 }
         }
-        else -> null // Forged membership event, unimplemented poll ballot or unknown content.
+        else -> null // Deleted placeholders, forged membership activity or unknown content.
     } ?: throw MlsContentRejected()
     if (opened.mentions.size > MessageMentions.MAX_MENTIONS ||
         opened.mentions.distinct().size != opened.mentions.size ||

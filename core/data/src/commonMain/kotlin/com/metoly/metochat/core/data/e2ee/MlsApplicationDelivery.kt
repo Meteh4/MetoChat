@@ -49,10 +49,10 @@ internal sealed interface MlsDeliveryOutcome {
  * Product send boundary for an ALREADY committed native MLS text wire. It never accepts a draft,
  * plaintext content or media, and never calls legacy send_message/send_encrypted_message.
  *
- * No native [MlsProtectedOutbox] is bound in the shipping app yet: this is not a working MLS
- * composer. Text routing is wired only for a future verified SQLCipher/native store; bootstrap,
- * trusted device enrollment, receive and encrypted media still need their platform integration.
- * Until then the existing verification gate and all legacy-path restrictions remain in force.
+ * The Android/iOS/Desktop app graphs bind the owner-bound native SQLCipher outbox. Binding it
+ * does not authorize an application send: independent per-installation verification and current
+ * roster/epoch checks still gate preparation and exact-wire delivery. The product gate remains
+ * closed until its device and group safety conditions are independently validated.
  */
 internal class MlsApplicationDelivery(
     private val outbox: MlsProtectedOutbox,

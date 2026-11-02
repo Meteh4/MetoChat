@@ -589,7 +589,9 @@ internal class MessagePreparer(
     }
 }
 
-/** A poll as the sender sees it until the stored copy arrives: its options have no ids or votes yet. */
+/** A poll as the sender sees it until confirmation. `pending-*` IDs are UI-only; MLS sending
+ * replaces them with client-bound canonical IDs in [com.metoly.metochat.core.data.e2ee.MlsPollContent],
+ * never serializing this optimistic content into the protected native wire. */
 private fun pollContent(draft: MessageDraft.Poll): MessageContent.Poll = MessageContent.Poll(
     MessagePoll(
         question = draft.question,

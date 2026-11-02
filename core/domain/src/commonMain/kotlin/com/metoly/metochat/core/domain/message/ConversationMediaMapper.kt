@@ -48,7 +48,7 @@ private fun MutableList<ConversationMediaItem>.addMediaOf(
         is MessageContent.AudioFile -> listOf(MediaFile.Audio(content.audio))
         is MessageContent.Text, is MessageContent.Document, is MessageContent.Location, is MessageContent.Sticker,
         is MessageContent.Poll, is MessageContent.System, is MessageContent.Reaction,
-        is MessageContent.Edit, is MessageContent.Retraction,
+        is MessageContent.Edit, is MessageContent.Retraction, is MessageContent.PollVote,
         MessageContent.Unsupported, MessageContent.Deleted,
         // Sealed content carries no media file this device can show (ADR 0048).
         is MessageContent.Encrypted,

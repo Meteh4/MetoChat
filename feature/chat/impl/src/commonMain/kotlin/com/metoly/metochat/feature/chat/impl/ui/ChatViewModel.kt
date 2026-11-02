@@ -2039,7 +2039,8 @@ internal class ChatViewModel(
     /**
      * One vote at a time per poll. A choice made while the earlier one is still on its way waits
      * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
-     * the server. The answer shows at once either way (the repository stores it before asking).
+     * the wire. Legacy chats can preview a vote locally; MLS polls change only after the native
+     * protected ACK and authenticated-history refresh. The poll card disables taps while busy.
      */
     private fun votePoll(messageId: String, optionIds: List<String>) {
         if (!requireVerifiedForSend()) return

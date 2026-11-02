@@ -7,9 +7,9 @@ import kotlinx.serialization.Serializable
 
 /**
  * What a message carries. Ordinary chat subtypes match `public.message_kind` of the legacy
- * database. [Reaction], [Edit] and [Retraction] are MLS-only application events sealed as opaque
- * bytes; they never enter that table or become public kinds/sidecars. Older readers must not display
- * unknown events.
+ * database. [Reaction], [Edit], [Retraction] and [PollVote] are MLS-only application events sealed
+ * as opaque bytes; they never enter that table or become public kinds/sidecars. Older readers
+ * must not display unknown events.
  */
 @Serializable
 public sealed interface MessageContent {
@@ -66,6 +66,11 @@ public sealed interface MessageContent {
     @Serializable
     public data class Retraction(val targetMessageId: MessageId) : MessageContent
 
+    /** An MLS-only replacement ballot. The signed MLS credential supplies the voter; an empty
+     * selection withdraws their vote. This is never a standalone bubble or a legacy poll RPC. */
+    @Serializable
+    public data class PollVote(val targetMessageId: MessageId, val optionIds: List<String>) : MessageContent
+
     /** Legacy server-authored membership activity or a native-authenticated MLS title change. */
     @Serializable
     public data class System(val event: GroupMembershipEvent) : MessageContent
@@ -111,7 +116,8 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Sticker -> MessageKind.Sticker
         is MessageContent.Poll -> MessageKind.Poll
         // Protected application events, not public kinds or plaintext sidecars.
-        is MessageContent.Reaction, is MessageContent.Edit, is MessageContent.Retraction -> MessageKind.System
+        is MessageContent.Reaction, is MessageContent.Edit, is MessageContent.Retraction,
+        is MessageContent.PollVote -> MessageKind.System
         is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted

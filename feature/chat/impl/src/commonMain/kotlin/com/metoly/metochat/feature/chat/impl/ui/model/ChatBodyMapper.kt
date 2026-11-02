@@ -108,7 +108,7 @@ internal fun MessageContent.toBodyUi(
     } else MessageBodyUi.System(event)
     // This sealed event is projected onto its target before it reaches the timeline.
     is MessageContent.Reaction, is MessageContent.Edit,
-    is MessageContent.Retraction -> MessageBodyUi.Unsupported
+    is MessageContent.Retraction, is MessageContent.PollVote -> MessageBodyUi.Unsupported
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
     // Still encrypted: this device has not opened it (yet), so there is nothing to render — but
