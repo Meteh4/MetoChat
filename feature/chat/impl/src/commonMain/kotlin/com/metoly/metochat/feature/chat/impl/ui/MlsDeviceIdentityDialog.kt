@@ -35,6 +35,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_code
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_confirm
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_current
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_device_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_enter
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_loading
@@ -109,7 +110,8 @@ internal fun MlsDeviceIdentityDialog(state: ChatUiState, onAction: (ChatAction) 
                 Column(Modifier.fillMaxWidth().padding(MetoSpacing.sm)) {
                     val label = identity.displayName?.let { "$it (${identity.userId.take(8)})" }
                         ?: identity.userId.take(8)
-                    Text("$label · ${identity.deviceId}", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(Res.string.chat_mls_identity_device_label, label,
+                        identity.deviceId), style = MaterialTheme.typography.bodyMedium)
                     Text(status, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
