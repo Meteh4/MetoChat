@@ -655,6 +655,7 @@
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Encrypted, identity not verified</string>
     <string name="chat_e2ee_unverified_label">Unverified</string>
+    <string name="chat_mls_session_not_ready">Secure session not ready on this device</string>
     <!-- MLS installation identity comparison; independent of legacy safety numbers. -->
     <string name="chat_mls_identity_title">MLS device identities</string>
     <string name="chat_mls_identity_hint">Compare each installation\'s code directly on that device, in person or on a separately trusted call. A code delivered by this chat or the server is not proof. Sending stays disabled in this dev build while the multi-device safety checks remain unvalidated.</string>

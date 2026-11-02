@@ -1,8 +1,11 @@
-# MLS pre-release transport — not activated
+# MLS development transport — deployment is not end-to-end acceptance
 
-These migrations are **not deployed to the linked Supabase project**. They are not a messaging
-security approval, a release switch, or a replacement for `verify_before_send`. Do not apply
-or enable them in production until native Android, iOS and Desktop implementations, native
+Migrations through `20270105120000` are installed on the linked DEVELOPMENT Supabase project;
+`reopen_mls_direct_conversation` is installed there for explicit caller-only reopening, while
+its `20270106120000` repo migration is not yet recorded in server migration history. No
+existing participant's hidden/clear state was altered by installing that function. This is NOT
+messaging security approval or a replacement for `verify_before_send`. Do not use this dev
+installation as a production release switch until native Android, iOS and Desktop implementations, native
 membership-Commit processing and recovery verified on supported devices, independently verified encrypted-media handling,
 authenticated per-device identity, and full end-to-end tests exist. In particular, a database
 cannot prove an opaque MLS Welcome or Commit is valid.
@@ -76,8 +79,8 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   remains intact. The client compares the returned order with its native authenticated receive
   cursor before updating Android's owner-scoped no-backup alert boundary or iOS's delivered-alert
   cleanup, without waiting for its own silent push. Offline, zero-order, mismatched or refused
-  receipts do not update the OS. The isolated PGlite read suite passed, but the migration was not
-  deployed and Kotlin/platform wiring has not been compiled or device-accepted here; iOS may
+  receipts do not update the OS. The isolated PGlite read suite passed, and the migration is installed on dev, but Kotlin/platform
+  wiring has not been compiled or device-accepted here; iOS may
   still show a delayed APNs alert while suspended.
 - `20261218120000_mls_epoch_commit_transport.sql`: the first forward-only, **server-side**
   successor-epoch relay. A native author claims one-time KeyPackages bound to its device,
@@ -100,7 +103,7 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   These new Rust/Kotlin changes have NOT been compiled or device-tested. Server state alone must
   never justify an ACK or activation. PGlite tests cover the relay and role stubs; live PostgreSQL
   concurrency, group add/leave/title/photo UI and cross-platform acceptance remain open.
-  NOT deployed.
+  Installed on the linked dev project.
 
 `core:network` has RPC transport for these rows and MLS-from-birth conversation creation.
 `core:data` reserves each public bootstrap retry ID in the owner-bound Room metadata table
@@ -136,7 +139,7 @@ independent device identity proof. The native verification gate still blocks sen
   participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
   directory must not be mistaken for the existing MLS epoch. The target and signer are still
   validated in the local OpenMLS tree; a server reply is not identity assurance. Its isolated
-  state/authorization regression and the 16-case PGlite suite pass. NOT deployed.
+  state/authorization regression and the 16-case PGlite suite pass. Installed on the linked dev project.
 - `20261220120000_mls_group_removal.sql`: an authenticated group admin can remove a non-admin
   account (with at least two remaining MLS devices) without storing a legacy member-removed
   message. The exact Commit ID, author, previous epoch and old/new rosters are durably bound
@@ -166,7 +169,7 @@ independent device identity proof. The native verification gate still blocks sen
   opaque bytes are a signed OpenMLS Commit or attest the local reservation/real human identity.
   The original single-friend Kotlin path remains supported; the batch extension described
   below supersedes its former one-person picker. It has NOT been compiled or exercised on a
-  device. This migration has NOT been deployed.
+  device. This migration is installed on the linked dev project.
 - `20270103120000_mls_atomic_group_multi_add.sql`: the authenticated admin can plan a
   canonical set of two or more accepted friends with every enrolled installation, then use ONE
   owner-bound native Commit reservation and ONE atomic participant mutation to add all of them.
@@ -181,7 +184,7 @@ independent device identity proof. The native verification gate still blocks sen
   repository pass their entire selection to the Kotlin coordinator, but Kotlin/native builds
   and product multi-device tests have NOT run. The isolated real-migration SQL test and full
   manual PGlite chain passed 22/22 groups; this does NOT attest MLS signatures or live
-  PostgreSQL concurrency. This migration has NOT been deployed. `verify_before_send` remains
+  PostgreSQL concurrency. This migration is installed on the linked dev project. `verify_before_send` remains
   closed; no plaintext group system event or independent device approval is introduced.
 - `20270104120000_mls_atomic_epoch_package_claims.sql`: the complete, canonical set of new
   installations for ONE reserved changed-roster Commit is claimed in ONE PostgreSQL transaction.
@@ -198,13 +201,19 @@ independent device identity proof. The native verification gate still blocks sen
   recipients, validates all rows before creating a native Welcome, and keeps the single-target
   route for a one-device direct chat. Neither SQL wrapper proves MLS signatures or independently
   approves a human identity. The real-migration PGlite tests and full chain passed 23/23; these
-  migrations were NOT deployed and Kotlin/native/device or live-concurrency tests were NOT run.
+  migrations are installed on dev, but Kotlin/native/device and live-concurrency tests have NOT run.
   The independent send gate and self-leave are unchanged.
+- `20270106120000_mls_explicit_direct_reopen.sql`: an authenticated, explicit New Chat action
+  can unhide only the caller's existing MLS-from-birth direct chat. Neither a background birth
+  retry nor the peer's own hidden/cleared preference changes. The client calls this only after
+  its owner-bound native group matches the enabled relay. It never authorizes an MLS send.
+  The SQL fixture tests its permissions and retained history; the function is installed on the
+  linked dev project, but its migration history entry remains pending.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
   fallback. The PGlite authorization/MLS-from-birth tests passed in the isolated 18-case suite;
-  this migration has NOT been deployed and Kotlin/device widget tests have NOT run.
+  this migration is installed on dev, but Kotlin/device widget tests have NOT run.
 - `20261226120000_mls_idempotent_named_group_birth.sql`: authenticated group creation with
   a caller-reserved v4 UUID and the exact member set. It inserts `title=NULL`, no photo and no
   legacy message, then returns the SAME owner-created MLS-only ID on an exact retry; another
@@ -218,14 +227,14 @@ independent device identity proof. The native verification gate still blocks sen
   A lost answer or restart retries the same IDs. Waiting on other devices or
   identity verification does NOT count as success. Isolated PGlite suite 19/19 passed, not live
   PostgreSQL concurrency; Rust/Kotlin code and device tests have NOT been compiled or run here.
-  This migration has NOT been deployed.
+  This migration is installed on the linked dev project.
 - `20261227120000_mls_sender_role_at_delivery.sql`: a BEFORE INSERT trigger snapshots the
   group sender's ADMIN role while holding the same conversation lock as send/role mutation;
   client-supplied bits are overwritten even on privileged inserts. Historical messages default
   false rather than reinterpreting today's role. Exact application/Commit feeds and confirmations
   return the immutable bit; the native v11 inbox/outbox binds it to the MLS-authenticated sender.
   PGlite tests passed in the isolated 19-case suite, NOT in live PostgreSQL; the Rust/Kotlin
-  receive/projection tests have been written but NOT compiled or run. This migration is NOT live.
+  receive/projection tests have been written but NOT compiled or run. This migration is installed on dev; product usage is not validated.
 - `20261228120000_mls_silent_action_notifications.sql`: the reserved `8e2e` UUIDv8
   client-ID tag labels *only* MLS reaction, edit, retraction and poll-vote wires as
   non-bubble actions. This is a public
@@ -238,21 +247,19 @@ independent device identity proof. The native verification gate still blocks sen
   saved client ID against delayed/spoofed webhooks. Pre-existing version-4 action wires and
   non-reserved UUIDv8 IDs are untouched and may still notify. SQL can never prove a malicious
   sender chose the correct hint; server suppression is not a message-authentication
-  decision. The migration has NOT been deployed; isolated SQL and Node Edge tests passed, while
+  decision. The migration is installed on dev; isolated SQL and Node Edge tests passed, while
   Kotlin/real-device compilation and APNs/FCM behavior are still unverified.
 - `20261229120000_mls_group_read_receipts.sql`: current group members can request a bounded
   snapshot of the other members' committed read and join delivery orders. The client refuses an
   incomplete or mismatched roster and compares native message orders, not legacy timestamps.
-  This is social metadata, not proof of native receipt or signer identity. The migration is NOT
-  deployed; the isolated SQL fixture passed, but the Kotlin/device path was not built here.
+  This is social metadata, not proof of native receipt or signer identity. The migration is installed on dev; the isolated SQL fixture passed, but the Kotlin/device path was not built here.
 - `20261230120000_mls_direct_read_receipts.sql`: a current participant of a protected, exactly
   two-person direct chat can request the current peer's read and join delivery orders (max 100
   distinct conversations). A different, missing or duplicate peer result cannot show native
   “Seen”; an older server leaves it Sent. The two nullable Room v23 peer-cursor columns migrate
   additively from v22 without guessing orders from old read times or deleting outbox/drafts. The
   isolated SQL fixture passed; the Room migration was additionally exercised with SQLite and
-  Kotlin/Room/device tests have been written but NOT compiled or run. Neither server migration
-  was deployed; Room 23's real compiler schema JSON still needs export on an equipped machine.
+  Kotlin/Room/device tests have been written but NOT compiled or run. Both server migrations are installed on dev; Room 23's real compiler schema JSON still needs export on an equipped machine.
 - `20261231120000_mls_pending_commit_inbox.sql`: read-only, keyset-paginated pending Commit
   routing for the exact active, enrolled installation and current member. It exposes only
   conversation/Commit IDs, created time and delivery order; the old epoch/roster, target signer,
@@ -275,7 +282,8 @@ independent device identity proof. The native verification gate still blocks sen
   and exact receipt ACKs even if one target fails; it never marks the failed target complete.
   Both read-only routing migrations passed the isolated real-migration SQL suite (21/21 total).
   Kotlin syntax was parsed, but Kotlin/Rust tests, device behavior, live PostgreSQL concurrency
-  and deployment have NOT been verified. Neither migration grants sender verification or
+  and live product behavior have NOT been verified. Both migrations are installed on dev;
+  neither grants sender verification or
   changes any existing user, message, Storage object or previously stored envelope.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
@@ -398,7 +406,7 @@ media-orphan lifecycle policy and protected metadata device audit, durable offli
 drafts, verified cross-installation encrypted-media transfer, and real device and PostgreSQL
 concurrency tests. The old RPC
 *definitions* remain for historical compatibility, but `20261209120000` removes their client
-EXECUTE privileges **only if applied**. This is not a working universal E2EE cutover: a
+EXECUTE privileges on the linked dev project. This is not a working universal E2EE cutover: a
 missing native provider refuses new chats, and named group creation is written in code but
-blocked by the closed independent-verification gate. The `verify_before_send` policy remains in place. Do not deploy these migrations to the linked
-project as a substitute for working native send/receive on every target.
+blocked by the closed independent-verification gate. The `verify_before_send` policy remains in
+place. Do not mistake the dev deployment for working native send/receive on every target.

@@ -27,6 +27,12 @@ public interface ConversationRemoteDataSource {
     /** Returns the id of the (possibly pre-existing) direct conversation with [friendId]. */
     public suspend fun createDirectConversation(friendId: String): String
 
+    /** Explicitly reshow only the signed-in user's previously hidden MLS-from-birth direct chat.
+     * Called after this installation independently reopens its matching native group; background
+     * birth/Welcome retries MUST NOT call it. Does not change deleted-history boundaries or send
+     * authorization, and never changes the other participant's list. */
+    public suspend fun reopenMlsDirectConversation(conversationId: String)
+
     /**
      * Deletes the conversation for the signed-in user only: its messages so far disappear for them,
      * and it leaves their list until a new message arrives.

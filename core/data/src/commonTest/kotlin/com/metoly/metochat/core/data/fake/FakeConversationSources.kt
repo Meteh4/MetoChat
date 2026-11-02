@@ -182,10 +182,17 @@ internal class FakeConversationRemote(
 
     /** The peer of every [createDirectConversation] call, in order. */
     val createDirectCalls: MutableList<String> = mutableListOf()
+    val reopenMlsDirectCalls: MutableList<String> = mutableListOf()
+    var failReopenWith: Exception? = null
 
     override suspend fun createDirectConversation(friendId: String): String {
         createDirectCalls += friendId
         return createdConversationId
+    }
+
+    override suspend fun reopenMlsDirectConversation(conversationId: String) {
+        reopenMlsDirectCalls += conversationId
+        failReopenWith?.let { throw it }
     }
 
     override suspend fun deleteConversation(conversationId: String) {

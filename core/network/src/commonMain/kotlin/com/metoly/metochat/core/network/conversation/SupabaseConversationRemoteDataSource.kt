@@ -51,6 +51,12 @@ internal class SupabaseConversationRemoteDataSource(
     override suspend fun createDirectConversation(friendId: String): String =
         throw LegacyContentDisabledException()
 
+    override suspend fun reopenMlsDirectConversation(conversationId: String) {
+        supabase.postgrest.rpc("reopen_mls_direct_conversation", buildJsonObject {
+            put("p_conversation_id", conversationId)
+        })
+    }
+
     override suspend fun deleteConversation(conversationId: String) {
         supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conversation_id", conversationId) })
     }

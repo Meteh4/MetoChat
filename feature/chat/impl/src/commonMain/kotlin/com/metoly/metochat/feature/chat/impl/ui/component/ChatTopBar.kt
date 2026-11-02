@@ -54,6 +54,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_m
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_session_not_ready
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_export_local
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
@@ -413,7 +414,17 @@ private fun PeerPill(
                             )
                         }
                     }
-                    if (peer.isGroup) {
+                    if (isNativeMls && !isEncrypted) {
+                        // A server-only MLS birth is never an encryption badge. Give the user a
+                        // visible reason for the missing lock without implying a network outage.
+                        Text(
+                            text = stringResource(Res.string.chat_mls_session_not_ready),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (peer.isGroup) {
                         val groupSubtitle = resolveGroupSubtitleState(peer = peer, isPeerTyping = isPeerTyping)
                         Text(
                             text = when (groupSubtitle) {

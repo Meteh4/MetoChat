@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
@@ -83,6 +84,13 @@ internal sealed interface MlsTextSendOutcome {
 
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
+/** A native vault/relay refusal is not evidence that the device lost its network connection. */
+internal fun mlsTimelineError(failure: RemoteFailure): MessageError = when (failure) {
+    RemoteFailure.Network -> MessageError.Network
+    RemoteFailure.SessionExpired -> MessageError.SessionExpired
+    is RemoteFailure.Domain, RemoteFailure.Unknown -> MessageError.DecryptionFailed
+}
+
 /** A rotation is not independent identity verification and never enables application sends. */
 internal sealed interface MlsEpochRotationOutcome {
     data class Activated(val epoch: Long) : MlsEpochRotationOutcome
@@ -151,6 +159,7 @@ internal class MlsApplicationMessages(
         /** Native cursor, not the last *visible* row: suppressed titles still occupy history. */
         val oldestNative: MlsHistoryCursor?,
     )
+    private val log = Logger.withTag("MlsTimeline")
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
     /** ID→chat routing from authenticated native star pages, not Room or a server star RPC. */
     private val starredIndex = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -198,17 +207,40 @@ internal class MlsApplicationMessages(
     suspend fun comparisonStatus(conversationId: String): MlsComparisonStatus? {
         val userId = owner.userId.value ?: return null
         if (conversationId.isBlank()) return null
-        val identity = native as? MlsNativeIdentityStore ?: return null
-        return try {
-            val local = identity.localComparisonSnapshot(userId, conversationId)
-            if (owner.userId.value != userId) return null
-            val live = remote.state(conversationId) ?: return null
-            if (owner.userId.value != userId) return null
-            MlsDeviceRosterComparison.compare(userId, local, live)
+        val identity = native as? MlsNativeIdentityStore ?: run {
+            log.w { "MLS lock unavailable: native identity provider is missing" }
+            return null
+        }
+        val local = try {
+            identity.localComparisonSnapshot(userId, conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            null
+            log.w { "MLS lock unavailable: local signed group could not be opened" }
+            return null
+        }
+        if (owner.userId.value != userId) return null
+        val live = try {
+            remote.state(conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val cause = when (error.toRemoteFailure()) {
+                RemoteFailure.Network -> "relay transport"
+                RemoteFailure.SessionExpired -> "expired session"
+                is RemoteFailure.Domain -> "relay refusal"
+                RemoteFailure.Unknown -> "relay response"
+            }
+            log.w { "MLS lock unavailable: $cause" }
+            return null
+        }
+        if (owner.userId.value != userId) return null
+        if (live == null) {
+            log.w { "MLS lock unavailable: relay has no active group" }
+            return null
+        }
+        return MlsDeviceRosterComparison.compare(userId, local, live).also { status ->
+            if (status == null) log.w { "MLS lock unavailable: native group, epoch or roster differs from relay" }
         }
     }
 
@@ -851,6 +883,7 @@ internal class MlsApplicationMessages(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            log.w { "MLS timeline unavailable: local protected history could not be opened" }
             send(AppResult.Failure(MessageError.DecryptionFailed))
         }
         combine(changes.onStart { emit(Unit) }, isOnline) { _, online -> online }.collect { online ->
@@ -866,8 +899,15 @@ internal class MlsApplicationMessages(
                 send(AppResult.Failure(MessageError.DecryptionFailed))
             } catch (_: MlsServerOrderRejected) {
                 send(AppResult.Failure(MessageError.DecryptionFailed))
-            } catch (_: Exception) {
-                send(AppResult.Failure(MessageError.Network))
+            } catch (error: Exception) {
+                val failure = error.toRemoteFailure()
+                log.w { "MLS timeline sync failed: ${when (failure) {
+                    RemoteFailure.Network -> "relay transport"
+                    RemoteFailure.SessionExpired -> "expired session"
+                    is RemoteFailure.Domain -> "relay refusal"
+                    RemoteFailure.Unknown -> "native or unclassified relay failure"
+                }}" }
+                send(AppResult.Failure(mlsTimelineError(failure)))
             }
         }
     }

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
+import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.widget.NativeMlsWidgetMetadataSource
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
@@ -133,6 +134,21 @@ internal class MlsApplicationMessagesTest {
         assertEquals(null, opened.copy(deliveryOrder = null).toMessage(conversation).mlsDeliveryOrder,
             "A pre-v13 sender ACK has no guessed receipt position")
         assertFailsWith<MlsContentRejected> { opened.copy(deliveryOrder = 0).toMessage(conversation) }
+    }
+
+    @Test
+    fun nativeOrRelayRefusalDoesNotClaimThatTheDeviceLostItsConnection() = runTest {
+        assertEquals(MessageError.Network, mlsTimelineError(RemoteFailure.Network))
+        assertEquals(MessageError.SessionExpired, mlsTimelineError(RemoteFailure.SessionExpired))
+        assertEquals(MessageError.DecryptionFailed, mlsTimelineError(RemoteFailure.Domain("ML002")))
+        assertEquals(MessageError.DecryptionFailed, mlsTimelineError(RemoteFailure.Unknown))
+
+        remote.onFetch = { error("Simulated non-transport MLS feed failure") }
+        val results = watch(service())
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertFalse(results.contains(AppResult.Failure(MessageError.Network)))
+        assertNull(native.receiveCursor(alice, conversation),
+            "An unavailable feed must not advance the native receive cursor")
     }
 
     @Test

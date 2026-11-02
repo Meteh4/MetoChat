@@ -119,6 +119,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -956,7 +957,12 @@ internal class ChatViewModel(
                     Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
                 }.distinctUntilChanged(),
                 isOnline,
-            ) { chat, _ -> chat }
+                // A Welcome can be joined while this chat is backgrounded without changing
+                // the peer/last-message preview. On each foreground return recheck the native
+                // group against the live roster; the server's enabled bit alone never draws a
+                // lock. The initial emission also covers a screen not yet marked visible.
+                isVisible.filter { it }.map { Unit }.onStart { emit(Unit) },
+            ) { chat, _, _ -> chat }
                 .collect { (peerId, _, _) ->
                     val route = suspendRunCatching { useCases.sealed?.nativeMlsRoute(conversationId) }
                         .getOrElse { error ->

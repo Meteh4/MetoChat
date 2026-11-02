@@ -426,7 +426,7 @@ internal class OfflineFirstConversationRepository(
     }
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
-        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
         // Network-interface polling is a hint, not proof that the Supabase request will fail.
         // Let the idempotent MLS path try the real RPC, even if a desktop VPN or virtual adapter
         // was classified as offline. Actual transport failures remain typed as Network.
@@ -435,7 +435,30 @@ internal class OfflineFirstConversationRepository(
         // installation cannot be fixed by requiring a QR or silently falling back to that RPC.
         val provisioner = mlsProvisioner ?: return AppResult.Failure(ConversationError.EncryptionUnavailable)
         return when (val result = provisioner.createDirect(friendId.value)) {
-            is MlsCreationOutcome.Ready -> AppResult.Success(ConversationId(result.conversationId))
+            is MlsCreationOutcome.Ready -> {
+                // The idempotent birth may reuse a chat this participant deleted. Its explicit-ID
+                // lookup still opens the screen, but the Chats list filters hidden_at forever
+                // without a new message (which verification currently prevents). Only a user tap,
+                // AFTER the native group and live roster match, may reopen this user's own row.
+                // Never do this inside the provisioner: it also runs unattended birth retries.
+                if (owner.userId.value != userId) return AppResult.Failure(ConversationError.SessionExpired)
+                try {
+                    remote.reopenMlsDirectConversation(result.conversationId)
+                    if (owner.userId.value != userId) return AppResult.Failure(ConversationError.SessionExpired)
+                    // Do not announce a failed list refresh as a failed reopen: the RPC already
+                    // committed. The pager will retry on Realtime/reconnect, but refresh now so
+                    // a previously deleted local row is back without waiting for a send.
+                    suspendRunCatching { pagers[userId].chatList.refresh() }
+                        .onFailure { error -> log.w(error) { "Refreshing a reopened MLS direct chat failed" } }
+                    if (owner.userId.value != userId) AppResult.Failure(ConversationError.SessionExpired)
+                    else AppResult.Success(ConversationId(result.conversationId))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    log.w(error) { "Reopening this participant's MLS direct chat failed" }
+                    AppResult.Failure(error.toConversationError())
+                }
+            }
             is MlsCreationOutcome.WaitingForOtherDevices ->
                 AppResult.Failure(ConversationError.EncryptionSetupPending)
             MlsCreationOutcome.Unavailable, MlsCreationOutcome.UntrustedDirectory,

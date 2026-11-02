@@ -461,6 +461,34 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `returning to an empty MLS chat rechecks the native group before showing a lock`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.requiresSealedSend = true
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.VisibilityChanged(true))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isEncrypted,
+            "an enabled server chat without a matching local group must not show a lock")
+
+        // Background Welcome/activation does not alter this empty conversation's preview.
+        viewModel.onAction(ChatAction.VisibilityChanged(false))
+        runCurrent()
+        messages.activeGroupEncryption = true
+        viewModel.onAction(ChatAction.VisibilityChanged(true))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted,
+            "foreground must re-read the native state, not retain the first failed lookup")
+        viewModel.onAction(ChatAction.SendMessage("Still unverified"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
     fun `MLS direct chat never inherits a verified legacy safety number or queues an unverified send`() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val legacyKey = CryptoPlatform().ensureIdentity().publicKey

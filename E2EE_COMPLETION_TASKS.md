@@ -32,10 +32,12 @@ plaintext fallback.
   in source. The macOS arm64 native pair built and the isolated Desktop JVM smoke command
   succeeded on the user's Mac; installation packages, the product app and live flows remain
   unverified.
-  The MLS server migrations have not been deployed. The new conversation path refuses unprovisioned
-  creation and never falls back to legacy messaging. `verify_before_send` remains false on both
-  product adapters, so product sends and named MLS groups are not usable yet.
-- `supabase/MLS_TRANSPORT.md` marks the MLS migrations as not deployed. SQL fixture wire tests
+  MLS migrations through `20270105120000` are installed on the linked development project.
+  The explicit direct-reopen function is installed there too, but `20270106120000` is not yet
+  recorded in server migration history. The new conversation path refuses unprovisioned creation
+  and never falls back to legacy messaging. `verify_before_send` remains false on the product
+  adapters, so independently verified product sends and named MLS groups are not usable yet.
+- `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. `verify_before_send`
   remains in force.
@@ -307,7 +309,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       native state and session changes stop the pass. This is retry code, not an identity
       approval or a new KeyPackage claim. SQL fixture regressions and the full isolated suite
       passed; Kotlin syntax parsed, but Kotlin/native tests and product-device joins have NOT
-      run, and the migration has NOT been deployed. T07 remains open.
+      run. That SQL migration is now on the linked dev project; T07 remains open.
     - [x] **Code written (isolated SQL 19/19; new Rust/Kotlin tests NOT run):**
       `20261226120000_mls_idempotent_named_group_birth.sql` accepts a client-selected random
       group UUID and member IDs, but no name, draft, client-message ID or legacy system event.
@@ -321,7 +323,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       a relay-added/omitted account cannot silently enter the group. It returns success ONLY after native sealed history
       confirms the exact acknowledged title. Waiting on other devices, verification or ambiguous
       delivery does not report success. SQL suite passed in isolated PGlite; Rust/Kotlin changes
-      have NOT been compiled or device-tested, and no migration was applied to live Supabase.
+      have NOT been compiled or device-tested. Those migrations are now on the linked dev project.
       A new SQL trigger snapshots the sender's ADMIN role under the same conversation lock as
       the opaque send; SQLCipher persists that immutable bit beside MLS-authenticated history.
       Recipients suppress a member's title without blocking later valid messages; exact ACK alone
@@ -364,6 +366,20 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       legacy sending. No title, message, signer, KeyPackage or Welcome is put in Room. This is
       recovery for newly reserved births, not backfill of old orphaned conversations or live
       cross-device acceptance; independent send verification stays closed and T07 remains open.
+    - [x] **Code written (isolated SQL suite 24/24; new Kotlin tests NOT compiled or run):**
+      the linked dev project's last MLS direct has two participants, a two-signer enabled epoch-1
+      session and an ACKed Welcome, but zero protected messages and `hidden_at`/`cleared_at` set
+      for BOTH accounts. `get_my_conversations` deliberately opens a hidden chat by ID but omits
+      it from the list without a newer message. After an explicit New Chat tap, the client now
+      requires the current local signed group to match the enabled relay before calling a new
+      authenticated RPC that unhides ONLY this account's direct MLS list row, preserving both
+      accounts' deleted-message boundaries and the peer's own hidden choice. Background birth
+      retries do not unhide either account. The function is installed on dev without touching
+      existing hidden flags; its repo migration is not yet recorded in server history. The chat
+      rechecks the lock on foreground and distinguishes a failed native timeline/roster from a
+      real transport error; missing local MLS state never gets a lock or an unverified send permit.
+      Android device transport/local-group status, native interoperability and independent
+      verification remain unconfirmed. T07 stays open.
 - [ ] **T08 — Complete native application send/receive/history.** Implement
       `MlsNativeSessionStore`'s existing prepare, immutable outbox, sender sealed history, receive
       stage/complete, contiguous delivery cursor, pending replay, and encrypted drafts on that same
@@ -400,7 +416,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       product application reader fetches the unified event feed. The isolated suite is **17/17**
       including additions, removals, account joins/rejoins, replay, stale writers, roles and targets.
       PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
-      these migrations are not deployed. Never treat SQL receipts as native verification or lift
+      these migrations are installed on the linked dev project. Never treat SQL receipts as native verification or lift
       `verify_before_send` because a server epoch advanced.
     - [x] **Code written (native/Kotlin builds and device tests not run):** for an **unchanged
       pinned roster only**, a SQLCipher epoch ledger (format v7 after the successor-join upgrade)
@@ -492,7 +508,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       substituted sender key still fails before native. An account change, unordered page or
       missing native receipt blocks a server ACK.
       The real SQL migration, stale-row regression and full isolated suite passed. Kotlin source
-      syntax parsed; Kotlin/Rust builds, real devices, live deployment and concurrency have NOT
+      syntax parsed; Kotlin/Rust builds, real devices, live-device validation and concurrency have NOT
       been verified. No sender-verification gate was changed; T09 remains open.
     - [x] **Code written (group removal only; SQL 16/16; Kotlin/native tests NOT run):**
       `20261220120000_mls_group_removal.sql` permits an admin to remove a non-admin account
@@ -505,7 +521,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       native reservation BEFORE this RPC and the common Commit/feed/ACK/reconnect coordinator;
       no activation is claimed from an RPC reply alone. If the native host, group role, directory
       or transport is missing, it fails closed. This code has not been compiled or run on a product
-      device and the migration has NOT been deployed.
+      device; the migration is now installed on the linked dev project.
     - [x] **Code written (isolated SQL suite 17/17; Kotlin/native builds NOT run):**
       `20261221120000_mls_group_addition.sql` returns an authorized read-only prospective roster
       for ONE accepted friend including every enrolled installation. After the author durably
@@ -554,11 +570,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       plaintext system event; the full manual PGlite chain passed 22/22. Kotlin/UI and native
       two-account/three-installation Commit/Welcome regressions were written and syntax parsed,
       but NOT compiled or run. The SQL fixture relays placeholder bytes, NOT native OpenMLS
-      signatures. The migration is NOT deployed; no native build, multi-installation product
+      signatures. The migration is installed on the linked dev project; no native build, multi-installation product
       test or concurrency acceptance was performed. Independent
       `verify_before_send` and self-leave remain closed.
     - [x] **Code written (isolated real-migration PGlite chain 23/23; Kotlin tests written,
-      NOT compiled/run; migrations NOT deployed):** `20270104120000_mls_atomic_epoch_package_claims.sql`
+      NOT compiled/run; dev migrations applied):** `20270104120000_mls_atomic_epoch_package_claims.sql`
       claims the COMPLETE sorted set of new devices for one reserved Commit in one server
       transaction; `20270105120000_mls_atomic_initial_package_claims.sql` does the same for
       every non-sender installation at initial direct/group birth. A late `ML009` rolls back
@@ -654,15 +670,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       but the Xcode product app remains unverified. Desktop now has an OS-vault/JNI host and native
       onboarding bound in the real JVM app's DI; the macOS native pair and isolated JVM smoke
       passed, but the product app/live-server path has not run.
-      Server migrations/release artifact review remain open. This does not enable an independently
+      Product-app integration and artifact review remain open. This does not enable an independently
       unverified send on any platform.
     - [x] **Code written (SQL 21/21; Kotlin/platform tests not run):** the foreground
       provider now reuses the actual timeline receiver for retained-device pending Commits when
       their chat is closed, then replays EXACT native outbox/receipt IDs every 15 seconds or on
       reconnect while enrolled, online and foreground. A forged inbox hint cannot ACK a Commit;
       native SQLCipher cursor persistence and signed feed processing are still required. The
-      per-installation RPC and KMP tests are written; the SQL suite passed, but migration deployment,
-      Kotlin compilation, real device catch-up and T11 acceptance are still outstanding.
+      per-installation RPC and KMP tests are written; the SQL suite passed and the migrations are
+      on the linked dev project, but Kotlin compilation, real device catch-up and T11 acceptance
+      are still outstanding.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read
@@ -831,7 +848,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       can be cached in Room for offline display. The existing legacy timestamp receipts remain
       unchanged. Isolated PostgreSQL tests passed for confirmed reads, reversed timestamps,
       revoked/nonmembers, invalid batches and anonymous denial; Kotlin DTO/UI regressions were
-      added but not run. The new migration is NOT deployed, offline receipts can be stale,
+      added but not run. The migration is on the linked dev project, but offline receipts can be stale,
       direct-chat MLS “seen” is separately coded below (not device-accepted); no live
       cross-device/device acceptance or independent verification is claimed. T12 remains open.
     - [x] **Code written (isolated SQL test passed; Kotlin/Room/device tests NOT run):** direct
@@ -1000,7 +1017,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       stalled routing/native source also has a bounded timeout before publishing generic rows,
       rather than leaving an older widget snapshot indefinitely; timeout regressions are written
       but NOT run. The SQL function and authorization regressions passed in the isolated suite,
-      but the migration is NOT deployed, Kotlin/Room widget tests are NOT run, and device widget/privacy inspection
+      but the migration is on the linked dev project, Kotlin/Room widget tests are NOT run, and device widget/privacy inspection
       remains open; this does not complete T14 or encrypted MLS group metadata.
     - [x] **Code written:** MLS preparation and decrypted objects use cache-only locations; the
       unencrypted Room media-files table never records MLS original filenames, MIME types or keys.
@@ -1073,7 +1090,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       verification, offline recipient behavior and cross-platform product tests remain open.
       T15 acceptance is
       not complete.
-    - [x] **Code written (isolated SQL 18/18 passed; NOT deployed):** an additive INSERT trigger
+    - [x] **Code written (isolated SQL 18/18 passed; dev migration installed):** an additive INSERT trigger
       rejects new application ciphertext in a predecessor epoch with a reserved add/remove
       intent, including privileged direct INSERTs before the participant roster changes. Exact
       retries of a previously saved wire still return its immutable row. Synthetic addition and
@@ -1088,9 +1105,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       detect plaintext deliberately disguised as opaque ciphertext by a malicious authorized client;
       inspect actual client uploads in end-to-end tests. Supabase can still see documented routing
       metadata; do not claim metadata secrecy.
-    - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are written but not deployed. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
-    - [x] **Code written (isolated SQL tests passed; not deployed):** first-release server cutover revokes signed-in/anonymous `EXECUTE` on every existing overload of legacy send/edit/forward/reaction/poll and plaintext search RPCs. It drops only the old `chat-media` INSERT policy, preventing a raw upload even before a rejected send; historical objects, erasure/read RPCs, profile/sticker policies, MLS creation/transport and private MLS media upload remain. A new insert trigger prevents privileged writes from seeding a plaintext title/photo in an MLS-from-birth conversation before Welcome. The PGlite test covers old-role denial, overloads, historical reads, new MLS creation and the birth guard. Privileged service and live PostgreSQL/RLS audit, explicit protocol-version enforcement and native cross-device validation remain open; server grant changes alone do not establish full T16 acceptance.
-    - [x] **Code written (isolated PGlite tests passed; not deployed):** a follow-up first-release guard now rejects even service-role/SECURITY DEFINER inserts into legacy `messages` or plaintext-capable `conversations`, and rejects new plaintext group metadata, reaction/mention/attachment/poll sidecars, cached link URLs, and `chat-media` / public `link-previews` Storage writes or replacements. Existing rows, reads, deletes, per-user stars/hides and nullable content-erasing tombstones remain. An owner-initiated legacy message tombstone now purges its poll options/votes, mentions, attachments and ballots in addition to clearing its body; the migration does not rewrite existing data or delete Storage objects. An isolated PGlite test checks service-role attempts, authenticated privilege denial, historical erasure and valid MLS birth; it does not exercise live Supabase Storage internals or actual PostgreSQL concurrency. The earlier client-RPC/Storage cutover and this stricter migration both require deployment before they protect the dev backend.
+    - [x] **Code written:** MLS-from-birth SQL guards/legacy creation revocations and client downgrade checks are installed on the linked dev project but not product-validated. The new private media bucket adds exact-path, active-session and participant-scoped RLS; no MLS object can be smuggled through the legacy `chat-media` upload policy.
+    - [x] **Code written (isolated SQL tests passed; dev migration installed):** first-release server cutover revokes signed-in/anonymous `EXECUTE` on every existing overload of legacy send/edit/forward/reaction/poll and plaintext search RPCs. It drops only the old `chat-media` INSERT policy, preventing a raw upload even before a rejected send; historical objects, erasure/read RPCs, profile/sticker policies, MLS creation/transport and private MLS media upload remain. A new insert trigger prevents privileged writes from seeding a plaintext title/photo in an MLS-from-birth conversation before Welcome. The PGlite test covers old-role denial, overloads, historical reads, new MLS creation and the birth guard. Privileged service and live PostgreSQL/RLS audit, explicit protocol-version enforcement and native cross-device validation remain open; server grant changes alone do not establish full T16 acceptance.
+    - [x] **Code written (isolated PGlite tests passed; dev migration installed):** a follow-up first-release guard now rejects even service-role/SECURITY DEFINER inserts into legacy `messages` or plaintext-capable `conversations`, and rejects new plaintext group metadata, reaction/mention/attachment/poll sidecars, cached link URLs, and `chat-media` / public `link-previews` Storage writes or replacements. Existing rows, reads, deletes, per-user stars/hides and nullable content-erasing tombstones remain. An owner-initiated legacy message tombstone now purges its poll options/votes, mentions, attachments and ballots in addition to clearing its body; the migration does not rewrite existing data or delete Storage objects. An isolated PGlite test checks service-role attempts, authenticated privilege denial, historical erasure and valid MLS birth; it does not exercise live Supabase Storage internals or actual PostgreSQL concurrency. The earlier client-RPC/Storage cutover and this stricter migration are installed on the linked dev backend; a live Storage/RLS audit remains open.
     - [x] **Code written (Kotlin builds/tests not run):** the first-release product DI now refuses a definite legacy send before Room outbox persistence, file preparation or upload, and refuses old edits/reactions/polls/forwards/search/URL unfurl. Composer drafts in a legacy-routed chat are neither newly saved in Room nor shown as sendable; old rows are not silently deleted. Actual Supabase network adapters throw before serializing old content/group metadata, membership RPCs, direct creation, server search or raw chat-media upload, including when a repository caller is bypassed; MLS media, native MLS sends, historical reads/erasure and owner-bound MLS drafts remain. Legacy group rename/photo preparation/membership/leave UI paths fail locally until encrypted metadata and native Commit transport are implemented. The `unfurl-link` HTTP entry point is changed in code to return 410 before reading an old-client/webhook body, credentials or any external resource; all 10 Edge helper tests pass under Node's TypeScript stripping (not Deno/live Edge validation or deployment). Pre-cutover fake-remote tests explicitly opt in so their historical behavior is still tested; release-denial and error-mapping regressions were added but not run on a Kotlin toolchain. This fail-closed cutover itself did not implement MLS edits/reactions/polls; later T09/T12 subtasks code selected membership, title/photo, reactions, own edits, visible retractions and MLS polls without satisfying T12/T15/T16 acceptance.
     - [x] **Code written (Kotlin tests not run):** legacy delete-for-everyone, delete-for-me and
       star RPCs now require every ID to be a locally stored message in an explicitly legacy-routed
@@ -1140,8 +1157,8 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written (Edge runtime/device acceptance open):** first-release `send-push` rejects queued legacy message, group-member-added and orderless read events after authenticating the webhook but before querying any message/title or sending to FCM/APNs. Unknown event bodies and downstream errors are no longer echoed into Edge logs or pg_net responses. Six push helper tests passed with Node TypeScript stripping; the actual HTTP entry was exercised with a Node Deno shim against three blocked legacy event types with zero DB/provider calls and an error case with no secret in logs/response. This is not a Deno deployment, live-service or real-device push test; MLS/friend-request event routing remains as before.
     - [x] **Code written (Kotlin tests not run):** a visible-chat read now authenticates the requested MLS ID against this owner's native opened history, queues the last *contiguous delivery-order* receive ID instead of a potentially out-of-order timeline timestamp, and rechecks protected history after offline/restart before sending an RPC. Missing/locked vaults defer, invalid IDs are dropped, and a server downgrade cannot replay an MLS-only ID as a legacy read without a matching Room row. A membership-checked, session-bound, count-only SQL RPC now supplies MLS unread counts in one batch per direct/group list, search and detail page (the legacy list RPCs cannot SELECT MLS wires), so the visible chat actually sees unread > 0. The visible chat retries a refused read with bounded backoff and cancels when hidden, caught up or replaced by a newer message. MLS read and clear cursor triggers now signal peer/UI updates only on read and dispatch order-bounded silent dismissal to the reader's other devices; Android and iOS compare that order to the posted MLS alert before dismissing, and Android refuses an older alert replacing a newer thread. Conversation/native/UI and pure notification-order regression tests were added but not run here. The isolated PostgreSQL read/clear/badge suite also tests timestamp/commit-order inversion and silent event boundaries; all 10 `tools/group-e2ee-tests` groups passed via `npm test` after the trigger addition. Four MLS Edge helper tests passed under Node's TypeScript stripping. Cross-device push delivery, delayed incoming alerts after process death and real-device APNs acceptance remain open.
     - [x] **Code written (Kotlin/device tests not run):** Android persists a per-owner/per-chat maximum MLS read delivery boundary on silent read/clear pushes before dismissing a notification, even when there is no active thread. A later or post-restart MLS alert at/below that boundary (or without a known order after a read) is not posted; newer orders remain eligible. Sign-out clears the boundary, and both Android backup paths exclude it. MLS push and read routing now carry the service-role-derived recipient ID; Android refuses an older account's delayed FCM push or a missing recipient ID, and the iOS silent read handler likewise checks its current signed-in account before removing an alert. Legacy device payload parsing is unchanged; the first-release Edge handler no longer dispatches legacy chat events. Pure read-order and recipient-binding tests were added; delayed iOS system alerts and device-level acceptance remain open.
-    - [x] **Code written (Kotlin/Android/iOS builds not run here):** the native-authenticated read boundary now carries its monotonic delivery order. A new additive MLS-only RPC advances or confirms the exact delivery-order read and returns zero for missing/pre-join/revoked rows; the older void legacy RPC is untouched. Only a successful, equal-order server confirmation reaches the optional OS listener. Android reuses the no-backup owner-scoped read tombstone and dismisses no newer alert, even without a silent push; iOS removes only already-delivered, owner-matching alerts at/below that order. Queued offline receipts, zero/mismatched/rejected RPCs, legacy reads and a mid-flight account switch never notify the OS. The isolated PGlite read/clear suite passed including join/revocation/retry/role cases; common fake regressions were added but not run. No migration was deployed; Android restart/FCM and iOS APNs/device behavior are not yet accepted. iOS cannot stop a delayed system-displayed APNs alert while suspended without additional platform handling.
-    - [x] **Code written (isolated SQL 19/19 and Node Edge entry/helper tests passed; Kotlin/device tests not run, migration not deployed):** new MLS reaction/edit/retraction/poll-vote sends use a client UUID with the reserved UUIDv8 `8e2e` tag as a single public *silent-action* QoS bit. The immutable ID is already bound to the MLS inner content/outbox; sender and receiver reject ordinary message content under that bit. The additive SQL migration keeps every action in the ordered recipient feed and refreshes active projections, but excludes it from unread counts, badge, chat-list last-message bump and queued generic pushes; the Edge entry independently checks the persisted ID so a delayed/spoofed webhook cannot notify. Historical version-4 action attempts and non-reserved UUIDv8 IDs remain decryptable/retryable and may still alert. The backend learns only action-versus-visible-message metadata, not target/choice/type or plaintext. Isolated PostgreSQL tests cover badge, feed, ordering, read and exact retry; a Node Edge shim checks no participant/provider lookup for a silent webhook. This does not establish real-device/APNs, Kotlin compilation, identity verification or complete T17 acceptance.
+    - [x] **Code written (Kotlin/Android/iOS builds not run here):** the native-authenticated read boundary now carries its monotonic delivery order. A new additive MLS-only RPC advances or confirms the exact delivery-order read and returns zero for missing/pre-join/revoked rows; the older void legacy RPC is untouched. Only a successful, equal-order server confirmation reaches the optional OS listener. Android reuses the no-backup owner-scoped read tombstone and dismisses no newer alert, even without a silent push; iOS removes only already-delivered, owner-matching alerts at/below that order. Queued offline receipts, zero/mismatched/rejected RPCs, legacy reads and a mid-flight account switch never notify the OS. The isolated PGlite read/clear suite passed including join/revocation/retry/role cases; common fake regressions were added but not run. That migration is installed on the linked dev server; Android restart/FCM and iOS APNs/device behavior are not yet accepted. iOS cannot stop a delayed system-displayed APNs alert while suspended without additional platform handling.
+    - [x] **Code written (isolated SQL 19/19 and Node Edge entry/helper tests passed; Kotlin/device tests not run, dev migration installed):** new MLS reaction/edit/retraction/poll-vote sends use a client UUID with the reserved UUIDv8 `8e2e` tag as a single public *silent-action* QoS bit. The immutable ID is already bound to the MLS inner content/outbox; sender and receiver reject ordinary message content under that bit. The additive SQL migration keeps every action in the ordered recipient feed and refreshes active projections, but excludes it from unread counts, badge, chat-list last-message bump and queued generic pushes; the Edge entry independently checks the persisted ID so a delayed/spoofed webhook cannot notify. Historical version-4 action attempts and non-reserved UUIDv8 IDs remain decryptable/retryable and may still alert. The backend learns only action-versus-visible-message metadata, not target/choice/type or plaintext. Isolated PostgreSQL tests cover badge, feed, ordering, read and exact retry; a Node Edge shim checks no participant/provider lookup for a silent webhook. This does not establish real-device/APNs, Kotlin compilation, identity verification or complete T17 acceptance.
 ## 5. Cross-platform proof and release — blocking
 
 - [ ] **T18 — Run manual real-toolchain builds and tests.** On equipped machines build
