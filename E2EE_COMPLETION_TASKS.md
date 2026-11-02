@@ -218,14 +218,23 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       application-feed, Welcome and private media access; joins/rejoins record the Commit order.
       The old application-only receive RPC is disabled after publication even with a cursor
       beyond the Commit. The KMP RPC transport and
-      product application reader now fetch the unified event feed and stop at an unsupported
-      native Commit without moving the cursor past it. The isolated suite is **15/15** including
-      additions, removals, account joins/rejoins, replay, stale writers, role and target checks.
-      This is NOT T15 acceptance: the native engine is still epoch-1-only, no native Commit/Welcome
-      join or authenticated recipient transition is wired, and the new Kotlin tests were not built
-      here. PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
+      product application reader fetches the unified event feed. The isolated suite is **15/15**
+      including additions, removals, account joins/rejoins, replay, stale writers, roles and targets.
+      PGlite cannot establish live PostgreSQL concurrency/RLS or cryptographic correctness;
       these migrations are not deployed. Never treat SQL receipts as native verification or lift
       `verify_before_send` because a server epoch advanced.
+    - [x] **Code written (native/Kotlin builds and device tests not run):** for an **unchanged
+      pinned roster only**, a new SQLCipher v6 ledger and OpenMLS self-update stage the exact
+      Commit outbox; retained devices verify the previous-epoch signed wire (or byte-for-byte own
+      pending Commit), merge its ratchet and advance the application/Commit cursor atomically.
+      Kotlin now consumes a Commit in the real product feed, ACKs only after native persistence,
+      retries lost ACKs and sender activation from the same durable attempt, and validates the
+      exact relay state. An explicit same-roster sender entry point is available internally; group
+      edit UI and membership actions are not wired. Epoch-2 application send/receive/history and three-device tamper, restart,
+      replay, interrupted-transaction and second-rotation tests are written. The Rust/Kotlin tests
+      have **not run** in this sandbox, and this is NOT complete membership support: changed
+      device/account rosters, KeyPackage-backed successor Welcomes, independent trust decisions,
+      concurrent Commit resolution and live multi-installation validation remain open.
 
 ## 3. Connect the engine to the actual apps — blocking
 
@@ -445,6 +454,12 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       proof of cryptographic validity.
     - **Acceptance:** PostgreSQL concurrency and RLS tests reject stale writers, unauthorized
       package/Welcome/message access, replay, and improperly advanced epochs.
+    - [x] **Code written (SQL 15/15; native/Kotlin builds not run):** the opaque ordered relay and
+      device-targeted Welcome transport are in place; see T09. This pass connects **only
+      unchanged-roster** native epoch rotations to the product's unified feed and receipt/activation
+      retries. The server cannot authenticate the MLS Commit. Adding/removing devices and people,
+      new-device Welcome join, live PostgreSQL concurrency/RLS, independent identity verification
+      and cross-platform product tests remain open; T15 acceptance is not complete.
 - [ ] **T16 — Close *all* plaintext and old-client bypasses.** Audit and test direct/group creation,
       edits, media/upload references, group metadata, system rows, URL unfurl, Storage policies,
       privileged services, and remaining legacy RPC `EXECUTE` grants. Enforce a minimum client

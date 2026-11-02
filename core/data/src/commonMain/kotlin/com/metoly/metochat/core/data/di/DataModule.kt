@@ -469,6 +469,7 @@ public val dataModule: Module = module {
                 hasLocalVault = { ownerId -> store.isEnrolled(ownerId, identity.deviceInfo().deviceId) },
                 epochRemote = get<com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource>(),
                 installationId = { identity.deviceInfo().deviceId },
+                epochNative = store as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochStore,
             )
         })
     }

@@ -1,7 +1,7 @@
-/* MetoChat native MLS ABI: v1 enrollment and v2 epoch-1 session operations.
+/* MetoChat native MLS ABI: v1 enrollment and v2 session/unchanged-roster epoch operations.
  * Android Keystore/JNI, iOS Keychain/C interop and Desktop OS-vault/JNI hosts are wired in
- * source. Android device smoke and the signed iOS simulator suite passed; Desktop artifacts,
- * product execution and ordered membership Commits remain unverified/unimplemented. Never ship
+ * source. Earlier Android/iOS smoke ran before the epoch changes below. Desktop artifacts,
+ * product execution and changed-membership Commits remain unverified/unimplemented. Never ship
  * this incomplete engine. Every operation is single-threaded per handle; do not use an unguarded
  * handle concurrently.
  */
@@ -131,6 +131,15 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *   load_initial: conversation_id. accept_initial: welcome, with all fields from the received
  *     Welcome DTO (including recipient package_ref and timestamps).
  *   has_group: conversation_id.
+ *   prepare_rotation: conversation_id,commit_id,enabled,group_id,from_epoch,
+ *     membership_revision. Only unchanged, already pinned roster; previous group state and exact
+ *     Commit wire are persisted together before returning. No membership edit/Welcome support.
+ *   load_rotation: commit_id. pending_rotations / unacked_rotations: no other fields.
+ *   apply_rotation: row, with fields of MlsEpochCommitEventDto (including created_at).
+ *     Verifies/merges previous-epoch signed Commit or exact own pending Commit and cursor in
+ *     the SAME SQLCipher transaction. The relay's ACK is never cryptographic evidence.
+ *   mark_rotation_acknowledged / mark_rotation_activated: conversation_id,commit_id.
+ *     Only after exact native-merge / exact server state respectively; neither grants send trust.
  *   prepare_content: conversation_id,client_id,content (Base64 bound-v2 plaintext),
  *     enabled,group_id,epoch,membership_revision. The host MUST independently check live
  *     server state and verify-before-send; `enabled` is not cryptographic evidence.
@@ -145,6 +154,9 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *
  * Output: one library-owned UTF-8 JSON buffer, even when the result is JSON null or [].
  * `prepare_initial` / `load_initial` yield {ownerId,prepared:MlsPreparedWelcomeDto} or null;
+ * `prepare_rotation` / `load_rotation` yield {ownerId,prepared:MlsPreparedEpochCommitDto}
+ * or null; `pending_rotations` yields an array of these. `unacked_rotations` yields an array of
+ * {conversation_id,commit_id}. `apply_rotation` returns {applied:true,already_stored:boolean}.
  * `prepare_content` / `prepared_for_content` / `load_content` yield
  * {ownerId,prepared:MlsPreparedWireDto} or null; `pending` yields an array of these.
  * `stage`, `complete` and `history` yield object(s) with message_id, conversation_id,

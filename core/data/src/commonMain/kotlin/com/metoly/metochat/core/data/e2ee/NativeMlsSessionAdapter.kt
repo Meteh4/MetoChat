@@ -10,6 +10,8 @@ import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.io.encoding.Base64
@@ -39,8 +41,8 @@ import kotlinx.serialization.json.put
  * The v1 methods MUST use the very same native handle and refuse revoked installations.
  *
  * Android registers Keystore/JNI, iOS registers Keychain/C interop, and Desktop registers an
- * OS-credential/JNI bridge for post-registration enrollment. Full offline/epoch-change lifecycle,
- * native release audit and ordered membership Commits are still missing. The independent
+ * OS-credential/JNI bridge for post-registration enrollment. Changed-membership Commit/Welcome,
+ * native release audit and independent identity verification are still missing. The independent
  * verify-before-send gate remains closed on this provider.
  */
 internal interface NativeMlsSessionBridge {
@@ -109,7 +111,7 @@ private data class NativeRetainedMedia(
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,
     private val owner: LocalDataOwner,
-) : MlsNativeSessionStore, MlsProtectedMediaIndex {
+) : MlsNativeSessionStore, MlsNativeEpochStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
@@ -231,6 +233,64 @@ internal class NativeMlsSessionAdapter(
     override suspend fun hasLocalGroup(ownerId: String, conversationId: String): Boolean =
         request(ownerId, "has_group") { put("conversation_id", conversationId) }
             .jsonPrimitive.content == "true"
+
+    override suspend fun prepareRotation(
+        ownerId: String, conversationId: String, commitId: String, state: MlsConversationStateDto,
+    ): MlsProtectedRotation {
+        ensureOwner(ownerId)
+        require(canonical(conversationId) && canonical(commitId) && state.enabled &&
+            state.epoch > 0 && state.epoch < Long.MAX_VALUE && state.membershipRevision > 0)
+        val result = request(ownerId, "prepare_rotation") {
+            put("conversation_id", conversationId)
+            put("commit_id", commitId)
+            put("enabled", state.enabled)
+            put("group_id", state.groupId)
+            put("from_epoch", state.epoch)
+            put("membership_revision", state.membershipRevision)
+        }
+        return json.decodeFromJsonElement(MlsProtectedRotation.serializer(), result).also {
+            require(it.ownerId == ownerId && it.prepared.conversationId == conversationId &&
+                it.prepared.commitId == commitId && it.prepared.groupId == state.groupId &&
+                it.prepared.fromEpoch == state.epoch &&
+                it.prepared.membershipRevision == state.membershipRevision &&
+                it.prepared.welcomeWire == null && it.prepared.welcomeRecipients.isEmpty())
+        }
+    }
+
+    override suspend fun pendingRotations(ownerId: String): List<MlsProtectedRotation> =
+        json.decodeFromJsonElement(ListSerializer(MlsProtectedRotation.serializer()),
+            request(ownerId, "pending_rotations") {}).also { rows ->
+            require(rows.all { it.ownerId == ownerId && it.prepared.welcomeWire == null &&
+                it.prepared.welcomeRecipients.isEmpty() })
+        }
+
+    override suspend fun applyRotation(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
+        ensureOwner(ownerId)
+        val result = request(ownerId, "apply_rotation") {
+            put("row", json.encodeToJsonElement(MlsEpochCommitEventDto.serializer(), row))
+        }
+        return result.jsonObject["applied"]?.jsonPrimitive?.content == "true"
+    }
+
+    override suspend fun unacknowledgedRotations(ownerId: String): List<MlsRotationReceipt> =
+        json.decodeFromJsonElement(ListSerializer(MlsRotationReceipt.serializer()),
+            request(ownerId, "unacked_rotations") {}).also { rows ->
+            require(rows.all { canonical(it.conversationId) && canonical(it.commitId) })
+        }
+
+    override suspend fun markRotationAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+        check(request(ownerId, "mark_rotation_acknowledged") {
+            put("conversation_id", receipt.conversationId)
+            put("commit_id", receipt.commitId)
+        }.jsonPrimitive.content == "true")
+    }
+
+    override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) {
+        check(request(ownerId, "mark_rotation_activated") {
+            put("conversation_id", receipt.conversationId)
+            put("commit_id", receipt.commitId)
+        }.jsonPrimitive.content == "true")
+    }
 
     override suspend fun preparedForContent(
         ownerId: String, conversationId: String, clientId: String, content: ByteArray,

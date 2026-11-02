@@ -66,12 +66,13 @@ internal class MlsApplicationMessagesTest {
     private fun TestScope.service(
         hasLocalVault: (suspend (String) -> Boolean)? = null,
         epochRemote: MlsEpochCommitRemoteDataSource? = null,
+        epochNative: MlsNativeEpochStore? = null,
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
         delivery = MlsApplicationDelivery(native, remote, owner, checkVerified),
         owner = owner, applicationScope = backgroundScope, verifiedForSend = checkVerified,
         hasLocalVault = hasLocalVault, epochRemote = epochRemote,
-        installationId = { device },
+        installationId = { device }, epochNative = epochNative,
     )
 
     private fun TestScope.watch(service: MlsApplicationMessages): MutableList<AppResult<MessageTimeline, MessageError>> {
@@ -651,6 +652,65 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun orderedProductFeedAppliesNativeRotationBeforeAcknowledgingAndOpeningNextEpoch() = runTest {
+        val first = remote.row("99999999-9999-9999-9999-999999999982", client, conversation, bob)
+        val nextClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa82"
+        val next = remote.row("99999999-9999-9999-9999-999999999983", nextClient,
+            conversation, bob, deliveryOrder = 3).copy(epoch = 2)
+        native.incomingContent[first.id] = text(client, "before")
+        native.incomingContent[next.id] = text(nextClient, "after")
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb82"
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, first.roster, first.roster, "opaque", 1, 2, first.createdAt)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val feed = FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("application", 1, applicationMessage = first),
+            MlsEpochEventDto("commit", 2, epochCommit = commit),
+            MlsEpochEventDto("application", 3, applicationMessage = next),
+        ))
+        feed.onAcknowledge = { check(native.receiveCursor(alice, conversation) == MlsReceiveCursor(2, id)) }
+        val results = watch(service(epochRemote = feed, epochNative = epoch))
+        assertIs<AppResult.Success<MessageTimeline>>(results.last())
+        assertEquals(listOf(first.id, next.id), native.completed)
+        assertEquals(3, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(listOf(id), epoch.applied)
+        assertEquals(listOf(id), feed.acknowledged)
+        assertEquals(emptyList(), epoch.unacknowledgedRotations(alice))
+    }
+
+    @Test
+    fun lostRotationAckRetriesFromNativeWithoutReapplyingOrSkippingCommit() = runTest {
+        val first = remote.row("99999999-9999-9999-9999-999999999984", client, conversation, bob)
+        val nextClient = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa84"
+        val next = remote.row("99999999-9999-9999-9999-999999999985", nextClient,
+            conversation, bob, deliveryOrder = 3).copy(epoch = 2)
+        native.incomingContent[first.id] = text(client, "before")
+        native.incomingContent[next.id] = text(nextClient, "after")
+        val id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb84"
+        val commit = MlsEpochCommitEventDto(conversation, id, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, first.roster, first.roster, "opaque", 1, 2, first.createdAt)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val feed = FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("application", 1, applicationMessage = first),
+            MlsEpochEventDto("commit", 2, epochCommit = commit),
+            MlsEpochEventDto("application", 3, applicationMessage = next),
+        ))
+        feed.failNextAcknowledge = true
+        val service = service(epochRemote = feed, epochNative = epoch)
+        val results = watch(service)
+        assertTrue(results.contains(AppResult.Failure(MessageError.DecryptionFailed)))
+        assertEquals(2, native.receiveCursor(alice, conversation)?.deliveryOrder)
+        assertEquals(listOf(first.id), native.completed)
+        assertEquals(listOf(id), epoch.applied)
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(id), feed.acknowledged)
+        assertEquals(listOf(first.id, next.id), native.completed)
+        assertEquals(listOf(id), epoch.applied, "Native Commit is never merged a second time")
+        assertEquals(3, native.receiveCursor(alice, conversation)?.deliveryOrder)
+    }
+
+    @Test
     fun ownerChangeDuringFetchDoesNotCommitAnotherAccountsWire() = runTest {
         val row = remote.row("99999999-9999-9999-9999-999999999993", client, conversation, bob)
         remote.rows += row
@@ -662,11 +722,43 @@ internal class MlsApplicationMessagesTest {
     }
 }
 
+/** Orchestration-only fake; cryptographic verification is covered by native Rust tests. */
+private class FakeMlsRotationStore(
+    private val application: FakeMlsApplicationStore, private val owner: String,
+) : MlsNativeEpochStore {
+    val applied = mutableListOf<String>()
+    private val awaiting = mutableListOf<MlsRotationReceipt>()
+
+    override suspend fun prepareRotation(ownerId: String, conversationId: String, commitId: String,
+        state: com.metoly.metochat.core.network.e2ee.MlsConversationStateDto): MlsProtectedRotation =
+        error("Unused")
+    override suspend fun pendingRotations(ownerId: String): List<MlsProtectedRotation> = emptyList()
+    override suspend fun applyRotation(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
+        check(ownerId == owner && row.commitId !in applied)
+        application.advanceRotationForTest(row.conversationId, row.commitId, row.deliveryOrder)
+        applied += row.commitId
+        awaiting += MlsRotationReceipt(row.conversationId, row.commitId)
+        return true
+    }
+    override suspend fun unacknowledgedRotations(ownerId: String): List<MlsRotationReceipt> {
+        check(ownerId == owner)
+        return awaiting.toList()
+    }
+    override suspend fun markRotationAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+        check(ownerId == owner && awaiting.remove(receipt))
+    }
+    override suspend fun markRotationActivated(ownerId: String, receipt: MlsRotationReceipt) =
+        error("Unused")
+}
+
 private class FakeMlsEpochEventRemote(
     private val rows: List<MlsEpochEventDto>,
 ) : MlsEpochCommitRemoteDataSource {
     val cursors = mutableListOf<Long?>()
     val devices = mutableListOf<String>()
+    val acknowledged = mutableListOf<String>()
+    var failNextAcknowledge = false
+    var onAcknowledge: suspend () -> Unit = {}
 
     override suspend fun eventsAfter(
         conversationId: String, recipientDeviceId: String,
@@ -691,7 +783,15 @@ private class FakeMlsEpochEventRemote(
     override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> = error("Unused")
     override suspend fun acknowledgeCommit(conversationId: String, commitId: String,
-        recipientDeviceId: String): Boolean = error("Unused")
+        recipientDeviceId: String): Boolean {
+        onAcknowledge()
+        if (failNextAcknowledge) {
+            failNextAcknowledge = false
+            error("Simulated ACK timeout after native commit")
+        }
+        acknowledged += commitId
+        return true
+    }
     override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean = error("Unused")
     override suspend fun activate(conversationId: String, commitId: String,

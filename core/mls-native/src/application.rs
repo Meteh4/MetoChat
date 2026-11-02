@@ -1,8 +1,8 @@
-//! Epoch-1 application ratchets, immutable outbox, ordered receipt and protected local history.
+//! Application ratchets, immutable outbox, ordered receipt and protected local history.
 //!
 //! Uses the *same* owner/installation-bound SQLCipher connection, OpenMLS provider and signer as
-//! `initial`. No plaintext SQLite fallback, no trust inferred from the relay, and no automatic
-//! transition to legacy messages. Membership Commits and verified first contact are NOT provided.
+//! `initial`/`epoch`. No plaintext SQLite fallback, relay trust or legacy message fallback. Only
+//! same-roster epoch rotations are supported; membership changes and verified first contact are NOT.
 //! The caller must recheck the live relay state and the independent verify-before-send policy.
 
 use std::collections::HashSet;
@@ -125,10 +125,11 @@ pub struct ApplicationCursor {
     pub message_id: [u8; 16],
 }
 
-struct Snapshot {
-    members: Vec<Member>,
-    encoded: Vec<u8>,
-    revision: u32,
+pub(crate) struct Snapshot {
+    pub(crate) members: Vec<Member>,
+    pub(crate) encoded: Vec<u8>,
+    pub(crate) revision: u32,
+    pub(crate) epoch: u64,
 }
 
 struct OutboxRow {
@@ -147,8 +148,8 @@ impl MlsDeviceStore {
         ).optional()?;
         let Some(group) = group else { return Ok(false); };
         let id: [u8; 32] = group.try_into().map_err(|_| ApplicationError::CorruptState)?;
-        let snapshot = self.initial_snapshot(conversation, id)?;
-        self.open_initial_group(id, &snapshot)?;
+        let snapshot = self.current_epoch_snapshot(conversation, id)?;
+        self.open_current_group(id, &snapshot)?;
         Ok(true)
     }
 
@@ -161,7 +162,7 @@ impl MlsDeviceStore {
     ) -> Result<PreparedApplication, ApplicationError> {
         validate_context(conversation, client)?;
         validate_content(content, conversation, client)?;
-        if group_id == [0; 32] || epoch != 1 || revision == 0 {
+        if group_id == [0; 32] || epoch == 0 || epoch >= i64::MAX as u64 || revision == 0 {
             return Err(ApplicationError::StaleEpoch);
         }
         let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
@@ -171,10 +172,13 @@ impl MlsDeviceStore {
             params![group_id.as_slice()], |row| row.get(0),
         )?;
         if pending != 0 { return Err(ApplicationError::PendingAttempt); }
-        let snapshot = self.initial_snapshot(conversation, group_id)?;
-        if snapshot.revision != revision { return Err(ApplicationError::StaleEpoch); }
-        let mut group = self.open_initial_group(group_id, &snapshot)?;
+        let snapshot = self.current_epoch_snapshot(conversation, group_id)?;
+        if snapshot.revision != revision || snapshot.epoch != epoch {
+            return Err(ApplicationError::StaleEpoch);
+        }
+        let mut group = self.open_current_group(group_id, &snapshot)?;
         if group.epoch().as_u64() != epoch { return Err(ApplicationError::StaleEpoch); }
+        if group.pending_commit().is_some() { return Err(ApplicationError::PendingAttempt); }
         let own = self.own_member(&snapshot.members)?;
         let signer = self.signer()?;
         let payload = encode_payload(group_id, conversation, client, epoch, content);
@@ -219,19 +223,21 @@ impl MlsDeviceStore {
         let epoch = u64::try_from(row.epoch).map_err(|_| ApplicationError::CorruptState)?;
         let revision = u32::try_from(row.revision).map_err(|_| ApplicationError::CorruptState)?;
         validate_content(&row.content, conversation, client).map_err(|_| ApplicationError::CorruptState)?;
-        if epoch != 1 || revision == 0 || row.wire.len() < 32 || row.wire.len() > MAX_WIRE ||
+        if epoch == 0 || epoch >= i64::MAX as u64 || revision == 0 ||
+            row.wire.len() < 32 || row.wire.len() > MAX_WIRE ||
             row.message_id.is_some() != row.time.is_some() ||
             row.time.is_some_and(|value| value <= 0) ||
             row.message_id.as_ref().is_some_and(|id| id.len() != 16)
         {
             return Err(ApplicationError::CorruptState);
         }
-        let snapshot = self.initial_snapshot(conversation, group)?;
+        let snapshot = self.epoch_snapshot(conversation, group, epoch)?;
         if snapshot.encoded != row.roster || snapshot.revision != revision {
             return Err(ApplicationError::StaleEpoch);
         }
-        let mls = self.open_initial_group(group, &snapshot)?;
-        if mls.epoch().as_u64() != epoch { return Err(ApplicationError::StaleEpoch); }
+        let current = self.current_epoch_snapshot(conversation, group)?;
+        let mls = self.open_current_group(group, &current)?;
+        if mls.epoch().as_u64() < epoch { return Err(ApplicationError::StaleEpoch); }
         let own = self.own_member(&snapshot.members)?;
         if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() ||
             self.signer()?.to_public_vec() != row.key
@@ -270,11 +276,13 @@ impl MlsDeviceStore {
         let row = self.outbox_row(client)?.ok_or(ApplicationError::MissingOutbox)?;
         let conversation = fixed::<16>(&row.conversation)?;
         let group = fixed::<32>(&row.group)?;
-        let snapshot = self.initial_snapshot(conversation, group)?;
+        let epoch = u64::try_from(row.epoch).map_err(|_| ApplicationError::CorruptState)?;
+        let snapshot = self.epoch_snapshot(conversation, group, epoch)?;
         if snapshot.encoded != row.roster || snapshot.revision as i64 != row.revision {
             return Err(ApplicationError::StaleEpoch);
         }
-        self.open_initial_group(group, &snapshot)?;
+        let current = self.current_epoch_snapshot(conversation, group)?;
+        self.open_current_group(group, &current)?;
         validate_content(&row.content, conversation, client).map_err(|_| ApplicationError::CorruptState)?;
         let own = self.own_member(&snapshot.members)?;
         if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() {
@@ -316,7 +324,9 @@ impl MlsDeviceStore {
             let message_id = fixed::<16>(&id)?;
             let exists: i64 = self.connection().query_row(
                 "select exists(select 1 from mls_receive_inbox where message_id=?1
-                    and conversation_id=?2 and delivery_order=?3 and completed=1)",
+                    and conversation_id=?2 and delivery_order=?3 and completed=1) +
+                    exists(select 1 from mls_rotation_inbox where commit_id=?1
+                    and conversation_id=?2 and delivery_order=?3)",
                 params![id, conversation.as_slice(), delivery_order], |row| row.get(0),
             )?;
             if delivery_order <= 0 || exists != 1 { return Err(ApplicationError::CorruptState); }
@@ -331,17 +341,22 @@ impl MlsDeviceStore {
         -> Result<OpenedApplication, ApplicationError> {
         validate_delivery(row)?;
         let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
-        let snapshot = self.initial_snapshot(row.conversation_id, row.group_id)?;
+        let snapshot = self.epoch_snapshot(row.conversation_id, row.group_id, row.epoch)?;
         if snapshot.revision != row.membership_revision || snapshot.members != canonical(row.roster) {
             return Err(ApplicationError::UntrustedRoster);
         }
-        let mut group = self.open_initial_group(row.group_id, &snapshot)?;
-        if group.epoch().as_u64() != row.epoch { return Err(ApplicationError::StaleEpoch); }
         if let Some(saved) = self.inbox_row(row.message_id)? {
             let opened = self.open_staged(&saved, row, &snapshot)?;
+            let current = self.current_epoch_snapshot(row.conversation_id, row.group_id)?;
+            self.open_current_group(row.group_id, &current)?;
+            if current.epoch < row.epoch || (saved.completed &&
+                self.application_cursor(row.conversation_id)?.is_none_or(|cursor|
+                    cursor.delivery_order < row.delivery_order))
+            { return Err(ApplicationError::CorruptState); }
             tx.commit().map_err(|_| ApplicationError::Storage)?;
             return Ok(opened);
         }
+        let mut group = self.open_current_group(row.group_id, &snapshot)?;
         if self.application_cursor(row.conversation_id)?.is_some_and(|cursor|
             row.delivery_order <= cursor.delivery_order
         ) { return Err(ApplicationError::OutOfOrder); }
@@ -432,13 +447,17 @@ impl MlsDeviceStore {
         -> Result<OpenedApplication, ApplicationError> {
         validate_delivery(row)?;
         let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
-        let snapshot = self.initial_snapshot(row.conversation_id, row.group_id)?;
+        let snapshot = self.epoch_snapshot(row.conversation_id, row.group_id, row.epoch)?;
         if snapshot.revision != row.membership_revision || snapshot.members != canonical(row.roster) {
             return Err(ApplicationError::UntrustedRoster);
         }
-        self.open_initial_group(row.group_id, &snapshot)?;
         let saved = self.inbox_row(row.message_id)?.ok_or(ApplicationError::OutOfOrder)?;
         let opened = self.open_staged(&saved, row, &snapshot)?;
+        let current = self.current_epoch_snapshot(row.conversation_id, row.group_id)?;
+        self.open_current_group(row.group_id, &current)?;
+        if current.epoch < row.epoch || (!saved.completed && current.epoch != row.epoch) {
+            return Err(ApplicationError::StaleEpoch);
+        }
         let cursor = self.application_cursor(row.conversation_id)?;
         if saved.completed {
             if cursor.is_none_or(|prior| prior.delivery_order < row.delivery_order) {
@@ -503,14 +522,14 @@ impl MlsDeviceStore {
         }
         // Both confirmed local sends and completed receives live *only* in this SQLCipher DB.
         // Own echoes replace the optimistic send row, not a duplicate timeline entry. Validate
-        // the one immutable group/pin snapshot ONCE per page rather than once per message.
+        // the unchanged group/pin snapshot and contiguous rotation ledger ONCE per page.
         let group: Option<Vec<u8>> = self.connection().query_row(
             "select group_id from mls_group_binding where conversation_id=?1",
             params![conversation.as_slice()], |row| row.get(0),
         ).optional()?;
         let group = fixed::<32>(&group.ok_or(ApplicationError::MissingGroup)?)?;
-        let snapshot = self.initial_snapshot(conversation, group)?;
-        self.open_initial_group(group, &snapshot)?;
+        let snapshot = self.current_epoch_snapshot(conversation, group)?;
+        self.open_current_group(group, &snapshot)?;
         let (before_time, before_id) = before.map_or((None, None), |(time, id)|
             (Some(time), Some(id.to_vec())));
         let mut stmt = self.connection().prepare(
@@ -552,7 +571,7 @@ impl MlsDeviceStore {
             if saved_conversation.as_slice() != conversation.as_slice() ||
                 saved_group.as_slice() != group.as_slice() ||
                 revision != i64::from(snapshot.revision) || roster != snapshot.encoded ||
-                epoch != 1 || time <= 0 ||
+                epoch < 1 || epoch > snapshot.epoch as i64 || time <= 0 ||
                 star_time.is_some() != star_conversation.is_some() ||
                 star_time.is_some_and(|saved| saved != time) ||
                 star_conversation.as_ref().is_some_and(|saved| saved.as_slice() != conversation.as_slice()) ||
@@ -682,8 +701,8 @@ impl MlsDeviceStore {
             params![conversation.as_slice()], |r| r.get(0),
         ).optional()?;
         let group = fixed::<32>(&group.ok_or(ApplicationError::MissingGroup)?)?;
-        let snapshot = self.initial_snapshot(conversation, group)?;
-        self.open_initial_group(group, &snapshot)?;
+        let snapshot = self.current_epoch_snapshot(conversation, group)?;
+        self.open_current_group(group, &snapshot)?;
         self.connection().execute(
             "insert into mls_protected_draft(conversation_id,content) values(?1,?2)
              on conflict(conversation_id) do update set content=excluded.content",
@@ -728,15 +747,48 @@ impl MlsDeviceStore {
             .map_err(|_| ApplicationError::CorruptState)?;
         if self.check_roster(&members)? != *encoded { return Err(ApplicationError::CorruptState); }
         self.own_member(&members)?;
-        Ok(Snapshot { members, encoded: encoded.clone(), revision })
+        Ok(Snapshot { members, encoded: encoded.clone(), revision, epoch: 1 })
     }
 
-    fn open_initial_group(&self, group: [u8; 32], snapshot: &Snapshot)
+    /// Same-roster rotations append one authenticated, durable ledger row per epoch. A gap or
+    /// altered historical roster cannot make an older message look like a current-epoch wire.
+    pub(crate) fn epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32], epoch: u64)
+        -> Result<Snapshot, ApplicationError> {
+        if epoch == 0 || epoch >= i64::MAX as u64 { return Err(ApplicationError::StaleEpoch); }
+        let mut snapshot = self.initial_snapshot(conversation, group)?;
+        if epoch > 1 {
+            let (total, matching): (i64, i64) = self.connection().query_row(
+                "select count(*), coalesce(sum(case when group_id=?2 and
+                    membership_revision=?3 and roster=?4 then 1 else 0 end),0)
+                 from mls_rotation_inbox where conversation_id=?1 and from_epoch<?5",
+                params![conversation.as_slice(), group.as_slice(), i64::from(snapshot.revision),
+                    &snapshot.encoded, epoch as i64], |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if total != (epoch - 1) as i64 || matching != total {
+                return Err(ApplicationError::CorruptState);
+            }
+        }
+        snapshot.epoch = epoch;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn current_epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32])
+        -> Result<Snapshot, ApplicationError> {
+        let last: Option<i64> = self.connection().query_row(
+            "select max(from_epoch) from mls_rotation_inbox where conversation_id=?1",
+            params![conversation.as_slice()], |r| r.get(0),
+        )?;
+        let epoch = match last { Some(from) if from > 0 && from < i64::MAX - 1 =>
+            from as u64 + 1, None => 1, _ => return Err(ApplicationError::CorruptState) };
+        self.epoch_snapshot(conversation, group, epoch)
+    }
+
+    pub(crate) fn open_current_group(&self, group: [u8; 32], snapshot: &Snapshot)
         -> Result<MlsGroup, ApplicationError> {
         let mls = MlsGroup::load(self.storage(), &GroupId::from_slice(&group))
             .map_err(|_| ApplicationError::Storage)?.ok_or(ApplicationError::MissingGroup)?;
         if !mls.is_active() { return Err(ApplicationError::InactiveGroup); }
-        if mls.epoch().as_u64() != 1 { return Err(ApplicationError::StaleEpoch); }
+        if mls.epoch().as_u64() != snapshot.epoch { return Err(ApplicationError::StaleEpoch); }
         self.check_members(mls.members(), &snapshot.members)?;
         let own = self.own_member(&snapshot.members)?;
         if !mls.own_leaf_node().is_some_and(|leaf|
@@ -857,7 +909,8 @@ fn validate_content(content: &[u8], conversation: [u8; 16], client: [u8; 16])
 
 fn validate_delivery(row: &ApplicationDelivery<'_>) -> Result<(), ApplicationError> {
     validate_context(row.conversation_id, row.client_id)?;
-    if row.message_id == [0; 16] || row.group_id == [0; 32] || row.epoch != 1 ||
+    if row.message_id == [0; 16] || row.group_id == [0; 32] ||
+        row.epoch == 0 || row.epoch >= i64::MAX as u64 ||
         row.membership_revision == 0 || row.wire_version != VERSION as u32 ||
         row.sender_id == [0; 16] ||
         row.sender_device_id.is_empty() || row.delivery_order <= 0 || row.created_at_us <= 0 ||

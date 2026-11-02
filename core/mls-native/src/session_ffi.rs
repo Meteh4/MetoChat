@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationError,
-    OpenedApplication, PreparedApplication}, ffi::MlsPublicBuffer, format_uuid,
+    OpenedApplication, PreparedApplication}, epoch::{EpochError, PreparedRotation, RotationDelivery,
+    RotationOutcome}, ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
     valid_device_id, MlsDeviceStore};
 
@@ -101,6 +102,14 @@ enum SessionOperation {
     LoadInitial { conversation_id: String },
     AcceptInitial { welcome: ReceivedWelcome },
     HasGroup { conversation_id: String },
+    PrepareRotation { conversation_id: String, commit_id: String, enabled: bool,
+        group_id: String, from_epoch: u64, membership_revision: u32 },
+    LoadRotation { commit_id: String },
+    PendingRotations,
+    ApplyRotation { row: WireRotation },
+    UnackedRotations,
+    MarkRotationAcknowledged { conversation_id: String, commit_id: String },
+    MarkRotationActivated { conversation_id: String, commit_id: String },
     PrepareContent { conversation_id: String, client_id: String, content: String,
         enabled: bool, group_id: String, epoch: u64, membership_revision: u32 },
     PreparedForContent { conversation_id: String, client_id: String, content: String },
@@ -162,6 +171,17 @@ struct ReceivedWelcome {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WireRotation {
+    conversation_id: String, commit_id: String, sender_id: String, sender_device_id: String,
+    group_id: String, from_epoch: u64, to_epoch: u64,
+    from_membership_revision: u32, to_membership_revision: u32,
+    from_roster: Vec<WireMember>, to_roster: Vec<WireMember>,
+    commit_wire: String, wire_version: u32, delivery_order: i64,
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireDelivery {
     id: String, conversation_id: String, sender_id: String, sender_device_id: String,
     client_id: String, group_id: String, epoch: u64, membership_revision: u32,
@@ -174,6 +194,26 @@ struct ParsedDelivery {
     group_id: [u8; 32], epoch: u64, revision: u32, version: u32,
     sender_id: [u8; 16], sender_device_id: String, roster: Vec<Member>, wire: Vec<u8>,
     created_at_us: i64, order: i64,
+}
+
+struct ParsedRotation {
+    conversation_id: [u8; 16], commit_id: [u8; 16], sender_id: [u8; 16],
+    sender_device_id: String, group_id: [u8; 32], from_epoch: u64, to_epoch: u64,
+    from_revision: u32, to_revision: u32, from_roster: Vec<Member>, to_roster: Vec<Member>,
+    wire: Vec<u8>, version: u32, order: i64,
+}
+
+impl ParsedRotation {
+    fn borrow(&self) -> RotationDelivery<'_> {
+        RotationDelivery {
+            conversation_id: self.conversation_id, commit_id: self.commit_id,
+            sender_id: self.sender_id, sender_device_id: &self.sender_device_id,
+            group_id: self.group_id, from_epoch: self.from_epoch, to_epoch: self.to_epoch,
+            from_revision: self.from_revision, to_revision: self.to_revision,
+            from_roster: &self.from_roster, to_roster: &self.to_roster,
+            commit_wire: &self.wire, wire_version: self.version, delivery_order: self.order,
+        }
+    }
 }
 
 impl ParsedDelivery {
@@ -241,6 +281,37 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
         }
         SessionOperation::HasGroup { conversation_id } =>
             Ok(json!(store.has_initial_group(uuid(&conversation_id)?).map_err(application_status)?)),
+        SessionOperation::PrepareRotation { conversation_id, commit_id, enabled, group_id,
+            from_epoch, membership_revision } => {
+            if !enabled { return Err(STALE); }
+            let prepared = store.prepare_rotation(uuid(&conversation_id)?, uuid(&commit_id)?,
+                b64_fixed(&group_id)?, from_epoch, membership_revision).map_err(epoch_status)?;
+            Ok(rotation_value(store, &prepared))
+        }
+        SessionOperation::LoadRotation { commit_id } =>
+            Ok(store.load_rotation(uuid(&commit_id)?).map_err(epoch_status)?.as_ref()
+                .map(|item| rotation_value(store, item)).unwrap_or(Value::Null)),
+        SessionOperation::PendingRotations => Ok(Value::Array(store.pending_rotations()
+            .map_err(epoch_status)?.iter().map(|item| rotation_value(store, item)).collect())),
+        SessionOperation::ApplyRotation { row } => {
+            let parsed = parse_rotation(row)?;
+            let outcome = store.apply_rotation(&parsed.borrow()).map_err(epoch_status)?;
+            Ok(json!({"applied":true,"already_stored":outcome == RotationOutcome::AlreadyStored}))
+        }
+        SessionOperation::UnackedRotations => Ok(Value::Array(store.unacked_rotations()
+            .map_err(epoch_status)?.iter().map(|(conversation, id)| json!({
+                "conversation_id":format_uuid(*conversation), "commit_id":format_uuid(*id)
+            })).collect())),
+        SessionOperation::MarkRotationAcknowledged { conversation_id, commit_id } => {
+            store.mark_rotation_acknowledged(uuid(&conversation_id)?, uuid(&commit_id)?)
+                .map_err(epoch_status)?;
+            Ok(json!(true))
+        }
+        SessionOperation::MarkRotationActivated { conversation_id, commit_id } => {
+            store.mark_rotation_activated(uuid(&conversation_id)?, uuid(&commit_id)?)
+                .map_err(epoch_status)?;
+            Ok(json!(true))
+        }
         SessionOperation::PrepareContent { conversation_id, client_id, content,
             enabled, group_id, epoch, membership_revision } => {
             if !enabled { return Err(STALE); }
@@ -366,6 +437,19 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
     }
 }
 
+fn parse_rotation(row: WireRotation) -> Result<ParsedRotation, i32> {
+    if row.created_at.is_empty() { return Err(INVALID); }
+    Ok(ParsedRotation {
+        conversation_id: uuid(&row.conversation_id)?, commit_id: uuid(&row.commit_id)?,
+        sender_id: uuid(&row.sender_id)?, sender_device_id: row.sender_device_id,
+        group_id: b64_fixed(&row.group_id)?, from_epoch: row.from_epoch, to_epoch: row.to_epoch,
+        from_revision: row.from_membership_revision, to_revision: row.to_membership_revision,
+        from_roster: parse_roster(row.from_roster)?, to_roster: parse_roster(row.to_roster)?,
+        wire: b64(&row.commit_wire, 262_144)?, version: row.wire_version,
+        order: row.delivery_order,
+    })
+}
+
 fn parse_delivery(row: WireDelivery) -> Result<ParsedDelivery, i32> {
     Ok(ParsedDelivery {
         message_id: uuid(&row.id)?, conversation_id: uuid(&row.conversation_id)?,
@@ -440,6 +524,22 @@ fn welcome_value(store: &MlsDeviceStore, value: &PreparedWelcome) -> Value {
     })
 }
 
+fn rotation_value(store: &MlsDeviceStore, item: &PreparedRotation) -> Value {
+    json!({
+        "ownerId": format_uuid(store.owner()),
+        "prepared": {
+            "conversation_id": format_uuid(item.conversation_id),
+            "commit_id": format_uuid(item.commit_id),
+            "sender_device_id": store.device_id(),
+            "group_id": STANDARD.encode(item.group_id),
+            "from_epoch": item.from_epoch,
+            "membership_revision": item.membership_revision,
+            "roster": roster_value(&item.roster), "commit_wire": STANDARD.encode(&item.commit_wire),
+            "welcome_recipients": [], "welcome_wire": null, "wire_version": 1,
+        }
+    })
+}
+
 fn application_value(store: &MlsDeviceStore, item: &PreparedApplication) -> Value {
     json!({
         "ownerId": format_uuid(store.owner()),
@@ -510,6 +610,21 @@ fn bootstrap_status(error: BootstrapError) -> i32 {
             BootstrapError::WrongWelcome | BootstrapError::Protocol => REJECTED,
         BootstrapError::Conflict => CONFLICT,
         BootstrapError::Storage => INTERNAL,
+    }
+}
+
+fn epoch_status(error: EpochError) -> i32 {
+    match error {
+        EpochError::InvalidInput => INVALID,
+        EpochError::MissingGroup => NO_GROUP,
+        EpochError::StaleEpoch => STALE,
+        EpochError::UntrustedRoster => UNTRUSTED,
+        EpochError::WrongSigner => WRONG_OWNER,
+        EpochError::PendingApplication | EpochError::Conflict => CONFLICT,
+        EpochError::OutOfOrder => ORDER,
+        EpochError::InvalidCommit | EpochError::Protocol => REJECTED,
+        EpochError::CorruptState => LOCKED,
+        EpochError::Storage => INTERNAL,
     }
 }
 

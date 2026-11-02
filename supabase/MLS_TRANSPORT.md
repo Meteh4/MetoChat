@@ -113,9 +113,9 @@ The group repository refuses a new group with a plaintext title instead of silen
 its name or using a legacy RPC; old group mutation and unencrypted group-photo upload are also
 blocked before sending content. This is **not a usable first-public-release group experience**.
 
-`core/mls-native` now provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
-protected draft/outbox/history and native application send/receive. Additive v2/v3→v5 and
-v4→v5 local schema upgrades store per-installation personal stars, hide flags and the retained
+`core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
+protected draft/outbox/history and native application send/receive. Additive v2–v5→v6 local
+schema upgrades store per-installation personal stars, hide flags, the rotation ledger and retained
 ciphertext index in SQLCipher only after checking the owner, device and signer. A native star or single-chat hide revalidates completed
 history and current pins; the hide masks the message from visible history/search/preview/widgets,
 removes its star, but preserves exact authenticated history and the receive/read cursor. No star or
@@ -131,10 +131,14 @@ isolated PGlite test here; it has **not** been applied to the linked project. An
 (never-provisioned) vault has no native page; a damaged or locked existing vault fails closed
 rather than appearing empty.
 Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
-suite ran; this is
+suite ran before the newest epoch code; this is
 **not** a cross-installation product acceptance, security review or approval to send before
-independent identity verification. Native membership Commits, recovery and epoch rotation
-are still missing even though the server relay now has Commit RPCs; `verify_before_send`
+independent identity verification. For **unchanged first-observed pins only**, the native store
+now stages an MLS self-update and exact SQLCipher outbox, processes each signed previous-epoch
+Commit (or matching own pending Commit), and commits the successor ratchet with the shared feed
+cursor. Product KMP retries lost recipient ACKs and sender activation without creating a new
+Commit. Changed-device membership Commits/Welcome joins, concurrent Commit recovery, independent
+identity verification and cross-platform build/device tests remain missing. `verify_before_send`
 remains false. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.
 
@@ -191,8 +195,9 @@ owner authorization, actual ZIP content and failure-before-upload in an isolated
 Neither is a live DSAR or native recovery test. The Edge Function's pure
 recipient/payload tests run via
 `deno test supabase/functions/send-push/mls_test.ts`. They do not call real FCM/APNs.
-A separate native test must authenticate the actual MLS wire before any ack. KMP coordinator and
-repository tests have been added but could not be compiled in this sandbox (no JDK/Gradle).
+Native same-roster Commit and KMP receipt-order tests have been written, but Rust and Kotlin
+could not be compiled or executed in this sandbox (no Cargo/JDK/Gradle). The PGlite fixtures
+above contain placeholder wires and do not validate OpenMLS signatures or epoch transitions.
 
 Still missing before release: independent device-identity verification, a resolved native
 lockfile/artifact review, authenticated membership Commits, group-title/photo metadata, protected

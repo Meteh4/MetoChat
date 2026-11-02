@@ -1,14 +1,16 @@
 //! Encrypted, owner- and installation-bound MLS device identity and KeyPackage store.
 //!
 //! This is an incomplete native product engine, NOT a shippable MLS session yet.
-//! It can persist the first Welcome and application-message state, but cannot process membership
-//! Commits; the product DI binds it fail-closed behind verify-before-send while the remaining
-//! protocol and platform-key lifecycle are implemented. The caller supplies a 32-byte key from an OS-protected vault; this crate never persists that key
+//! It can persist the first Welcome, application messages and same-roster epoch rotations, but
+//! cannot authorize membership changes or independently verify a first contact. The product DI
+//! binds it fail-closed behind verify-before-send while remaining protocol work is implemented.
+//! The caller supplies a 32-byte key from an OS-protected vault; this crate never persists it
 //! outside SQLCipher. All OpenMLS storage and our package outbox use the SAME keyed connection.
 //! The host must serialize calls to a store, bind the handle to the signed-in owner/installation,
 //! and treat missing or changed vault keys as a hard failure, never a new enrollment.
 
 pub mod application;
+pub mod epoch;
 pub mod ffi;
 pub mod initial;
 pub mod media;
@@ -24,9 +26,39 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only additive local preference/media-index migrations (v2→v5, v3→v5, v4→v5).
+// Only additive local preference/media/epoch-ledger migrations (v2…v5→v6).
 // Unknown formats stop before writes; never replace an identity, pin or MLS ratchet.
-const STORE_FORMAT: i64 = 5;
+const STORE_FORMAT: i64 = 6;
+const LOCAL_EPOCH_SCHEMA: &str = "
+    create table mls_rotation_outbox (
+        commit_id blob primary key not null check (length(commit_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        group_id blob not null check (length(group_id) = 32),
+        from_epoch integer not null check (from_epoch > 0),
+        membership_revision integer not null check (membership_revision > 0),
+        roster blob not null check (length(roster) between 2 and 262144),
+        wire blob not null check (length(wire) between 32 and 262144),
+        activation_confirmed integer not null default 0 check (activation_confirmed in (0,1)),
+        unique(conversation_id,from_epoch)
+    );
+    create table mls_rotation_inbox (
+        commit_id blob primary key not null check (length(commit_id) = 16),
+        conversation_id blob not null check (length(conversation_id) = 16),
+        group_id blob not null check (length(group_id) = 32),
+        from_epoch integer not null check (from_epoch > 0),
+        membership_revision integer not null check (membership_revision > 0),
+        roster blob not null check (length(roster) between 2 and 262144),
+        delivery_order integer not null check (delivery_order > 0),
+        sender_credential blob not null check (length(sender_credential) between 1 and 256),
+        sender_key blob not null check (length(sender_key) = 32),
+        wire blob not null check (length(wire) between 32 and 262144),
+        receipt_acked integer not null default 0 check (receipt_acked in (0,1)),
+        unique(conversation_id,from_epoch),
+        unique(conversation_id,delivery_order)
+    );
+    create index mls_rotation_unacked_idx on mls_rotation_inbox(conversation_id)
+        where receipt_acked=0;
+";
 const LOCAL_STAR_SCHEMA: &str = "
     create table mls_message_star (
         message_id blob primary key not null check (length(message_id) = 16),
@@ -269,6 +301,7 @@ impl MlsDeviceStore {
         let transaction = Transaction::begin(&store.connection)?;
         store.connection.execute_batch(SCHEMA)?;
         store.connection.execute_batch(media::MEDIA_SCHEMA)?;
+        store.connection.execute_batch(LOCAL_EPOCH_SCHEMA)?;
         store.connection.pragma_update(None, "user_version", STORE_FORMAT)?;
         signer.store(store.storage()).map_err(|_| StoreError::Storage)?;
         store.connection.execute(
@@ -288,7 +321,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && version != 2 && version != 3 && version != 4 {
+        if version != STORE_FORMAT && !matches!(version, 2..=5) {
             return Err(StoreError::IncompleteIdentity);
         }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
@@ -308,7 +341,7 @@ impl MlsDeviceStore {
             return Err(StoreError::IncompleteIdentity);
         }
         // Existing personal tables must already be intact BEFORE any upgrade. A missing table in
-        // a marked v3/v4/v5 database is corruption, not an opportunity to reconstruct its data.
+        // a marked v3/v4/v5/v6 database is corruption, not an opportunity to reconstruct its data.
         if version >= 3 {
             connection.prepare("select message_id,conversation_id,created_at_us from mls_message_star limit 1")
                 .map_err(|_| StoreError::IncompleteIdentity)?;
@@ -317,13 +350,24 @@ impl MlsDeviceStore {
             connection.prepare("select message_id,conversation_id,created_at_us from mls_message_hide limit 1")
                 .map_err(|_| StoreError::IncompleteIdentity)?;
         }
+        if version >= 5 {
+            connection.prepare("select path,conversation_id,message_id from mls_retained_media limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+        }
+        if version >= 6 {
+            connection.prepare("select commit_id,from_epoch,wire,activation_confirmed from mls_rotation_outbox limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+            connection.prepare("select commit_id,from_epoch,receipt_acked from mls_rotation_inbox limit 1")
+                .map_err(|_| StoreError::IncompleteIdentity)?;
+        }
         // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
         // older file. The only upgrades are additive: no ciphertext, ratchet or pin is rewritten.
         if version != STORE_FORMAT {
             let tx = Transaction::begin(&connection)?;
             if version == 2 { connection.execute_batch(LOCAL_STAR_SCHEMA)?; }
             if version < 4 { connection.execute_batch(LOCAL_HIDE_SCHEMA)?; }
-            connection.execute_batch(media::MEDIA_SCHEMA)?;
+            if version < 5 { connection.execute_batch(media::MEDIA_SCHEMA)?; }
+            if version < 6 { connection.execute_batch(LOCAL_EPOCH_SCHEMA)?; }
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
@@ -332,6 +376,10 @@ impl MlsDeviceStore {
         connection.prepare("select message_id,conversation_id,created_at_us from mls_message_hide limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         connection.prepare("select path,conversation_id,message_id,downloaded_at_us,saved_to_device from mls_retained_media limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
+        connection.prepare("select commit_id,from_epoch,wire,activation_confirmed from mls_rotation_outbox limit 1")
+            .map_err(|_| StoreError::IncompleteIdentity)?;
+        connection.prepare("select commit_id,from_epoch,receipt_acked from mls_rotation_inbox limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         Ok(Self {
             crypto: RustCrypto::default(), connection, storage, owner,
@@ -683,7 +731,8 @@ mod tests {
         let signature = store.signature_key();
         // Recreate a pre-preference version-2 file without touching its encrypted identity.
         store.connection().execute_batch(
-            "drop table mls_message_star; drop table mls_message_hide; drop table mls_retained_media; pragma user_version=2;"
+            "drop table mls_message_star; drop table mls_message_hide; drop table mls_retained_media;
+             drop table mls_rotation_outbox; drop table mls_rotation_inbox; pragma user_version=2;"
         ).unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
@@ -710,7 +759,8 @@ mod tests {
             "insert into mls_message_star(message_id,conversation_id,created_at_us) values(?1,?2,?3)",
             params![star_id.as_slice(), conversation.as_slice(), 1_700_000_000_000_000i64],
         ).unwrap();
-        store.connection().execute_batch("drop table mls_message_hide; drop table mls_retained_media; pragma user_version=3;").unwrap();
+        store.connection().execute_batch("drop table mls_message_hide; drop table mls_retained_media;
+            drop table mls_rotation_outbox; drop table mls_rotation_inbox; pragma user_version=3;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, "other-phone-02", &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -732,7 +782,8 @@ mod tests {
         let path = directory.path().join("v4.db");
         let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
         let signer = store.signature_key();
-        store.connection().execute_batch("drop table mls_retained_media; pragma user_version=4;").unwrap();
+        store.connection().execute_batch("drop table mls_retained_media;
+            drop table mls_rotation_outbox; drop table mls_rotation_inbox; pragma user_version=4;").unwrap();
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, [0x44; 16], DEVICE, &KEY),
             Err(StoreError::WrongOwnerOrInstallation)));
@@ -745,6 +796,28 @@ mod tests {
         drop(store);
         assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
             Err(StoreError::IncompleteIdentity)), "a damaged v5 index must not be silently recreated");
+    }
+
+    #[test]
+    fn v5_open_adds_epoch_ledger_without_replacing_key_or_repairing_a_damaged_v6_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v5.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        let signature_key = store.signature_key();
+        store.connection().execute_batch("drop table mls_rotation_outbox;
+            drop table mls_rotation_inbox; pragma user_version=5;").unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &[0x42; 32]),
+            Err(StoreError::LockedOrCorrupt)));
+        let upgraded = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(upgraded.signature_key(), signature_key);
+        assert_eq!(upgraded.pending_rotations().unwrap(), Vec::new());
+        drop(upgraded);
+        let store = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        store.connection().execute_batch("drop table mls_rotation_inbox").unwrap();
+        drop(store);
+        assert!(matches!(MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY),
+            Err(StoreError::IncompleteIdentity)), "a damaged v6 ledger is never recreated");
     }
 
     #[test]

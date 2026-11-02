@@ -24,9 +24,12 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
+import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +58,16 @@ internal sealed interface MlsTextSendOutcome {
 
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
+/** A rotation is not independent identity verification and never enables application sends. */
+internal sealed interface MlsEpochRotationOutcome {
+    data class Activated(val epoch: Long) : MlsEpochRotationOutcome
+    data object AwaitingReceipts : MlsEpochRotationOutcome
+    data object RetryExactCommit : MlsEpochRotationOutcome
+    data object Conflict : MlsEpochRotationOutcome
+    data object Unavailable : MlsEpochRotationOutcome
+    data object SessionChanged : MlsEpochRotationOutcome
+}
+
 /**
  * App-facing file-free send, offline catch-up, protected local search and timeline over a native
  * transactional MLS store. No MLS plaintext enters Room messages or the legacy JSON outbox.
@@ -73,10 +86,11 @@ internal class MlsApplicationMessages(
     // Null in synthetic tests only. A never-provisioned installation has no native stars;
     // a corrupt/locked existing vault must throw rather than masquerade as an empty page.
     private val hasLocalVault: (suspend (ownerId: String) -> Boolean)? = null,
-    // Production consumes the unified application/Commit feed. Until native Commit handling is
-    // available, stop at its exact order: never skip a Commit or try an old-epoch app wire.
+    // Product DI provides BOTH transports over the same owner-bound native handle. Synthetic
+    // epoch-1 tests can omit them; a Commit then stops at its exact order, never skipped.
     private val epochRemote: MlsEpochCommitRemoteDataSource? = null,
     private val installationId: (() -> String)? = null,
+    private val epochNative: MlsNativeEpochStore? = null,
 ) {
     @Serializable
     private data class Window(val items: List<Message>, val hasOlder: Boolean)
@@ -652,6 +666,116 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** Explicit native self-update for the unchanged pinned roster. No membership edit or send
+     * permit is inferred. A timeout always reloads the SAME SQLCipher Commit, never a new wire. */
+    suspend fun rotateEpoch(conversationId: String): MlsEpochRotationOutcome =
+        rotateEpoch(conversationId, onlyPending = false)
+
+    private suspend fun rotateEpoch(
+        conversationId: String, onlyPending: Boolean,
+    ): MlsEpochRotationOutcome {
+        val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
+        val epoch = epochNative ?: return MlsEpochRotationOutcome.Unavailable
+        val transport = epochRemote ?: return MlsEpochRotationOutcome.Unavailable
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsEpochRotationOutcome.Unavailable
+        if (conversationId.isBlank()) return MlsEpochRotationOutcome.Unavailable
+        return lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                // Drain old application wires and any earlier Commit before staging a new one.
+                synchronize(userId, conversationId)
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                val pending = epoch.pendingRotations(userId).filter {
+                    it.prepared.conversationId == conversationId
+                }
+                if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                val prepared = pending.singleOrNull()?.prepared ?: run {
+                    if (onlyPending) return@withLock MlsEpochRotationOutcome.Unavailable
+                    val state = remote.state(conversationId)
+                        ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE) {
+                        return@withLock MlsEpochRotationOutcome.Unavailable
+                    }
+                    // This is a protocol rotation, not a text/media send; verify-before-send
+                    // remains independently false until identity and device trust are implemented.
+                    epoch.prepareRotation(userId, conversationId, Uuid.random().toString(), state).prepared
+                }
+                if (owner.userId.value != userId || prepared.senderDeviceId != device ||
+                    prepared.conversationId != conversationId || prepared.fromEpoch <= 0 ||
+                    prepared.wireVersion != 1 || prepared.commitWire.isBlank() ||
+                    prepared.welcomeWire != null || prepared.welcomeRecipients.isNotEmpty()
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val confirmed = transport.confirm(conversationId, prepared.commitId, device)
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                val published = if (confirmed != null) confirmed else try {
+                    transport.publish(prepared)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    transport.confirm(conversationId, prepared.commitId, device)
+                        ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                }
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                if (!matchesRotation(userId, prepared, published)) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                // This consumes the ordered event via native OpenMLS BEFORE ACK. A relay receipt
+                // cannot merge a ratchet; a lost ACK is retried from native unacked_rotations.
+                synchronize(userId, conversationId)
+                if (owner.userId.value != userId ||
+                    native.receiveCursor(userId, conversationId).let {
+                        it == null || it.deliveryOrder < published.deliveryOrder
+                    } || epoch.unacknowledgedRotations(userId).any {
+                        it.conversationId == conversationId && it.commitId == prepared.commitId
+                    }
+                ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                try {
+                    transport.activate(conversationId, prepared.commitId, device)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // An ACK may still be outstanding elsewhere or the response may be lost.
+                }
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (state.enabled && state.epoch == published.toEpoch &&
+                    state.groupId == prepared.groupId &&
+                    state.membershipRevision == prepared.membershipRevision &&
+                    transport.confirm(conversationId, prepared.commitId, device)
+                        ?.takeIf { matchesRotation(userId, prepared, it) }?.activatedAt != null
+                ) {
+                    epoch.markRotationActivated(userId,
+                        MlsRotationReceipt(conversationId, prepared.commitId))
+                    return@withLock MlsEpochRotationOutcome.Activated(state.epoch)
+                }
+                MlsEpochRotationOutcome.AwaitingReceipts
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Any uncertain native/relay outcome retains the immutable outbox for retry.
+                MlsEpochRotationOutcome.RetryExactCommit
+            }
+        }
+    }
+
+    private fun matchesRotation(
+        ownerId: String, prepared: MlsPreparedEpochCommitDto, row: MlsEpochCommitDto,
+    ): Boolean = row.conversationId == prepared.conversationId &&
+        row.commitId == prepared.commitId && row.senderId == ownerId &&
+        row.senderDeviceId == prepared.senderDeviceId && row.groupId == prepared.groupId &&
+        prepared.fromEpoch > 0 && prepared.fromEpoch < Long.MAX_VALUE &&
+        row.fromEpoch == prepared.fromEpoch && row.toEpoch == prepared.fromEpoch + 1 &&
+        row.fromMembershipRevision == prepared.membershipRevision &&
+        row.toMembershipRevision == prepared.membershipRevision &&
+        row.fromRoster == prepared.roster && row.toRoster == prepared.roster &&
+        row.commitWire == prepared.commitWire && row.welcomeWire == null &&
+        row.welcomeRecipients.isEmpty() && row.wireVersion == 1 && row.deliveryOrder > 0
+
     /** Resume native committed attempts, never a Room draft. A failure leaves the exact wire in
      * SQLCipher for another retry; it does not synthesize a new application message. */
     suspend fun resumePending() {
@@ -667,6 +791,21 @@ internal class MlsApplicationMessages(
                 }
             }
         }
+        // An earlier sender Commit can be native-merged while its relay activation is still
+        // waiting for another device's ACK. Only retries that exact durable outbox; no auto-spin.
+        for (attempt in epochNative?.pendingRotations(userId).orEmpty()) {
+            if (owner.userId.value != userId || attempt.ownerId != userId) return
+            rotateEpoch(attempt.prepared.conversationId, onlyPending = true)
+        }
+        // Recipients may have persisted a Commit before losing the ACK response, even when
+        // there is no sender outbox. Restore those receipts on reconnect without touching ratchets.
+        for (conversationId in epochNative?.unacknowledgedRotations(userId).orEmpty()
+            .map(MlsRotationReceipt::conversationId).distinct()) {
+            if (owner.userId.value != userId) return
+            lockFor(userId, conversationId).withLock {
+                if (native.hasLocalGroup(userId, conversationId)) synchronize(userId, conversationId)
+            }
+        }
     }
 
     private suspend fun synchronize(userId: String, conversationId: String) {
@@ -674,11 +813,14 @@ internal class MlsApplicationMessages(
         if (cursor != null && (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank())) {
             throw MlsServerOrderRejected()
         }
+        val device = if (epochRemote != null) {
+            installationId?.invoke()?.takeIf { it.isNotBlank() } ?: throw MlsServerOrderRejected()
+        } else null
+        if (device != null) retryRotationReceipts(userId, conversationId, device)
         while (owner.userId.value == userId) {
             val batch = if (epochRemote != null) {
-                val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
-                    ?: throw MlsServerOrderRejected()
-                epochRemote.eventsAfter(conversationId, device, cursor?.deliveryOrder, PAGE_SIZE)
+                epochRemote.eventsAfter(conversationId, device ?: throw MlsServerOrderRejected(),
+                    cursor?.deliveryOrder, PAGE_SIZE)
             } else {
                 // Synthetic tests of epoch-1 native history use their older fake application
                 // feed. Product DI always provides the Commit-aware transport and installation.
@@ -689,10 +831,35 @@ internal class MlsApplicationMessages(
             if (batch.size > PAGE_SIZE) throw MlsServerOrderRejected()
             for (event in batch) {
                 if (owner.userId.value != userId) return
-                // The current native store supports epoch 1 only. Even if the server reports
-                // activated=true, a routing receipt CANNOT be treated as a verified ratchet.
-                // Keep the cursor on the last fully authenticated application wire until native
-                // can process and persist this exact Commit under the same SQLCipher transaction.
+                if (event.eventType == "commit") {
+                    val row = event.epochCommit ?: throw MlsServerOrderRejected()
+                    val next = MlsReceiveCursor(event.deliveryOrder, row.commitId)
+                    if (event.applicationMessage != null || row.conversationId != conversationId ||
+                        row.deliveryOrder != event.deliveryOrder || row.commitId.isBlank() ||
+                        row.fromEpoch <= 0 || row.fromEpoch == Long.MAX_VALUE ||
+                        row.toEpoch != row.fromEpoch + 1 ||
+                        row.wireVersion != 1 || row.commitWire.isBlank() ||
+                        (cursor != null && !after(next, cursor))
+                    ) throw MlsServerOrderRejected()
+                    // SQL has no MLS signing key or ratchet. Only the native transition can
+                    // authenticate this previous-epoch Commit and commit its shared cursor.
+                    val epoch = epochNative ?: throw MlsContentRejected()
+                    val recipient = device ?: throw MlsContentRejected()
+                    val applied = try {
+                        epoch.applyRotation(userId, row)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        throw MlsContentRejected()
+                    }
+                    if (!applied || native.receiveCursor(userId, conversationId) != next) {
+                        throw MlsContentRejected()
+                    }
+                    cursor = next
+                    retryRotationReceipts(userId, conversationId, recipient,
+                        MlsRotationReceipt(conversationId, row.commitId))
+                    continue
+                }
                 if (event.eventType != "application") throw MlsContentRejected()
                 val row = event.applicationMessage ?: throw MlsServerOrderRejected()
                 if (event.epochCommit != null || event.deliveryOrder != row.deliveryOrder) {
@@ -726,6 +893,27 @@ internal class MlsApplicationMessages(
             // An offline backlog may contain many pages. Continue without storing plaintext in
             // Room or holding the UI thread; the native cursor is committed one row at a time.
             yield()
+        }
+    }
+
+    /** Cursor advancement and SQL receipt are separate. A timeout after the relay ACK leaves
+     * the native inbox pending; the next sync retries the same idempotent RPC, never a new wire. */
+    private suspend fun retryRotationReceipts(
+        userId: String, conversationId: String, deviceId: String,
+        required: MlsRotationReceipt? = null,
+    ) {
+        val epoch = epochNative ?: if (required == null) return else throw MlsContentRejected()
+        val remote = epochRemote ?: throw MlsContentRejected()
+        val pending = epoch.unacknowledgedRotations(userId)
+        if (required != null && required !in pending) throw MlsContentRejected()
+        for (receipt in pending) {
+            if (receipt.conversationId != conversationId) continue
+            if (owner.userId.value != userId || receipt.commitId.isBlank()) throw MlsContentRejected()
+            if (!remote.acknowledgeCommit(conversationId, receipt.commitId, deviceId)) {
+                throw MlsContentRejected()
+            }
+            if (owner.userId.value != userId) throw MlsContentRejected()
+            epoch.markRotationAcknowledged(userId, receipt)
         }
     }
 

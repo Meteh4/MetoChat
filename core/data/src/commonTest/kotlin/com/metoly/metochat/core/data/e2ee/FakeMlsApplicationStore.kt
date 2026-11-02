@@ -86,6 +86,12 @@ internal class FakeMlsApplicationStore(
         return cursors[conversationId]
     }
 
+    /** Only the fake epoch coordinator uses this. It does not authenticate a real MLS Commit. */
+    fun advanceRotationForTest(conversationId: String, commitId: String, order: Long) {
+        check(cursors[conversationId]?.deliveryOrder?.let { order > it } ?: (order > 0))
+        cursors[conversationId] = MlsReceiveCursor(order, commitId)
+    }
+
     override suspend fun stage(ownerId: String, row: MlsApplicationMessageDto): MlsOpenedApplicationMessage {
         check(ownerId == userId && localGroup)
         if (failNextStage) {

@@ -5,8 +5,8 @@ This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native s
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
-signer, database owner, installation ID and pre-release schema format 5 are checked on restart.
-Known v2/v3/v4 files get only additive personal-index migrations after owner/key/signer checks;
+signer, database owner, installation ID and pre-release schema format 6 are checked on restart.
+Known v2–v5 files get only additive personal-index/epoch-ledger migrations after owner/key/signer checks;
 unknown or damaged versions fail closed rather than being silently replaced. A reviewed forward
 migration is required before carrying real users across a later engine update. No
 plaintext-database feature or unkeyed open/create API is provided.
@@ -14,8 +14,8 @@ plaintext-database feature or unkeyed open/create API is provided.
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
 devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted
 immutable Welcome and reopens/validates the group on recipient join before any ACK. The
-`application.rs` slice also persists an epoch-1 send ratchet, exact ciphertext outbox and sender
-history in one SQLCipher transaction. It authenticates the receiving member and inner envelope,
+`application.rs` slice persists application ratchets, exact ciphertext outbox and sender history
+in one SQLCipher transaction. It authenticates the receiving member and inner envelope,
 stages the receive ratchet/history before exposing content, completes a strictly increasing (not
 numerically consecutive) server cursor, handles exact own-device echoes and maintains protected
 local drafts. Confirmed sends appear in protected history before the own echo arrives. A pending
@@ -25,7 +25,16 @@ It checks each new reference against the exact source inside native-authenticate
 reopens current group/pins on each index page. The KMP media repository keeps the persistent
 object as GCM ciphertext, not a named plaintext file or Room row, and restores an OS-evictable
 plaintext cache copy offline. These new Rust/KMP changes have not been compiled or device tested
-in this sandbox. Unsupported epoch/Commit/version stops.
+in this sandbox. The `epoch.rs` slice stages a same-roster OpenMLS self-update in an immutable
+SQLCipher outbox; retained installations authenticate and merge the exact ordered Commit (the
+sender merges only its own matching pending Commit) and advance the shared application/Commit
+cursor atomically. A recipient ACK is sent only after native merge, and its lost response is
+retried from the local inbox. Sender activation is retried from the same outbox and independently
+checked against the relay state; it never unlocks `verify_before_send`. Existing first-observed
+pins, initial Welcomes and prior application history remain bound to the unchanged roster across
+rotations. **Device additions, removals, changed pins and successor Welcomes still fail closed.**
+These new rotation/epoch-2 tests are written but **not compiled or run** in this sandbox; earlier
+smoke runs do not validate this change.
 
 The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the
 **same** owner-bound handle as v1 enrollment (see the header for its exact wire/ownership contract).
@@ -125,7 +134,8 @@ user's MLS database to make a failed open pass. The local test namespace is sepa
 
 `core:data` now registers one Desktop `NativeMlsSessionAdapter` and a post-authenticated-device
 onboarding hook in the actual JVM application Koin graph. The same v1/v2 Rust SQLCipher handle
-backs local enrollment, first-observed unverified rosters, Welcome and epoch-1 application state.
+backs local enrollment, first-observed unverified rosters, Welcome and application state.
+The new same-roster epoch path has not been built or executed on Desktop.
 On macOS the DB key lives in an app-scoped, unsynchronised login Keychain item (Security.framework
 JNI, not a password on a command line); on Windows it is wrapped by CurrentUser DPAPI and only
 the ciphertext is saved in the private vault; on Linux it lives in the system Secret Service via

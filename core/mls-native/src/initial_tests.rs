@@ -675,3 +675,224 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
         }
     })).0, 1);
 }
+
+fn rotation_delivery<'a>(prepared: &'a crate::epoch::PreparedRotation,
+    sender: &'a Member, order: i64) -> crate::epoch::RotationDelivery<'a> {
+    crate::epoch::RotationDelivery {
+        conversation_id: prepared.conversation_id, commit_id: prepared.commit_id,
+        sender_id: sender.user_id, sender_device_id: &sender.device_id,
+        group_id: prepared.group_id, from_epoch: prepared.from_epoch,
+        to_epoch: prepared.from_epoch + 1, from_revision: prepared.membership_revision,
+        to_revision: prepared.membership_revision, from_roster: &prepared.roster,
+        to_roster: &prepared.roster, commit_wire: &prepared.commit_wire,
+        wire_version: 1, delivery_order: order,
+    }
+}
+
+#[test]
+fn authenticated_rotation_reopens_three_devices_and_preserves_old_and_new_epoch_history() {
+    use crate::epoch::{EpochError, RotationOutcome};
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    fixture.accept(&fixture.tablet, &welcome).unwrap();
+    let old_client = [0x70; 16];
+    let old = fixture.alice.store.prepare_application(CONVERSATION, old_client,
+        &bound_content(CONVERSATION, old_client, "old epoch"), welcome.group_id, 1, REVISION).unwrap();
+    let old_row = delivery(&old, &fixture.alice.member, [0x71; 16], 1);
+    fixture.alice.store.acknowledge_application(old_client, old_row.message_id,
+        old_row.created_at_us).unwrap();
+    for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
+        device.store.stage_application(&old_row).unwrap();
+        device.store.complete_application(&old_row).unwrap();
+    }
+    let commit_id = [0x72; 16];
+    let prepared = fixture.alice.store.prepare_rotation(CONVERSATION, commit_id,
+        welcome.group_id, 1, REVISION).unwrap();
+    assert_eq!(fixture.alice.reopen().load_rotation(commit_id), Ok(Some(prepared.clone())));
+    assert_eq!(fixture.alice.store.prepare_rotation(CONVERSATION, [0x73; 16],
+        welcome.group_id, 1, REVISION), Err(EpochError::PendingApplication));
+    let row = rotation_delivery(&prepared, &fixture.alice.member, 2);
+    for device in [&fixture.bob, &fixture.tablet, &fixture.alice] {
+        assert_eq!(device.store.apply_rotation(&row), Ok(RotationOutcome::Applied));
+        assert_eq!(device.reopen().apply_rotation(&row), Ok(RotationOutcome::AlreadyStored));
+        assert_eq!(device.store.application_cursor(CONVERSATION).unwrap().unwrap(),
+            crate::application::ApplicationCursor { delivery_order: 2, message_id: commit_id });
+        assert_eq!(device.store.unacked_rotations().unwrap(), vec![(CONVERSATION, commit_id)]);
+        device.store.mark_rotation_acknowledged(CONVERSATION, commit_id).unwrap();
+    }
+    assert_eq!(fixture.alice.store.pending_rotations(), Ok(vec![prepared.clone()]));
+    fixture.alice.store.mark_rotation_activated(CONVERSATION, commit_id).unwrap();
+    assert!(fixture.alice.reopen().pending_rotations().unwrap().is_empty());
+    assert_eq!(fixture.bob.store.application_history(CONVERSATION, None, 20).unwrap()[0].epoch, 1);
+    let next_client = [0x74; 16];
+    let next = fixture.alice.store.prepare_application(CONVERSATION, next_client,
+        &bound_content(CONVERSATION, next_client, "next epoch"), welcome.group_id, 2, REVISION).unwrap();
+    assert_eq!(next.epoch, 2);
+    let next_row = delivery(&next, &fixture.alice.member, [0x75; 16], 3);
+    fixture.alice.store.acknowledge_application(next_client, next_row.message_id,
+        next_row.created_at_us).unwrap();
+    for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
+        assert_eq!(device.store.stage_application(&next_row).unwrap().epoch, 2);
+        device.store.complete_application(&next_row).unwrap();
+        let reopened = device.reopen();
+        assert_eq!(reopened.application_history(CONVERSATION, None, 20).unwrap()
+            .iter().map(|opened| opened.epoch).collect::<Vec<_>>(), vec![2, 1]);
+        assert!(reopened.has_initial_group(CONVERSATION).unwrap());
+    }
+}
+
+#[test]
+fn forged_or_wrong_sender_rotation_rolls_back_ratchet_and_cursor() {
+    use crate::epoch::{EpochError, RotationOutcome};
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let prepared = fixture.alice.store.prepare_rotation(CONVERSATION, [0xa8; 16],
+        welcome.group_id, 1, REVISION).unwrap();
+    let mut row = rotation_delivery(&prepared, &fixture.alice.member, 5);
+    row.sender_id = BOB;
+    row.sender_device_id = &fixture.bob.member.device_id;
+    assert_eq!(fixture.bob.store.apply_rotation(&row), Err(EpochError::WrongSigner));
+    let mut row = rotation_delivery(&prepared, &fixture.alice.member, 5);
+    let mut forged = prepared.commit_wire.clone();
+    let last = forged.len() - 1;
+    forged[last] ^= 0x40;
+    row.commit_wire = &forged;
+    assert_eq!(fixture.bob.store.apply_rotation(&row), Err(EpochError::InvalidCommit));
+    let mut row = rotation_delivery(&prepared, &fixture.alice.member, 5);
+    row.to_epoch = 3;
+    assert_eq!(fixture.bob.store.apply_rotation(&row), Err(EpochError::InvalidInput));
+    let mut row = rotation_delivery(&prepared, &fixture.alice.member, 5);
+    row.delivery_order = 0;
+    assert_eq!(fixture.bob.store.apply_rotation(&row), Err(EpochError::InvalidInput));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
+    assert_eq!(MlsGroup::load(fixture.bob.store.storage(),
+        &GroupId::from_slice(&welcome.group_id)).unwrap().unwrap().epoch().as_u64(), 1);
+    let correct = rotation_delivery(&prepared, &fixture.alice.member, 5);
+    assert_eq!(fixture.bob.reopen().apply_rotation(&correct), Ok(RotationOutcome::Applied));
+    assert_eq!(fixture.bob.store.apply_rotation(&correct), Ok(RotationOutcome::AlreadyStored));
+}
+
+#[test]
+fn interrupted_rotation_transaction_never_commits_ratchet_or_ack() {
+    use crate::epoch::{EpochError, RotationOutcome};
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let prepared = fixture.alice.store.prepare_rotation(CONVERSATION, [0xb8; 16],
+        welcome.group_id, 1, REVISION).unwrap();
+    let row = rotation_delivery(&prepared, &fixture.alice.member, 17);
+    fixture.bob.store.connection().execute_batch("create trigger deny_rotation
+        before insert on mls_rotation_inbox begin select raise(abort, 'simulated interruption'); end;"
+    ).unwrap();
+    assert_eq!(fixture.bob.store.apply_rotation(&row), Err(EpochError::Storage));
+    assert_eq!(fixture.bob.store.application_cursor(CONVERSATION), Ok(None));
+    assert!(fixture.bob.store.unacked_rotations().unwrap().is_empty());
+    assert_eq!(MlsGroup::load(fixture.bob.store.storage(),
+        &GroupId::from_slice(&welcome.group_id)).unwrap().unwrap().epoch().as_u64(), 1);
+    fixture.bob.store.connection().execute_batch("drop trigger deny_rotation").unwrap();
+    assert_eq!(fixture.bob.reopen().apply_rotation(&row), Ok(RotationOutcome::Applied));
+}
+
+#[test]
+fn second_rotation_uses_previous_committed_epoch_and_rejects_skipped_or_conflicting_order() {
+    use crate::epoch::{EpochError, RotationOutcome};
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    fixture.accept(&fixture.tablet, &welcome).unwrap();
+    let first = fixture.alice.store.prepare_rotation(CONVERSATION, [0xc1; 16],
+        welcome.group_id, 1, REVISION).unwrap();
+    let first_row = rotation_delivery(&first, &fixture.alice.member, 4);
+    for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
+        assert_eq!(device.store.apply_rotation(&first_row), Ok(RotationOutcome::Applied));
+    }
+    let second = fixture.bob.store.prepare_rotation(CONVERSATION, [0xc2; 16],
+        welcome.group_id, 2, REVISION).unwrap();
+    assert_eq!(fixture.bob.reopen().load_rotation([0xc2; 16]), Ok(Some(second.clone())));
+    let mut wrong = rotation_delivery(&second, &fixture.bob.member, 6);
+    wrong.from_epoch = 1;
+    wrong.to_epoch = 2;
+    assert_eq!(fixture.tablet.store.apply_rotation(&wrong), Err(EpochError::StaleEpoch));
+    let mut wrong = rotation_delivery(&second, &fixture.bob.member, 4);
+    assert_eq!(fixture.tablet.store.apply_rotation(&wrong), Err(EpochError::OutOfOrder));
+    wrong.delivery_order = 6;
+    for device in [&fixture.alice, &fixture.bob, &fixture.tablet] {
+        assert_eq!(device.reopen().apply_rotation(&wrong), Ok(RotationOutcome::Applied));
+        assert_eq!(device.store.application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 6);
+        assert_eq!(MlsGroup::load(device.store.storage(),
+            &GroupId::from_slice(&welcome.group_id)).unwrap().unwrap().epoch().as_u64(), 3);
+    }
+}
+
+#[test]
+fn session_abi_roundtrips_same_roster_commit_and_native_receipt_without_trust_upgrade() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use crate::{ffi::MlsPublicBuffer, session_ffi::{metochat_mls_v2_execute,
+        metochat_mls_v2_free_private_buffer}};
+    use serde_json::{json, Value};
+    use std::ptr;
+
+    fn execute(store: &MlsDeviceStore, owner: [u8; 16], mut operation: Value) -> (i32, Value) {
+        operation.as_object_mut().unwrap().insert("owner_id".into(), json!(crate::format_uuid(owner)));
+        let bytes = serde_json::to_vec(&operation).unwrap();
+        let mut out = MlsPublicBuffer { data: ptr::null_mut(), length: 0 };
+        let status = unsafe { metochat_mls_v2_execute(store, bytes.as_ptr(), bytes.len(), &mut out) };
+        if status != 0 {
+            assert!(out.data.is_null());
+            return (status, Value::Null);
+        }
+        let value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(out.data, out.length)
+        }).unwrap();
+        assert_eq!(unsafe { metochat_mls_v2_free_private_buffer(out.data, out.length) }, 0);
+        (status, value)
+    }
+
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    fixture.accept(&fixture.bob, &welcome).unwrap();
+    let commit_id = crate::format_uuid([0xdc; 16]);
+    let prepare = json!({
+        "operation":"prepare_rotation", "conversation_id":crate::format_uuid(CONVERSATION),
+        "commit_id":commit_id, "enabled":true, "group_id":STANDARD.encode(welcome.group_id),
+        "from_epoch":1, "membership_revision":REVISION,
+    });
+    assert_eq!(execute(&fixture.alice.store, BOB, prepare.clone()).0, 4);
+    let (code, attempt) = execute(&fixture.alice.store, ALICE, prepare);
+    assert_eq!(code, 0);
+    assert_eq!(attempt["prepared"]["welcome_recipients"], json!([]));
+    assert_eq!(attempt["prepared"]["welcome_wire"], Value::Null);
+    let (code, retry) = execute(&fixture.alice.reopen(), ALICE, json!({
+        "operation":"load_rotation", "commit_id":commit_id,
+    }));
+    assert_eq!(code, 0);
+    assert_eq!(attempt, retry);
+    let row = json!({
+        "conversation_id":crate::format_uuid(CONVERSATION), "commit_id":commit_id,
+        "sender_id":crate::format_uuid(ALICE), "sender_device_id":&fixture.alice.member.device_id,
+        "group_id":STANDARD.encode(welcome.group_id), "from_epoch":1, "to_epoch":2,
+        "from_membership_revision":REVISION, "to_membership_revision":REVISION,
+        "from_roster":attempt["prepared"]["roster"].clone(),
+        "to_roster":attempt["prepared"]["roster"].clone(),
+        "commit_wire":attempt["prepared"]["commit_wire"].clone(),
+        "wire_version":1, "delivery_order":10, "created_at":"2026-11-02T12:00:00Z",
+    });
+    assert_eq!(execute(&fixture.bob.store, BOB, json!({"operation":"apply_rotation","row":row})).0, 0);
+    assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"apply_rotation","row":row})).0, 0);
+    assert_eq!(execute(&fixture.bob.reopen(), BOB, json!({
+        "operation":"cursor", "conversation_id":crate::format_uuid(CONVERSATION),
+    })).1, json!({"delivery_order":10,"message_id":commit_id}));
+    assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"mark_rotation_activated",
+        "conversation_id":crate::format_uuid(CONVERSATION), "commit_id":commit_id,
+    })).0, 8, "A relay activation marker without a native-merged recipient ACK fails");
+    assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"mark_rotation_acknowledged",
+        "conversation_id":crate::format_uuid(CONVERSATION), "commit_id":commit_id,
+    })), (0, json!(true)));
+    assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"mark_rotation_activated",
+        "conversation_id":crate::format_uuid(CONVERSATION), "commit_id":commit_id,
+    })), (0, json!(true)));
+    assert_eq!(execute(&fixture.alice.store, ALICE, json!({"operation":"pending_rotations"})),
+        (0, json!([])));
+}

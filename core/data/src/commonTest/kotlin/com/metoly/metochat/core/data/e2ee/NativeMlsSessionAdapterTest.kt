@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
+import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
@@ -93,6 +94,25 @@ internal class NativeMlsSessionAdapterTest {
                     put("independently_verified", false)
                 }
                 "has_group" -> JsonPrimitive(true)
+                "prepare_rotation" -> buildJsonObject {
+                    put("ownerId", ownerId)
+                    put("prepared", buildJsonObject {
+                        put("conversation_id", command.getValue("conversation_id"))
+                        put("commit_id", command.getValue("commit_id"))
+                        put("sender_device_id", "alice-phone-01")
+                        put("group_id", command.getValue("group_id"))
+                        put("from_epoch", command.getValue("from_epoch"))
+                        put("membership_revision", command.getValue("membership_revision"))
+                        put("roster", buildJsonArray { })
+                        put("commit_wire", Base64.Default.encode(ByteArray(32) { 8 }))
+                        put("welcome_recipients", buildJsonArray { })
+                        put("welcome_wire", JsonNull)
+                        put("wire_version", 1)
+                    })
+                }
+                "apply_rotation" -> buildJsonObject { put("applied", true) }
+                "unacked_rotations", "pending_rotations" -> buildJsonArray { }
+                "mark_rotation_acknowledged", "mark_rotation_activated" -> JsonPrimitive(true)
                 "set_starred" -> JsonPrimitive(true).also {
                     starred = command.getValue("starred").jsonPrimitive.content == "true"
                 }
@@ -250,6 +270,32 @@ internal class NativeMlsSessionAdapterTest {
         val calls = bridge.requests.size
         assertFailsWith<IllegalStateException> { adapter.hideForMe(alice, conversation, listOf(message)) }
         assertEquals(calls, bridge.requests.size)
+    }
+
+    @Test
+    fun epochBridgeBindsOwnerAndPreservesExactCommitEventFieldsWithoutGrantingSendTrust() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val state = MlsConversationStateDto(true, groupId, 1, 5)
+        val attempt = adapter.prepareRotation(alice, conversation, client, state)
+        assertEquals(client, attempt.prepared.commitId)
+        assertEquals("prepare_rotation", bridge.requests.last().jsonObject.getValue("operation").jsonPrimitive.content)
+        assertEquals(alice, bridge.requests.last().jsonObject.getValue("owner_id").jsonPrimitive.content)
+        val event = MlsEpochCommitEventDto(
+            conversation, client, bob, "bob-phone-01", groupId, 1, 2, 5, 5,
+            roster, roster, attempt.prepared.commitWire, 1, 9,
+            Instant.parse("2026-11-02T12:00:00Z"),
+        )
+        assertTrue(adapter.applyRotation(alice, event))
+        val row = bridge.requests.last().jsonObject.getValue("row").jsonObject
+        assertEquals(client, row.getValue("commit_id").jsonPrimitive.content)
+        assertEquals("2", row.getValue("to_epoch").jsonPrimitive.content)
+        assertTrue(row.containsKey("created_at"))
+        assertFalse(row.containsKey("created_at_us"))
+        assertTrue(adapter.unacknowledgedRotations(alice).isEmpty())
+        adapter.markRotationAcknowledged(alice, MlsRotationReceipt(conversation, client))
+        adapter.markRotationActivated(alice, MlsRotationReceipt(conversation, client))
+        assertFalse(adapter.isVerifiedForSend(alice, conversation))
     }
 
     @Test
