@@ -42,7 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -56,8 +56,9 @@ import kotlinx.serialization.Serializable
  * collected imperatively, and the streams stop shortly after the tab leaves the screen while the
  * last state stays available for an instant return.
  *
- * The Archive is a list of its own (ADR 0033), not a narrowing of this one: choosing its pill
- * switches which pager feeds the rows, and "load more" and the search follow the same choice.
+ * The Archive has its own pager (ADR 0033), but both pagers are observed while this screen is
+ * visible. Switching pills only selects a ready device-backed list; it neither re-subscribes nor
+ * presents the previous pill's rows or empty state while a new subscription starts.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ConversationsViewModel(
@@ -83,13 +84,6 @@ internal class ConversationsViewModel(
 
     private val deletion = MutableStateFlow(DeletionState())
 
-    /**
-     * Chats deleted in this session. The server's search answer is a snapshot taken when it was
-     * asked, so a chat deleted afterwards would come back on the next page — or on a retry — unless
-     * the list remembers it is gone.
-     */
-    private val deletedIds = MutableStateFlow<Set<String>>(emptySet())
-
     /** What the search bar and the filter pills narrow the list to (R-COMP-53). */
     private val listing = MutableStateFlow(ListingState())
 
@@ -101,9 +95,9 @@ internal class ConversationsViewModel(
     )
 
     /**
-     * The server's side of the search (R-PAGE-8): the device holds only the pages it has shown, so
-     * a term is asked of the server, page by page. A network failure is not reported — it is the
-     * signal that the stored pages answer instead.
+     * The network-backed search scans unfiltered membership pages and matches opened previews
+     * locally; sealed content is not sent to the server search RPC. A network failure is not
+     * reported — it signals that only the stored pages can answer instead.
      */
     private val search = ConversationSearchController(
         scope = viewModelScope,
@@ -112,15 +106,22 @@ internal class ConversationsViewModel(
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
-    /**
-     * The list on screen: the chat list, or the Archive once its pill is chosen (ADR 0033). The
-     * switch drops the other list's rows at once — they are stored separately, so the right ones
-     * are already on the device.
-     */
-    private val conversations: Flow<PagedList<ConversationPreview>> = listing
-        .map { listingState -> listingState.filter.toConversationList() }
-        .distinctUntilChanged()
-        .flatMapLatest { list -> conversationList(list) }
+    /** A resume re-subscribes both pagers for first-page reconciliation, not a filter change. */
+    private val resumeGeneration = MutableStateFlow(0)
+
+    /** Both Room-backed lists stay warm. The inactive list can take longer to open protected
+     * previews; its initial unknown snapshot must not delay the selected list's first render.
+     * Only a resume restarts the pagers, never a filter change. */
+    private val conversations: Flow<ConversationLists> = resumeGeneration.flatMapLatest {
+        val selected = currentList()
+        val chatSource: Flow<PagedList<ConversationPreview>?> = conversationList(ConversationList.Chats)
+        val archiveSource: Flow<PagedList<ConversationPreview>?> = conversationList(ConversationList.Archive)
+        // null means the other list has not emitted its first local page yet. It is NOT an
+        // empty Archive (especially offline) and cannot delay the selected list's first render.
+        val chats = if (selected == ConversationList.Chats) chatSource else chatSource.onStart { emit(null) }
+        val archive = if (selected == ConversationList.Archive) archiveSource else archiveSource.onStart { emit(null) }
+        combine(chats, archive) { chatPage, archivePage -> ConversationLists(chatPage, archivePage) }
+    }
 
     /** Keeps showing the last good list when a refresh fails, and reports the failure once. */
     private fun conversationList(list: ConversationList): Flow<PagedList<ConversationPreview>> = flow {
@@ -146,9 +147,8 @@ internal class ConversationsViewModel(
         observeConnectivity(),
         loadMore.status,
         deletion,
-        deletedIds,
-    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted ->
-        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted)
+    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState ->
+        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState)
     }
 
     /** What the user asked for: the term and the filter chip, beside the search that answers it. */
@@ -164,28 +164,34 @@ internal class ConversationsViewModel(
     val archivedUnreadCount: StateFlow<Int> = observeArchivedUnreadCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
-    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
+    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { lists, env, control ->
+        // Choose from the same emission as the filter. A delayed Room/remote answer for the
+        // other list can no longer temporarily wear this pill's empty state or rows.
+        val selectedPage = lists.forList(control.listing.filter.toConversationList())
+        val paged = selectedPage ?: PagedList()
         val searchState = control.search
-        // Online the term is the server's question, offline it is matched against the stored pages
-        // (R-PAGE-8, §8.8); `displayedConversations` holds that decision and its tests.
+        // Online searches scan membership pages without the term and open/filter them locally;
+        // offline only the already stored pages can answer (§8.8).
         val shown = displayedConversations(paged, searchState, env.isOnline)
-        // A server answer already matched its rows on the peer's name, the handle and the newest
-        // message, so the device's own pass — which reads a formatted preview, not the message text
-        // — would drop rows the server found. It runs only for the stored pages, the offline answer.
+        // The repository's online matches used the authenticated newest message text. The UI
+        // formats it into a row that may no longer contain that exact text; do not filter those
+        // matches a second time. The UI filter applies only to the offline stored-page answer.
         val term = if (shown.isServerAnswer) "" else control.listing.query
         val zone = timeZone()
         val now = clock.now()
         val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
-            // Offline with nothing stored: the empty state with the offline banner, not placeholders.
-            // Not knowing the list means placeholders — also while offline with a term in flight,
-            // where the empty list would otherwise read as "no chats match".
-            isLoading = !shown.list.isLoaded && (env.isOnline || control.search.isActive),
+            // Offline with nothing stored: use the existing unknown-list empty state. A list
+            // that has not yet emitted its FIRST local snapshot still shows placeholders, even
+            // offline, so a slow native preview cannot falsely say "No archived chats".
+            isLoading = !shown.list.isLoaded &&
+                (env.isOnline || control.search.isActive || selectedPage == null),
             isListLoaded = shown.list.isLoaded,
             conversations = shown.list.items
-                // A chat the user deleted — or is deleting — leaves the list at once, even when the
-                // rows came from a server answer that predates the deletion.
-                .filterNot { it.id.value in env.deletedIds || it.id.value == env.deletion.pending?.conversationId }
+                // The pending action is hidden immediately. Once deletion succeeds the local
+                // row is removed; never keep a session-long ID tombstone: an explicit re-open
+                // reuses the same direct chat ID and must be visible without restarting.
+                .filterNot { it.id.value == env.deletion.pending?.conversationId }
                 .map { it.toItemUi(env.onlineUserIds, zone, today, now) }
                 .filteredBy(term, control.listing.filter)
                 .toImmutableList(),
@@ -210,6 +216,15 @@ internal class ConversationsViewModel(
 
     fun onAction(action: ConversationsAction) {
         when (action) {
+            ConversationsAction.Resumed -> {
+                resumeGeneration.update { it + 1 }
+                // A cached search page can belong to the previous foreground session too.
+                val query = listing.value.query
+                if (query.isNotBlank()) {
+                    search.search("")
+                    search.search(query)
+                }
+            }
             // While the rows are the server's answer, "more" means the next page of matches; while
             // the search fell back to the device, it means the next stored page (R-PAGE-8).
             ConversationsAction.LoadMore ->
@@ -230,7 +245,7 @@ internal class ConversationsViewModel(
             }
             is ConversationsAction.SearchQueryChanged -> {
                 listing.update { current -> current.copy(query = action.query) }
-                // The server answers it (R-PAGE-8); the action arrives already debounced (R-PERF-10).
+                // The repository filters unfiltered pages locally; this is already debounced.
                 search.search(action.query)
             }
             is ConversationsAction.SelectFilter -> selectFilter(action.filter)
@@ -274,7 +289,15 @@ internal class ConversationsViewModel(
         deletion.value = DeletionState(pending = pending, isDeleting = true)
         viewModelScope.launch {
             val result = deleteConversation(ConversationId(pending.conversationId))
-            if (result is AppResult.Success) deletedIds.update { ids -> ids + pending.conversationId }
+            if (result is AppResult.Success) {
+                // A search page can predate deletion; drop it and ask membership again. The
+                // repository has already removed the cached row and the server now filters it.
+                val query = listing.value.query
+                if (query.isNotBlank()) {
+                    search.search("")
+                    search.search(query)
+                }
+            }
             deletion.value = DeletionState()
             if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
         }
@@ -338,8 +361,18 @@ private data class Environment(
     val isOnline: Boolean,
     val loadMoreStatus: LoadMoreStatus,
     val deletion: DeletionState,
-    val deletedIds: Set<String>,
 )
+
+/** Independent snapshots. null is a not-yet-emitted page, not a known empty list. */
+private data class ConversationLists(
+    val chats: PagedList<ConversationPreview>?,
+    val archive: PagedList<ConversationPreview>?,
+) {
+    fun forList(list: ConversationList): PagedList<ConversationPreview>? = when (list) {
+        ConversationList.Chats -> chats
+        ConversationList.Archive -> archive
+    }
+}
 
 /** The term, the chip and the search answering the term. */
 private data class Controls(val listing: ListingState, val search: ConversationSearchState)
