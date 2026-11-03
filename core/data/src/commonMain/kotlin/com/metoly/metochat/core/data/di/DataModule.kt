@@ -277,10 +277,14 @@ public val dataModule: Module = module {
             // tick. New device-only Commits use the same protected outbox and membership guard.
             val pendingMessages = get<MlsApplicationRuntime>().messages
             val autoDevices = pendingMessages?.let { messages ->
+                // Opening a chat from a notification/deep link can bypass a paginated list;
+                // the foreground worker must still reconcile its owner-bound local group.
+                val openChat = get<InAppNotificationCenter>().activeConversation
                 MlsDeviceAutoReconciler(
                     owner = get(), conversations = get(), groups = get(),
                     hasLocalGroup = native::hasLocalGroup,
                     reconcileDevices = messages::reconcileDevices, clock = get(),
+                    activeConversationId = { openChat.value?.value },
                 )
             }
             MlsWelcomeLifecycle(

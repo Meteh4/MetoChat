@@ -108,6 +108,29 @@ internal class MlsWelcomeLifecycleTest {
     }
 
     @Test
+    fun unreadableBootstrapQueueDoesNotStarveIndependentDeviceReconciliation() = runTest {
+        val visited = mutableListOf<String>()
+        val conversations = object : ConversationRemoteDataSource by FakeConversationRemote() {
+            override suspend fun fetchMyConversations(
+                before: ConversationCursorDto?, limit: Int, archived: Boolean,
+            ): List<ConversationPreviewDto> = if (archived) emptyList() else listOf(
+                ConversationPreviewDto(fixture.conversation, Instant.parse("2026-11-03T12:00:00Z")),
+            )
+        }
+        val brokenBootstrap = object : MlsBootstrapIntentStore by intents {
+            override suspend fun pending(ownerId: String, senderDeviceId: String): List<MlsPendingBootstrap> =
+                error("Room bootstrap queue cannot be read")
+        }
+        val devices = MlsDeviceAutoReconciler(owner, conversations, NoGroupRemote(),
+            hasLocalGroup = { user, id -> user == fixture.bob && id == fixture.conversation },
+            reconcileDevices = { id -> visited += id; MlsEpochRotationOutcome.AlreadyCurrent })
+        assertEquals(false, lifecycle(native, intentStore = brokenBootstrap,
+            autoDevices = devices).synchronizeOnce())
+        assertEquals(listOf(fixture.conversation), visited,
+            "bootstrap refusal must not silently authorize it or starve other native groups")
+    }
+
+    @Test
     fun recipientOnlyAcknowledgesAfterNativeJoinAndRetriesAnUnknownReceipt() = runTest {
         val row = fixture.prepared()
         remote.inbox = listOf(fixture.received(row, row.recipients.last()))

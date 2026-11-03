@@ -239,15 +239,17 @@ internal class MlsWelcomeLifecycle(
             return false
         }
 
-        // A bad inbound envelope must not prevent *other* conversations' sender activation.
+        // An unreadable Room bootstrap queue cannot authorize any sender activation, but
+        // must not starve independent native device-only reconciliation in other chats.
+        var bootstrapHealthy = true
         val pending = try {
             intents.pending(userId, deviceId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            return false
+            bootstrapHealthy = false
+            emptyList()
         }
-        var bootstrapHealthy = true
         for (intent in pending) {
             if (owner.userId.value != userId || !network.isOnline.value) return false
             val prepared = try {

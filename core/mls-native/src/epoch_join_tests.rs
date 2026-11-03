@@ -78,8 +78,9 @@ fn fresh_installation_joins_successor_with_first_observed_pins_and_no_old_epoch(
     assert_eq!(successor.desktop.reopen().unacked_epoch_welcomes(), Ok(Vec::new()));
     assert_eq!(successor.desktop.reopen().accept_epoch_welcome(&successor.row()),
         Ok(JoinOutcome::AlreadyStored));
-    // Native-only interop fixture: the product isVerifiedForSend gate is still CLOSED. The
-    // joined device can form an epoch-2 ciphertext that the existing MLS sender can authenticate.
+    // Native-only interop fixture: this does not exercise the product's live-relay/owner
+    // send gate or authenticate first-contact identity. The joined device can form an epoch-2
+    // ciphertext that the existing MLS sender can authenticate.
     let client = [0xa6; 16];
     let content = bound_content(CONVERSATION, client, "successor epoch");
     let outbound = reopened.prepare_application(CONVERSATION, client, &content,

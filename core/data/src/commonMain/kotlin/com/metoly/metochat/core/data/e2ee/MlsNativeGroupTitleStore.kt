@@ -5,7 +5,8 @@ package com.metoly.metochat.core.data.e2ee
 import kotlinx.serialization.Serializable
 
 /** Private creation state in the owner's native SQLCipher database. It is intentionally NOT a
- * Room outbox: a group name must not leave this vault before a verified MLS application send. */
+ * Room outbox: a group name must not leave this vault before an MLS application send passes
+ * the owner-bound signed-tree/live-relay guard. This is not identity verification. */
 @Serializable
 internal data class MlsGroupTitleIntent(
     val conversationId: String,

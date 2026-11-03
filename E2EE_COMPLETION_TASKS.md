@@ -210,7 +210,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Commits for locally owned groups, and retries pending states without opening a chat. A
       missing local MLS group is skipped, not created from a server directory. The scan is
       owner-bound, keyset-paginated and cancels on account switch; a failed conversation does
-      not starve others. Native signer changes and unsafe transitions remain blocking.
+      not starve others. The currently open chat is checked first even if a notification bypasses
+      a list page or a successful sweep is throttled; pending/failed pages do not delay the next
+      full sweep. A broken Room bootstrap queue still fails its own activation but no longer
+      starves independent native device reconciliation. Regression tests were written but not
+      run. Native signer changes and unsafe transitions remain blocking.
     - [x] **Code written (Kotlin/UI builds and tests NOT run):** removed chat security comparison
       menu, QR/code dialogs, verified/unverified badge, manual MLS scan/sync/rotation actions,
       old profile QR device-link entry and inaccessible string resources. The composer retains a

@@ -9,9 +9,10 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 
 /**
- * A server Welcome is *not* a joined group. Only a native, owner-bound, independently pinned,
- * durably re-opened MLS group can produce an ack. No unverified bytes enter the message cache.
- * Missing native enrollment fails closed; a receipt never independently authorizes sends.
+ * A server Welcome is *not* a joined group. Only a native, owner-bound, durably re-opened
+ * and MLS-authenticated group can produce an ack. First-observed signer pins are NOT
+ * independently authenticated against the person's identity. No untrusted Welcome bytes enter
+ * the message cache. Missing native enrollment fails closed; a receipt never authorizes sends.
  */
 internal class MlsInitialWelcomeReceiver(
     private val remote: MlsInitialWelcomeRemoteDataSource,

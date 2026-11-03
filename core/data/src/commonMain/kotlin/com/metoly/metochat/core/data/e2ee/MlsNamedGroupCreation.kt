@@ -18,8 +18,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 /** Never report success until BOTH MLS activation and the exact encrypted title's native
- * acknowledgment. Waiting for other devices or independent verification is NOT a created,
- * titled group. Its native intent remains recoverable after a process restart. */
+ * acknowledgment. Waiting for other devices or a blocked signed-tree/live-relay send is NOT
+ * a created, titled group. Its native intent remains recoverable after a process restart. */
 @Serializable
 internal sealed interface MlsNamedGroupOutcome {
     @Serializable data class Ready(val conversationId: String) : MlsNamedGroupOutcome

@@ -157,9 +157,9 @@ private data class NativeGroupTitleIntent(
 /**
  * Product data-layer mapping to the v1 enrollment + v2 session ABI. It never parses MLS itself,
  * writes native content to Room, treats a server directory as independently verified, or falls
- * back to a legacy sender. It maps same-roster Commits and a fresh-device successor Welcome;
- * changed-roster authors/retained peers, Desktop artifact packaging, multi-platform testing and
- * independent verification remain incomplete.
+ * back to a legacy sender. It maps same-roster and changed-roster Commits plus a fresh-device
+ * successor Welcome. Desktop artifact packaging, multi-platform builds/device acceptance and
+ * independent first-contact identity assurance remain incomplete.
  */
 internal class NativeMlsSessionAdapter(
     private val bridge: NativeMlsSessionBridge,

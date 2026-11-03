@@ -142,6 +142,92 @@ internal class MlsDeviceAutoReconcilerTest {
     }
 
     @Test
+    fun openChatOutsideTheListsIsReconciledEvenWhileTheCompletedScanIsThrottled() = runTest {
+        rows += row(1)
+        var openChat: String? = row(80).conversationId
+        val visited = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { user, _ -> user == alice },
+            reconcileDevices = { id -> visited += id; MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock, activeConversationId = { openChat })
+        assertTrue(reconciler.synchronizeOnce(alice)) // Open chat, then the direct list.
+        assertEquals(listOf(row(80).conversationId, row(1).conversationId), visited)
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived direct.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Groups; scan completes.
+        val listCalls = calls.size
+        val groupListCalls = groupCalls.size
+        openChat = row(81).conversationId
+        assertTrue(reconciler.synchronizeOnce(alice)) // List throttled, new open chat is not.
+        assertEquals(row(81).conversationId, visited.last())
+        assertEquals(listCalls, calls.size)
+        assertEquals(groupListCalls, groupCalls.size)
+    }
+
+    @Test
+    fun pendingChatOnAnEarlierPageDoesNotThrottleTheNextFullScan() = runTest {
+        rows += (1..26).map { row(it) }
+        val visited = mutableListOf<String>()
+        var pending = true
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> true },
+            reconcileDevices = { id ->
+                visited += id
+                if (id == row(1).conversationId && pending) MlsEpochRotationOutcome.AwaitingReceipts
+                else MlsEpochRotationOutcome.AlreadyCurrent
+            }, clock = clock)
+        assertFalse(reconciler.synchronizeOnce(alice)) // First 25, one pending.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Next direct page.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Group list; the sweep failed overall.
+        pending = false
+        assertTrue(reconciler.synchronizeOnce(alice)) // No two-minute throttle for a failed sweep.
+        assertEquals(2, visited.count { it == row(1).conversationId })
+        assertEquals(3, calls.count { !it.first }) // Two pages, then the retry's first page.
+    }
+
+    @Test
+    fun aPendingOpenChatDoesNotStarveTheOtherChatsOrGetDuplicatedOnItsListPage() = runTest {
+        rows += row(1)
+        rows += row(2)
+        val visited = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> true },
+            reconcileDevices = { id ->
+                visited += id
+                if (id == row(2).conversationId) MlsEpochRotationOutcome.AwaitingReceipts
+                else MlsEpochRotationOutcome.AlreadyCurrent
+            }, clock = clock, activeConversationId = { row(2).conversationId })
+        assertFalse(reconciler.synchronizeOnce(alice))
+        assertEquals(listOf(row(2).conversationId, row(1).conversationId), visited)
+    }
+
+    @Test
+    fun accountSwitchDuringNativeLookupNeverStartsACommitForTheOldOwner() = runTest {
+        rows += row(1)
+        val visited = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> owner.userId.value = bob; true },
+            reconcileDevices = { id -> visited += id; MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock, activeConversationId = { row(80).conversationId })
+        assertFalse(reconciler.synchronizeOnce(alice))
+        assertTrue(visited.isEmpty())
+        assertTrue(calls.isEmpty(), "the old account's list cannot be fetched after switching")
+    }
+
+    @Test
+    fun accountSwitchDuringListLookupNeverStartsACommitForTheOldOwner() = runTest {
+        rows += row(1)
+        val visited = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> owner.userId.value = bob; true },
+            reconcileDevices = { id -> visited += id; MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock)
+        assertFalse(reconciler.synchronizeOnce(alice))
+        assertEquals(1, calls.size)
+        assertTrue(visited.isEmpty())
+    }
+
+    @Test
     fun accountSwitchStopsTheCurrentPageBeforeItsNextCommitAndRestartsFromPageOne() = runTest {
         rows += row(1)
         rows += row(2)

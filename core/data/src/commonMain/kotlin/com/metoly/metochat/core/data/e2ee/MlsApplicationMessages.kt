@@ -70,7 +70,7 @@ import kotlinx.serialization.Serializable
 internal sealed interface MlsTitleReadbackOutcome {
     @Serializable data object NotPrepared : MlsTitleReadbackOutcome
     /** Relay returned no row for an existing native attempt; the normal sender may retry
-     * ONLY these already persisted bytes after a fresh role and independent trust check. */
+     * ONLY these already persisted bytes after fresh role and signed-tree/live-relay checks. */
     @Serializable data object RetryExisting : MlsTitleReadbackOutcome
     @Serializable data class Confirmed(val messageId: String) : MlsTitleReadbackOutcome
     @Serializable data class Failed(val reason: MessageError) : MlsTitleReadbackOutcome
@@ -350,7 +350,8 @@ internal class MlsApplicationMessages(
 
     /** The title is a bound MLS application event, never a relay row, plaintext system event,
      * Room draft or Storage upload. The group repository checks administrator status first;
-     * the same independent device verification and full-roster sender guard still apply here. */
+     * the same signed-tree/live-relay sender guard still applies here. This does not
+     * independently authenticate any first-observed device. */
     suspend fun sendGroupTitle(
         conversationId: String, title: String, expectedOwnerId: String,
         clientId: String = Uuid.random().toString(),
@@ -467,7 +468,7 @@ internal class MlsApplicationMessages(
 
     /** Recover a title whose immutable wire reached the relay but whose ACK was lost locally.
      * No call on this path can prepare or transmit a wire. In particular, a later demotion or
-     * unverified current roster cannot retroactively invalidate a previously authorized send. */
+     * changed current roster cannot retroactively invalidate a previously authorized send. */
     suspend fun confirmGroupTitle(intent: MlsGroupTitleIntent, expectedOwnerId: String): MlsTitleReadbackOutcome {
         val userId = owner.userId.value ?: return MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
         if (userId != expectedOwnerId) return MlsTitleReadbackOutcome.Failed(MessageError.SessionExpired)
@@ -1442,7 +1443,8 @@ internal class MlsApplicationMessages(
      * tree transition. Catch up the SAME native receiver as the timeline and serialize with
      * sends and membership changes. Refuse a local unpublished Commit; the SQL RPC additionally
      * checks live signer, exact active roster and server-side pending Commits under a row lock.
-     * This operation never calls [verifiedForSend] or changes its independent send policy. */
+     * This operation never calls [verifiedForSend] or changes its separate
+     * signed-tree/live-relay send policy. */
     suspend fun updateGroupMemberRole(
         conversationId: String, targetUserId: String, role: String,
     ): MlsGroupRoleOutcome {
