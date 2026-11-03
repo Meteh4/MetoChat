@@ -239,8 +239,13 @@ internal class ProfileViewModel(
             val user = (authState as? AuthState.SignedIn)?.user
             val fullName = profile?.displayName ?: user?.displayName
             val (firstName, lastName) = profile.names(fullName)
+            // A profile flow can lag behind an account switch. Never reuse the previous owner's
+            // photo (or its viewer binding) while the new signed-in account is being restored.
+            val avatarUrl = if (user != null && profile?.id?.value == user.id) {
+                profile?.avatarUrl ?: user.avatarUrl
+            } else user?.avatarUrl
             ProfileUiState(
-                userId = profile?.id?.value ?: user?.id,
+                userId = user?.id,
                 username = profile?.username,
                 nickname = profile?.username?.let { "@$it" },
                 fullName = fullName,
@@ -248,7 +253,7 @@ internal class ProfileViewModel(
                 lastName = lastName,
                 bio = profile?.bio,
                 email = user?.email,
-                avatarUrl = profile?.avatarUrl ?: user?.avatarUrl,
+                avatarUrl = avatarUrl,
                 isAvatarUpdating = avatarBusy,
                 sheet = openSheet,
                 isSigningOut = account.isSigningOut,
@@ -288,6 +293,14 @@ internal class ProfileViewModel(
     fun onAction(action: ProfileAction) {
         when (action) {
             ProfileAction.EditPhotoClicked -> onEditPhoto()
+            ProfileAction.OpenPhotoPreviewClicked -> {
+                val current = state.value
+                val owner = current.userId?.takeIf(String::isNotBlank)
+                val url = current.avatarUrl?.takeIf(String::isNotBlank)
+                if (!isSigningOut.value && !isAccountDeletionBusy() && owner != null && url != null) {
+                    openSheet(ProfileSheet.PhotoPreview(owner, url))
+                }
+            }
             ProfileAction.ChoosePhotoClicked -> {
                 sheet.value = null
                 _effects.trySend(ProfileEffect.LaunchPhotoPicker)
@@ -380,6 +393,7 @@ internal class ProfileViewModel(
         is ProfileSheet.DataExport -> open.isRequesting || open.isDownloading
         is ProfileSheet.Retention -> false
         ProfileSheet.Photo,
+        is ProfileSheet.PhotoPreview,
         ProfileSheet.Notifications,
         ProfileSheet.Theme,
         ProfileSheet.PresencePrivacy,
