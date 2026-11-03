@@ -35,6 +35,8 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsLeaveStatus
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionPlanDto
@@ -90,6 +92,7 @@ internal class MlsApplicationMessagesTest {
         membershipNative: MlsNativeMembershipStore? = null,
         directoryRemote: MlsKeyPackageRemoteDataSource? = null,
         groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
+        groupLeaveRemote: MlsGroupSelfLeaveRemoteDataSource? = null,
         groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
         groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
         remoteCodeOf: (Throwable) -> String? = { null },
@@ -102,6 +105,7 @@ internal class MlsApplicationMessagesTest {
         membershipNative = membershipNative,
         directoryRemote = directoryRemote,
         groupRemovalRemote = groupRemovalRemote,
+        groupLeaveRemote = groupLeaveRemote,
         groupAdditionRemote = groupAdditionRemote,
         groupRoleRemote = groupRoleRemote,
         remoteCodeOf = remoteCodeOf,
@@ -2767,6 +2771,74 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun departedAccountsRekeyOnlyAfterTheirOwnServerExitUsingOneNativeCommit() = runTest {
+        val carol = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        val before = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+            MlsWireRecipientDto(carol, 1, "carol-phone-01", "key-three", "metochat:mls:v1:$carol:carol-phone-01"),
+        )
+        remote.current = MlsConversationStateDto(true, groupId, 1, 1, before,
+            transitionPending = true)
+        val directory = FakeMlsDirectory().apply {
+            rows = listOf(before.first()).map { MlsDeviceDirectoryRowDto(it.userId, it.revision,
+                it.deviceId, it.signatureKey, it.credentialIdentity, 3) }
+        }
+        val membership = FakeMlsMembershipStore(native, alice)
+        var exits = listOf(bob, carol)
+        val leave = object : MlsGroupSelfLeaveRemoteDataSource {
+            override suspend fun pendingDepartures(deviceId: String, conversationId: String): List<String> {
+                assertEquals(device, deviceId)
+                return exits
+            }
+            override suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("No peer approval is required for an exit")
+            override suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("A peer may not change exit consent")
+            override suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("A peer may not change exit consent")
+            override suspend fun next(deviceId: String, conversationId: String): String? =
+                error("Batched exits already identified")
+        }
+        val reserved = mutableListOf<String>()
+        val mutation = object : MlsGroupRemovalRemoteDataSource {
+            override suspend fun removeMember(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int, targetUserId: String,
+                toRoster: List<MlsWireRecipientDto>): Boolean = error("No admin removal")
+            override suspend fun reserveDeparted(senderDeviceId: String, conversationId: String,
+                commitId: String, fromEpoch: Long, fromRevision: Int,
+                toRoster: List<MlsWireRecipientDto>): Boolean {
+                assertEquals(membership.reserved?.intent?.commitId, commitId,
+                    "durable native reservation precedes the peer's server intent")
+                assertEquals(1L, fromEpoch)
+                assertEquals(1, fromRevision)
+                assertEquals(listOf(before.first()), toRoster)
+                reserved += commitId
+                return true
+            }
+        }
+        val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
+            membershipNative = membership, directoryRemote = directory,
+            groupLeaveRemote = leave, groupRemovalRemote = mutation)
+        exits = listOf(bob, alice)
+        assertEquals(MlsEpochRotationOutcome.Conflict,
+            service.rekeyDepartedGroupMembers(conversation))
+        assertEquals(0, membership.reservationCalls)
+        assertEquals(emptyList(), reserved)
+        exits = listOf(bob, carol)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.rekeyDepartedGroupMembers(conversation))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(3, membership.reserved?.intent?.toMembershipRevision)
+        assertEquals(1, reserved.size)
+        assertEquals(MlsEpochRotationOutcome.RetryExactCommit,
+            service.rekeyDepartedGroupMembers(conversation))
+        assertEquals(1, membership.reservationCalls)
+        assertEquals(listOf(reserved.first(), reserved.first()), reserved,
+            "an uncertain reply never makes a second native removal Commit")
+    }
+
+    @Test
     fun groupRemovalReservesBeforeServerMutationAndRetriesTheSameCommitAfterLostReply() = runTest {
         val tablet = "alice-tablet-02"
         val roster = listOf(
@@ -2800,6 +2872,10 @@ internal class MlsApplicationMessagesTest {
                 }
                 return true
             }
+            override suspend fun reserveDeparted(
+                senderDeviceId: String, conversationId: String, commitId: String,
+                fromEpoch: Long, fromRevision: Int, toRoster: List<MlsWireRecipientDto>,
+            ): Boolean = error("Admin removal cannot impersonate an earlier self-exit")
         }
         val service = service(epochRemote = FakeMlsEpochEventRemote(emptyList()),
             membershipNative = membership, directoryRemote = directory,

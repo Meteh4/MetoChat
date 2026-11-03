@@ -65,7 +65,8 @@ public interface GroupRepository {
     public suspend fun leaveStatus(conversationId: ConversationId): AppResult<GroupLeaveStatus, GroupError> =
         AppResult.Failure(GroupError.EncryptionUnavailable)
 
-    /** Requests the remaining member's MLS Remove Commit. Only an activated Commit returns
-     * success; a queued request returns [GroupError.LeavePending], not a false completion. */
+    /** Explicitly ends this account's server membership now. Other devices rekey the signed
+     * MLS group later; old-epoch sends stay blocked until their Commit activates. A competing
+     * membership transition fails closed instead of pretending that a local hide is an exit. */
     public suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError>
 }

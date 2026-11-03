@@ -658,12 +658,11 @@ internal class OfflineFirstGroupRepository(
         val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
             ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
         val status = try {
-            // An earlier peer may already have removed this account's participant row. Read its
-            // activation proof BEFORE routing, which can no longer see a removed participant.
+            // A prior consent or peer mutation may already have revoked server membership.
+            // Read its authenticated status BEFORE routing, which no longer sees a non-member.
             when (transport.status(device, conversationId.value)) {
-                // Reuse the exact earlier consent. If another member's Commit has since
-                // activated a singleton, the server may now close its empty-recipient group.
-                // Otherwise the idempotent request still reports pending, never false success.
+                // Upgrade an earlier consent to an immediate server exit. This RPC cannot
+                // invent consent; an in-flight incompatible epoch fails closed for retry.
                 MlsLeaveStatus.Pending -> transport.finishExisting(device, conversationId.value)
                 MlsLeaveStatus.Left -> MlsLeaveStatus.Left
                 MlsLeaveStatus.NotRequested -> {
@@ -686,8 +685,8 @@ internal class OfflineFirstGroupRepository(
         return when (status) {
             MlsLeaveStatus.Pending -> AppResult.Failure(GroupError.LeavePending)
             MlsLeaveStatus.Left -> {
-                // Only an activated peer Remove Commit or the authenticated terminal shutdown
-                // authorizes clearing the UI cache. A pending request never does.
+                // An authenticated, completed server-side revoke authorizes the UI deletion.
+                // The signed rekey for retained devices is independent and may finish later.
                 removeConfirmedLeaveCache(conversationId.value, userId)
                 if (owner.userId.value == userId) AppResult.Success(Unit)
                 else AppResult.Failure(GroupError.SessionExpired)
@@ -716,7 +715,11 @@ internal class OfflineFirstGroupRepository(
     private suspend fun removeConfirmedLeaveCache(conversationId: String, expectedOwnerId: String) {
         if (owner.userId.value != expectedOwnerId) return
         suspendRunCatching {
-            if (owner.userId.value == expectedOwnerId) conversations.delete(listOf(conversationId))
+            if (owner.userId.value == expectedOwnerId) {
+                pagers[expectedOwnerId].removeConfirmed(listOf(conversationId)) {
+                    owner.userId.value == expectedOwnerId
+                }
+            }
         }.onFailure { log.w(it) { "Removing confirmed departed group cache failed" } }
     }
 

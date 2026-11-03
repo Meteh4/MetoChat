@@ -6,7 +6,8 @@ revision-isolation migration changed the legacy device-key trigger and added a g
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
 was removed in an authorized dev cleanup. A later read-only inspection found one active MLS
 2-person/2-installation group at epoch 1 and revision 3; that does NOT establish a working
-self-leave or cross-device MLS flow. The terminal last-member migration below is not installed yet.
+self-leave or cross-device MLS flow. The 09 terminal and 10 immediate-exit migrations below
+are not installed yet; both must precede testing the new client RPCs.
 ADR 0058 now selects automatic first-contact acceptance with
 **no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
 authenticated; the native signed-tree/live-relay/epoch/pending/outbox checks still gate sends.
@@ -300,7 +301,7 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   message. It restores only the stale counter and does not synthesize a native group, ACK or
   encrypted title. A new client first compares its owner-bound prepared Welcome against the
   immutable published one, then requests guarded repair and waits for every recipient's real
-  native join/ACK before ordinary activation. The isolated full SQL suite passed 26/26; Kotlin,
+  native join/ACK before ordinary activation. The isolated full SQL suite passed 27/27; Kotlin,
   native, Android/iOS/Desktop interoperability and live PostgreSQL concurrency were not run.
 - `20270108120000_mls_group_self_leave.sql` (**recorded on dev; device acceptance OPEN**):
   a current signed-in installation may record its OWN leave request as metadata without a
@@ -335,6 +336,23 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   Deploy this file through the linked dev project's ordered Supabase CLI migration push, not
   as an untracked SQL-editor paste or a separately timestamped dashboard migration: the
   recorded version must match `20270109120000` before testing a client that calls the new RPC.
+- `20270110120000_mls_group_immediate_self_leave.sql` (**source only; not installed on dev**):
+  supersedes the earlier wait-for-peer UX. A person's own authenticated device-session request
+  atomically records consent and REMOVES their server participant row. `Left` is returned only
+  after that transaction; no peer approval, silent local hide, plaintext member event, or
+  fabricated MLS Commit is involved. The server immediately denies the former member's
+  reads and writes. The old MLS snapshot remains immutable while the remaining accounts' old
+  epoch is frozen for new application sends. Their foreground worker batches every completed
+  independent exit into ONE durable, peer-authored native Remove Commit, retaining the
+  existing package/ACK/activation guard. A final member can close the group without waiting
+  for that rekey because there are no recipients. The next genuine membership admission clears
+  the old leave record; stale consent never authorizes a new removal. An unrelated in-flight
+  epoch Commit may cause a transient fail-closed retry, not a request for anyone's approval.
+  The isolated SQL suite covers this handoff with synthetic wires; native signed-tree and
+  Kotlin device builds, live PostgreSQL RLS/concurrency, and product acceptance are OPEN.
+  Apply 09 then 10 through the linked dev project's ordered CLI migration push, preserving
+  their exact version numbers. Never use an untracked SQL-editor paste or a differently
+  timestamped migration for either file.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room

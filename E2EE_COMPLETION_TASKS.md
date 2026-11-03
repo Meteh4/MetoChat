@@ -388,6 +388,25 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       plaintext event, non-member/session denial and blocked sends. The fixture uses placeholder
       MLS wires, not native signatures. This migration is NOT installed on dev. Kotlin tests are
       written but NOT run; live PostgreSQL races/RLS and real device behavior are still OPEN.
+    - [x] **Immediate self-leave code written (isolated SQL regression passed; product acceptance OPEN):**
+      `20270110120000_mls_group_immediate_self_leave.sql` supersedes the earlier peer-wait
+      behavior. The signed-in member's OWN request atomically removes their server participant
+      row and returns `Left` immediately, regardless of another member's presence. All server
+      reads/writes then deny that account. The historical MLS tree is intentionally left frozen;
+      OLD-epoch application sends are blocked for everyone until a remaining installation
+      stages/publishes a genuine signed Remove Commit and recipient ACKs activate the successor.
+      Several independently departed accounts can be removed by ONE native Commit, not by
+      inventing a server-authored MLS wire. If EVERY account leaves, the already-reviewed
+      terminal record closes the group without a zero-leaf Commit even when a pending native
+      Commit has already been reserved or published: no recipient remains to ACK it. Previously
+      pending consent can be finished without asking the user again. A simultaneous unfinished epoch
+      mutation fails closed for a later retry; it is NOT a peer's approval requirement.
+      Isolated SQL tests cover immediate revocation, frozen sends, batched departures, terminal
+      closure, authenticated retries, rejoin to the SAME group and permission denials. Kotlin
+      repository/worker/coordinator and stale group-list page race tests are written but NOT
+      compiled or run. The full 27/27 isolated SQL suite passed. This migration (and the
+      prerequisite 09) is NOT installed on dev. Live PostgreSQL RLS/concurrency and
+      real Android/iOS/Desktop native MLS behavior are OPEN; do NOT mark T09 accepted.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
       delivery-order sequence and a separately permissioned, exact-package Welcome for each new

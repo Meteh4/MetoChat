@@ -7,14 +7,13 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** A request is NOT a completed membership change. [MlsLeaveStatus.Left] requires an
- * activated peer-authored Remove Commit, or an authenticated terminal shutdown after the
- * group has become an active one-account MLS successor with no remaining recipients. */
+/** [MlsLeaveStatus.Left] means server membership has actually ended. A retained peer
+ * later authors the MLS Remove Commit; until then, sends at the former epoch are frozen. */
 public enum class MlsLeaveStatus { NotRequested, Pending, Left }
 
 public interface MlsGroupSelfLeaveRemoteDataSource {
-    /** Own session-bound consent. A sole member can close immediately; otherwise this is
-     * pending until a peer-authored Commit activates. Exact retries are idempotent. */
+    /** Own session-bound consent atomically revokes server membership, regardless of whether
+     * a peer is online. Exact retries are idempotent. A competing epoch mutation fails closed. */
     public suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus
 
     /** Complete ONLY an already recorded request; a background worker cannot invent consent. */
@@ -23,7 +22,10 @@ public interface MlsGroupSelfLeaveRemoteDataSource {
     /** Read-only: opening settings must never submit consent. */
     public suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus
 
-    /** A current enrolled member can read a peer request, or their own pending singleton exit. */
+    /** Current departed accounts in the frozen MLS epoch; empty for authorized direct chats. */
+    public suspend fun pendingDepartures(deviceId: String, conversationId: String): List<String>
+
+    /** Bounded peer lookup for departed accounts, older requests and singleton retries. */
     public suspend fun next(deviceId: String, conversationId: String): String?
 }
 
@@ -59,6 +61,10 @@ internal class SupabaseMlsGroupSelfLeaveRemoteDataSource(
             "left" -> MlsLeaveStatus.Left
             else -> error("Unknown MLS leave status")
         }
+
+    override suspend fun pendingDepartures(deviceId: String, conversationId: String): List<String> =
+        supabase.postgrest.rpc("mls_group_pending_departures", args(deviceId, conversationId))
+            .decodeAs<List<String>>()
 
     override suspend fun next(deviceId: String, conversationId: String): String? =
         supabase.postgrest.rpc("next_mls_group_leave_request", args(deviceId, conversationId))

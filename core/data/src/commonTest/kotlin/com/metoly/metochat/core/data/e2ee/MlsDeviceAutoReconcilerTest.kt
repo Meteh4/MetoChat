@@ -88,6 +88,43 @@ internal class MlsDeviceAutoReconcilerTest {
     }
 
     @Test
+    fun postExitPeerRekeysBatchEvenWhenDeviceOnlyReconciliationSeesFrozenEpoch() = runTest {
+        val group = row(37).copy(conversationKind = "group")
+        groupRows += group
+        val carol = "33333333-3333-3333-3333-333333333333"
+        val events = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { user, id -> user == alice && id == group.conversationId },
+            reconcileDevices = { id -> events += "frozen:$id"; MlsEpochRotationOutcome.Conflict },
+            clock = clock,
+            pendingDepartures = { id -> events += "departed:$id"; listOf(bob, carol) },
+            completeDepartures = { id -> events += "batch:$id"; MlsEpochRotationOutcome.Activated(2) },
+            nextLeave = { error("Already-departed users do not need a second consent") },
+            completeLeave = { _, _ -> error("Only one batch Commit may be authored") })
+        assertTrue(reconciler.synchronizeOnce(alice)) // Direct list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived list.
+        assertFalse(reconciler.synchronizeOnce(alice)) // Group scan was frozen until the rekey.
+        assertEquals(listOf("frozen:${group.conversationId}", "departed:${group.conversationId}",
+            "batch:${group.conversationId}"), events)
+    }
+
+    @Test
+    fun aForgedSelfDepartureCannotTriggerANativeSelfRemovalCommit() = runTest {
+        val group = row(38).copy(conversationKind = "group")
+        groupRows += group
+        val events = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> true },
+            reconcileDevices = { MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock, pendingDepartures = { listOf(alice) },
+            completeDepartures = { events += "unexpected"; MlsEpochRotationOutcome.Activated(2) })
+        assertTrue(reconciler.synchronizeOnce(alice)) // Direct.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived.
+        assertFalse(reconciler.synchronizeOnce(alice)) // Group: reject forged self removal.
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun soleMemberFinishesPriorConsentWithoutCreatingASelfRemovalCommit() = runTest {
         val group = row(36).copy(conversationKind = "group")
         groupRows += group

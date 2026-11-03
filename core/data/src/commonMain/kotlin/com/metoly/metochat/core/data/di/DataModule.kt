@@ -298,6 +298,10 @@ public val dataModule: Module = module {
                         leave.next(identity.deviceInfo().deviceId, conversationId)
                     },
                     completeLeave = messages::removeGroupMember,
+                    pendingDepartures = { conversationId ->
+                        leave.pendingDepartures(identity.deviceInfo().deviceId, conversationId)
+                    },
+                    completeDepartures = messages::rekeyDepartedGroupMembers,
                     finishOwnLeave = { conversationId ->
                         leave.finishExisting(identity.deviceInfo().deviceId, conversationId) ==
                             com.metoly.metochat.core.network.e2ee.MlsLeaveStatus.Left
@@ -584,6 +588,7 @@ public val dataModule: Module = module {
                 membershipNative = store as? com.metoly.metochat.core.data.e2ee.MlsNativeMembershipStore,
                 directoryRemote = get<com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource>(),
                 groupRemovalRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource>(),
+                groupLeaveRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>(),
                 groupAdditionRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource>(),
                 groupRoleRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource>(),
             )

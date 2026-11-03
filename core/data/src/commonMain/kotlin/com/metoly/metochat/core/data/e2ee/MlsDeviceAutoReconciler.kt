@@ -14,14 +14,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Best-effort foreground device reconciliation and peer-authorized self-leave processing,
+/** Best-effort foreground device reconciliation and post-exit peer rekey processing,
  * with no chat-screen or QR action.
  *
  * Prioritize the currently open chat even if it is absent from the visible server lists or a
  * completed list scan is throttled. Then walk direct, archived direct and group lists one keyset
  * page per foreground pass. The native store must already hold this owner's group; the
- * coordinator uses its EXISTING durable device-only Commit path. A separately authenticated
- * peer leave request uses the exact native account-removal path, never a local-only mutation.
+ * coordinator uses its EXISTING durable device-only Commit path. Already-departed accounts
+ * are removed from the signed MLS tree later; the peer is never asked to approve their exit.
  * A missing native group, an unavailable directory, a changed account or a pending
  * epoch cannot authorize plaintext or independently verify a signer. Failed scans retry on the
  * next foreground tick; this loop is not guaranteed to run while the app is backgrounded.
@@ -37,6 +37,9 @@ internal class MlsDeviceAutoReconciler(
     private val nextLeave: suspend (conversationId: String) -> String? = { null },
     private val completeLeave: suspend (conversationId: String, requesterId: String) -> MlsEpochRotationOutcome =
         { _, _ -> MlsEpochRotationOutcome.Unavailable },
+    private val pendingDepartures: suspend (conversationId: String) -> List<String> = { emptyList() },
+    private val completeDepartures: suspend (conversationId: String) -> MlsEpochRotationOutcome =
+        { MlsEpochRotationOutcome.Unavailable },
     private val finishOwnLeave: suspend (conversationId: String) -> Boolean = { false },
 ) {
     private enum class Phase { Direct, ArchivedDirect, Groups }
@@ -62,6 +65,17 @@ internal class MlsDeviceAutoReconciler(
 
     private suspend fun processPeerLeave(ownerId: String, conversationId: String): MlsEpochRotationOutcome? {
         if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
+        val departed = pendingDepartures(conversationId)
+        if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
+        if (departed.isNotEmpty()) {
+            // Multiple independent exits are one native removal Commit, not a sequence of
+            // obsolete rosters. Never commit an exit for this same account or a forged UUID.
+            if (departed.size > 255 || departed.distinct().size != departed.size ||
+                departed.any { id -> id == ownerId ||
+                    !runCatching { Uuid.parse(id).toString() == id }.getOrDefault(false) }
+            ) return MlsEpochRotationOutcome.Conflict
+            return completeDepartures(conversationId)
+        }
         val requester = nextLeave(conversationId) ?: return null
         // RPCs only return UUIDs. A singleton may return OUR OWN prior request, but it must
         // use the consent-bound terminal RPC; it can never create a self-removal MLS Commit.

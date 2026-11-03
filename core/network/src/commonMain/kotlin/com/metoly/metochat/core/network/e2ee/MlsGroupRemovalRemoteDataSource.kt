@@ -17,6 +17,13 @@ public interface MlsGroupRemovalRemoteDataSource {
         senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
         fromRevision: Int, targetUserId: String, toRoster: List<MlsWireRecipientDto>,
     ): Boolean
+
+    /** Reserve the EXACT set of already-departed accounts. This RPC never removes a member;
+     * each member's own authenticated leave already revoked their server access. */
+    public suspend fun reserveDeparted(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        fromRevision: Int, toRoster: List<MlsWireRecipientDto>,
+    ): Boolean
 }
 
 internal class SupabaseMlsGroupRemovalRemoteDataSource(
@@ -32,6 +39,20 @@ internal class SupabaseMlsGroupRemovalRemoteDataSource(
         put("p_from_epoch", fromEpoch)
         put("p_from_revision", fromRevision)
         put("p_target_id", targetUserId)
+        put("p_to_roster", SupabaseJson.encodeToJsonElement(
+            ListSerializer(MlsWireRecipientDto.serializer()), toRoster,
+        ))
+    }).decodeAs<Boolean>()
+
+    override suspend fun reserveDeparted(
+        senderDeviceId: String, conversationId: String, commitId: String, fromEpoch: Long,
+        fromRevision: Int, toRoster: List<MlsWireRecipientDto>,
+    ): Boolean = supabase.postgrest.rpc("reserve_mls_group_departure_commit", buildJsonObject {
+        put("p_sender_device_id", senderDeviceId)
+        put("p_conversation_id", conversationId)
+        put("p_commit_id", commitId)
+        put("p_from_epoch", fromEpoch)
+        put("p_from_revision", fromRevision)
         put("p_to_roster", SupabaseJson.encodeToJsonElement(
             ListSerializer(MlsWireRecipientDto.serializer()), toRoster,
         ))

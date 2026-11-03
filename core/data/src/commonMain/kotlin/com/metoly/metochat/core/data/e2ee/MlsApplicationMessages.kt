@@ -37,6 +37,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsDeviceDirectoryRowDto
 import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
@@ -148,6 +149,7 @@ internal class MlsApplicationMessages(
     private val membershipNative: MlsNativeMembershipStore? = null,
     private val directoryRemote: MlsKeyPackageRemoteDataSource? = null,
     private val groupRemovalRemote: MlsGroupRemovalRemoteDataSource? = null,
+    private val groupLeaveRemote: MlsGroupSelfLeaveRemoteDataSource? = null,
     private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
     private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
     private val remoteCodeOf: (Throwable) -> String? = {
@@ -1599,10 +1601,74 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** Admin removal, or a peer's authenticated self-leave request. The server authorizes the
-     * latter only for the exact requesting account. Bind target and predecessor epoch in the
-     * owner-bound native store BEFORE changing participants. An unknown result retains that
-     * immutable intent for reconnect retry; never call a plaintext group RPC. */
+    /** The user has ALREADY left server-side. A retained device later authors one native
+     * Remove Commit for every departed account; no peer approval or fake server MLS wire. */
+    suspend fun rekeyDepartedGroupMembers(conversationId: String): MlsEpochRotationOutcome {
+        val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
+        val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
+        val leaves = groupLeaveRemote ?: return MlsEpochRotationOutcome.Unavailable
+        val directory = directoryRemote ?: return MlsEpochRotationOutcome.Unavailable
+        if (epochRemote == null || groupRemovalRemote == null || conversationId.isBlank()) {
+            return MlsEpochRotationOutcome.Unavailable
+        }
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return MlsEpochRotationOutcome.Unavailable
+        val reserved = lockFor(userId, conversationId).withLock {
+            try {
+                if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
+                    return@withLock MlsEpochRotationOutcome.SessionChanged
+                }
+                synchronize(userId, conversationId)
+                val state = remote.state(conversationId)
+                    ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                if (!state.enabled || !state.transitionPending || state.epoch <= 0 ||
+                    state.membershipRevision <= 0 || state.roster.size !in 2..256
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val departed = leaves.pendingDepartures(device, conversationId)
+                if (departed.size !in 1..255 || departed.distinct().size != departed.size ||
+                    departed.any { id -> id == userId ||
+                        !runCatching { Uuid.parse(id).toString() == id }.getOrDefault(false) } ||
+                    departed.size > Int.MAX_VALUE - state.membershipRevision
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val oldAccounts = state.roster.map { it.userId }.toSet()
+                val retained = oldAccounts - departed.toSet()
+                if (oldAccounts.size != retained.size + departed.size || userId !in retained) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                val live = completeMembershipRoster(directory.fetchDirectory(conversationId), userId, device)
+                    ?: return@withLock MlsEpochRotationOutcome.Conflict
+                if (owner.userId.value != userId || live.first.map { it.userId }.toSet() != retained ||
+                    live.second != state.membershipRevision + departed.size
+                ) return@withLock MlsEpochRotationOutcome.Conflict
+                val pending = membership.pendingMemberships(userId)
+                    .filter { it.intent.conversationId == conversationId }
+                if (pending.size > 1 || pending.any { it.ownerId != userId }) {
+                    return@withLock MlsEpochRotationOutcome.Conflict
+                }
+                if (pending.isNotEmpty()) {
+                    val intent = pending.single().intent
+                    if (intent.groupId != state.groupId || intent.fromEpoch != state.epoch ||
+                        intent.fromMembershipRevision != state.membershipRevision ||
+                        intent.toMembershipRevision != live.second || intent.toRoster != live.first
+                    ) return@withLock MlsEpochRotationOutcome.Conflict
+                } else {
+                    membership.reserveMembership(userId, conversationId, Uuid.random().toString(),
+                        state, live.second, live.first)
+                }
+                MlsEpochRotationOutcome.RetryExactCommit
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MlsEpochRotationOutcome.RetryExactCommit
+            }
+        }
+        if (reserved != MlsEpochRotationOutcome.RetryExactCommit) return reserved
+        return reconcileMembership(conversationId, onlyPending = true)
+    }
+
+    /** Admin removal, or an older peer's authenticated self-leave request. Bind the target
+     * and predecessor epoch in native SQLCipher BEFORE the guarded participant mutation;
+     * retry only the same immutable intent after an uncertain response. */
     suspend fun removeGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome {
         val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
         val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
@@ -1936,19 +2002,33 @@ internal class MlsApplicationMessages(
                         intent.fromMembershipRevision, intent.toMembershipRevision)
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
-                // A group-account removal is a distinct, admin-authorized server transaction.
-                // Infer it ONLY from an already durable native intent and the frozen predecessor
-                // roster. The RPC is idempotent across an unknown result or an app restart.
+                // An account removal must match EITHER a person's already completed exit
+                // (possibly several exits, one signed native Commit), OR the original admin
+                // mutation. An exact persisted native intent is required on both paths.
                 val removedAccounts = state.roster.map { it.userId }.toSet() -
                     intent.toRoster.map { it.userId }.toSet()
-                if (removedAccounts.size == 1 && intent.toMembershipRevision == state.membershipRevision + 1 &&
-                    state.roster.filterNot { it.userId == removedAccounts.single() } == intent.toRoster
-                ) {
+                if (removedAccounts.isNotEmpty() && !devicesOnly) {
                     val mutation = groupRemovalRemote ?: return@withLock MlsEpochRotationOutcome.Unavailable
-                    if (!mutation.removeMember(device, conversationId, intent.commitId,
-                            intent.fromEpoch, intent.fromMembershipRevision,
-                            removedAccounts.single(), intent.toRoster)
-                    ) return@withLock MlsEpochRotationOutcome.RetryExactCommit
+                    val departed = groupLeaveRemote?.pendingDepartures(device, conversationId).orEmpty()
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    val accepted = if (departed.isNotEmpty()) {
+                        if (departed.size != removedAccounts.size || departed.toSet() != removedAccounts ||
+                            departed.distinct().size != departed.size ||
+                            state.membershipRevision > Int.MAX_VALUE - departed.size ||
+                            intent.toMembershipRevision != state.membershipRevision + departed.size ||
+                            intent.toRoster.map { it.userId }.toSet() !=
+                                state.roster.map { it.userId }.toSet() - removedAccounts
+                        ) return@withLock MlsEpochRotationOutcome.Conflict
+                        mutation.reserveDeparted(device, conversationId, intent.commitId,
+                            intent.fromEpoch, intent.fromMembershipRevision, intent.toRoster)
+                    } else if (removedAccounts.size == 1 &&
+                        intent.toMembershipRevision == state.membershipRevision + 1 &&
+                        state.roster.filterNot { it.userId == removedAccounts.single() } == intent.toRoster
+                    ) mutation.removeMember(device, conversationId, intent.commitId,
+                        intent.fromEpoch, intent.fromMembershipRevision,
+                        removedAccounts.single(), intent.toRoster)
+                    else return@withLock MlsEpochRotationOutcome.Conflict
+                    if (!accepted) return@withLock MlsEpochRotationOutcome.RetryExactCommit
                     if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 }
                 val addedAccounts = intent.toRoster.map { it.userId }.toSet() -

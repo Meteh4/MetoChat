@@ -12,6 +12,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +99,42 @@ class KeysetPagerTest {
             pager.observe(changes = changes, isOnline = isOnline, isFatal = { false }).collect { events += it }
         }
         runCurrent()
+    }
+
+    @Test
+    fun confirmedRemovalWaitsForInFlightStalePageBeforeDeletingButAllowsRealRejoin() = runTest {
+        val stale = Item("departed-group", 9)
+        val fetched = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val pager = KeysetPager(
+            listKey = "confirmed-leave",
+            config = PagerConfig(pageSize = 2, maxStoredItems = 100,
+                resetOnGap = true, revalidateStoredPages = true),
+            local = stored, pagingStates = pagingStates, transactions = ImmediateTransactions,
+            keyOf = { item: Item -> item.key }, idOf = { item: Item -> item.id },
+            order = NewestFirst, keySerializer = TimeKey.serializer(),
+            applicationScope = backgroundScope,
+        ) { _, _ ->
+            if (!fetched.isCompleted) {
+                fetched.complete(Unit)
+                release.await() // This was fetched BEFORE the confirmed server-side exit.
+                listOf(stale)
+            } else server.toList()
+        }
+        val refresh = backgroundScope.launch { pager.refresh() }
+        fetched.await()
+        val revoke = backgroundScope.launch { pager.removeConfirmed(listOf(stale.id)) }
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        refresh.join()
+        revoke.join()
+        assertFalse(stale.id in stored.rows.value, "the stale page cannot resurrect the left group")
+        server += stale // A later genuine server rejoin can be fetched again.
+        pager.refresh()
+        assertTrue(stale.id in stored.rows.value)
+        pager.removeConfirmed(listOf(stale.id)) { false } // Owner changed while waiting.
+        assertTrue(stale.id in stored.rows.value, "old owner must not delete a new owner's row")
     }
 
     @Test
