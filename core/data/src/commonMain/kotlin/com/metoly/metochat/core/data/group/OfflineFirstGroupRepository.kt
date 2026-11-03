@@ -637,7 +637,7 @@ internal class OfflineFirstGroupRepository(
         return try {
             val status = transport.status(device, conversationId.value)
             if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
-            if (status == MlsLeaveStatus.Left) refreshCachedGroup(conversationId.value, userId)
+            if (status == MlsLeaveStatus.Left) removeConfirmedLeaveCache(conversationId.value, userId)
             if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
             AppResult.Success(when (status) {
                 MlsLeaveStatus.NotRequested -> GroupLeaveStatus.NotRequested
@@ -661,7 +661,10 @@ internal class OfflineFirstGroupRepository(
             // An earlier peer may already have removed this account's participant row. Read its
             // activation proof BEFORE routing, which can no longer see a removed participant.
             when (transport.status(device, conversationId.value)) {
-                MlsLeaveStatus.Pending -> return AppResult.Failure(GroupError.LeavePending)
+                // Reuse the exact earlier consent. If another member's Commit has since
+                // activated a singleton, the server may now close its empty-recipient group.
+                // Otherwise the idempotent request still reports pending, never false success.
+                MlsLeaveStatus.Pending -> transport.finishExisting(device, conversationId.value)
                 MlsLeaveStatus.Left -> MlsLeaveStatus.Left
                 MlsLeaveStatus.NotRequested -> {
                     if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
@@ -683,9 +686,9 @@ internal class OfflineFirstGroupRepository(
         return when (status) {
             MlsLeaveStatus.Pending -> AppResult.Failure(GroupError.LeavePending)
             MlsLeaveStatus.Left -> {
-                // Only the activated MLS successor authorizes clearing the UI cache. A request
-                // alone MUST keep the group visible and must not pretend to revoke its old keys.
-                refreshCachedGroup(conversationId.value, userId)
+                // Only an activated peer Remove Commit or the authenticated terminal shutdown
+                // authorizes clearing the UI cache. A pending request never does.
+                removeConfirmedLeaveCache(conversationId.value, userId)
                 if (owner.userId.value == userId) AppResult.Success(Unit)
                 else AppResult.Failure(GroupError.SessionExpired)
             }
@@ -706,6 +709,15 @@ internal class OfflineFirstGroupRepository(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** A server-proven exit must not be undone by a stale fetchGroup reply. This deletion is
+     * ONLY a cache projection of the already terminal/activated server result, never an exit. */
+    private suspend fun removeConfirmedLeaveCache(conversationId: String, expectedOwnerId: String) {
+        if (owner.userId.value != expectedOwnerId) return
+        suspendRunCatching {
+            if (owner.userId.value == expectedOwnerId) conversations.delete(listOf(conversationId))
+        }.onFailure { log.w(it) { "Removing confirmed departed group cache failed" } }
     }
 
     private suspend fun refreshCachedGroup(conversationId: String, expectedOwnerId: String? = owner.userId.value) {

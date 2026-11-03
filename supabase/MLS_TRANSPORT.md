@@ -1,12 +1,12 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
-Migrations through `20270107120000` are recorded on the linked DEVELOPMENT Supabase project;
+Migrations through `20270108120000` are recorded on the linked DEVELOPMENT Supabase project;
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
 was removed in an authorized dev cleanup. A later read-only inspection found one active MLS
 2-person/2-installation group at epoch 1 and revision 3; that does NOT establish a working
-self-leave or cross-device MLS flow. The self-leave migration below is not installed yet.
+self-leave or cross-device MLS flow. The terminal last-member migration below is not installed yet.
 ADR 0058 now selects automatic first-contact acceptance with
 **no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
 authenticated; the native signed-tree/live-relay/epoch/pending/outbox checks still gate sends.
@@ -300,9 +300,9 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   message. It restores only the stale counter and does not synthesize a native group, ACK or
   encrypted title. A new client first compares its owner-bound prepared Welcome against the
   immutable published one, then requests guarded repair and waits for every recipient's real
-  native join/ACK before ordinary activation. The isolated full SQL suite passed 25/25; Kotlin,
+  native join/ACK before ordinary activation. The isolated full SQL suite passed 26/26; Kotlin,
   native, Android/iOS/Desktop interoperability and live PostgreSQL concurrency were not run.
-- `20270108120000_mls_group_self_leave.sql` (**source only; not installed on dev yet**):
+- `20270108120000_mls_group_self_leave.sql` (**recorded on dev; device acceptance OPEN**):
   a current signed-in installation may record its OWN leave request as metadata without a
   plaintext system event or a local-only hide. A remaining member's foreground worker reads
   that request and stages/publishes the existing owner-bound native account-removal Commit;
@@ -317,9 +317,24 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   retry/role/receipt/send/denial cases; SQL only transports opaque placeholder bytes, not
   verified OpenMLS signatures. Rust singleton Commit/Welcome and Kotlin UI/reconciler tests
   have not been built or run here. Live PostgreSQL RLS/concurrency, native rejoin of a previously
-  removed device into that SAME group, the last participant's secure shutdown (no peer remains
-  to author a Remove Commit), and Android/iOS/Desktop device acceptance are open. The sole
-  remaining member cannot leave with this migration; never pretend a local hide is a leave.
+  removed device into that SAME group and Android/iOS/Desktop device acceptance are open.
+  This migration alone cannot close a sole member's group; see the next migration.
+- `20270109120000_mls_group_last_member_shutdown.sql` (**source only; not installed on dev**):
+  after an exact, ACKed peer Remove Commit has activated a one-account successor, its final
+  member may explicitly consent to terminate server membership without fabricating a
+  zero-leaf OpenMLS Commit. The original one-leaf session is retained as a historical snapshot;
+  the final participant is deleted only in the same transaction as an opaque closure record,
+  leaving no account authorized to send, read or rejoin. No plaintext row or local-only hide
+  substitutes for that terminal result. A previously recorded leave request is the ONLY way
+  a foreground worker/pending-sheet retry may finish an exit after that account becomes sole
+  member; a forged queue or stale status alone cannot create new consent. A read-only status
+  distinguishes `pending` from `left`, and exact retries do not remove anyone twice. The
+  isolated SQL regression covers both terminal paths, session/outsider denial, activation
+  order and the inability to send from the former MLS epoch. Its wires are synthetic; native
+  builds, Kotlin tests, dev installation, live PostgreSQL races and device acceptance remain open.
+  Deploy this file through the linked dev project's ordered Supabase CLI migration push, not
+  as an untracked SQL-editor paste or a separately timestamped dashboard migration: the
+  recorded version must match `20270109120000` before testing a client that calls the new RPC.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room

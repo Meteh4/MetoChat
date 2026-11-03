@@ -191,6 +191,7 @@ create trigger conversation_participants_after_insert_notify
       "20270106120000_mls_explicit_direct_reopen.sql",
       "20270107120000_mls_group_revision_isolation.sql",
       "20270108120000_mls_group_self_leave.sql",
+      "20270109120000_mls_group_last_member_shutdown.sql",
     ] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));

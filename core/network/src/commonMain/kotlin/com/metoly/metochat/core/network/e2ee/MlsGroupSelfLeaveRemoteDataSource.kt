@@ -7,18 +7,23 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** A request is NOT a completed membership change. Only a peer's signed Remove Commit,
- * acknowledged and activated by the remaining devices, can produce [MlsLeaveStatus.Left]. */
+/** A request is NOT a completed membership change. [MlsLeaveStatus.Left] requires an
+ * activated peer-authored Remove Commit, or an authenticated terminal shutdown after the
+ * group has become an active one-account MLS successor with no remaining recipients. */
 public enum class MlsLeaveStatus { NotRequested, Pending, Left }
 
 public interface MlsGroupSelfLeaveRemoteDataSource {
-    /** The user's own, device-session-bound consent to leave. Safe to retry after lost replies. */
+    /** Own session-bound consent. A sole member can close immediately; otherwise this is
+     * pending until a peer-authored Commit activates. Exact retries are idempotent. */
     public suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus
+
+    /** Complete ONLY an already recorded request; a background worker cannot invent consent. */
+    public suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus
 
     /** Read-only: opening settings must never submit consent. */
     public suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus
 
-    /** Only a current, enrolled group member can obtain another member's pending request. */
+    /** A current enrolled member can read a peer request, or their own pending singleton exit. */
     public suspend fun next(deviceId: String, conversationId: String): String?
 }
 
@@ -36,6 +41,14 @@ internal class SupabaseMlsGroupSelfLeaveRemoteDataSource(
             "pending" -> MlsLeaveStatus.Pending
             "left" -> MlsLeaveStatus.Left
             else -> error("Unknown MLS leave response")
+        }
+
+    override suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus =
+        when (supabase.postgrest.rpc("finish_existing_mls_group_leave", args(deviceId, conversationId))
+            .decodeAs<String>()) {
+            "pending" -> MlsLeaveStatus.Pending
+            "left" -> MlsLeaveStatus.Left
+            else -> error("Unknown MLS pending-leave response")
         }
 
     override suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus =

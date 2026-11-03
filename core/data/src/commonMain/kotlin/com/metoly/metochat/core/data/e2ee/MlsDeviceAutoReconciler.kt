@@ -37,6 +37,7 @@ internal class MlsDeviceAutoReconciler(
     private val nextLeave: suspend (conversationId: String) -> String? = { null },
     private val completeLeave: suspend (conversationId: String, requesterId: String) -> MlsEpochRotationOutcome =
         { _, _ -> MlsEpochRotationOutcome.Unavailable },
+    private val finishOwnLeave: suspend (conversationId: String) -> Boolean = { false },
 ) {
     private enum class Phase { Direct, ArchivedDirect, Groups }
 
@@ -62,13 +63,16 @@ internal class MlsDeviceAutoReconciler(
     private suspend fun processPeerLeave(ownerId: String, conversationId: String): MlsEpochRotationOutcome? {
         if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
         val requester = nextLeave(conversationId) ?: return null
-        // RPCs only return UUIDs, but a corrupted response or an account switch cannot select
-        // an arbitrary native removal. Server mutation checks the request again under lock.
-        if (requester == ownerId || !runCatching {
-                Uuid.parse(requester).toString() == requester
-            }.getOrDefault(false)
-        ) return MlsEpochRotationOutcome.Conflict
+        // RPCs only return UUIDs. A singleton may return OUR OWN prior request, but it must
+        // use the consent-bound terminal RPC; it can never create a self-removal MLS Commit.
+        if (!runCatching { Uuid.parse(requester).toString() == requester }.getOrDefault(false)) {
+            return MlsEpochRotationOutcome.Conflict
+        }
         if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
+        if (requester == ownerId) {
+            return if (finishOwnLeave(conversationId)) MlsEpochRotationOutcome.AlreadyCurrent
+            else MlsEpochRotationOutcome.AwaitingReceipts
+        }
         return completeLeave(conversationId, requester)
     }
 

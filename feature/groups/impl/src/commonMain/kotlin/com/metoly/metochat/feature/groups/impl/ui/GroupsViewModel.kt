@@ -362,7 +362,7 @@ internal class GroupsViewModel(
             is GroupsAction.ChangeRole -> changeRole(action.memberId, action.role)
             GroupsAction.RequestLeave -> {
                 val manage = local.value.dialog as? GroupsLocalDialog.Manage
-                if (manage?.leavePending == true) refreshLeaveStatus(manage.groupId)
+                if (manage?.leavePending == true) leave(continuePending = true)
                 else updateManage { copy(isLeaveConfirmationVisible = true) }
             }
             GroupsAction.ConfirmLeave -> leave()
@@ -593,9 +593,10 @@ internal class GroupsViewModel(
         }
     }
 
-    private fun leave() {
+    private fun leave(continuePending: Boolean = false) {
         val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
-        if (active.isLeaving || !active.isLeaveConfirmationVisible) return
+        if (active.isLeaving || (!active.isLeaveConfirmationVisible &&
+                !(continuePending && active.leavePending))) return
         local.update { it.copy(dialog = active.copy(isLeaving = true)) }
         viewModelScope.launch {
             when (val result = leaveGroup(ConversationId(active.groupId))) {
@@ -609,7 +610,7 @@ internal class GroupsViewModel(
                     if (result.error == GroupError.LeavePending) {
                         updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false, leavePending = true) }
                         watchPendingLeave(active.groupId)
-                        _effects.send(GroupsEffect.LeaveRequested)
+                        if (!continuePending) _effects.send(GroupsEffect.LeaveRequested)
                     } else {
                         updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
                         _effects.send(GroupsEffect.ShowGroupError(result.error))

@@ -157,6 +157,8 @@ internal class OfflineFirstGroupCreationSecurityTest {
         val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
         var state = MlsLeaveStatus.NotRequested
         var requests = 0
+        var finishes = 0
+        var soleMemberActivated = false
         val leave = object : MlsGroupSelfLeaveRemoteDataSource {
             override suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus {
                 assertEquals("test-device", deviceId)
@@ -168,6 +170,11 @@ internal class OfflineFirstGroupCreationSecurityTest {
                 state = MlsLeaveStatus.Pending
                 return state
             }
+            override suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus {
+                finishes++
+                if (soleMemberActivated) state = MlsLeaveStatus.Left
+                return state // Rechecks the existing request; never creates new consent.
+            }
             override suspend fun next(deviceId: String, conversationId: String): String? =
                 error("The leaving installation must not commit its own removal")
         }
@@ -178,11 +185,41 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(1, requests)
         assertEquals(AppResult.Success(GroupLeaveStatus.Pending), repo.leaveStatus(chatId))
         assertEquals(AppResult.Failure(GroupError.LeavePending), repo.leaveGroup(chatId))
-        assertEquals(1, requests, "a retry does not send new consent or a plaintext RPC")
+        assertEquals(1, requests, "a pending retry cannot submit new consent or plaintext")
+        assertEquals(1, finishes)
         assertEquals(chatId.value, cached.get(chatId.value)?.id)
-        state = MlsLeaveStatus.Left
-        assertEquals(AppResult.Success(Unit), repo.leaveGroup(chatId))
+        soleMemberActivated = true
+        assertEquals(AppResult.Success(Unit), repo.leaveGroup(chatId),
+            "terminal response, not the earlier participant deletion, authorizes exit")
         assertEquals(1, requests)
+        assertEquals(2, finishes)
+        assertEquals(null, cached.get(chatId.value), "only a confirmed server exit removes the local preview")
+        assertEquals(AppResult.Success(GroupLeaveStatus.Left), repo.leaveStatus(chatId))
+    }
+
+    @Test
+    fun lastMemberLeavesOnlyAfterTheAuthenticatedTerminalRpcReturnsLeft() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        var calls = 0
+        val leave = object : MlsGroupSelfLeaveRemoteDataSource {
+            override suspend fun status(deviceId: String, conversationId: String) = MlsLeaveStatus.NotRequested
+            override suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus {
+                assertEquals("test-device", deviceId)
+                assertEquals(chatId.value, conversationId)
+                calls++
+                return MlsLeaveStatus.Left // Sole member; no recipient to rekey.
+            }
+            override suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("No earlier consent exists")
+            override suspend fun next(deviceId: String, conversationId: String): String? =
+                error("Never attempt to commit one's own removal")
+        }
+        val repo = repository(nativeGroups = native, leave = leave)
+        assertEquals(AppResult.Success(GroupLeaveStatus.NotRequested), repo.leaveStatus(chatId))
+        assertEquals(0, calls, "a status read is never exit consent")
+        assertEquals(AppResult.Success(Unit), repo.leaveGroup(chatId))
+        assertEquals(1, calls)
     }
 
     @Test
@@ -191,6 +228,8 @@ internal class OfflineFirstGroupCreationSecurityTest {
             override suspend fun status(deviceId: String, conversationId: String) = MlsLeaveStatus.NotRequested
             override suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus =
                 error("Missing or legacy-routed native group must not submit consent")
+            override suspend fun finishExisting(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("No earlier consent exists")
             override suspend fun next(deviceId: String, conversationId: String): String? = null
         }
         val repo = repository(leave = leave)

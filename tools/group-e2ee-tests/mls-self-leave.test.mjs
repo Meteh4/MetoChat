@@ -9,15 +9,21 @@ const bob = "22222222-2222-2222-2222-222222222222";
 const outsider = "33333333-3333-3333-3333-333333333333";
 const first = "44444444-4444-4444-4444-444444444444";
 const second = "55555555-5555-5555-5555-555555555555";
+const third = "66666666-6666-6666-6666-666666666666";
+const fourth = "77777777-7777-7777-7777-777777777777";
 const aliceSession = "11111111-2222-3333-4444-555555555555";
 const bobSession = "22222222-3333-4444-5555-666666666666";
 const outsiderSession = "33333333-4444-5555-6666-777777777777";
 const aliceDevice = "alice-phone";
 const bobDevice = "bob-phone";
 const outsiderDevice = "other-phone";
-const groupIdFor = group => Buffer.alloc(32, group === first ? 12 : 13).toString("base64");
+const groupIdFor = group => Buffer.alloc(32,
+  group === first ? 12 : group === second ? 13 : group === third ? 14 : 15).toString("base64");
 const bootstrapIdFor = group => group === first
-  ? "77777777-7777-7777-7777-777777777777" : "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  ? "77777777-7777-7777-7777-777777777777"
+  : group === second ? "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  : group === third ? "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+  : "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const key = (n) => Buffer.alloc(32, n).toString("base64");
 const wire = (n) => Buffer.alloc(64, n).toString("base64");
 const expires = new Date(Date.now() + 86400_000).toISOString();
@@ -33,6 +39,8 @@ const status = async (device, group) => (await db.query(
   "select mls_group_leave_status($1,$2) as status", [device, group])).rows[0].status;
 const request = async (device, group) => (await db.query(
   "select request_mls_group_leave($1,$2) as status", [device, group])).rows[0].status;
+const finish = async (device, group) => (await db.query(
+  "select finish_existing_mls_group_leave($1,$2) as status", [device, group])).rows[0].status;
 const next = async (device, group) => (await db.query(
   "select next_mls_group_leave_request($1,$2) as requester", [device, group])).rows[0].requester;
 const roster = async group => (await db.query(
@@ -82,11 +90,14 @@ const bootstrap = async (group, tag) => {
 try {
   const grants = (await db.query(`select
     has_table_privilege('authenticated','public.mls_group_leave_requests','SELECT') as table_read,
+    has_table_privilege('authenticated','public.mls_group_terminal_leaves','SELECT') as terminal_read,
+    has_function_privilege('authenticated','public.request_mls_group_leave_before_shutdown(text,uuid)','EXECUTE') as old_request,
+    has_function_privilege('anon','public.finish_existing_mls_group_leave(text,uuid)','EXECUTE') as anonymous_finish,
     has_function_privilege('anon','public.request_mls_group_leave(text,uuid)','EXECUTE') as anonymous_request,
     has_function_privilege('authenticated','public.request_mls_group_leave(text,uuid)','EXECUTE') as member_request,
     has_function_privilege('anon','public.next_mls_group_leave_request(text,uuid)','EXECUTE') as anonymous_queue`)).rows[0];
-  assert.deepEqual(grants, { table_read: false, anonymous_request: false,
-    member_request: true, anonymous_queue: false });
+  assert.deepEqual(grants, { table_read: false, terminal_read: false, old_request: false,
+    anonymous_finish: false, anonymous_request: false, member_request: true, anonymous_queue: false });
   await db.query("insert into profiles(id) values($1),($2),($3)", [alice, bob, outsider]);
   await db.query("insert into auth.sessions(id,user_id) values($1,$2),($3,$4),($5,$6)",
     [aliceSession, alice, bobSession, bob, outsiderSession, outsider]);
@@ -147,7 +158,9 @@ try {
   await activate(bobDevice, first, firstCommit);
   assert.equal((await db.query("select epoch, roster from mls_conversation_sessions where conversation_id=$1",
     [first])).rows[0].roster.length, 1);
-  await fails(request(bobDevice, first), "ML015", "last member cannot request leaving an empty group");
+  assert.equal(await status(bobDevice, first), null, "a singleton does not close without consent");
+  assert.equal(await next(bobDevice, first), null, "the worker cannot invent consent");
+  await fails(finish(bobDevice, first), "ML006", "a forged queue cannot create leave consent");
   assert.equal((await db.query(
     "select * from send_mls_application_message($1,$2,$3,$4,2::bigint,$5,$6::jsonb,$7,1::smallint)",
     [bobDevice, first, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", groupIdFor(first),
@@ -233,7 +246,73 @@ try {
   await as(bob, bobSession);
   assert.equal(await status(bobDevice, second), null,
     "rejoin is not complete yet; cleared consent is not a native Welcome ACK");
-  console.log("MLS self-leave SQL: session-bound request, exact non-admin Commit, singleton successor/re-add, admin promotion, activation, stale consent guard OK");
+  // Two members consent independently. The old member's signed removal must activate
+  // BEFORE the last one's prior request can terminate the now-empty-recipient group.
+  const both = await bootstrap(third, 8);
+  await as(bob, bobSession);
+  assert.equal(await request(bobDevice, third), "pending");
+  await as(alice, aliceSession);
+  assert.equal(await request(aliceDevice, third), "pending");
+  const last = both.current.filter(row => row.user_id === alice);
+  const thirdCommit = "dddddddd-eeee-eeee-eeee-eeeeeeeeeeee";
+  assert.equal(await next(aliceDevice, third), bob);
+  assert.equal((await leave(aliceDevice, third, thirdCommit, both.revision, bob, last)).rows[0].done, true);
+  assert.equal(await next(aliceDevice, third), null,
+    "an incomplete peer Commit cannot be misread as a terminal singleton");
+  await fails(request(aliceDevice, third), "ML015", "no shutdown before epoch activation");
+  assert.equal((await db.query("select count(*)::integer as n from mls_group_terminal_leaves where conversation_id=$1",
+    [third])).rows[0].n, 0);
+  await publish(aliceDevice, third, thirdCommit, both.revision + 1, last);
+  await activate(aliceDevice, third, thirdCommit);
+  assert.equal(await status(aliceDevice, third), "pending", "a status read must not close a group");
+  assert.equal(await next(aliceDevice, third), alice, "foreground can finish the earlier own consent");
+  assert.equal(await finish(aliceDevice, third), "left");
+  assert.equal(await request(aliceDevice, third), "left", "a lost terminal response is idempotent");
+  assert.equal(await status(aliceDevice, third), "left");
+  await as(bob, bobSession);
+  assert.equal(await status(bobDevice, third), "left", "activated peer exit stays verifiable");
+  assert.equal((await db.query("select count(*)::integer as n from conversation_participants where conversation_id=$1",
+    [third])).rows[0].n, 0);
+  assert.equal((await db.query("select count(*)::integer as n from mls_group_terminal_leaves where conversation_id=$1",
+    [third])).rows[0].n, 1);
+  assert.equal((await db.query("select epoch,roster from mls_conversation_sessions where conversation_id=$1",
+    [third])).rows[0].roster.length, 1, "a terminal exit is not a fake zero-leaf MLS Commit");
+  await as(alice, aliceSession);
+  await fails(db.query(
+    "select * from send_mls_application_message($1,$2,$3,$4,2::bigint,$5,$6::jsonb,$7,1::smallint)",
+    [aliceDevice, third, "cccccccc-dddd-eeee-ffff-ffffffffffff", groupIdFor(third),
+      both.revision + 1, JSON.stringify(last), wire(30)]), "ML006",
+  "even the retained old epoch cannot send after all participant rows are removed");
+
+  // An existing singleton without a prior request may also consent and close immediately;
+  // neither an outsider nor another device session can perform that transition.
+  const single = await bootstrap(fourth, 9);
+  await as(alice, aliceSession);
+  assert.equal(await request(aliceDevice, fourth), "pending");
+  await as(bob, bobSession);
+  const fourthCommit = "abababab-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const bobLast = single.current.filter(row => row.user_id === bob);
+  assert.equal((await leave(bobDevice, fourth, fourthCommit, single.revision, alice, bobLast)).rows[0].done, true);
+  await publish(bobDevice, fourth, fourthCommit, single.revision + 1, bobLast);
+  await activate(bobDevice, fourth, fourthCommit);
+  assert.equal(await status(bobDevice, fourth), null);
+  assert.equal(await next(bobDevice, fourth), null);
+  await fails(finish(bobDevice, fourth), "ML006", "a worker cannot create first-time consent");
+  await fails(db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2",
+    [fourth, bob]), "ML039", "direct table writes cannot bypass terminal authorization");
+  await as(outsider, outsiderSession);
+  await fails(request(outsiderDevice, fourth), "ML006");
+  await fails(finish(outsiderDevice, fourth), "ML006");
+  await as(alice, aliceSession);
+  await fails(request(bobDevice, fourth), "ML002", "session swapping cannot close the group");
+  await fails(finish(bobDevice, fourth), "ML002");
+  await as(bob, bobSession);
+  assert.equal(await request(bobDevice, fourth), "left", "first explicit singleton consent is terminal");
+  assert.equal(await status(bobDevice, fourth), "left");
+  assert.equal(await finish(bobDevice, fourth), "left", "existing-consent retry is exact and harmless");
+  assert.equal((await db.query("select count(*)::integer as n from messages where conversation_id=$1",
+    [fourth])).rows[0].n, 0, "never synthesize a plaintext departure");
+  console.log("MLS self-leave SQL: authenticated peer Commit, singleton successor/re-add and last-member terminal shutdown OK");
 } finally {
   await db.close();
 }

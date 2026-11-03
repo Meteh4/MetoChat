@@ -366,12 +366,28 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       retry-safe requests, pending/complete UI and a stale-consent-on-rejoin guard were added.
       The full 26-script isolated PGlite chain and Kotlin syntax/XML parsing cover SQL behavior,
       NOT native signatures, a Kotlin build or device interop. Rust singleton Remove/Welcome and
-      Kotlin repository/reconciler/send-guard tests are written but NOT run here. This migration
-      is NOT yet installed on the linked dev project. A previously removed installation's native
-      rejoin to the SAME group, the sole remaining member's secure group shutdown (there is no
-      peer to author a Remove Commit), and concurrent live PostgreSQL/RLS/device acceptance
-      remain OPEN; T09 is not accepted. Never substitute the revoked legacy leave RPC or local
-      hiding. Until shutdown exists, a one-person group's last member cannot leave.
+      Kotlin repository/reconciler/send-guard tests are written but NOT run here. A later
+      read-only dev inspection found this migration recorded and its request/queue RPCs and
+      one-leaf Commit constraint installed; that is NOT a real device acceptance. A previously
+      removed installation's native rejoin to the SAME group and concurrent live PostgreSQL/RLS/
+      device acceptance remain
+      OPEN; T09 is not accepted. Never substitute the revoked legacy leave RPC or local hiding.
+    - [x] **Terminal last-member leave code written (isolated PGlite tests passed; Kotlin build
+      and product-device acceptance NOT run):** `20270109120000_mls_group_last_member_shutdown.sql`
+      allows an authenticated sole account to leave without an impossible self-removal Commit.
+      It requires the exact active MLS roster/epoch, installed signer and no pending epoch or
+      membership intent; only then does it atomically record the earlier/new leave consent and
+      remove the final participant. The historical one-leaf MLS snapshot is never forged into
+      a zero-leaf Commit or rolled back. No account remains authorized to send future wires.
+      The status RPC is read-only; a separate RPC finishes ONLY a previously recorded request,
+      so a forged worker hint cannot create new consent. A current member's earlier pending
+      request can complete after a peer Remove Commit activates and leaves them alone. The
+      foreground worker retries this automatically; tapping a pending tile retries it without
+      another confirmation. The cache is deleted only after the server reports `Left`.
+      Regression SQL covers both last-member paths, no premature close, exact retry, no
+      plaintext event, non-member/session denial and blocked sends. The fixture uses placeholder
+      MLS wires, not native signatures. This migration is NOT installed on dev. Kotlin tests are
+      written but NOT run; live PostgreSQL races/RLS and real device behavior are still OPEN.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
       delivery-order sequence and a separately permissioned, exact-package Welcome for each new

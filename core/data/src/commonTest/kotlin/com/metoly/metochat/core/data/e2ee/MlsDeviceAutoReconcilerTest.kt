@@ -88,6 +88,25 @@ internal class MlsDeviceAutoReconcilerTest {
     }
 
     @Test
+    fun soleMemberFinishesPriorConsentWithoutCreatingASelfRemovalCommit() = runTest {
+        val group = row(36).copy(conversationKind = "group")
+        groupRows += group
+        val events = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { user, id -> user == alice && id == group.conversationId },
+            reconcileDevices = { id -> events += "devices:$id"; MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock,
+            nextLeave = { id -> events += "existing:$id"; alice },
+            completeLeave = { _, _ -> error("OpenMLS forbids committing one's own removal") },
+            finishOwnLeave = { id -> events += "terminal:$id"; true })
+        assertTrue(reconciler.synchronizeOnce(alice)) // Direct list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Group list.
+        assertEquals(listOf("devices:${group.conversationId}", "existing:${group.conversationId}",
+            "terminal:${group.conversationId}"), events)
+    }
+
+    @Test
     fun switchingAccountsAfterReadingAPeerRequestNeverStartsThatCommit() = runTest {
         val active = row(35).conversationId
         val events = mutableListOf<String>()

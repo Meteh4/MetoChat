@@ -211,6 +211,28 @@ class GroupsPresenceViewModelTest {
         assertEquals(1, requests, "a status read never sends another leave request")
     }
 
+    @Test
+    fun `pending leave tile can complete an activated singleton without asking for consent again`() =
+        runTest(dispatcher) {
+            val group = ConversationPreview(
+                id = ConversationId("design-circle"), kind = ConversationKind.Group,
+                title = "Design Circle", currentUserRole = ConversationRole.Admin,
+                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
+            )
+            var calls = 0
+            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
+                onLeaveStatus = { AppResult.Success(GroupLeaveStatus.Pending) },
+                onLeave = { calls++; AppResult.Success(Unit) })
+            backgroundScope.launch { viewModel.state.collect {} }
+            runCurrent()
+            assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).leavePending)
+            viewModel.onAction(GroupsAction.RequestLeave)
+            runCurrent()
+            assertEquals(1, calls)
+            assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
+            assertNull(viewModel.state.value.dialog)
+        }
+
     private fun createViewModel(
         groupPreview: ConversationPreview,
         onlineUsers: MutableStateFlow<Set<UserId>>,

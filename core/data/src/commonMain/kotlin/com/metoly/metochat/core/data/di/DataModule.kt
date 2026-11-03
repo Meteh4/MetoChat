@@ -298,6 +298,10 @@ public val dataModule: Module = module {
                         leave.next(identity.deviceInfo().deviceId, conversationId)
                     },
                     completeLeave = messages::removeGroupMember,
+                    finishOwnLeave = { conversationId ->
+                        leave.finishExisting(identity.deviceInfo().deviceId, conversationId) ==
+                            com.metoly.metochat.core.network.e2ee.MlsLeaveStatus.Left
+                    },
                 )
             }
             MlsWelcomeLifecycle(
