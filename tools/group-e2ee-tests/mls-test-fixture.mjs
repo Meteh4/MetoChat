@@ -7,7 +7,9 @@ export async function createMlsDb({
   withWelcomes = false, withActivation = false, withNotifications = false, withExport = false,
   withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
   withGroupRoles = false, withPendingState = false, withNamedGroupBirth = false,
+  withSelfLeave = false,
 } = {}) {
+  if (withSelfLeave && !withGroupRoles) throw new Error("self-leave requires group roles in fixture");
   const db = new PGlite();
   const includeNotifications = withNotifications || withExport;
   const includeCommits = withCommits || withGroupRemovals || withGroupAdditions ||
@@ -182,6 +184,14 @@ create trigger conversation_participants_after_insert_notify
       "20270101120000_mls_initial_welcome_inbox_recovery.sql",
     ] : []),
     ...(includeCommits ? ["20270102120000_mls_epoch_welcome_inbox_recovery.sql"] : []),
+    ...(withSelfLeave ? [
+      "20270103120000_mls_atomic_group_multi_add.sql",
+      "20270104120000_mls_atomic_epoch_package_claims.sql",
+      "20270105120000_mls_atomic_initial_package_claims.sql",
+      "20270106120000_mls_explicit_direct_reopen.sql",
+      "20270107120000_mls_group_revision_isolation.sql",
+      "20270108120000_mls_group_self_leave.sql",
+    ] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

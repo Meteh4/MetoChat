@@ -16,6 +16,7 @@ import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.GetGroupLeaveStatusUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
@@ -46,6 +47,7 @@ import com.metoly.metochat.core.model.friend.FriendRequestOutcome
 import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.notification.NotificationError
@@ -71,9 +73,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -169,10 +174,50 @@ class GroupsPresenceViewModelTest {
         assertTrue(completed.selectedFriendIds.isEmpty())
     }
 
+    @Test
+    fun `leave request remains visible and only activated status emits LeftGroup`() = runTest(dispatcher) {
+        val group = ConversationPreview(
+            id = ConversationId("design-circle"), kind = ConversationKind.Group,
+            title = "Design Circle", currentUserRole = ConversationRole.Admin,
+            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin),
+                ConversationParticipant(profile = riley, role = ConversationRole.Member)),
+        )
+        var status = GroupLeaveStatus.NotRequested
+        var requests = 0
+        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
+            onLeaveStatus = { AppResult.Success(status) },
+            onLeave = {
+                requests++
+                status = GroupLeaveStatus.Pending
+                AppResult.Failure(GroupError.LeavePending)
+            })
+        backgroundScope.launch { viewModel.state.collect {} }
+        advanceUntilIdle() // No watcher until a request has been submitted.
+        viewModel.onAction(GroupsAction.RequestLeave)
+        runCurrent()
+        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).isLeaveConfirmationVisible)
+        assertEquals(0, requests, "opening settings is not consent")
+        viewModel.onAction(GroupsAction.ConfirmLeave)
+        runCurrent()
+        assertEquals(1, requests)
+        assertEquals(GroupsEffect.LeaveRequested, viewModel.effects.first())
+        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).leavePending)
+        assertTrue(viewModel.state.value.pendingLeave)
+        status = GroupLeaveStatus.Left
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
+        assertNull(viewModel.state.value.dialog)
+        assertEquals(1, requests, "a status read never sends another leave request")
+    }
+
     private fun createViewModel(
         groupPreview: ConversationPreview,
         onlineUsers: MutableStateFlow<Set<UserId>>,
         onAddMembers: suspend (ConversationId, List<UserId>) -> EmptyResult<GroupError> = { _, _ -> error("Unused") },
+        onLeaveStatus: suspend (ConversationId) -> AppResult<GroupLeaveStatus, GroupError> =
+            { AppResult.Success(GroupLeaveStatus.NotRequested) },
+        onLeave: suspend (ConversationId) -> EmptyResult<GroupError> = { error("Unused") },
     ): GroupsViewModel {
         val groupRepository = object : GroupRepository {
             override fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>> =
@@ -201,7 +246,10 @@ class GroupsPresenceViewModelTest {
                 memberId: UserId,
                 role: ConversationRole,
             ): EmptyResult<GroupError> = error("Unused")
-            override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> = error("Unused")
+            override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> =
+                onLeave(conversationId)
+            override suspend fun leaveStatus(conversationId: ConversationId): AppResult<GroupLeaveStatus, GroupError> =
+                onLeaveStatus(conversationId)
         }
         val friendRepository = object : FriendRepository {
             override fun observeIncomingRequests(): Flow<AppResult<PagedList<FriendRequest>, FriendError>> =
@@ -315,6 +363,7 @@ class GroupsPresenceViewModelTest {
             updateGroupPhoto = UpdateGroupPhotoUseCase(groupRepository),
             removeGroupPhoto = RemoveGroupPhotoUseCase(groupRepository),
             leaveGroup = LeaveGroupUseCase(groupRepository),
+            getLeaveStatus = GetGroupLeaveStatusUseCase(groupRepository),
             setConversationMuted = SetConversationMutedUseCase(notificationRepository),
             clock = object : Clock {
                 override fun now(): Instant = Instant.parse("2026-10-21T12:00:00Z")

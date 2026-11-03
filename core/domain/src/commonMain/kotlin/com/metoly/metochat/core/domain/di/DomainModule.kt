@@ -41,6 +41,7 @@ import com.metoly.metochat.core.domain.friend.usecase.SetBlockedUserUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.GetGroupLeaveStatusUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
@@ -206,6 +207,7 @@ public val domainModule: Module = module {
     factoryOf(::UpdateGroupPhotoUseCase)
     factoryOf(::RemoveGroupPhotoUseCase)
     factoryOf(::LeaveGroupUseCase)
+    factoryOf(::GetGroupLeaveStatusUseCase)
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
     factoryOf(::SearchConversationsUseCase)

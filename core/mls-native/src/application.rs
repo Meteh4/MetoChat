@@ -945,7 +945,7 @@ impl MlsDeviceStore {
                 .map_err(|_| ApplicationError::CorruptState)?;
             let mut ordered = members.clone();
             ordered.sort_by_key(Member::credential);
-            if !(2..=256).contains(&members.len()) || members != ordered ||
+            if !(1..=256).contains(&members.len()) || members != ordered ||
                 serde_json::to_vec(&members).ok().as_deref() != Some(to_roster.as_slice())
             { return Err(ApplicationError::CorruptState); }
             snapshot.members = members;

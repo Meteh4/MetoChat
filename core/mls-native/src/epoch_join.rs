@@ -343,7 +343,8 @@ fn validate(row: &EpochWelcomeDelivery<'_>) -> Result<(), EpochJoinError> {
 }
 
 fn canonical_roster(members: &[Member]) -> Result<Vec<u8>, EpochJoinError> {
-    if !(2..=256).contains(&members.len()) { return Err(EpochJoinError::IncompleteRoster); }
+    // A new member can join a previously single-leaf group; the successor still contains both.
+    if !(1..=256).contains(&members.len()) { return Err(EpochJoinError::IncompleteRoster); }
     let mut seen = BTreeSet::new();
     let mut keys = BTreeSet::new();
     for member in members {

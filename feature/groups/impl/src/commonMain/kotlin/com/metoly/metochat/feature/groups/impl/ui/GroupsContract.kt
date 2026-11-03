@@ -30,6 +30,9 @@ internal data class GroupsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val dialog: GroupDialogUi? = null,
+    /** Keep a pending exit visible even during the gap between participant removal and
+     * the peer's signed MLS Commit activation, when the preview is no longer authorized. */
+    val pendingLeave: Boolean = false,
     val isSearchOpen: Boolean = false,
     val query: String = "",
     val isSearchFailed: Boolean = false,
@@ -131,6 +134,7 @@ internal sealed interface GroupDialogUi {
         val pendingRemoval: GroupMemberUi? = null,
         val isLeaveConfirmationVisible: Boolean = false,
         val isLeaving: Boolean = false,
+        val leavePending: Boolean = false,
         /** The normalized term [friends] are the matches of; blank lists everybody. */
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to add. */
@@ -291,6 +295,10 @@ internal sealed interface GroupsEffect {
     /** The signed-in user left the group: whatever showed it is left too. */
     @Serializable
     data class LeftGroup(val conversationId: String) : GroupsEffect
+
+    /** The request was persisted, but this account has NOT left the MLS group. */
+    @Serializable
+    data object LeaveRequested : GroupsEffect
 
     @Serializable
     data class ShowGroupError(val error: GroupError) : GroupsEffect

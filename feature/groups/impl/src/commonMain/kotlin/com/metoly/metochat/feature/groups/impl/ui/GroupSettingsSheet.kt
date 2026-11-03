@@ -41,6 +41,8 @@ import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
+import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_title
+import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_mentions_note
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted
@@ -203,7 +205,9 @@ internal fun GroupSettingsOverview(
         )
         Spacer(Modifier.height(MetoSpacing.md))
         MetoSettingTile(
-            title = stringResource(Res.string.groups_action_leave),
+            title = stringResource(if (dialog.leavePending) Res.string.groups_leave_pending_title
+                else Res.string.groups_action_leave),
+            supportingText = if (dialog.leavePending) stringResource(Res.string.groups_leave_pending_body) else null,
             onClick = { onAction(GroupsAction.RequestLeave) },
             icon = MetoIcons.Logout,
             tint = colors.error,

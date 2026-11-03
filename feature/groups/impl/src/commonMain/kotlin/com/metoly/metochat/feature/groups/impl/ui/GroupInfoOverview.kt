@@ -40,6 +40,8 @@ import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
+import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_title
+import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_members_hint
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_members_hint_member
@@ -112,7 +114,9 @@ internal fun GroupInfoOverview(
 
         MetoSectionCaption(stringResource(Res.string.groups_section_you), modifier = Modifier.padding(top = MetoSpacing.md))
         MetoSettingTile(
-            title = stringResource(Res.string.groups_action_leave),
+            title = stringResource(if (dialog.leavePending) Res.string.groups_leave_pending_title
+                else Res.string.groups_action_leave),
+            supportingText = if (dialog.leavePending) stringResource(Res.string.groups_leave_pending_body) else null,
             icon = MetoIcons.Logout,
             tint = MaterialTheme.colorScheme.error,
             titleColor = MaterialTheme.colorScheme.error,

@@ -9,6 +9,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
@@ -60,6 +61,11 @@ public interface GroupRepository {
         role: ConversationRole,
     ): EmptyResult<GroupError>
 
-    /** Leaves the group. If its final administrator leaves, the earliest remaining member is promoted. */
+    /** Read-only leave progress. Opening settings must never itself request to leave. */
+    public suspend fun leaveStatus(conversationId: ConversationId): AppResult<GroupLeaveStatus, GroupError> =
+        AppResult.Failure(GroupError.EncryptionUnavailable)
+
+    /** Requests the remaining member's MLS Remove Commit. Only an activated Commit returns
+     * success; a queued request returns [GroupError.LeavePending], not a false completion. */
     public suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError>
 }

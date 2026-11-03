@@ -55,6 +55,20 @@ internal class MlsSendPolicyTest {
     }
 
     @Test
+    fun activatedSingletonCanSendButPendingOrChangedSuccessorCannot() = runTest {
+        val onlyMe = listOf(aliceRow)
+        native.localSnapshot = MlsNativeComparisonSnapshot(group, 3, 4, own, onlyMe, listOf(false))
+        remote.current = MlsConversationStateDto(true, group, 3, 4, onlyMe)
+        assertEquals(MlsComparisonStatus(0, 0),
+            MlsDeviceRosterComparison.compare(alice, native.localSnapshot!!, remote.current!!))
+        assertTrue(policy.canSend(alice, chat))
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertFalse(policy.canSend(alice, chat), "a pending re-add must pause sends")
+        remote.current = remote.current?.copy(transitionPending = false, roster = onlyMe + bobPhone)
+        assertFalse(policy.canSend(alice, chat), "an added member needs a native MLS Commit")
+    }
+
+    @Test
     fun anUncomparedSiblingIsIncludedAndAChangedTreeStillBlocks() = runTest {
         setup()
         val ownTablet = MlsWireRecipientDto(alice, 1, "alice-tablet-02", "key-four",

@@ -47,6 +47,11 @@ public sealed interface GroupError {
     @Serializable
     public data object AwaitingEncryption : GroupError
 
+    /** Own leave request was accepted, but a remaining member has not activated its MLS
+     * Remove Commit. This is an informational pending result, NOT a completed leave. */
+    @Serializable
+    public data object LeavePending : GroupError
+
     /** A new member's installation has no fresh KeyPackage. A native reservation may already
      * exist, so the same selection/Commit must be retried after that device replenishes. */
     @Serializable
@@ -56,7 +61,7 @@ public sealed interface GroupError {
     @Serializable
     public data object ConfirmationUnknown : GroupError
 
-    /** Compare every other installation's MLS code independently before sending group content. */
+    /** Native signed roster or live relay state did not match; no manual code comparison required. */
     @Serializable
     public data object VerificationRequired : GroupError
 

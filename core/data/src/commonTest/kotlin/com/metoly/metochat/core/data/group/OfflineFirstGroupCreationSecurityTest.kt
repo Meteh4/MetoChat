@@ -41,6 +41,9 @@ import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.group.GroupLeaveStatus
+import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsLeaveStatus
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,6 +71,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         groupRemote: GroupRemoteDataSource = NoGroupRemote(),
         mlsMessages: MlsApplicationMessages? = null,
         namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
+        leave: MlsGroupSelfLeaveRemoteDataSource? = null,
     ) = OfflineFirstGroupRepository(
         remote = groupRemote, // All other legacy group RPCs throw in these tests.
         media = FakeMediaRemoteDataSource(),
@@ -82,6 +86,8 @@ internal class OfflineFirstGroupCreationSecurityTest {
         nativePreviews = nativePreviews,
         mlsMessages = mlsMessages,
         namedGroupCreation = namedGroupCreation,
+        mlsLeave = leave,
+        installationId = { "test-device" },
     )
 
     @Test
@@ -142,6 +148,55 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable),
             repo.renameGroup(chatId, "Still private"))
         assertEquals(emptyList(), cached.rows.value.values.toList())
+    }
+
+    @Test
+    fun leaveKeepsTheGroupAndDoesNotReportSuccessUntilThePeerActivates() = runTest {
+        routingRemote.protectedConversations += chatId.value
+        cached.store(chatId.value, activityMicros = 1_000, kind = "group")
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+        var state = MlsLeaveStatus.NotRequested
+        var requests = 0
+        val leave = object : MlsGroupSelfLeaveRemoteDataSource {
+            override suspend fun status(deviceId: String, conversationId: String): MlsLeaveStatus {
+                assertEquals("test-device", deviceId)
+                assertEquals(chatId.value, conversationId)
+                return state
+            }
+            override suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus {
+                requests++
+                state = MlsLeaveStatus.Pending
+                return state
+            }
+            override suspend fun next(deviceId: String, conversationId: String): String? =
+                error("The leaving installation must not commit its own removal")
+        }
+        val repo = repository(nativeGroups = native, leave = leave)
+        assertEquals(AppResult.Success(GroupLeaveStatus.NotRequested), repo.leaveStatus(chatId))
+        assertEquals(0, requests, "opening settings never submits a leave request")
+        assertEquals(AppResult.Failure(GroupError.LeavePending), repo.leaveGroup(chatId))
+        assertEquals(1, requests)
+        assertEquals(AppResult.Success(GroupLeaveStatus.Pending), repo.leaveStatus(chatId))
+        assertEquals(AppResult.Failure(GroupError.LeavePending), repo.leaveGroup(chatId))
+        assertEquals(1, requests, "a retry does not send new consent or a plaintext RPC")
+        assertEquals(chatId.value, cached.get(chatId.value)?.id)
+        state = MlsLeaveStatus.Left
+        assertEquals(AppResult.Success(Unit), repo.leaveGroup(chatId))
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun aDowngradedOrMissingNativeGroupNeverSubmitsLeaveConsent() = runTest {
+        val leave = object : MlsGroupSelfLeaveRemoteDataSource {
+            override suspend fun status(deviceId: String, conversationId: String) = MlsLeaveStatus.NotRequested
+            override suspend fun request(deviceId: String, conversationId: String): MlsLeaveStatus =
+                error("Missing or legacy-routed native group must not submit consent")
+            override suspend fun next(deviceId: String, conversationId: String): String? = null
+        }
+        val repo = repository(leave = leave)
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.leaveGroup(chatId))
+        routingRemote.protectedConversations += chatId.value
+        assertEquals(AppResult.Failure(GroupError.EncryptionUnavailable), repo.leaveGroup(chatId))
     }
 
     @Test

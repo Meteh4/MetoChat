@@ -31,6 +31,7 @@ val groupsFeatureModule: Module = module {
             updateGroupPhoto = get(),
             removeGroupPhoto = get(),
             leaveGroup = get(),
+            getLeaveStatus = get(),
             setConversationMuted = get(),
             clock = get(),
             observeConversation = get(),

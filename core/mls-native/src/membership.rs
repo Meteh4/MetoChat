@@ -107,7 +107,8 @@ pub struct MembershipDelivery<'a> {
 }
 
 fn encoded(members: &[Member]) -> Result<Vec<u8>, MembershipError> {
-    if !(2..=256).contains(&members.len()) { return Err(MembershipError::IncompleteRoster); }
+    // A two-person group can retain one signed leaf after the other account exits.
+    if !(1..=256).contains(&members.len()) { return Err(MembershipError::IncompleteRoster); }
     let mut ids = BTreeSet::new();
     let mut keys = BTreeSet::new();
     let mut revisions = BTreeMap::new();

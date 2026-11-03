@@ -1464,7 +1464,7 @@ internal class MlsApplicationMessages(
                     prepared.groupId.isBlank() || prepared.fromEpoch <= 0 ||
                     prepared.fromEpoch >= Long.MAX_VALUE || prepared.membershipRevision <= 0 ||
                     prepared.fromMembershipRevision != prepared.membershipRevision ||
-                    prepared.roster.size !in 2..256 || prepared.fromRoster != prepared.roster ||
+                    prepared.roster.size !in 1..256 || prepared.fromRoster != prepared.roster ||
                     prepared.wireVersion != 1 || prepared.commitWire.isBlank() ||
                     prepared.welcomeWire != null || prepared.welcomeRecipients.isNotEmpty()
                 ) return@withLock MlsEpochRotationOutcome.Conflict
@@ -1579,7 +1579,7 @@ internal class MlsApplicationMessages(
                     ?: return@withLock MlsGroupRoleOutcome.Unavailable
                 if (state.transitionPending) return@withLock MlsGroupRoleOutcome.AwaitingCommit
                 if (!state.enabled || state.epoch <= 0 || state.membershipRevision <= 0 ||
-                    state.roster.size !in 2..256 || state.roster.none {
+                    state.roster.size !in 1..256 || state.roster.none {
                         it.userId == userId && it.deviceId == device && !it.signatureKey.isNullOrBlank()
                     }
                 ) return@withLock MlsGroupRoleOutcome.Unavailable
@@ -1599,9 +1599,10 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** Group admin removal only. Bind the exact target account and predecessor epoch in the
-     * owner-bound native store BEFORE changing server participants. A failed/unknown RPC leaves
-     * this immutable intent for foreground/reconnect retry; never call the plaintext group RPC. */
+    /** Admin removal, or a peer's authenticated self-leave request. The server authorizes the
+     * latter only for the exact requesting account. Bind target and predecessor epoch in the
+     * owner-bound native store BEFORE changing participants. An unknown result retains that
+     * immutable intent for reconnect retry; never call a plaintext group RPC. */
     suspend fun removeGroupMember(conversationId: String, targetUserId: String): MlsEpochRotationOutcome {
         val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
         val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
@@ -1646,11 +1647,11 @@ internal class MlsApplicationMessages(
                     ) return@withLock MlsEpochRotationOutcome.Conflict
                     return@withLock MlsEpochRotationOutcome.RetryExactCommit
                 }
-                if (state.roster.size < 3 || state.membershipRevision == Int.MAX_VALUE) {
+                if (state.roster.size < 2 || state.membershipRevision == Int.MAX_VALUE) {
                     return@withLock MlsEpochRotationOutcome.Conflict
                 }
                 val desired = state.roster.filterNot { it.userId == targetUserId }
-                if (desired.size !in 2..255 ||
+                if (desired.size !in 1..255 ||
                     desired.none { it.userId == userId && it.deviceId == device }
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 if (pending.isNotEmpty()) {
@@ -1717,7 +1718,7 @@ internal class MlsApplicationMessages(
                 val state = remote.state(conversationId)
                     ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
                 if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE ||
-                    state.membershipRevision <= 0 || state.roster.size !in 2..256
+                    state.membershipRevision <= 0 || state.roster.size !in 1..256
                 ) return@withLock MlsEpochRotationOutcome.Conflict
                 val pending = membership.pendingMemberships(userId)
                     .filter { it.intent.conversationId == conversationId }
@@ -1791,7 +1792,7 @@ internal class MlsApplicationMessages(
                     if (planned.groupId != state.groupId || planned.fromEpoch != state.epoch ||
                         planned.fromMembershipRevision != state.membershipRevision ||
                         planned.toMembershipRevision != state.membershipRevision + targets.size ||
-                        planned.fromRoster != state.roster || next.size !in 3..256 ||
+                        planned.fromRoster != state.roster || next.size !in 2..256 ||
                         next.filterNot { it.userId in selected } != state.roster ||
                         newMembers.map { it.userId }.toSet() != selected ||
                         newMembers.groupBy { it.userId }.values.any { devices ->
@@ -1862,7 +1863,7 @@ internal class MlsApplicationMessages(
                     ?: return@withLock MlsEpochRotationOutcome.RetryExactCommit
                 if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 if (!state.enabled || state.epoch <= 0 || state.epoch >= Long.MAX_VALUE ||
-                    state.membershipRevision <= 0 || state.roster.size !in 2..256
+                    state.membershipRevision <= 0 || state.roster.size !in 1..256
                 ) return@withLock MlsEpochRotationOutcome.Unavailable
                 val resumed = pending.singleOrNull()?.intent
                 if (devicesOnly && resumed != null) {
@@ -2116,7 +2117,7 @@ internal class MlsApplicationMessages(
         oldRevision: Int, newRevision: Int,
     ): Boolean {
         if (oldRevision <= 0 || oldRevision != newRevision ||
-            before.size !in 2..256 || after.size !in 2..256 || before == after ||
+            before.size !in 1..256 || after.size !in 1..256 || before == after ||
             before.map { it.userId }.toSet() != after.map { it.userId }.toSet()
         ) return false
         val comparator = compareBy(MlsWireRecipientDto::userId, MlsWireRecipientDto::deviceId)
@@ -2138,7 +2139,7 @@ internal class MlsApplicationMessages(
     private fun completeMembershipRoster(
         rows: List<MlsDeviceDirectoryRowDto>, ownerId: String, device: String,
     ): Pair<List<MlsWireRecipientDto>, Int>? {
-        if (rows.size !in 2..256) return null
+        if (rows.size !in 1..256) return null
         val revision = rows.first().membershipRevision
         if (revision <= 0 || rows.any { it.membershipRevision != revision }) return null
         val ids = mutableSetOf<Pair<String, String>>()

@@ -665,7 +665,8 @@ fn parse_delivery(row: WireDelivery) -> Result<ParsedDelivery, i32> {
 }
 
 fn parse_roster(rows: Vec<WireMember>) -> Result<Vec<Member>, i32> {
-    if !(2..=256).contains(&rows.len()) { return Err(UNTRUSTED); }
+    // Commit successors may have a single remaining leaf; initial Welcome validates targets.
+    if !(1..=256).contains(&rows.len()) { return Err(UNTRUSTED); }
     rows.into_iter().map(|row| {
         let user_id = uuid(&row.user_id)?;
         let device_id = row.device_id.ok_or(UNTRUSTED)?;

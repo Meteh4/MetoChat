@@ -13,6 +13,42 @@ fn initial_group(fixture: &Fixture) -> PreparedWelcome {
     welcome
 }
 
+// The ordinary fixture has TWO Bob installations. Removing Alice there must retain both,
+// so use a genuine two-person, one-installation-per-account group for singleton regressions.
+struct TwoPersonGroup {
+    _directory: tempfile::TempDir,
+    alice: Device,
+    bob: Device,
+    members: Vec<Member>,
+    group: [u8; 32],
+}
+
+fn two_person_group() -> TwoPersonGroup {
+    let directory = tempfile::tempdir().unwrap();
+    let alice = Device::new(directory.path(), "alice", ALICE, 0x91, "alice-phone-01", 4);
+    let bob = Device::new(directory.path(), "bob", BOB, 0x92, "bob-phone-01", 7);
+    let members = vec![alice.member.clone(), bob.member.clone()];
+    for device in [&alice, &bob] {
+        for (user_id, member) in [(ALICE, &alice.member), (BOB, &bob.member)] {
+            assert_eq!(device.store.observe_directory(user_id, member.directory_revision, &[
+                crate::ObservedDevice { device_id: member.device_id.clone(),
+                    signature_key: member.signature_key },
+            ]), Ok(crate::DirectoryObservation::FirstObservedUnverified));
+        }
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let package = bob.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+    let claimed = ClaimedPackage { target: PackageTarget {
+        member: bob.member.clone(), package_ref: package.reference,
+    }, wire: package.wire.clone() };
+    let welcome = alice.store.prepare_initial(CONVERSATION, BOOTSTRAP, REVISION,
+        &members, &[claimed]).unwrap();
+    assert_eq!(bob.store.accept_initial(CONVERSATION, BOOTSTRAP, welcome.group_id,
+        REVISION, &alice.member, &members, &welcome.recipients,
+        package.reference, &welcome.wire), Ok(JoinOutcome::Applied));
+    TwoPersonGroup { _directory: directory, alice, bob, members, group: welcome.group_id }
+}
+
 fn remove_intent(fixture: &Fixture, group: [u8; 32]) -> MembershipIntent {
     MembershipIntent { conversation_id: CONVERSATION, commit_id: REMOVE, group_id: group,
         from_epoch: 1, from_revision: REVISION, to_revision: REVISION,
@@ -93,6 +129,101 @@ fn durable_reservation_precedes_claim_and_removal_preserves_history_and_ack() {
     assert_eq!(reopened.application_cursor(CONVERSATION).unwrap().unwrap().message_id, REMOVE);
     // A removed member retains only the old epoch group and never receives successor secrets.
     assert_eq!(fixture.tablet.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
+}
+
+#[test]
+fn a_two_account_group_can_commit_to_one_retained_signed_leaf() {
+    let fixture = two_person_group();
+    let group = fixture.group;
+    // The remaining member authors the Commit: OpenMLS cannot commit its own removal.
+    let intent = MembershipIntent { conversation_id: CONVERSATION, commit_id: REMOVE,
+        group_id: group, from_epoch: 1, from_revision: REVISION,
+        to_revision: REVISION + 1, to_roster: vec![fixture.bob.member.clone()] };
+    fixture.bob.store.reserve_membership(&intent).unwrap();
+    let prepared = fixture.bob.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    assert!(prepared.welcome_wire.is_none());
+    let row = MembershipDelivery { conversation_id: CONVERSATION, commit_id: REMOVE,
+        group_id: group, sender_id: BOB, sender_device_id: &fixture.bob.member.device_id,
+        from_epoch: 1, to_epoch: 2, from_revision: REVISION,
+        to_revision: REVISION + 1, from_roster: &fixture.members,
+        to_roster: &intent.to_roster, commit_wire: &prepared.commit_wire,
+        wire_version: 1, delivery_order: 15 };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&row), Ok(MembershipOutcome::Applied));
+    assert_eq!(fixture.bob.store.mark_membership_acknowledged(CONVERSATION, REMOVE), Ok(()));
+    let reopened = fixture.bob.reopen();
+    assert_eq!(reopened.mark_membership_activated(CONVERSATION, REMOVE), Ok(()));
+    let current = reopened.local_comparison_snapshot(CONVERSATION).unwrap();
+    assert_eq!(current.epoch, 2);
+    assert_eq!(current.roster, intent.to_roster);
+    assert_eq!(current.checked, vec![false]);
+    let next_client = [0xb3; 16];
+    let content = bound_content(CONVERSATION, next_client, "future singleton MLS message");
+    let next = reopened.prepare_application(CONVERSATION, next_client,
+        &content, group, 2, REVISION + 1).unwrap();
+    assert_eq!(next.roster, intent.to_roster);
+    assert!(!next.wire.is_empty(), "single-leaf successor can still encrypt");
+    assert_eq!(fixture.alice.store.current_epoch_snapshot(CONVERSATION, group).unwrap().epoch, 1);
+}
+
+#[test]
+fn a_single_retained_leaf_can_add_a_new_member_with_a_verified_successor_welcome() {
+    let fixture = two_person_group();
+    let group = fixture.group;
+    let retained = vec![fixture.bob.member.clone()];
+    let remove = MembershipIntent { conversation_id: CONVERSATION, commit_id: REMOVE,
+        group_id: group, from_epoch: 1, from_revision: REVISION,
+        to_revision: REVISION + 1, to_roster: retained.clone() };
+    fixture.bob.store.reserve_membership(&remove).unwrap();
+    let prepared = fixture.bob.store.prepare_membership(CONVERSATION, &[]).unwrap();
+    let row = MembershipDelivery { conversation_id: CONVERSATION, commit_id: REMOVE,
+        group_id: group, sender_id: BOB, sender_device_id: &fixture.bob.member.device_id,
+        from_epoch: 1, to_epoch: 2, from_revision: REVISION,
+        to_revision: REVISION + 1, from_roster: &fixture.members, to_roster: &retained,
+        commit_wire: &prepared.commit_wire, wire_version: 1, delivery_order: 15 };
+    fixture.bob.store.accept_membership_commit(&row).unwrap();
+    fixture.bob.store.mark_membership_acknowledged(CONVERSATION, REMOVE).unwrap();
+    fixture.bob.store.mark_membership_activated(CONVERSATION, REMOVE).unwrap();
+
+    let carol_id = [0x55; 16];
+    let carol = Device::new(fixture._directory.path(), "carol", carol_id,
+        0x95, "carol-phone-01", 1);
+    for device in [&fixture.bob, &carol] {
+        assert_eq!(device.store.observe_directory(carol_id, 1, &[
+            crate::ObservedDevice { device_id: carol.member.device_id.clone(),
+                signature_key: carol.member.signature_key },
+        ]), Ok(crate::DirectoryObservation::FirstObservedUnverified));
+    }
+    assert_eq!(carol.store.observe_directory(BOB, fixture.bob.member.directory_revision, &[
+        crate::ObservedDevice { device_id: fixture.bob.member.device_id.clone(),
+            signature_key: fixture.bob.member.signature_key },
+    ]), Ok(crate::DirectoryObservation::FirstObservedUnverified));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let package = carol.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+    let target = vec![fixture.bob.member.clone(), carol.member.clone()];
+    let add = MembershipIntent { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, from_epoch: 2, from_revision: REVISION + 1,
+        to_revision: REVISION + 2, to_roster: target.clone() };
+    fixture.bob.store.reserve_membership(&add).unwrap();
+    let claimed = ClaimedPackage { target: PackageTarget {
+        member: carol.member.clone(), package_ref: package.reference,
+    }, wire: package.wire.clone() };
+    let prepared = fixture.bob.store.prepare_membership(CONVERSATION, &[claimed]).unwrap();
+    let commit = MembershipDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, sender_id: BOB, sender_device_id: &fixture.bob.member.device_id,
+        from_epoch: 2, to_epoch: 3, from_revision: REVISION + 1,
+        to_revision: REVISION + 2, from_roster: &retained, to_roster: &target,
+        commit_wire: &prepared.commit_wire, wire_version: 1, delivery_order: 16 };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&commit), Ok(MembershipOutcome::Applied));
+    let welcome = EpochWelcomeDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: group, sender_id: BOB, sender_device_id: &fixture.bob.member.device_id,
+        from_epoch: 2, to_epoch: 3, from_revision: REVISION + 1,
+        to_revision: REVISION + 2, from_roster: &retained, to_roster: &target,
+        own_package_ref: package.reference, welcome_wire: prepared.welcome_wire.as_ref().unwrap(),
+        wire_version: 1, delivery_order: 16 };
+    assert_eq!(carol.store.accept_epoch_welcome(&welcome), Ok(JoinOutcome::Applied));
+    assert_eq!(carol.store.epoch_snapshot(CONVERSATION, group, 2).err(),
+        Some(ApplicationError::StaleEpoch), "new member cannot import singleton-era keys");
+    assert_eq!(carol.store.epoch_snapshot(CONVERSATION, group, 3).unwrap().members, target);
 }
 
 #[test]

@@ -50,6 +50,7 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
+import com.metoly.metochat.feature.groups.impl.resources.groups_leave_requested
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -87,6 +88,9 @@ internal fun GroupsDestination(
             is GroupsEffect.OpenContact -> onOpenContact(effect.userId)
             // The tab's list drops the group by itself.
             is GroupsEffect.LeftGroup -> Unit
+            GroupsEffect.LeaveRequested -> scope.launch {
+                sheetToastState.show(getString(Res.string.groups_leave_requested), MetoToastKind.Info)
+            }
             is GroupsEffect.ShowGroupError -> reportError(effect.error.message())
             is GroupsEffect.ShowFriendError -> reportError(effect.error.groupsMessage())
             is GroupsEffect.ShowMuteError -> reportError(effect.error.muteMessage())

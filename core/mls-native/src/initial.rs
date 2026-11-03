@@ -396,7 +396,9 @@ impl MlsDeviceStore {
     /// A server may omit an installation and return all other pins unchanged. Compare the
     /// complete set AND each owner's revision with the locally persisted roster in SQLCipher.
     pub(crate) fn check_roster(&self, expected: &[Member]) -> Result<Vec<u8>, BootstrapError> {
-        if !(2..=MAX_MEMBERS).contains(&expected.len()) { return Err(BootstrapError::IncompleteRoster); }
+        // The initial Welcome still needs another installation (validate_targets). A verified
+        // successor after a two-person group exit can legitimately have only one MLS leaf.
+        if !(1..=MAX_MEMBERS).contains(&expected.len()) { return Err(BootstrapError::IncompleteRoster); }
         let mut members = expected.to_vec();
         members.sort_by_key(Member::credential);
         let mut account_counts = BTreeMap::<[u8; 16], (i64, usize)>::new();

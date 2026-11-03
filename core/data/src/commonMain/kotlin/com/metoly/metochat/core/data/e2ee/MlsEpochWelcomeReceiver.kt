@@ -147,7 +147,7 @@ internal class MlsEpochWelcomeReceiver(
             row.fromEpoch < 1 || row.toEpoch != row.fromEpoch + 1 ||
             row.fromMembershipRevision <= 0 ||
             row.toMembershipRevision < row.fromMembershipRevision || row.wireVersion != 1 ||
-            row.fromRoster.size !in 2..256 || row.toRoster.size !in 2..256 ||
+            row.fromRoster.size !in 1..256 || row.toRoster.size !in 2..256 ||
             row.toRoster.count { it.userId == userId && it.deviceId == deviceId } != 1 ||
             row.fromRoster.any { it.userId == userId && it.deviceId == deviceId }
         ) return false

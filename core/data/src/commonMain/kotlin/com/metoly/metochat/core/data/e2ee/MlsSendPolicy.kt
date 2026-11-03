@@ -22,7 +22,7 @@ internal object MlsDeviceRosterComparison {
             local.groupId.isBlank() || local.groupId != live.groupId ||
             local.epoch <= 0 || local.epoch != live.epoch ||
             local.membershipRevision <= 0 || local.membershipRevision != live.membershipRevision ||
-            local.roster.size !in 2..256 || local.checked.size != local.roster.size ||
+            local.roster.size !in 1..256 || local.checked.size != local.roster.size ||
             local.roster.size != live.roster.size) return null
         val ids = local.roster.map { it.userId to it.deviceId }
         val ownIndex = ids.indexOf(ownerId to local.ownDeviceId)

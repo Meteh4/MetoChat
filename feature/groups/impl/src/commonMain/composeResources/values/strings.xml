@@ -40,7 +40,11 @@
     <string name="groups_add_friends_empty">All your friends are already in this group.</string>
     <string name="groups_action_leave">Leave group</string>
     <string name="groups_leave_title">Leave %1$s?</string>
-    <string name="groups_leave_body">You will no longer receive messages from this group. If you are its last administrator, another member will become an administrator.</string>
+    <string name="groups_leave_body">A remaining member must open MetoChat to finish your encrypted exit. Until the secure update is complete, you are still in the group. If you are its last administrator, another member will become an administrator.</string>
+    <string name="groups_leave_pending_title">Leave request pending</string>
+    <string name="groups_leave_pending_body">Waiting for a remaining member to complete the encrypted removal. You have not left yet. Tap to check again.</string>
+    <string name="groups_leave_pending_screen">Waiting for a remaining member to complete the encrypted removal. You have not left yet. This screen will update when the secure exit is complete.</string>
+    <string name="groups_leave_requested">Your leave request was sent. You will leave when another member completes the encrypted update.</string>
     <string name="groups_action_leave_confirm">Leave</string>
     <string name="groups_error_not_found">This group is no longer available.</string>
     <string name="groups_error_permission">Only group administrators can make that change.</string>
@@ -57,6 +61,7 @@
     <string name="groups_error_session">Your session has expired. Please sign in again.</string>
     <string name="groups_error_network">Couldn't confirm the server response. Please try again when connected.</string>
     <string name="groups_error_awaiting_encryption">Waiting for the other devices to confirm secure group setup or the member change. The group name is not confirmed yet; messages remain paused.</string>
+    <string name="groups_error_leave_pending">Your leave request is still pending. You have not left the encrypted group yet.</string>
     <string name="groups_error_recipient_packages_unavailable">One or more devices need to open MetoChat to refresh their encryption keys. The secure member change is not complete yet. Retry the same selection later; the app will not make an unencrypted change.</string>
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>

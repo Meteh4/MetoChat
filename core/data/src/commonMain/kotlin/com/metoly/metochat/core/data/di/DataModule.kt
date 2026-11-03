@@ -287,11 +287,17 @@ public val dataModule: Module = module {
                 // Opening a chat from a notification/deep link can bypass a paginated list;
                 // the foreground worker must still reconcile its owner-bound local group.
                 val openChat = get<InAppNotificationCenter>().activeConversation
+                val identity = get<DeviceIdentity>()
+                val leave = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>()
                 MlsDeviceAutoReconciler(
                     owner = get(), conversations = get(), groups = get(),
                     hasLocalGroup = native::hasLocalGroup,
                     reconcileDevices = messages::reconcileDevices, clock = get(),
                     activeConversationId = { openChat.value?.value },
+                    nextLeave = { conversationId ->
+                        leave.next(identity.deviceInfo().deviceId, conversationId)
+                    },
+                    completeLeave = messages::removeGroupMember,
                 )
             }
             MlsWelcomeLifecycle(
@@ -448,6 +454,7 @@ public val dataModule: Module = module {
         )
     }
     single<GroupRepository> {
+        val identity = get<DeviceIdentity>()
         OfflineFirstGroupRepository(
             remote = get(),
             media = get(),
@@ -464,6 +471,8 @@ public val dataModule: Module = module {
             nativePreviews = get(),
             mlsMessages = get<MlsApplicationRuntime>().messages,
             namedGroupCreation = get<MlsNamedGroupCreation>()::create,
+            mlsLeave = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>(),
+            installationId = { identity.deviceInfo().deviceId },
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in

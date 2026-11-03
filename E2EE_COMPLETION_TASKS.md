@@ -353,6 +353,25 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       proposals/commits and stale/offline senders.
     - **Acceptance:** group add/remove and a new/revoked account installation work while messages
       are in flight, with no epoch skip, stale-roster send, or old-member access to later messages.
+    - [x] **Self-leave code written (new isolated SQL regression passed; Rust/Kotlin builds and
+      device tests NOT run):** `20270108120000_mls_group_self_leave.sql` accepts an authenticated
+      owner/device leave request without plaintext content or deleting the local group. A different
+      retained member discovers it in the foreground and uses the EXISTING durable native
+      account-removal Commit coordinator; the server permits a non-admin author only for that
+      requesting account and promotes the last admin's successor in the same protected mutation.
+      The old group member is not told "left" until every retained installation has ACKed and
+      the Commit has advanced the MLS epoch. A two-person group can retain one signed MLS leaf;
+      its owner can send under the new epoch or later add a fresh member with a successor Welcome.
+      Initial group creation remains >=2; zero-leaf groups stay forbidden. Read-only status,
+      retry-safe requests, pending/complete UI and a stale-consent-on-rejoin guard were added.
+      The full 26-script isolated PGlite chain and Kotlin syntax/XML parsing cover SQL behavior,
+      NOT native signatures, a Kotlin build or device interop. Rust singleton Remove/Welcome and
+      Kotlin repository/reconciler/send-guard tests are written but NOT run here. This migration
+      is NOT yet installed on the linked dev project. A previously removed installation's native
+      rejoin to the SAME group, the sole remaining member's secure group shutdown (there is no
+      peer to author a Remove Commit), and concurrent live PostgreSQL/RLS/device acceptance
+      remain OPEN; T09 is not accepted. Never substitute the revoked legacy leave RPC or local
+      hiding. Until shutdown exists, a one-person group's last member cannot leave.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
       delivery-order sequence and a separately permissioned, exact-package Welcome for each new
@@ -428,8 +447,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       owner-bound signed-tree/live-relay/outbox send checks.
       The real-migration PGlite tests passed all 21 groups, including multi-chat keyset, role,
       revocation, per-device ACK and new-join separation. Kotlin/native builds, live migrations,
-      concurrent PostgreSQL, actual multi-device recovery and self-leave remain OPEN; T09 is not
-      accepted. No live or Storage data was removed.
+      concurrent PostgreSQL, actual multi-device recovery and device-tested self-leave remain OPEN;
+      the later self-leave code above has not passed those checks. T09 is not accepted.
+      No live or Storage data was removed by that step.
     - [x] **Code written (isolated SQL 21/21; new Kotlin tests NOT run):**
       `20270102120000_mls_epoch_welcome_inbox_recovery.sql` excludes an unacknowledged successor
       Welcome whose frozen predecessor or live target roster/revision no longer matches BEFORE
@@ -473,8 +493,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       plan, lost-RPC-response/activation retry with the same ID and the active native+relay
       header lock; they have NOT been compiled here.
       The SQL test relays opaque bytes and does NOT verify OpenMLS signatures. Named group
-      creation acceptance, self-leave and account/device reconciliation under concurrency remain
-      blocked; MLS title/photo editing has separate code paths but not cross-device acceptance.
+      creation acceptance, self-leave device acceptance and account/device reconciliation under
+      concurrency remain open; the self-leave code above is not cross-device acceptance.
+      MLS title/photo editing has separate code paths but not cross-device acceptance.
       Native build, real multi-device interoperability, independent security review and live
       migration remain outstanding. This membership action grants no identity receipts;
       the separately conditional native/live sender checks do not mark T09 accepted.
@@ -504,7 +525,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       but NOT compiled or run. The SQL fixture relays placeholder bytes, NOT native OpenMLS
       signatures. The migration is installed on the linked dev project; no native build, multi-installation product
       test or concurrency acceptance was performed. This membership operation cannot
-      independently approve any signer; self-leave remains blocked.
+      independently approve any signer; self-leave is a separate unaccepted path above.
     - [x] **Code written (isolated real-migration PGlite chain 23/23; Kotlin tests written,
       NOT compiled/run; dev migrations applied):** `20270104120000_mls_atomic_epoch_package_claims.sql`
       claims the COMPLETE sorted set of new devices for one reserved Commit in one server
@@ -521,7 +542,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       retry and authorization in isolated PostgreSQL. Kotlin source syntax parsed only;
       there was NO Kotlin/native build, live database migration, concurrency proof or real
       multi-installation product test. No one-time package claim approves a signer;
-      self-leave remains blocked.
+      the later self-leave path above has not passed device acceptance.
     - [x] **Code written (isolated SQL suite 18/18; Kotlin/native builds and devices NOT run):**
       `20261222120000_mls_group_roles.sql` permits an admin-only, role-only metadata change
       **without** an MLS roster mutation, plaintext system message or group title. Its separate
@@ -1090,8 +1111,9 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       and recipient-scoped frozen state RPC are written but native/Kotlin builds remain unrun;
       server group removal is now role-checked, exact-intent-bound and exercised in isolated SQL;
       group add/admin removal and title/photo metadata have separate client paths (T09/T12);
-      MLS self-leave is still fail-closed. Live PostgreSQL concurrency/RLS, independent identity
-      verification, offline recipient behavior and cross-platform product tests remain open.
+      self-leave now has the separate unaccepted request/Commit path above. Live PostgreSQL
+      concurrency/RLS, offline recipient behavior and cross-platform product tests remain open.
+      First-contact signer substitution remains a disclosed trust limitation, not a QR/code task.
       T15 acceptance is
       not complete.
     - [x] **Code written (isolated SQL suite 25/25 passed; Kotlin/device tests NOT run):**
@@ -1102,10 +1124,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       membership, and no active/inactive MLS session, Commit, application wire, legacy message or
       sender-key delivery. The owner-bound native prepared Welcome is compared to the server's
       immutable Welcome before the app requests repair. It never inserts an ACK or session or
-      downgrades the chat. The current dev group's version is still 7 while its Welcome says 3;
-      its target has not ACKed and it has no MLS session. An updated creator app must run the
-      narrow RPC, then the recipient's real native join and ACK must succeed before activation;
-      neither is claimed to have happened. PostgreSQL authorization/race and real-device group
+      downgrades the chat. That earlier stranded Welcome was part of an authorized dev cleanup;
+      a later read-only inspection instead found one active MLS group at epoch 1 and revision 3
+      with two people on two installations. Neither its native security nor its self-leave flow
+      was verified on devices here. PostgreSQL authorization/race and real-device group
       send/receive acceptance remain open. This does NOT complete T09 or T15.
     - [x] **Code written (isolated SQL 18/18 passed; dev migration installed):** an additive INSERT trigger
       rejects new application ciphertext in a predecessor epoch with a reserved add/remove

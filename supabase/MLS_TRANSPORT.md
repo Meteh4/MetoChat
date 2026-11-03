@@ -3,11 +3,11 @@
 Migrations through `20270107120000` are recorded on the linked DEVELOPMENT Supabase project;
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
-RPC, but did NOT update any existing group, receipt or MLS session. The current dev group still
-has live revision 7 versus initial Welcome revision 3, zero recipient ACKs and zero MLS sessions.
-Only an updated, signed-in creator app with its exact native prepared Welcome may ask the new
-RPC to recover the counter; the target must still perform a real native join and ACK before
-activation. This is NOT messaging security approval. ADR 0058 now selects automatic first-contact acceptance with
+RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
+was removed in an authorized dev cleanup. A later read-only inspection found one active MLS
+2-person/2-installation group at epoch 1 and revision 3; that does NOT establish a working
+self-leave or cross-device MLS flow. The self-leave migration below is not installed yet.
+ADR 0058 now selects automatic first-contact acceptance with
 **no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
 authenticated; the native signed-tree/live-relay/epoch/pending/outbox checks still gate sends.
 Do not treat this dev installation as a production release switch until current Android, iOS and
@@ -202,7 +202,8 @@ confirmation leaves a retryable protected intent and reports an error. The foreg
 retries it under the same account and installation. An admin removal or single-/multi-friend
 addition reserves a native Commit intent before the role-checked, no-plaintext mutation RPC
 and uses the common feed/ACK/activation retry. A separate admin-authorized role-only path
-changes no MLS tree or content. Self-leave and plaintext group-photo upload remain blocked.
+changes no MLS tree or content. Self-leave now uses the separate unaccepted request/Commit path
+above; plaintext group-photo upload remains blocked.
 Protected rename likewise prepares a bound MLS event only after native group, MLS
 routing, admin and signed-tree/live-relay sender checks; opened titles are projected in memory
 from owner-bound SQLCipher, never relay/Room title. The v12 native opaque-reference index now
@@ -291,8 +292,9 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   history entry are installed on the linked dev project.
 - `20270107120000_mls_group_revision_isolation.sql`: legacy `device_keys` mutations still
   rotate legacy group sender keys, but can no longer advance the independent initial MLS group
-  revision. The linked dev project's initial Welcome is stranded (live 7 versus published 3);
-  applying this migration alone does NOT change that value. The only recovery RPC requires the
+  revision. An earlier linked dev initial Welcome was stranded (live 7 versus published 3)
+  before the authorized cleanup; applying this migration alone did NOT repair that row.
+  The only recovery RPC requires the
   original authenticated creator installation, exact published bootstrap, unchanged live MLS
   roster and initial group membership, and no MLS session/Commit/message or legacy group key/
   message. It restores only the stale counter and does not synthesize a native group, ACK or
@@ -300,6 +302,24 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   immutable published one, then requests guarded repair and waits for every recipient's real
   native join/ACK before ordinary activation. The isolated full SQL suite passed 25/25; Kotlin,
   native, Android/iOS/Desktop interoperability and live PostgreSQL concurrency were not run.
+- `20270108120000_mls_group_self_leave.sql` (**source only; not installed on dev yet**):
+  a current signed-in installation may record its OWN leave request as metadata without a
+  plaintext system event or a local-only hide. A remaining member's foreground worker reads
+  that request and stages/publishes the existing owner-bound native account-removal Commit;
+  the exact server mutation permits a non-admin ONLY for that requester and atomically promotes
+  the last administrator's successor. The request or SQL participant deletion is still
+  **pending** until all retained devices ACK and the MLS epoch activates. Status reads require
+  the requesting device session, but do not themselves request an exit. A two-person group may
+  rekey to one signed leaf; empty groups are forbidden and initial group birth remains >=2.
+  A later addition can start from the singleton predecessor; a fresh Welcome recipient cannot
+  import earlier epoch keys. An old leave request is cleared by a real protected rejoin so it
+  cannot remove a new membership. The isolated real-migration SQL suite passes, including
+  retry/role/receipt/send/denial cases; SQL only transports opaque placeholder bytes, not
+  verified OpenMLS signatures. Rust singleton Commit/Welcome and Kotlin UI/reconciler tests
+  have not been built or run here. Live PostgreSQL RLS/concurrency, native rejoin of a previously
+  removed device into that SAME group, the last participant's secure shutdown (no peer remains
+  to author a Remove Commit), and Android/iOS/Desktop device acceptance are open. The sole
+  remaining member cannot leave with this migration; never pretend a local hide is a leave.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
@@ -408,7 +428,8 @@ historical messages bound to their OWN signed epoch roster. The common product f
 coordinator and admin group mutation UI are wired in source, but concurrent Commit resolution,
 first-contact security review and cross-platform builds/device tests remain open. Admin removal,
 single-/multi-account addition and role-only changes have protected product triggers; self-leave
-remains blocked. Named group creation and encrypted title/photo paths are wired in source; a send
+has a separate source-only request/peer-Commit path above, not yet accepted on devices. Named
+group creation and encrypted title/photo paths are wired in source; a send
 requires a valid signed-tree/live-relay/epoch/outbox match, NOT a comparison receipt. Recipients
 bind historical administrator authorization to a server-frozen send-time role snapshot and the
 MLS-authenticated sender, not to a cryptographic role or real-world identity proof. `tools/openmls-feasibility/` is an

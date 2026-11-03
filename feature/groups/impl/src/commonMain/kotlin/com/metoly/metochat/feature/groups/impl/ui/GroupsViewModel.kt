@@ -15,6 +15,7 @@ import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.GetGroupLeaveStatusUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
@@ -32,6 +33,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.paging.PagedList
@@ -48,7 +50,11 @@ import com.metoly.metochat.core.ui.user.MetoUserSearch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,6 +101,7 @@ internal class GroupsViewModel(
     private val clock: Clock,
     observeConversation: ObserveConversationUseCase,
     pinnedGroupId: String? = null,
+    private val getLeaveStatus: GetGroupLeaveStatusUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<GroupsEffect>(Channel.BUFFERED)
@@ -102,6 +109,8 @@ internal class GroupsViewModel(
 
     private val local = MutableStateFlow(GroupsLocalState())
     private val log = Logger.withTag("GroupsViewModel")
+    private var leaveWatch: Job? = null
+    private var leaveWatchedGroup: String? = null
 
     private val groupSearch = GroupSearchController(
         scope = viewModelScope,
@@ -282,6 +291,7 @@ internal class GroupsViewModel(
                         pendingRemoval = active.pendingRemovalId?.let { id -> members.firstOrNull { it.id == id } },
                         isLeaveConfirmationVisible = active.isLeaveConfirmationVisible,
                         isLeaving = active.isLeaving,
+                        leavePending = active.leavePending,
                     )
                 }
             }
@@ -296,6 +306,7 @@ internal class GroupsViewModel(
             query = groupSearchState.query,
             isSearchFailed = serverSearch && groupSearchState.isLoaded && groupSearchState.conversations.isEmpty() && groupSearchState.status == LoadMoreStatus.Failed,
             dialog = dialog,
+            pendingLeave = (localState.dialog as? GroupsLocalDialog.Manage)?.leavePending == true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), GroupsUiState())
 
@@ -311,6 +322,7 @@ internal class GroupsViewModel(
         if (pinnedGroupId != null) {
             friendSearch.search("")
             local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = pinnedGroupId))
+            refreshLeaveStatus(pinnedGroupId)
         }
     }
 
@@ -348,7 +360,11 @@ internal class GroupsViewModel(
             GroupsAction.ConfirmRemoveMember -> removeMember()
             GroupsAction.DismissRemoveMember -> updateManage { copy(pendingRemovalId = null) }
             is GroupsAction.ChangeRole -> changeRole(action.memberId, action.role)
-            GroupsAction.RequestLeave -> updateManage { copy(isLeaveConfirmationVisible = true) }
+            GroupsAction.RequestLeave -> {
+                val manage = local.value.dialog as? GroupsLocalDialog.Manage
+                if (manage?.leavePending == true) refreshLeaveStatus(manage.groupId)
+                else updateManage { copy(isLeaveConfirmationVisible = true) }
+            }
             GroupsAction.ConfirmLeave -> leave()
             GroupsAction.DismissLeave -> updateManage {
                 if (isLeaving) this else copy(isLeaveConfirmationVisible = false)
@@ -401,6 +417,7 @@ internal class GroupsViewModel(
         if (state.value.groups.none { it.id == groupId }) return
         friendSearch.search("")
         local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = groupId))
+        refreshLeaveStatus(groupId)
     }
 
     private fun openSettingsPage(page: GroupSettingsPage) {
@@ -530,6 +547,52 @@ internal class GroupsViewModel(
         ) { updateGroupMemberRole(ConversationId(it.groupId), UserId(memberId), role) }
     }
 
+    private fun refreshLeaveStatus(groupId: String) {
+        viewModelScope.launch { readLeaveStatus(groupId) }
+    }
+
+    private suspend fun readLeaveStatus(groupId: String) {
+        val result = try {
+            getLeaveStatus(ConversationId(groupId))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return // A failed read is NEVER evidence of completion.
+        }
+        if ((local.value.dialog as? GroupsLocalDialog.Manage)?.groupId != groupId) return
+        if (result !is AppResult.Success) return
+        when (result.data) {
+            // A read started before the confirmation can finish after a newer pending reply.
+            GroupLeaveStatus.NotRequested -> updateManage { if (leavePending) this else copy(leavePending = false) }
+            GroupLeaveStatus.Pending -> {
+                updateManage { copy(leavePending = true, isLeaveConfirmationVisible = false) }
+                watchPendingLeave(groupId)
+            }
+            GroupLeaveStatus.Left -> {
+                local.update { it.copy(dialog = null) }
+                groupSearch.remove(groupId)
+                _effects.send(GroupsEffect.LeftGroup(groupId))
+            }
+        }
+    }
+
+    private fun watchPendingLeave(groupId: String) {
+        if (leaveWatchedGroup == groupId && leaveWatch?.isActive == true) return
+        leaveWatch?.cancel()
+        leaveWatchedGroup = groupId
+        leaveWatch = viewModelScope.launch {
+            // Only a visible pending sheet is polled, and only a read-only authenticated RPC.
+            // A different device must complete the native Commit; no local timeout pretends so.
+            while (isActive && (local.value.dialog as? GroupsLocalDialog.Manage)?.let {
+                    it.groupId == groupId && it.leavePending
+                } == true
+            ) {
+                delay(15.seconds)
+                readLeaveStatus(groupId)
+            }
+        }
+    }
+
     private fun leave() {
         val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
         if (active.isLeaving || !active.isLeaveConfirmationVisible) return
@@ -543,8 +606,14 @@ internal class GroupsViewModel(
                     _effects.send(GroupsEffect.LeftGroup(active.groupId))
                 }
                 is AppResult.Failure -> {
-                    updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
+                    if (result.error == GroupError.LeavePending) {
+                        updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false, leavePending = true) }
+                        watchPendingLeave(active.groupId)
+                        _effects.send(GroupsEffect.LeaveRequested)
+                    } else {
+                        updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
+                        _effects.send(GroupsEffect.ShowGroupError(result.error))
+                    }
                 }
             }
         }

@@ -32,6 +32,7 @@ internal sealed interface GroupsLocalDialog {
         val pendingRemovalId: String? = null,
         val isLeaveConfirmationVisible: Boolean = false,
         val isLeaving: Boolean = false,
+        val leavePending: Boolean = false,
     ) : GroupsLocalDialog {
         val isBusy: Boolean
             get() = isSavingTitle || isSavingMembers || isSavingPhoto || isSavingMute || isLeaving

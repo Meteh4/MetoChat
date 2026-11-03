@@ -263,7 +263,7 @@ internal class NativeMlsSessionAdapter(
             ListSerializer(NativeDeviceVerification.serializer()),
             request(ownerId, "group_device_codes") { put("conversation_id", conversationId) },
         ).map(NativeDeviceVerification::toCode)
-        require(codes.size in 2..256 && codes.count { it.isCurrentInstallation } == 1 &&
+        require(codes.size in 1..256 && codes.count { it.isCurrentInstallation } == 1 &&
             codes.any { it.isCurrentInstallation && it.userId == ownerId } &&
             codes.map { it.userId to it.deviceId }.distinct().size == codes.size)
         codes.forEach(::validateCode)
@@ -282,7 +282,7 @@ internal class NativeMlsSessionAdapter(
         val roster = snapshot.roster
         require(group.size == 32 && Base64.Default.encode(group) == snapshot.groupId &&
             snapshot.epoch > 0 && snapshot.membershipRevision > 0 &&
-            roster.size in 2..256 && snapshot.checked.size == roster.size &&
+            roster.size in 1..256 && snapshot.checked.size == roster.size &&
             deviceId(snapshot.ownDeviceId))
         val ids = roster.map { member -> member.userId to member.deviceId }
         require(ids.distinct().size == ids.size &&
@@ -398,7 +398,7 @@ internal class NativeMlsSessionAdapter(
         roster: List<MlsWireRecipientDto>,
     ): Boolean {
         if (owner.userId.value != ownerId || !canonical(conversationId) ||
-            roster.size !in 2..256 || !deviceId(senderDeviceId) ||
+            roster.size !in 1..256 || !deviceId(senderDeviceId) ||
             roster.count { it.userId == ownerId && it.deviceId == senderDeviceId } != 1
         ) return false
         // Validate EVERY user's signer and device set before writing ANY first-observed pins.
@@ -563,7 +563,7 @@ internal class NativeMlsSessionAdapter(
         ensureOwner(ownerId)
         require(canonical(conversationId) && canonical(commitId) && state.enabled &&
             state.epoch in 1 until Long.MAX_VALUE && state.membershipRevision > 0 &&
-            toRevision >= state.membershipRevision && toRoster.size in 2..256 &&
+            toRevision >= state.membershipRevision && toRoster.size in 1..256 &&
             toRoster == toRoster.sortedWith(compareBy(MlsWireRecipientDto::userId,
                 MlsWireRecipientDto::deviceId)))
         val result = request(ownerId, "reserve_membership") {

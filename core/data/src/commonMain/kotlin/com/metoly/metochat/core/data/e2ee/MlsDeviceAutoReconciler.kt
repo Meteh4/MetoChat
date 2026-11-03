@@ -9,17 +9,20 @@ import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Best-effort foreground device-only reconciliation, with no chat-screen or QR action.
+/** Best-effort foreground device reconciliation and peer-authorized self-leave processing,
+ * with no chat-screen or QR action.
  *
  * Prioritize the currently open chat even if it is absent from the visible server lists or a
  * completed list scan is throttled. Then walk direct, archived direct and group lists one keyset
  * page per foreground pass. The native store must already hold this owner's group; the
- * coordinator uses its EXISTING durable device-only Commit path, never an admin membership
- * mutation. A missing native group, an unavailable directory, a changed account or a pending
+ * coordinator uses its EXISTING durable device-only Commit path. A separately authenticated
+ * peer leave request uses the exact native account-removal path, never a local-only mutation.
+ * A missing native group, an unavailable directory, a changed account or a pending
  * epoch cannot authorize plaintext or independently verify a signer. Failed scans retry on the
  * next foreground tick; this loop is not guaranteed to run while the app is backgrounded.
  */
@@ -31,6 +34,9 @@ internal class MlsDeviceAutoReconciler(
     private val reconcileDevices: suspend (conversationId: String) -> MlsEpochRotationOutcome,
     private val clock: Clock = Clock.System,
     private val activeConversationId: () -> String? = { null },
+    private val nextLeave: suspend (conversationId: String) -> String? = { null },
+    private val completeLeave: suspend (conversationId: String, requesterId: String) -> MlsEpochRotationOutcome =
+        { _, _ -> MlsEpochRotationOutcome.Unavailable },
 ) {
     private enum class Phase { Direct, ArchivedDirect, Groups }
 
@@ -51,6 +57,19 @@ internal class MlsDeviceAutoReconciler(
         scan = null
         lastFinishedOwner = null
         lastFinishedAt = null
+    }
+
+    private suspend fun processPeerLeave(ownerId: String, conversationId: String): MlsEpochRotationOutcome? {
+        if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
+        val requester = nextLeave(conversationId) ?: return null
+        // RPCs only return UUIDs, but a corrupted response or an account switch cannot select
+        // an arbitrary native removal. Server mutation checks the request again under lock.
+        if (requester == ownerId || !runCatching {
+                Uuid.parse(requester).toString() == requester
+            }.getOrDefault(false)
+        ) return MlsEpochRotationOutcome.Conflict
+        if (owner.userId.value != ownerId) return MlsEpochRotationOutcome.SessionChanged
+        return completeLeave(conversationId, requester)
     }
 
     suspend fun synchronizeOnce(ownerId: String): Boolean = lock.withLock {
@@ -78,6 +97,12 @@ internal class MlsDeviceAutoReconciler(
                     }
                     if (outcome != MlsEpochRotationOutcome.AlreadyCurrent &&
                         outcome !is MlsEpochRotationOutcome.Activated) healthy = false
+                    val leave = processPeerLeave(ownerId, active)
+                    if (owner.userId.value != ownerId || leave == MlsEpochRotationOutcome.SessionChanged) {
+                        return@withLock false
+                    }
+                    if (leave != null && leave != MlsEpochRotationOutcome.AlreadyCurrent &&
+                        leave !is MlsEpochRotationOutcome.Activated) healthy = false
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -125,6 +150,18 @@ internal class MlsDeviceAutoReconciler(
             if (outcome != MlsEpochRotationOutcome.AlreadyCurrent &&
                 outcome !is MlsEpochRotationOutcome.Activated
             ) healthy = false // A pending/failed Commit will be retried from its exact outbox.
+            try {
+                val leave = processPeerLeave(ownerId, row.conversationId)
+                if (owner.userId.value != ownerId || leave == MlsEpochRotationOutcome.SessionChanged) {
+                    return@withLock false
+                }
+                if (leave != null && leave != MlsEpochRotationOutcome.AlreadyCurrent &&
+                    leave !is MlsEpochRotationOutcome.Activated) healthy = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                healthy = false // Keep scanning other chats; retry this pending request next tick.
+            }
         }
         if (owner.userId.value != ownerId) return@withLock false
         val hadFailure = pageAt.hadFailure || !healthy

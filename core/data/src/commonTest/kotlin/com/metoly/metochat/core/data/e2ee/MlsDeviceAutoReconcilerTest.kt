@@ -66,6 +66,42 @@ internal class MlsDeviceAutoReconcilerTest {
     )
 
     @Test
+    fun aPendingPeerLeaveUsesTheNativeAccountRemovalOnlyForAGroupWithLocalKeys() = runTest {
+        val group = row(31).copy(conversationKind = "group")
+        val withoutKeys = row(32).copy(conversationKind = "group")
+        groupRows += listOf(group, withoutKeys)
+        val events = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, id -> id == group.conversationId },
+            reconcileDevices = { id -> events += "devices:$id"; MlsEpochRotationOutcome.AlreadyCurrent },
+            clock = clock,
+            nextLeave = { id -> events += "request:$id"; bob },
+            completeLeave = { id, target ->
+                events += "commit:$id:$target"
+                MlsEpochRotationOutcome.Activated(2)
+            })
+        assertTrue(reconciler.synchronizeOnce(alice)) // Direct list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Archived list.
+        assertTrue(reconciler.synchronizeOnce(alice)) // Group list.
+        assertEquals(listOf("devices:${group.conversationId}", "request:${group.conversationId}",
+            "commit:${group.conversationId}:$bob"), events)
+    }
+
+    @Test
+    fun switchingAccountsAfterReadingAPeerRequestNeverStartsThatCommit() = runTest {
+        val active = row(35).conversationId
+        val events = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { _, _ -> true },
+            reconcileDevices = { MlsEpochRotationOutcome.AlreadyCurrent }, clock = clock,
+            activeConversationId = { active },
+            nextLeave = { owner.userId.value = bob; bob },
+            completeLeave = { _, _ -> events += "unexpected"; MlsEpochRotationOutcome.Activated(2) })
+        assertFalse(reconciler.synchronizeOnce(alice))
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun scansDirectArchivedAndGroupPagesWithoutAnyCodeOrChatScreenAction() = runTest {
         rows += (1..27).map { row(it, pinned = it == 1) }
         rows += row(28, archived = true)

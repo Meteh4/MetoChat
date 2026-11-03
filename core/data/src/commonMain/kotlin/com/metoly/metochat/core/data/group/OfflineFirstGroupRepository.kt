@@ -48,6 +48,7 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
@@ -55,6 +56,8 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsLeaveStatus
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +93,8 @@ internal class OfflineFirstGroupRepository(
     private val nativePreviews: MlsNativePreviewOpener? = null,
     private val mlsMessages: MlsApplicationMessages? = null,
     private val namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
+    private val mlsLeave: MlsGroupSelfLeaveRemoteDataSource? = null,
+    private val installationId: (() -> String)? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -623,8 +628,70 @@ internal class OfflineFirstGroupRepository(
         }
     }
 
-    override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> =
-        AppResult.Failure(GroupError.EncryptionUnavailable)
+    override suspend fun leaveStatus(conversationId: ConversationId): AppResult<GroupLeaveStatus, GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        val transport = mlsLeave ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        return try {
+            val status = transport.status(device, conversationId.value)
+            if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+            if (status == MlsLeaveStatus.Left) refreshCachedGroup(conversationId.value, userId)
+            if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+            AppResult.Success(when (status) {
+                MlsLeaveStatus.NotRequested -> GroupLeaveStatus.NotRequested
+                MlsLeaveStatus.Pending -> GroupLeaveStatus.Pending
+                MlsLeaveStatus.Left -> GroupLeaveStatus.Left
+            })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppResult.Failure(error.toGroupError())
+        }
+    }
+
+    override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        val transport = mlsLeave ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        val status = try {
+            // An earlier peer may already have removed this account's participant row. Read its
+            // activation proof BEFORE routing, which can no longer see a removed participant.
+            when (transport.status(device, conversationId.value)) {
+                MlsLeaveStatus.Pending -> return AppResult.Failure(GroupError.LeavePending)
+                MlsLeaveStatus.Left -> MlsLeaveStatus.Left
+                MlsLeaveStatus.NotRequested -> {
+                    if (mlsRouting.mode(conversationId.value) != MlsRoutingMode.MlsOnly) {
+                        return AppResult.Failure(GroupError.EncryptionUnavailable)
+                    }
+                    val native = nativeGroups ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+                    if (!native.hasLocalGroup(userId, conversationId.value)) {
+                        return AppResult.Failure(GroupError.EncryptionUnavailable)
+                    }
+                    transport.request(device, conversationId.value)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return AppResult.Failure(error.toGroupError())
+        }
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        return when (status) {
+            MlsLeaveStatus.Pending -> AppResult.Failure(GroupError.LeavePending)
+            MlsLeaveStatus.Left -> {
+                // Only the activated MLS successor authorizes clearing the UI cache. A request
+                // alone MUST keep the group visible and must not pretend to revoke its old keys.
+                refreshCachedGroup(conversationId.value, userId)
+                if (owner.userId.value == userId) AppResult.Success(Unit)
+                else AppResult.Failure(GroupError.SessionExpired)
+            }
+            MlsLeaveStatus.NotRequested -> AppResult.Failure(GroupError.EncryptionUnavailable)
+        }
+    }
 
     /** Only an explicitly legacy-routed group may erase an old plaintext photo. A protected
      * local group outranks a server claiming legacy; a locked vault denies even this old RPC. */
