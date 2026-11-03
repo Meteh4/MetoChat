@@ -9,9 +9,11 @@ import com.metoly.metochat.core.data.message.previewText
 import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -59,22 +61,34 @@ internal class NativeMlsPushPreview(
                 message.conversationId != conversationId || message.senderId.value == userId
             ) return null
             val text = message.content.previewText().replace(WHITESPACE, " ").trim()
-            val preview = if (text.isNotBlank()) {
-                val limited = if (text.length <= MAX_PREVIEW_LENGTH) text
-                    else text.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
-                MlsPushPreview.Preview.Text(limited)
-            } else {
-                val kind = when (message.content) {
-                    is MessageContent.Image -> MlsPushPreview.MediaKind.Photo
-                    is MessageContent.MultiImage -> MlsPushPreview.MediaKind.Photos
-                    is MessageContent.Video -> MlsPushPreview.MediaKind.Video
-                    is MessageContent.Audio -> MlsPushPreview.MediaKind.Voice
-                    is MessageContent.AudioFile -> MlsPushPreview.MediaKind.Audio
-                    is MessageContent.Document -> MlsPushPreview.MediaKind.Document
-                    is MessageContent.Sticker -> MlsPushPreview.MediaKind.Sticker
-                    else -> return null
+            val limited = if (text.length <= MAX_PREVIEW_LENGTH) text
+                else text.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
+            val caption = limited.takeIf(String::isNotBlank)
+            // Only validated native v2 media references reach this point. A caption must not hide
+            // its photo: the OS can show both, using the first image of an album or a video poster.
+            val preview = when (val content = message.content) {
+                is MessageContent.Image -> MlsPushPreview.Preview.Media(
+                    MlsPushPreview.MediaKind.Photo, caption, content.image.source as? MediaSource.Remote,
+                )
+                is MessageContent.MultiImage -> MlsPushPreview.Preview.Media(
+                    MlsPushPreview.MediaKind.Photos, caption,
+                    content.images.firstOrNull()?.source as? MediaSource.Remote,
+                )
+                is MessageContent.Video -> MlsPushPreview.Preview.Media(
+                    MlsPushPreview.MediaKind.Video, caption, content.video.thumbnail as? MediaSource.Remote,
+                )
+                is MessageContent.Audio -> MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Voice)
+                is MessageContent.AudioFile -> MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Audio, caption)
+                is MessageContent.Document -> MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Document, caption)
+                is MessageContent.Sticker -> when (val art = content.art) {
+                    is StickerArt.Uploaded -> MlsPushPreview.Preview.Media(
+                        MlsPushPreview.MediaKind.Sticker, picture = art.image.source as? MediaSource.Remote,
+                    )
+                    is StickerArt.Bundled -> MlsPushPreview.Preview.Media(
+                        MlsPushPreview.MediaKind.Sticker, bundledStickerId = art.id,
+                    )
                 }
-                MlsPushPreview.Preview.Media(kind)
+                else -> caption?.let(MlsPushPreview.Preview::Text) ?: return null
             }
             log.i { "An MLS push was opened from authenticated local history." }
             preview

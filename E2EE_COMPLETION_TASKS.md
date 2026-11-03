@@ -964,6 +964,24 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       locked vault, failed open, disabled previews, wrong owner or mismatch the alert stays generic.
       The photo/attachment itself is not sent to FCM/APNs. Real background push and lock-screen
       privacy acceptance, including iOS, remains OPEN.
+    - [x] **Code written (2026-11-03; Kotlin/Android tests NOT run):** The same exact native-opened
+      MLS result now supplies an in-memory sealed photo/first album image/video poster/sticker
+      reference and its optional caption. Android alone decrypts the raster through the authenticated
+      media repository, decodes it within a size/pixel budget, writes a hash-named temporary PNG to
+      its private notification cache, and silently updates the still-active notification. Provider
+      `attachment_path` never enters this route. A timeout, owner switch, replaced/dismissed alert,
+      locked vault or disabled preview leaves only local text/generic wording and cleans unused
+      thumbnails. This code has NOT been built or visually checked on a device: real thumbnail,
+      caption, album, poster, lock-screen and foreground/background acceptance remain OPEN.
+    - [x] **Code written (2026-11-03; Kotlin/Android tests NOT run):** MLS conversation alerts
+      again offer Reply and Mark as read only with owner/message/order-bound action hints. A stale
+      PendingIntent cannot cross accounts or acknowledge a newer notification; replies queue only
+      through the MLS-locked outbox and never echo their plaintext into the panel, even if preview
+      consent changed. Mark as read reopens that exact message in protected native history and
+      calls `mark_mls_conversation_read_confirmed`; only its matching server-confirmed delivery
+      order persists the local read cursor and dismisses the alert. The legacy read queue is not
+      used. Native, policy and repository regressions are written but NOT run; offline read errors,
+      action latency, send/receive/display and device UX remain OPEN.
     - [x] **Code written (Kotlin tests not run):** the widget publisher now clears the previous
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar

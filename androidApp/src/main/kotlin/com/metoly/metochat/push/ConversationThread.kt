@@ -23,6 +23,8 @@ internal class ConversationThread(
     val isMls: Boolean = false,
     /** Ordered MLS delivery; never infer it from the transaction-start timestamp. */
     val deliveryOrder: Long? = null,
+    /** Owner attached by the service-role routing hint and checked against the current session. */
+    val mlsOwnerId: String? = null,
 ) {
 
     /** A mention has its own channel; every other message follows the chat's kind. */
@@ -36,6 +38,9 @@ internal class ConversationThread(
         putString(EXTRA_LAST_MESSAGE_ID, lastMessageId)
         putBoolean(EXTRA_IS_MENTION, isMention)
         putBoolean(EXTRA_IS_MLS, isMls)
+        if (isMls) {
+            putString(EXTRA_MLS_OWNER_ID, mlsOwnerId)
+        }
         deliveryOrder?.let { putLong(EXTRA_DELIVERY_ORDER, it) }
     }
 
@@ -48,6 +53,7 @@ internal class ConversationThread(
         private const val EXTRA_IS_MENTION = "com.metoly.metochat.push.thread.is_mention"
         private const val EXTRA_IS_MLS = "com.metoly.metochat.push.thread.is_mls"
         private const val EXTRA_DELIVERY_ORDER = "com.metoly.metochat.push.thread.delivery_order"
+        private const val EXTRA_MLS_OWNER_ID = "com.metoly.metochat.push.thread.mls_owner_id"
 
         /** The thread of a pushed message; `null` when the push names no conversation. */
         fun of(payload: PushPayload): ConversationThread? {
@@ -63,6 +69,7 @@ internal class ConversationThread(
                 isMention = payload.isMention,
                 isMls = payload.isMls,
                 deliveryOrder = payload.deliveryOrder.takeIf { payload.isMls },
+                mlsOwnerId = payload.mlsRecipientId.takeIf { payload.isMls },
             )
         }
 
@@ -79,6 +86,7 @@ internal class ConversationThread(
                 isMention = extras.getBoolean(EXTRA_IS_MENTION),
                 isMls = extras.getBoolean(EXTRA_IS_MLS),
                 deliveryOrder = extras.getLong(EXTRA_DELIVERY_ORDER).takeIf { it > 0 },
+                mlsOwnerId = extras.getString(EXTRA_MLS_OWNER_ID),
             )
         }
     }

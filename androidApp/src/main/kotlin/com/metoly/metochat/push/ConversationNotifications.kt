@@ -18,6 +18,7 @@ import androidx.core.graphics.drawable.IconCompat
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.NotificationReadOrder
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
@@ -42,7 +43,10 @@ internal class ConversationNotifications(private val context: Context) {
     private val summary = NotificationSummary(context)
 
     /** Shows the message; `false` when the user hides this kind of notification. */
-    suspend fun show(payload: PushPayload, mlsOwnerId: String? = null): Boolean {
+    suspend fun show(
+        payload: PushPayload, mlsOwnerId: String? = null,
+        mlsPreview: MlsPushPreview.Preview.Media? = null,
+    ): Boolean {
         val thread = ConversationThread.of(payload) ?: return false
         if (thread.isMls && (mlsOwnerId == null || payload.mlsRecipientId != mlsOwnerId)) return false
         if (!NotificationChannels.canNotify(context, thread.channelId)) return false
@@ -50,22 +54,37 @@ internal class ConversationNotifications(private val context: Context) {
         val quickAvatar = media.cachedAvatar(senderName, payload.senderAvatarUrl) ?: media.placeholderAvatar(senderName)
         if (!post(thread, payload, Parts(senderName, quickAvatar), alert = true, mlsOwnerId = mlsOwnerId)) return false
 
+        var pendingMlsCacheName: String? = null
         val rich = withTimeoutOrNull(ENRICH_TIMEOUT) {
             coroutineScope {
                 val avatar = async { media.avatar(senderName, payload.senderAvatarUrl) }
                 val hasSession = async { AndroidPushSession.awaitSession(SESSION_TIMEOUT) }
-                val picture = async { if (hasSession.await()) media.picture(payload) else null }
+                val picture = async {
+                    if (!hasSession.await()) null else if (thread.isMls) {
+                        if (mlsOwnerId == null || mlsPreview == null || thread.lastMessageId == null ||
+                            thread.deliveryOrder == null
+                        ) null else media.mlsPicture(mlsPreview, mlsOwnerId,
+                            thread.conversationId, thread.lastMessageId, thread.deliveryOrder)
+                            .also { pendingMlsCacheName = it?.cacheName }
+                    } else media.picture(payload)?.let { MlsNotificationPicture(it, "") }
+                }
                 val photo = async {
                     if (thread.isGroup && !thread.isMls && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
                 }
-                Parts(senderName, avatar.await(), picture.await(), photo.await())
+                val opened = picture.await()
+                Parts(senderName, avatar.await(), opened?.uri, photo.await(), opened?.cacheName)
             }
         }
         if (rich == null) {
+            // The image may have finished just as another child timed out; do not leave its
+            // plaintext thumbnail on disk when no notification could adopt it.
+            media.discardMlsPicture(pendingMlsCacheName)
             log.w { "The avatar and the picture were not fetched within $ENRICH_TIMEOUT; the first post stays." }
             return true
         }
-        post(thread, payload, rich, alert = false, mlsOwnerId = mlsOwnerId)
+        if (!post(thread, payload, rich, alert = false, mlsOwnerId = mlsOwnerId)) {
+            media.discardMlsPicture(rich.mlsCacheName)
+        }
         return true
     }
 
@@ -73,6 +92,9 @@ internal class ConversationNotifications(private val context: Context) {
     fun appendOwnReply(conversationId: String, text: String) = synchronized(threadLock) {
         val posted = active(conversationId) ?: return@synchronized
         val thread = ConversationThread.from(posted.notification) ?: return@synchronized
+        // MLS replies never enter the legacy echo (it would copy text into OS extras after
+        // preview consent may have changed). They are shown by the native chat timeline instead.
+        if (thread.isMls) return@synchronized
         val existing = MessagingStyle.extractMessagingStyleFromNotification(posted.notification) ?: return@synchronized
         val me = me()
         val reply = MessagingStyle.Message(text, System.currentTimeMillis(), me)
@@ -83,6 +105,7 @@ internal class ConversationNotifications(private val context: Context) {
             .setLargeIcon(posted.notification.getLargeIcon())
             .build()
         notify(thread, notification)
+        Unit
     }
 
     /** Posts the thread of [conversationId] again as it is; ends the panel's "sending" spinner. */
@@ -127,6 +150,14 @@ internal class ConversationNotifications(private val context: Context) {
         dismiss(conversationId)
     }
 
+    /** A process may start for another owner while an older owner's panel alert still exists. */
+    fun hasForeignMls(ownerId: String): Boolean = synchronized(threadLock) {
+        runCatching { manager.activeNotifications }.getOrDefault(emptyList()).any { posted ->
+            posted.id == ID_CONVERSATION &&
+                ConversationThread.from(posted.notification)?.let { it.isMls && it.mlsOwnerId != ownerId } == true
+        }
+    }
+
     /** Clears everything of this account (sign-out): the panel, the shortcuts, the cached pictures. */
     fun cancelAll() = synchronized(threadLock) {
         MlsPushReadCursors(context).clear()
@@ -146,6 +177,7 @@ internal class ConversationNotifications(private val context: Context) {
         // FCM may deliver alerts out of order. Once a known MLS delivery is posted, an older or
         // unnumbered MLS push cannot replace the thread (timestamps are not commit order).
         if (alert && thread.isMls && previous?.isMls == true &&
+            previous.mlsOwnerId == thread.mlsOwnerId &&
             !NotificationReadOrder.mayReplaceMls(previous.deliveryOrder, thread.deliveryOrder)
         ) return@synchronized false
         // A read, sign-out or newer message may have removed/replaced the quick post while the
@@ -168,7 +200,11 @@ internal class ConversationNotifications(private val context: Context) {
             payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
         }
         val history = existing
-            ?.takeIf { ConversationThread.from(it)?.isMls == thread.isMls }
+            ?.takeIf {
+                val previousThread = ConversationThread.from(it)
+                previousThread?.isMls == thread.isMls &&
+                    (!thread.isMls || previousThread?.mlsOwnerId == thread.mlsOwnerId)
+            }
             ?.let { MessagingStyle.extractMessagingStyleFromNotification(it) }
             ?.messages
             .orEmpty()
@@ -196,7 +232,7 @@ internal class ConversationNotifications(private val context: Context) {
             person = sender.takeUnless { thread.isGroup },
             deepLink = thread.deepLink,
         )
-        notify(thread, notification)
+        if (!notify(thread, notification)) return@synchronized false
         summary.update(payload.badge)
         true
     }
@@ -205,7 +241,9 @@ internal class ConversationNotifications(private val context: Context) {
         val posted = existing ?: return false
         val current = ConversationThread.from(posted) ?: return false
         if (current.conversationId != thread.conversationId || current.isMls != thread.isMls ||
-            current.lastMessageId != payload.messageId
+            current.lastMessageId != payload.messageId ||
+            thread.isMls && (current.mlsOwnerId != thread.mlsOwnerId ||
+                current.deliveryOrder != thread.deliveryOrder)
         ) return false
         val last = MessagingStyle.extractMessagingStyleFromNotification(posted)?.messages?.lastOrNull() ?: return false
         return last.person?.key != KEY_ME && last.timestamp == payload.sentAtMillis &&
@@ -243,11 +281,13 @@ internal class ConversationNotifications(private val context: Context) {
             .setShowWhen(true)
             .setContentIntent(NotificationIntents.open(context, thread.deepLink, thread.conversationId))
             .apply {
-                // Inline reply uses the old composer and cannot assert native device trust;
-                // Mark as read must likewise follow an authenticated MLS open in the app.
-                if (!thread.isMls) {
-                    addAction(NotificationIntents.replyAction(context, thread.conversationId))
-                    addAction(NotificationIntents.markReadAction(context, thread.conversationId))
+                // The MLS receiver uses a dedicated native-only sender and exact confirmed read;
+                // never offer an action without the owner/message/order boundary it needs.
+                if (!thread.isMls || thread.mlsOwnerId != null &&
+                    thread.lastMessageId != null && thread.deliveryOrder != null
+                ) {
+                    addAction(NotificationIntents.replyAction(context, thread))
+                    addAction(NotificationIntents.markReadAction(context, thread))
                 }
             }
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -262,9 +302,10 @@ internal class ConversationNotifications(private val context: Context) {
             .addExtras(thread.toBundle())
 
     @SuppressLint("MissingPermission") // Guarded by canNotify: the user may hide notifications any moment.
-    private fun notify(thread: ConversationThread, notification: Notification) {
+    private fun notify(thread: ConversationThread, notification: Notification): Boolean =
         runCatching { manager.notify(thread.conversationId, ID_CONVERSATION, notification) }
-    }
+            .onFailure { log.w { "A conversation notification could not be posted" } }
+            .isSuccess
 
     private fun active(conversationId: String): StatusBarNotification? =
         runCatching { manager.activeNotifications }.getOrDefault(emptyList())
@@ -286,6 +327,7 @@ internal class ConversationNotifications(private val context: Context) {
         val avatar: Bitmap?,
         val picture: Uri? = null,
         val groupPhoto: Bitmap? = null,
+        val mlsCacheName: String? = null,
     )
 
     companion object {

@@ -21,11 +21,10 @@ import org.koin.mp.KoinPlatform
  * Keeps the notification panel in step with the running app (ADR 0023):
  *
  * - opening a chat drops its notification (the user is reading it);
- * - signing out drops every notification and conversation shortcut, and the cached pictures —
- *   nothing of an account may stay behind in the panel.
+ * - signing out or switching accounts drops every notification and cached picture;
+ * - even a process started only by FCM rejects a surviving alert of another MLS owner.
  *
- * Started once per process from [com.metoly.metochat.MainActivity]; a process without a screen
- * (started by a push) has nothing to keep in step.
+ * Started once per process after Koin starts in [com.metoly.metochat.MetoChatApplication].
  */
 internal object PushHousekeeping {
 
@@ -44,8 +43,24 @@ internal object PushHousekeeping {
             }
         }
         scope.launch {
+            var lastOwner: String? = null
             koin.get<SessionRepository>().authState.collectLatest { state ->
-                if (state is AuthState.SignedOut) withContext(Dispatchers.IO) { notifications.cancelAll() }
+                when (state) {
+                    is AuthState.SignedIn -> {
+                        val current = state.user.id
+                        withContext(Dispatchers.IO) {
+                            if (lastOwner != null && lastOwner != current ||
+                                notifications.hasForeignMls(current)
+                            ) notifications.cancelAll()
+                        }
+                        lastOwner = current
+                    }
+                    AuthState.SignedOut, is AuthState.PasswordRecovery -> {
+                        withContext(Dispatchers.IO) { notifications.cancelAll() }
+                        lastOwner = null
+                    }
+                    AuthState.Loading -> Unit // session restore is not permission to erase
+                }
             }
         }
         scope.launch { withContext(Dispatchers.IO) { NotificationImages.prune(app) } }

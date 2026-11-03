@@ -87,6 +87,33 @@ class PushPayloadTest {
     }
 
     @Test
+    fun panelActionsRejectOldAccountMessageOrderAndLegacyPendingIntents() {
+        val safe = PushPayload(mapOf(
+            "type" to "message", "protocol" to "mls", "conversation_id" to conversation,
+            "message_id" to message, "recipient_id" to conversation, "delivery_order" to "42",
+        )).genericMls("MetoChat", "New encrypted message")
+        val thread = requireNotNull(ConversationThread.of(safe))
+        val action = MlsNotificationActionBoundary(conversation, conversation, message, 42)
+        assertTrue(action.matches(thread, conversation))
+        assertFalse(action.matches(thread, null))
+        assertFalse(action.matches(thread, "different-account"))
+        assertFalse(MlsNotificationActionBoundary("different-account", conversation, message, 42)
+            .matches(thread, conversation))
+        assertFalse(MlsNotificationActionBoundary(conversation, conversation, "different-message", 42)
+            .matches(thread, conversation))
+        assertFalse(MlsNotificationActionBoundary(conversation, conversation, message, 41)
+            .matches(thread, conversation))
+        assertFalse(MlsNotificationActionBoundary(conversation, conversation, message, 0)
+            .matches(thread, conversation))
+        assertFalse(MlsNotificationActionBoundary(conversation, "different-conversation", message, 42)
+            .matches(thread, conversation))
+        assertFalse(action.matches(null, conversation))
+        val legacy = ConversationThread(conversation, isGroup = false, title = null,
+            deepLink = "metochat://chat/$conversation", lastMessageId = message)
+        assertFalse(action.matches(legacy, conversation))
+    }
+
+    @Test
     fun remoteReadAndMlsAlertOrdersMustBePositiveAndFitALong() {
         val read = PushPayload(mapOf("type" to "conversation_read", "protocol" to "mls",
             "conversation_id" to conversation, "read_delivery_order" to "8"))

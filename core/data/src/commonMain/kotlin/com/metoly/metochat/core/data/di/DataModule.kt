@@ -73,6 +73,7 @@ import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
 import com.metoly.metochat.core.data.notification.InAppNotificationDecider
 import com.metoly.metochat.core.data.notification.MlsPushConversationPolicy
+import com.metoly.metochat.core.data.notification.NativeMlsNotificationActions
 import com.metoly.metochat.core.data.notification.NativeMlsPushPreview
 import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
 import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
@@ -125,8 +126,10 @@ import com.metoly.metochat.core.domain.message.repository.DeviceLinkRepository
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.MlsNotificationActions
 import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.domain.notification.RichPushPreview
@@ -635,6 +638,23 @@ public val dataModule: Module = module {
             preferences = get(),
             owner = get(),
             network = get(),
+        )
+    }
+    single<MlsNotificationActions> {
+        val messages = get<MessageRepository>()
+        val native = get<MlsApplicationRuntime>().messages
+        val remote = get<ConversationRemoteDataSource>()
+        NativeMlsNotificationActions(
+            owner = get(),
+            enqueueMls = { conversation, ownerId, text ->
+                messages.queueMlsNotificationReply(conversation, ownerId, text)
+            },
+            nativeBoundary = { conversation, message, ownerId, order ->
+                native?.notificationReadBoundary(conversation, message, ownerId, order)
+                    ?: MlsReadBoundary.Unavailable
+            },
+            markMlsRemote = remote::markMlsAsRead,
+            readCommitted = getOrNull<MlsReadCommitListener>(),
         )
     }
     single<MlsPushPreview> {

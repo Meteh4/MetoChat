@@ -102,8 +102,9 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     /**
      * A copy whose preview is [text], opened from the ciphertext on this device (ADR 0050). The
-     * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
-     * database, the shortcut or the notification extras are written with plaintext.
+     * copy lives only in memory before the two posts: neither FCM nor Room receives plaintext.
+     * With the owner's preview consent, the OS notification itself intentionally shows this text;
+     * do not put it in a PendingIntent, shortcut label or cache filename.
      */
     fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
 

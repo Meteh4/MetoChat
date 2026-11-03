@@ -4,6 +4,8 @@ package com.metoly.metochat.push
 
 import android.content.Context
 import com.metoly.metochat.R
+import com.metoly.metochat.core.data.notification.AndroidPushSession
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 
 /**
  * The system notifications of this app (ADR 0013, ADR 0023).
@@ -26,20 +28,45 @@ internal object AppNotifications {
      */
     suspend fun show(
         context: Context, received: PushPayload, mlsOwnerId: String? = null,
-        locallyOpenedMlsPreview: String? = null,
+        locallyOpenedMlsPreview: MlsPushPreview.Preview? = null,
     ): Boolean {
-        // Only exact native text or a locally authenticated media-kind resource may replace MLS
-        // generic wording. Sanitize first; a second genericMls call would erase the local preview.
+        // The device's native opener is the only source of this in-memory result. An account
+        // switch or missing push boundary cannot smuggle a photo/key into a notification.
+        val opened = locallyOpenedMlsPreview?.takeIf {
+            received.isMls && mlsOwnerId != null && received.mlsRecipientId == mlsOwnerId &&
+                received.conversationId != null && received.messageId != null &&
+                received.deliveryOrder != null && AndroidPushSession.currentOwnerIdOrNull() == mlsOwnerId
+        }
+        val line = opened?.notificationLine(context)
+        // Provider fields are removed BEFORE a native caption or media-kind resource is used.
+        // The source/key is passed only to the local image decoder, never to PushPayload extras.
         val payload = received.forNotification(
             context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
-            mlsOwnerId, locallyOpenedMlsPreview,
+            mlsOwnerId, line,
         )
         return when (payload.type) {
-            PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload, mlsOwnerId)
+            PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(
+                payload, mlsOwnerId, opened as? MlsPushPreview.Preview.Media,
+            )
             PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
             PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
             else -> SocialNotifications(context).showGeneric(payload)
         }
+    }
+
+    /** Authenticated captions accompany their pictures; kind words are only a local fallback. */
+    private fun MlsPushPreview.Preview.notificationLine(context: Context): String = when (this) {
+        is MlsPushPreview.Preview.Text -> value
+        is MlsPushPreview.Preview.Media -> caption?.takeIf(String::isNotBlank)
+            ?: context.getString(when (kind) {
+                MlsPushPreview.MediaKind.Photo -> R.string.notification_mls_photo
+                MlsPushPreview.MediaKind.Photos -> R.string.notification_mls_photos
+                MlsPushPreview.MediaKind.Video -> R.string.notification_mls_video
+                MlsPushPreview.MediaKind.Voice -> R.string.notification_mls_voice
+                MlsPushPreview.MediaKind.Audio -> R.string.notification_mls_audio
+                MlsPushPreview.MediaKind.Document -> R.string.notification_mls_document
+                MlsPushPreview.MediaKind.Sticker -> R.string.notification_mls_sticker
+            })
     }
 
     /** A remote read/clear dismisses only a thread of the same protocol at or before its cursor. */

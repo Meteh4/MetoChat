@@ -1588,6 +1588,44 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun panelReadCannotAcknowledgePastTheExactNativeNotificationMessage() = runTest {
+        val firstId = "10000000-0000-4000-8000-000000000351"
+        val secondId = "10000000-0000-4000-8000-000000000352"
+        val secondClient = "20000000-0000-4000-8000-000000000352"
+        remote.rows += remote.row(firstId, client, conversation, bob)
+        remote.rows += remote.row(secondId, secondClient, conversation, bob, deliveryOrder = 2L)
+        native.incomingContent[firstId] = text(client, "first private text")
+        native.incomingContent[secondId] = text(secondClient, "second private text")
+        val service = service()
+        assertEquals(MlsReadBoundary.Unavailable,
+            service.notificationReadBoundary(conversation, firstId, alice, 1))
+        watch(service)
+        assertEquals(MlsReadBoundary.Ready(MessageId(firstId), 1L),
+            service.notificationReadBoundary(conversation, firstId, alice, 1),
+            "A newer receive cursor must not silently mark the unseen second message read")
+        assertEquals(MlsReadBoundary.Ready(MessageId(secondId), 2L),
+            service.notificationReadBoundary(conversation, secondId, alice, 2))
+        assertEquals(MlsReadBoundary.Invalid,
+            service.notificationReadBoundary(conversation, firstId, alice, 2))
+        assertEquals(MlsReadBoundary.Invalid,
+            service.notificationReadBoundary(conversation, secondId, alice, 1))
+        assertEquals(MlsReadBoundary.Invalid,
+            service.notificationReadBoundary(conversation, "not-a-native-message", alice, 1))
+        assertEquals(MlsReadBoundary.Unavailable,
+            service.notificationReadBoundary(conversation, firstId, bob, 1))
+        native.hideForMe(alice, conversation, listOf(firstId))
+        assertEquals(MlsReadBoundary.Invalid,
+            service.notificationReadBoundary(conversation, firstId, alice, 1))
+        native.localGroupError = true
+        assertEquals(MlsReadBoundary.Unavailable,
+            service.notificationReadBoundary(conversation, secondId, alice, 2))
+        native.localGroupError = false
+        owner.userId.value = bob
+        assertEquals(MlsReadBoundary.Unavailable,
+            service.notificationReadBoundary(conversation, secondId, alice, 2))
+    }
+
+    @Test
     fun inlineReplyMentionsLocationAndBundledStickerOpenFromProtectedHistory() = runTest {
         val service = service()
         val quote = ReplyPreview(MessageId("earlier-message"), UserId(bob), MessageKind.Text, "private quote")

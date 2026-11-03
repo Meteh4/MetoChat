@@ -30,6 +30,7 @@ import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -104,35 +105,49 @@ internal class NativeMlsPushPreviewTest {
             key = CryptoPlatform().newFileKey(), sizeBytes = 71, fileExtension = extension,
         )
         val photo = ImageAttachment(source("jpg", 0), sizeBytes = 71, mimeType = "image/jpeg")
-        val video = VideoAttachment(source("mp4", 1), sizeBytes = 71, mimeType = "video/mp4")
+        val secondPhoto = ImageAttachment(source("png", 2), sizeBytes = 71, mimeType = "image/png")
+        val poster = source("jpg", 7)
+        val video = VideoAttachment(source("mp4", 1), thumbnail = poster,
+            sizeBytes = 71, mimeType = "video/mp4", thumbnailSizeBytes = 71)
         var native = opened(MessageContent.Image(photo))
         val preview = NativeMlsPushPreview(owner, preferences(true), FakeNetworkMonitor(),
             conversationPolicy = { MlsPushConversationPolicy(false, null) },
         ) { _, _, _, _, _ -> native }
 
-        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Photo),
-            preview.open(chat, id, user, 7))
+        val openedPhoto = preview.open(chat, id, user, 7)
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Photo,
+            picture = photo.source as MediaSource.Remote), openedPhoto)
+        assertFalse(openedPhoto.toString().contains((photo.source as MediaSource.Remote).key!!.key),
+            "A local diagnostic must not print the sealed photo key")
         native = opened(MessageContent.Image(photo, caption = "Private caption"))
-        assertEquals(MlsPushPreview.Preview.Text("Private caption"), preview.open(chat, id, user, 7))
-        native = opened(MessageContent.Video(video))
-        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Video),
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Photo,
+            caption = "Private caption", picture = photo.source as MediaSource.Remote),
             preview.open(chat, id, user, 7))
+        native = opened(MessageContent.Video(video))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Video, picture = poster),
+            preview.open(chat, id, user, 7))
+        native = opened(MessageContent.MultiImage(listOf(photo, secondPhoto)))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Photos,
+            picture = photo.source as MediaSource.Remote), preview.open(chat, id, user, 7))
+        native = opened(MessageContent.Sticker(StickerArt.Bundled("heart")))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Sticker,
+            bundledStickerId = "heart"), preview.open(chat, id, user, 7))
+        val uploadedSticker = source("webp", 6)
         val otherKinds = listOf(
-            MessageContent.MultiImage(listOf(photo,
-                ImageAttachment(source("png", 2), sizeBytes = 71, mimeType = "image/png")))
-                to MlsPushPreview.MediaKind.Photos,
             MessageContent.Audio(AudioAttachment(source("m4a", 3), durationMillis = 1000,
                 sizeBytes = 71, mimeType = "audio/mp4")) to MlsPushPreview.MediaKind.Voice,
             MessageContent.AudioFile(AudioFileAttachment(source("mp3", 4), "song.mp3",
                 sizeBytes = 71, mimeType = "audio/mpeg")) to MlsPushPreview.MediaKind.Audio,
             MessageContent.Document(DocumentAttachment(source("pdf", 5), "report.pdf",
                 sizeBytes = 71, mimeType = "application/pdf")) to MlsPushPreview.MediaKind.Document,
-            MessageContent.Sticker(StickerArt.Uploaded(ImageAttachment(source("webp", 6),
+            MessageContent.Sticker(StickerArt.Uploaded(ImageAttachment(uploadedSticker,
                 sizeBytes = 71, mimeType = "image/webp"))) to MlsPushPreview.MediaKind.Sticker,
         )
         for ((content, kind) in otherKinds) {
             native = opened(content)
-            assertEquals(MlsPushPreview.Preview.Media(kind), preview.open(chat, id, user, 7))
+            assertEquals(MlsPushPreview.Preview.Media(kind,
+                picture = if (kind == MlsPushPreview.MediaKind.Sticker) uploadedSticker else null),
+                preview.open(chat, id, user, 7))
         }
         // A wrong recipient/order/owner or disabled preview still yields no media-kind hint.
         assertNull(preview.open(chat, id, user, 8))

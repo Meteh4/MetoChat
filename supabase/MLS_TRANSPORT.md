@@ -56,8 +56,9 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   alerts after restart; iOS checks the signed-in recipient before a silent read dismissal. Older
   Edge deployments without this recipient field are intentionally rejected by Android. The old
   plaintext group invitation trigger is suppressed for MLS-from-birth/protected groups. Android recognizes the
-  MLS protocol marker and omits legacy inline reply and unauthenticated mark-read actions;
-  iOS receives the generic APNs alert. This does **not** make the opaque server wire decryptable or prove APNs
+  MLS protocol marker and rejects legacy inline reply/unauthenticated mark-read routes. The
+  Android-only native MLS actions described below are distinct; iOS receives the generic APNs
+  alert. This does **not** make the opaque server wire decryptable or prove APNs
   device delivery.
 
 **Development push deployment (2026-11-03):** The linked dev database had the MLS push
@@ -89,12 +90,24 @@ and the server-scoped conversation kind/mute, and opens only the exact latest co
 native message with matching recipient, conversation, message ID and delivery order. Unknown,
 locked, timed-out, stale, hidden or silent events keep generic wording. The notification builder
 now retains that separately authenticated in-memory preview rather than resetting it to the
-provider's generic line. Captionless media now selects a local Android kind resource only
-when the exact native message has passed those same checks; on any miss it stays generic.
-Neither provider nor Storage receives the original media name, caption or decrypted contents.
-There is no plaintext Edge/FCM/APNs or Room preview field. Android
-lock-screen, foreground/background delivery, consent changes, cross-account switching and
-native group decoding still require real-device acceptance; iOS APNs remains generic.
+provider's generic line. Image/album/video-poster/uploaded-sticker references are opened only
+from that native message, with their optional authenticated caption; a local kind label remains
+when no raster can be opened. Android decrypts the sealed Storage object into its private cache,
+decodes it to a bounded thumbnail, and silently updates the SAME still-active notification with
+a hash-named PNG through its notification FileProvider. Provider `attachment_path`, key, media
+metadata and caption never enter this path. The PNG is local plaintext available to Android's
+notification panel when the user permits previews; unused images are removed after canceled
+updates, the cache is cleared on sign-out or a detected account switch, and older entries are
+pruned after two days. Neither FCM/APNs nor Storage receives the decrypted image or caption.
+The separate Reply button queues an MLS-only owner-bound outbox delivery and refuses any later
+legacy routing; it does not echo the typed plaintext back into the panel after consent may have
+changed. Mark as read checks the exact owner/message/order against native protected history and
+calls `mark_mls_conversation_read_confirmed`; a mismatch, offline failure or unconfirmed order
+leaves the alert/read cursor intact. Per-message PendingIntents reject stale actions on newer
+messages. No plaintext Edge/FCM/APNs or Room preview field was added. Kotlin/Android tests have
+NOT run here. Photo appearance, action UX, lock-screen, consent and cross-account behavior,
+foreground/background delivery and native group decoding still require real-device acceptance;
+iOS APNs remains generic.
 
 Manual source/artifact check, without a CI/CD pipeline or real push providers:
 

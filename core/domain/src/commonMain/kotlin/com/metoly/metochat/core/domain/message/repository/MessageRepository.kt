@@ -73,6 +73,12 @@ public interface MessageRepository {
      */
     public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null): Boolean
 
+    /** A notification reply MUST remain MLS even if routing changes after enqueue. A missing
+     * implementation refuses rather than entering the ordinary (possibly legacy) composer. */
+    public suspend fun queueMlsNotificationReply(
+        conversationId: ConversationId, ownerId: UserId, text: String,
+    ): EmptyResult<MessageError> = AppResult.Failure(MessageError.EncryptionFailed)
+
     /** Sends a failed message again (files already uploaded are not uploaded twice). */
     public fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId)
 

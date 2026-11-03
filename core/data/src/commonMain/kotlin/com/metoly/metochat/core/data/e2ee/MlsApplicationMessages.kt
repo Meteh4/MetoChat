@@ -1161,6 +1161,45 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** A notification's Mark as read is bounded to the ONE message the panel actually showed.
+     * The ordinary chat read uses the newest cursor, which may now be newer than this notification
+     * and would accidentally acknowledge messages the user has not seen. No server ID or push
+     * order alone authorizes a read: reopen the exact owner-bound native row and its receive cursor. */
+    suspend fun notificationReadBoundary(
+        conversationId: String, messageId: String, ownerId: String, deliveryOrder: Long,
+    ): MlsReadBoundary {
+        if (ownerId.isBlank() || conversationId.isBlank() || messageId.isBlank() || deliveryOrder <= 0 ||
+            owner.userId.value != ownerId
+        ) return MlsReadBoundary.Unavailable
+        return try {
+            lockFor(ownerId, conversationId).withLock {
+                if (owner.userId.value != ownerId || !native.hasLocalGroup(ownerId, conversationId) ||
+                    !native.hasCompleteDeliveryOrder(ownerId, conversationId)
+                ) return@withLock MlsReadBoundary.Unavailable
+                val record = native.authenticatedRecord(ownerId, conversationId, messageId)
+                    ?: return@withLock MlsReadBoundary.Invalid
+                if (record.messageId != messageId || record.conversationId != conversationId ||
+                    record.deliveryOrder != deliveryOrder || record.senderId == ownerId || record.isHidden
+                ) return@withLock MlsReadBoundary.Invalid
+                val visible = record.toVisibleMessage(conversationId) ?: return@withLock MlsReadBoundary.Invalid
+                if (visible.content is MessageContent.System || visible.content is MessageContent.Reaction ||
+                    visible.content is MessageContent.Edit || visible.content is MessageContent.Retraction ||
+                    visible.content is MessageContent.PollVote || visible.content == MessageContent.Deleted ||
+                    visible.content is MessageContent.Encrypted
+                ) return@withLock MlsReadBoundary.Invalid
+                val cursor = native.receiveCursor(ownerId, conversationId)
+                    ?: return@withLock MlsReadBoundary.Unavailable
+                if (cursor.deliveryOrder < deliveryOrder || owner.userId.value != ownerId) {
+                    MlsReadBoundary.Unavailable
+                } else MlsReadBoundary.Ready(MessageId(messageId), deliveryOrder)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsReadBoundary.Unavailable
+        }
+    }
+
     /** A read boundary is the last contiguous native receive, not the newest timestamp in the
      * visible timeline. Transaction-start timestamps and delivery order can disagree. The UI ID
      * and the cursor ID must BOTH exist in authenticated protected history for this owner/chat. */

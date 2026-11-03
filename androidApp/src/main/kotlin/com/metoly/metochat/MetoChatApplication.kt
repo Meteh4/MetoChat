@@ -8,6 +8,7 @@ import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.di.initKoin
 import com.metoly.metochat.push.AndroidMlsReadCommitListener
 import com.metoly.metochat.push.AppNotifications
+import com.metoly.metochat.push.PushHousekeeping
 import com.metoly.metochat.restorePersistedIncomingShares
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
@@ -26,6 +27,8 @@ class MetoChatApplication : Application() {
             })
         }
         restorePersistedIncomingShares()
+        // Account and panel cleanup must run even if FCM starts the process without an activity.
+        PushHousekeeping.start(this)
         // Before any other component of this process: a push starts a process that has no screen and
         // hands the message straight to the messaging service, and every Firebase component resolves
         // the default app on its own. Initializing it when the app first registers was too late there

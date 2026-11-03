@@ -30,6 +30,9 @@ internal object NotificationImages {
 
     private const val CACHE_DIRECTORY = "notifications"
     private const val MAX_FILE_AGE_MILLIS = 2L * 24 * 60 * 60 * 1000
+    private const val MAX_SOURCE_EDGE = 32_768
+    private const val MAX_DECODE_PIXELS = 4_000_000L
+    private val MLS_CACHE_NAME = Regex("mls_[0-9a-f]{64}")
 
     private val AVATAR_COLOURS = intArrayOf(
         0xFF4C56AF.toInt(), 0xFF00897B.toInt(), 0xFFD81B60.toInt(), 0xFF6D4C41.toInt(),
@@ -45,6 +48,24 @@ internal object NotificationImages {
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSize) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    /** Decode an MLS-opened local file without loading the original image into a byte array.
+     * Reject absurd dimensions and bound the decoded bitmap even for a very large photo. */
+    fun decodeFile(path: String, maxSize: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width !in 1..MAX_SOURCE_EDGE || height !in 1..MAX_SOURCE_EDGE) return null
+        var sample = 1
+        while (maxOf(width, height) / sample > maxSize ||
+            width.toLong() * height / (sample.toLong() * sample) > MAX_DECODE_PIXELS
+        ) sample *= 2
+        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        })
     }
 
     /** The center square of [bitmap] clipped to a circle, [size] pixels across. */
@@ -103,6 +124,11 @@ internal object NotificationImages {
     /** The cached file [name], or `null` when it is not there. */
     fun cached(context: Context, name: String): File? =
         File(directory(context), "$name.png").takeIf { it.isFile && it.length() > 0 }
+
+    /** Drop a picture prepared for a notification that was dismissed or changed owner mid-load. */
+    fun delete(context: Context, name: String) {
+        if (name.matches(MLS_CACHE_NAME)) File(directory(context), "$name.png").delete()
+    }
 
     /** A content URI for [file] that the notification panel may read. */
     fun uriFor(context: Context, file: File): Uri =

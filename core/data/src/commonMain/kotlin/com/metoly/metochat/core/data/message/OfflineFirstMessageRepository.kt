@@ -561,11 +561,33 @@ internal class OfflineFirstMessageRepository(
         return enqueueForOwner(userId, conversationId, ClientMessageId(newClientId()), draft, replyTo)
     }
 
+    override suspend fun queueMlsNotificationReply(
+        conversationId: ConversationId, ownerId: UserId, text: String,
+    ): EmptyResult<MessageError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (ownerId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+        val draft = MessageDraftValidator.normalize(MessageDraft.Text(text)) as MessageDraft.Text
+        MessageDraftValidator.validate(draft)?.let { return AppResult.Failure(it) }
+        val native = mlsMessages ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        // A stale PendingIntent, unavailable vault or unknown/legacy route is never permission to
+        // queue notification text into Room. On the MLS path it stays in memory until native
+        // preparation has atomically sealed it in the protected outbox.
+        val allowed = suspendRunCatching {
+            mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
+                native.localGroupStatus(conversationId.value) == true
+        }.getOrDefault(false)
+        if (!allowed) return AppResult.Failure(MessageError.EncryptionFailed)
+        if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+        return if (enqueueForOwner(userId, conversationId, ClientMessageId(newClientId()),
+                draft, replyTo = null, requireMls = true)
+        ) AppResult.Success(Unit) else AppResult.Failure(MessageError.SessionExpired)
+    }
+
     /** A media forward has already authenticated its source and captured [userId] before its
      * download. Never re-read the CURRENT owner to queue that plaintext under another account. */
     private fun enqueueForOwner(
         userId: String, conversationId: ConversationId, clientId: ClientMessageId,
-        draft: MessageDraft, replyTo: ReplyPreview?,
+        draft: MessageDraft, replyTo: ReplyPreview?, requireMls: Boolean = false,
     ): Boolean {
         if (owner.userId.value != userId) return false
         val store = store(userId, conversationId)
@@ -591,7 +613,9 @@ internal class OfflineFirstMessageRepository(
             linkPreview = optimisticPreview,
         )
         store.localOnly.update { it + clientId }
-        store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan, replyTo = replyTo)) }
+        store.deliveries.update { it + (clientId to Delivery(
+            draft = draft, plan = plan, replyTo = replyTo, requireMls = requireMls,
+        )) }
         store.outgoing.update { listOf(message) + it }
         // Routing is a suspend RPC. Do not persist the user's plaintext in the legacy Room
         // JSON outbox until the server has *positively* identified this as a legacy chat.
@@ -1832,6 +1856,11 @@ internal class OfflineFirstMessageRepository(
             // still cannot authorize a new Room outbox write in the MLS-only release.
             network.awaitOnline()
             routing = mlsMode(store.conversationId.value)
+        }
+        if (initial.requireMls && routing != MlsRoutingMode.MlsOnly) {
+            // Even pre-cutover fake-remote fixtures cannot reinterpret a panel reply as legacy.
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return
         }
         when (routing) {
             MlsRoutingMode.MlsOnly -> {
