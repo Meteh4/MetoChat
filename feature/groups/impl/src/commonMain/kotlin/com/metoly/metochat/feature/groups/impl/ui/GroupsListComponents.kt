@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.groups.impl.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,14 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +30,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.metoly.metochat.core.designsystem.component.MetoEmptyState
+import com.metoly.metochat.core.designsystem.component.MetoEmptyStateDefaults
+import com.metoly.metochat.core.designsystem.component.MetoEmptyStateVariant
+import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
@@ -47,6 +50,9 @@ import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_body
+import com.metoly.metochat.feature.groups.impl.resources.groups_empty_headline
+import com.metoly.metochat.feature.groups.impl.resources.groups_empty_offline_body
+import com.metoly.metochat.feature.groups.impl.resources.groups_empty_offline_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_manage_group
@@ -69,7 +75,6 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_preview_video
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_voice
 import com.metoly.metochat.feature.groups.impl.resources.groups_unread_badge_overflow
 import com.metoly.metochat.feature.groups.impl.resources.groups_you
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val PLACEHOLDER_COUNT = 5
@@ -87,6 +92,14 @@ internal fun GroupList(
     onOpenChat: (conversationId: String) -> Unit,
     onAction: (GroupsAction) -> Unit,
 ) {
+    if (state.isEmptyMainList) {
+        EmptyGroups(
+            isOffline = state.isOffline,
+            onCreate = { onAction(GroupsAction.CreateClicked) },
+            modifier = Modifier.fillMaxSize().padding(contentPadding),
+        )
+        return
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(state.query) { listState.scrollToItem(0) }
     OnTabReselected {
@@ -114,13 +127,6 @@ internal fun GroupList(
                         .background(MaterialTheme.colorScheme.surfaceBright),
                 )
             }
-        } else if (state.groups.isEmpty() && state.query.isBlank()) {
-            item(key = "empty") {
-                EmptyGroups(
-                    onCreate = { onAction(GroupsAction.CreateClicked) },
-                    modifier = Modifier.fillParentMaxSize(),
-                )
-            }
         } else {
             if (state.groups.isEmpty()) {
                 item(key = "search_empty") {
@@ -130,8 +136,13 @@ internal fun GroupList(
                     ) {
                         Text(stringResource(if (state.isSearchFailed) Res.string.groups_search_failed else Res.string.groups_search_empty))
                         if (state.isOffline) Text(stringResource(Res.string.groups_search_offline), style = MaterialTheme.typography.bodySmall)
-                        if (state.isSearchFailed) Button(onClick = { onAction(GroupsAction.RetryLoadMoreGroups) }) {
-                            Text(stringResource(Res.string.groups_search_retry))
+                        if (state.isSearchFailed) {
+                            Spacer(Modifier.height(MetoSpacing.md))
+                            MetoSecondaryButton(
+                                text = stringResource(Res.string.groups_search_retry),
+                                onClick = { onAction(GroupsAction.RetryLoadMoreGroups) },
+                                modifier = Modifier.widthIn(max = MetoEmptyStateDefaults.ActionWidth),
+                            )
                         }
                     }
                 }
@@ -161,32 +172,27 @@ internal fun GroupList(
     }
 }
 
+/** The same first-use treatment as Chats; an offline cache miss instead explains uncertainty. */
 @Composable
-private fun EmptyGroups(onCreate: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.Groups),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(MetoSpacing.xxxl + MetoSpacing.sm),
+private fun EmptyGroups(isOffline: Boolean, onCreate: () -> Unit, modifier: Modifier = Modifier) {
+    if (isOffline) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            MetoEmptyState(
+                icon = MetoIcons.Groups,
+                title = stringResource(Res.string.groups_empty_offline_title),
+                body = stringResource(Res.string.groups_empty_offline_body),
+            )
+        }
+    } else {
+        MetoEmptyState(
+            icon = MetoIcons.Groups,
+            title = stringResource(Res.string.groups_empty_headline),
+            body = stringResource(Res.string.groups_empty_body),
+            modifier = modifier,
+            variant = MetoEmptyStateVariant.Welcome,
+            caption = stringResource(Res.string.groups_empty_title),
+            action = { MetoPrimaryButton(text = stringResource(Res.string.groups_create_group), onClick = onCreate) },
         )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Text(
-            text = stringResource(Res.string.groups_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(Modifier.height(MetoSpacing.xs))
-        Text(
-            text = stringResource(Res.string.groups_empty_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Button(onClick = onCreate) { Text(stringResource(Res.string.groups_create_group)) }
     }
 }
 

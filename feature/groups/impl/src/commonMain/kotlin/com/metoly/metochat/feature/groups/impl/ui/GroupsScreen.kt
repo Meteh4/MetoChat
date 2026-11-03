@@ -127,6 +127,7 @@ internal fun GroupsScreen(
     val backdrop = rememberMetoBackdropState()
     val searchField = rememberTextFieldState()
     val searchFocus = remember { FocusRequester() }
+    val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
         modifier = modifier,
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
@@ -163,7 +164,8 @@ internal fun GroupsScreen(
                         onQuery = { onAction(GroupsAction.SearchQueryChanged(it)) },
                         modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
                     )
-                    MetoGlassFab(
+                    // The welcome has its own full-size action; one create affordance is enough.
+                    if (!showWelcomeEmpty) MetoGlassFab(
                         onClick = { onAction(GroupsAction.CreateClicked) },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)

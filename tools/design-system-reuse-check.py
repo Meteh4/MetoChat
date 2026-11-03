@@ -76,7 +76,6 @@ DEBT: dict[str, str] = {
     "feature/conversations/impl/src/commonMain/kotlin/com/metoly/metochat/feature/conversations/impl/ui/ConversationsScreen.kt": "Scaffold/TopAppBar",
     "feature/groups/impl/src/commonMain/kotlin/com/metoly/metochat/feature/groups/impl/ui/GroupInfoScreen.kt": "Scaffold/TopAppBar",
     "feature/groups/impl/src/commonMain/kotlin/com/metoly/metochat/feature/groups/impl/ui/GroupsDialogRows.kt": "TextButton",
-    "feature/groups/impl/src/commonMain/kotlin/com/metoly/metochat/feature/groups/impl/ui/GroupsListComponents.kt": "TextButton",
     "feature/groups/impl/src/commonMain/kotlin/com/metoly/metochat/feature/groups/impl/ui/GroupsScreen.kt": "Scaffold/TopAppBar",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/ProfileDeleteAccountSheet.kt": "TextButton",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/ProfileScreen.kt": "Scaffold/TopAppBar",

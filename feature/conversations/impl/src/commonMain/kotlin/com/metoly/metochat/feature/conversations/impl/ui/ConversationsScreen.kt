@@ -21,13 +21,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +46,10 @@ import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
+import com.metoly.metochat.core.designsystem.component.MetoEmptyStateVariant
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -85,6 +85,9 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_em
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_offline_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_headline
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_offline_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_offline_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_clear
@@ -203,6 +206,8 @@ internal fun ConversationsScreen(
     LaunchedEffect(state.isSearchOpen) {
         if (state.isSearchOpen) searchFocus.requestFocus()
     }
+    // The welcome and the FAB agree on the same known-empty All-list condition.
+    val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
         modifier = modifier,
         // The glass chrome floats over the list instead of filling the top bar slot: glass blurs
@@ -255,9 +260,11 @@ internal fun ConversationsScreen(
                             },
                             modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                         )
-                        !state.isLoading && state.conversations.isEmpty() -> EmptyConversations(
+                        showWelcomeEmpty -> EmptyConversations(
                             onCreateChatClick = onCreateChatClick,
-                            onAddFriendClick = onAddFriendClick,
+                            modifier = Modifier.fillMaxSize().padding(contentPadding),
+                        )
+                        !state.isLoading && state.conversations.isEmpty() -> OfflineConversations(
                             modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                         )
                         else -> ConversationList(
@@ -294,7 +301,7 @@ internal fun ConversationsScreen(
                         onAddFriendClick = onAddFriendClick,
                         modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { size -> topBarHeight = size.height },
                     )
-                    MetoGlassFab(
+                    if (!showWelcomeEmpty) MetoGlassFab(
                         onClick = onCreateChatClick,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -334,22 +341,30 @@ internal fun ConversationsScreen(
     }
 }
 
-/** No chats yet: says what to do next instead of only that the list is empty. */
+/** First-use All list: one clear action; Add friend remains in the top chrome. */
 @Composable
-private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyConversations(onCreateChatClick: () -> Unit, modifier: Modifier = Modifier) {
     MetoEmptyState(
         icon = MetoIcons.ChatBubble,
-        title = stringResource(Res.string.conversations_empty),
+        title = stringResource(Res.string.conversations_empty_headline),
         body = stringResource(Res.string.conversations_empty_body),
         modifier = modifier,
+        variant = MetoEmptyStateVariant.Welcome,
+        caption = stringResource(Res.string.conversations_empty),
         action = {
-            FilledTonalButton(onClick = onCreateChatClick) {
-                Text(stringResource(Res.string.conversations_action_create_chat))
-            }
-            TextButton(onClick = onAddFriendClick) {
-                Text(stringResource(Res.string.conversations_action_add_friend))
-            }
+            MetoPrimaryButton(text = stringResource(Res.string.conversations_action_create_chat), onClick = onCreateChatClick)
         },
+    )
+}
+
+/** No local chats while offline is not evidence that the account has no chats. */
+@Composable
+private fun OfflineConversations(modifier: Modifier = Modifier) {
+    MetoEmptyState(
+        icon = MetoIcons.ChatBubble,
+        title = stringResource(Res.string.conversations_empty_offline_title),
+        body = stringResource(Res.string.conversations_empty_offline_body),
+        modifier = modifier,
     )
 }
 
@@ -368,9 +383,7 @@ private fun EmptyArchive(isKnown: Boolean, onBackToChats: () -> Unit, modifier: 
         ),
         modifier = modifier,
         action = {
-            TextButton(onClick = onBackToChats) {
-                Text(stringResource(Res.string.conversations_empty_archive_back))
-            }
+            MetoSecondaryButton(text = stringResource(Res.string.conversations_empty_archive_back), onClick = onBackToChats)
         },
     )
 }
@@ -389,9 +402,7 @@ private fun SearchFailedConversations(onRetry: () -> Unit, modifier: Modifier = 
         modifier = modifier,
         tint = MaterialTheme.colorScheme.error,
         action = {
-            FilledTonalButton(onClick = onRetry) {
-                Text(stringResource(Res.string.conversations_search_failed_retry))
-            }
+            MetoSecondaryButton(text = stringResource(Res.string.conversations_search_failed_retry), onClick = onRetry)
         },
     )
 }
@@ -420,9 +431,7 @@ private fun NoMatchingConversations(
         ),
         modifier = modifier,
         action = {
-            TextButton(onClick = onClear) {
-                Text(stringResource(Res.string.conversations_empty_search_clear))
-            }
+            MetoSecondaryButton(text = stringResource(Res.string.conversations_empty_search_clear), onClick = onClear)
         },
     )
 }

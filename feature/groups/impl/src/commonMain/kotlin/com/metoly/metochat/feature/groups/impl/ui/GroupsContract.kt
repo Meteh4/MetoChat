@@ -36,7 +36,15 @@ internal data class GroupsUiState(
     val isSearchOpen: Boolean = false,
     val query: String = "",
     val isSearchFailed: Boolean = false,
-)
+) {
+    /** A loaded main list with no rows, not a loading, failed search, or narrowed result. */
+    val isEmptyMainList: Boolean
+        get() = !isLoading && groups.isEmpty() && query.isBlank() && !isSearchFailed
+
+    /** An offline cache miss is not evidence that the account has no groups. */
+    val isWelcomeEmpty: Boolean
+        get() = isEmptyMainList && !isOffline
+}
 
 @Immutable
 @Serializable
