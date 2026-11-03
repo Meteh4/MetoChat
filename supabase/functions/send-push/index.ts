@@ -1,16 +1,11 @@
 // Copyright MetoChat contributors.
 // send-push: the only place that decides whether a notification leaves the server (ADR 0013).
 //
-// The database triggers (`20261016120000_notifications.sql`, `20261023120000_read_receipt_push.sql`)
-// forward identifiers through pg_net:
-//   { "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
-//     (the function turns a message that mentions a recipient into a `mention` push, ADR 0040)
-//   { "type": "mls_message",        "conversation_id": …, "message_id": … }
-//     (an opaque, verified-on-device MLS wire: no content is forwarded to a push provider)
-//   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
-//   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
-//   { "type": "conversation_read",  "conversation_id": …, "user_id": …,
-//     "protocol": "mls", "read_delivery_order": … } (MLS only; legacy omits both)
+// Database triggers forward identifiers through pg_net. Only current MLS chat events and
+// friend requests are handled: `mls_message` carries conversation/message IDs (no content),
+// `conversation_read` carries an MLS delivery boundary, and `friend_request` carries IDs.
+// Queued legacy `message`, `group_member_added`, and orderless read events are rejected before
+// any database lookup; there is no plaintext chat-push handler in this release.
 //
 // Everything else — participants, mutes, preferences, devices, wording, badge, provider payload —
 // is resolved here with the service role. Delivery is best effort: one failing device never stops
@@ -19,16 +14,7 @@
 
 import { readConfig, type PushConfig } from "../_shared/config.ts";
 import { RestClient, inFilter } from "../_shared/rest.ts";
-import {
-  friendRequestNotification,
-  groupMemberAddedNotification,
-  mentionNotification,
-  messageNotification,
-  type AttachmentRow,
-  type ConversationRow,
-  type MessageRow,
-  type ProfileRow,
-} from "../_shared/content.ts";
+import { friendRequestNotification, type ProfileRow } from "../_shared/content.ts";
 import { sendToInstallation } from "../_shared/fcm.ts";
 import { sendToDevice } from "../_shared/apns.ts";
 import { conversationReadData } from "./read.ts";
@@ -56,22 +42,6 @@ interface DeviceRow {
   platform: string;
   token: string;
   updated_at: string;
-}
-
-interface ParticipantRow {
-  user_id: string;
-  muted_until: string | null;
-}
-
-/** One row of `message_mentions`: who a message calls by name (ADR 0040). */
-interface MentionRow {
-  message_id: string;
-  user_id: string;
-}
-
-interface Recipient {
-  userId: string;
-  devices: DeviceRow[];
 }
 
 Deno.serve(async (request: Request): Promise<Response> => {
@@ -105,14 +75,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
   const rest = new RestClient(config);
   try {
     switch (event.type) {
-      case "message":
-        return json(await handleMessage(config, rest, event));
       case "mls_message":
         return json(await handleMlsMessage(config, rest, event));
       case "friend_request":
         return json(await handleFriendRequest(config, rest, event));
-      case "group_member_added":
-        return json(await handleGroupMemberAdded(config, rest, event));
       case "conversation_read":
         return json(await handleConversationRead(config, rest, event));
       default:
@@ -127,141 +93,6 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return json({ failed: "internal_error" });
   }
 });
-
-/** A new message: everyone else in the conversation, except its sender. */
-async function handleMessage(
-  config: PushConfig,
-  rest: RestClient,
-  event: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const conversationId = asText(event.conversation_id);
-  const messageId = asText(event.message_id);
-  if (!conversationId || !messageId) return { ignored: "missing_ids" };
-
-  const messages = await rest.select<MessageRow>("messages", {
-    id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at,is_encrypted",
-    limit: "1",
-  });
-  const message = messages[0];
-  if (!message) return { ignored: "message_gone" };
-  if (Date.now() - Date.parse(message.created_at) > MAX_MESSAGE_AGE_MS) return { ignored: "message_too_old" };
-
-  const conversations = await rest.select<ConversationRow>("conversations", {
-    id: `eq.${conversationId}`,
-    select: "id,kind,title,group_photo_path",
-    limit: "1",
-  });
-  const conversation = conversations[0] ?? null;
-  const isGroup = conversation?.kind === "group";
-
-  const participants = await rest.select<ParticipantRow>("conversation_participants", {
-    conversation_id: `eq.${conversationId}`,
-    select: "user_id,muted_until",
-  });
-  // Everyone but the sender is a candidate; who actually receives what is decided below.
-  const others = participants.filter((participant) => participant.user_id !== message.sender_id);
-  if (others.length === 0) return { delivered: 0, reason: "nobody_to_notify" };
-
-  const recipientIds = others.map((participant) => participant.user_id);
-  const [senders, preferences, mentions, devices, attachment] = await Promise.all([
-    rest.select<ProfileRow>("profiles", {
-      id: `eq.${message.sender_id}`,
-      select: "id,username,display_name,avatar_url",
-      limit: "1",
-    }),
-    rest.select<{
-      user_id: string;
-      messages_enabled: boolean;
-      groups_enabled: boolean;
-      preview_enabled: boolean;
-      mentions_enabled: boolean;
-    }>("notification_preferences", {
-      user_id: inFilter(recipientIds),
-      select: "user_id,messages_enabled,groups_enabled,preview_enabled,mentions_enabled",
-    }),
-    // A mention is stored beside the message (ADR 0040); only these rows make one.
-    rest.select<MentionRow>("message_mentions", {
-      message_id: `eq.${message.id}`,
-      select: "message_id,user_id",
-    }),
-    loadDevices(rest, recipientIds),
-    loadFirstAttachment(rest, message),
-  ]);
-  const sender = senders[0] ?? null;
-
-  const allowedBySwitch = new Map(
-    preferences.map((row) => [row.user_id, isGroup ? row.groups_enabled : row.messages_enabled]),
-  );
-  const previewAllowed = new Map(preferences.map((row) => [row.user_id, row.preview_enabled]));
-  const mentionsAllowed = new Map(preferences.map((row) => [row.user_id, row.mentions_enabled]));
-  const mentionedIds = new Set(mentions.map((row) => row.user_id));
-
-  /**
-   * A mention of this recipient that their own switch still allows. A missing preferences row
-   * means "everything on", like the other switches.
-   */
-  const isMentioned = (participant: ParticipantRow): boolean =>
-    mentionedIds.has(participant.user_id) && (mentionsAllowed.get(participant.user_id) ?? true);
-
-  const now = Date.now();
-  // A mention is a call by name: it overrides the conversation's mute and the group switch, which
-  // are about chatter, not about being called out. Everything else follows those two.
-  const receiving = others.filter((participant) => {
-    if (isMentioned(participant)) return true;
-    if (isMuted(participant.muted_until, now)) return false;
-    return allowedBySwitch.get(participant.user_id) ?? true;
-  });
-  if (receiving.length === 0) return { delivered: 0, reason: "disabled_by_preference" };
-
-  const delivery = await Promise.all(receiving.map(async (participant) => {
-    const mentioned = isMentioned(participant);
-    const content = mentioned
-      ? mentionNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      })
-      : messageNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      });
-    if (!content) return 0;
-    return await deliver(config, rest, participant.user_id, devices, {
-      title: content.title,
-      body: content.body,
-      // The parts an app needs to draw the conversation itself (Android, ADR 0023); `title` and
-      // `body` stay for older apps. Empty values are left out: FCM data is text only.
-      data: withoutEmpty({
-        // `mention` is what puts the notification on its own Android channel (ADR 0040).
-        type: mentioned ? "mention" : "message",
-        conversation_id: content.conversationId,
-        message_id: message.id,
-        sender_id: message.sender_id,
-        deep_link: content.deepLink,
-        sent_at: `${Date.parse(message.created_at)}`,
-        conversation_kind: content.isGroup ? "group" : "direct",
-        conversation_title: content.conversationTitle ?? "",
-        conversation_photo_path: conversation?.group_photo_path ?? "",
-        sender_name: content.senderName,
-        sender_avatar_url: sender?.avatar_url ?? "",
-        message_kind: message.kind,
-        preview: content.preview,
-        attachment_path: content.attachment?.path ?? "",
-        attachment_mime: content.attachment?.mimeType ?? "",
-        sticker_id: content.bundledStickerId ?? "",
-      }),
-      collapseKey: `conversation:${content.conversationId}`,
-    });
-  }));
-
-  return { delivered: delivery.reduce((total, count) => total + count, 0) };
-}
 
 /**
  * A committed MLS wire wakes the other participants without making the server guess its
@@ -346,29 +177,6 @@ async function handleMlsMessage(
     ),
   );
   return { delivered: delivered.reduce((total, count) => total + count, 0) };
-}
-
-/**
- * The first file of a message, for the kinds whose notification can show a picture. Other kinds
- * skip the query; a failure only costs the picture, never the notification.
- */
-async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promise<AttachmentRow | null> {
-  // A sealed message has no picture to show (ADR 0048 §2.6): its files are ciphertext, so the row
-  // is not even read — one query less, and no path that an app could try to fetch unkeyed.
-  if (message.is_encrypted) return null;
-  if (!["image", "multi_image", "video", "sticker"].includes(message.kind)) return null;
-  try {
-    const attachments = await rest.select<AttachmentRow>("message_attachments", {
-      message_id: `eq.${message.id}`,
-      position: "eq.0",
-      select: "message_id,position,storage_path,mime_type,thumbnail_path",
-      limit: "1",
-    });
-    return attachments[0] ?? null;
-  } catch {
-    console.warn("Reading a legacy attachment failed");
-    return null;
-  }
 }
 
 /**
@@ -457,68 +265,6 @@ async function handleFriendRequest(
       deep_link: content.deepLink,
     }),
     collapseKey: "friend-requests",
-  });
-  return { delivered };
-}
-
-async function handleGroupMemberAdded(
-  config: PushConfig,
-  rest: RestClient,
-  event: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const conversationId = asText(event.conversation_id);
-  const memberId = asText(event.member_id);
-  const actorId = asText(event.actor_id);
-  if (!conversationId || !memberId) return { ignored: "missing_ids" };
-  // Nobody is told about joining a group they created themselves.
-  if (actorId === memberId) return { ignored: "self" };
-
-  const participants = await rest.select<ParticipantRow>("conversation_participants", {
-    conversation_id: `eq.${conversationId}`,
-    user_id: `eq.${memberId}`,
-    select: "user_id,muted_until",
-  });
-  const participant = participants[0];
-  if (!participant) return { ignored: "not_a_member" };
-  if (isMuted(participant.muted_until, Date.now())) return { delivered: 0, reason: "muted" };
-
-  const preferences = await rest.select<{ groups_enabled: boolean }>("notification_preferences", {
-    user_id: `eq.${memberId}`,
-    select: "groups_enabled",
-  });
-  if (preferences[0] && !preferences[0].groups_enabled) {
-    return { delivered: 0, reason: "disabled_by_preference" };
-  }
-
-  const [conversations, actors, devices] = await Promise.all([
-    rest.select<ConversationRow>("conversations", {
-      id: `eq.${conversationId}`,
-      select: "id,kind,title,group_photo_path",
-      limit: "1",
-    }),
-    actorId
-      ? rest.select<ProfileRow>("profiles", { id: `eq.${actorId}`, select: "id,username,display_name", limit: "1" })
-      : Promise.resolve([] as ProfileRow[]),
-    loadDevices(rest, [memberId]),
-  ]);
-
-  const conversation = conversations[0] ?? null;
-  if (conversation?.kind !== "group") return { ignored: "not_a_group" };
-
-  const content = groupMemberAddedNotification({ conversation, actor: actors[0] ?? null });
-  const delivered = await deliver(config, rest, memberId, devices, {
-    title: content.title,
-    body: content.body,
-    data: withoutEmpty({
-      type: "group_member_added",
-      conversation_id: content.conversationId,
-      sender_id: actorId ?? "",
-      conversation_kind: "group",
-      conversation_title: content.title,
-      conversation_photo_path: conversation.group_photo_path ?? "",
-      deep_link: content.deepLink,
-    }),
-    collapseKey: `conversation:${content.conversationId}`,
   });
   return { delivered };
 }
@@ -628,10 +374,6 @@ async function unreadBadge(rest: RestClient, userId: string): Promise<number> {
     console.warn("Reading the badge count failed");
     return 0;
   }
-}
-
-function isMuted(mutedUntil: string | null, now: number): boolean {
-  return mutedUntil !== null && Date.parse(mutedUntil) > now;
 }
 
 function asText(value: unknown): string | null {

@@ -634,14 +634,18 @@ public val dataModule: Module = module {
         )
     }
     single<InAppNotificationCenter>(createdAtStart = true) {
+        // Resolve the shared receiver once, before the callback runs outside the Koin scope.
+        // It refuses unknown MLS routes instead of falling back to a legacy/server preview.
+        val nativePreviews = get<MlsNativePreviewOpener>()
         RealtimeInAppNotificationCenter(
             remote = get(),
+            groups = get(),
             owner = get(),
             network = get(),
             liveUpdates = get(),
             preferences = get(),
             decider = get(),
-            sealedPreviews = get(),
+            openPreview = { preview -> nativePreviews.open(preview) },
             clock = get(),
             messaging = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),

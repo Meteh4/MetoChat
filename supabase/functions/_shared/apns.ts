@@ -33,8 +33,9 @@ export async function sendToDevice(
   let providerToken: string;
   try {
     providerToken = await providerTokenFor(config);
-  } catch (error) {
-    console.error(`APNs authorization failed: ${error}`);
+  } catch {
+    // A signing/provider failure must not put credentials or token data into Edge logs.
+    console.error("APNs authorization failed");
     return "failed";
   }
 
@@ -89,11 +90,11 @@ export async function sendToDevice(
     response.status === 410 || detail.includes("BadDeviceToken") ||
     detail.includes("Unregistered")
   ) {
-    console.warn(`APNs rejected a device token: ${response.status} ${detail}`);
+    console.warn(`APNs rejected a retired device (${response.status})`);
     return "invalid";
   }
 
-  console.error(`APNs send failed with ${response.status}: ${detail}`);
+  console.error(`APNs send failed with status ${response.status}`);
   return "failed";
 }
 

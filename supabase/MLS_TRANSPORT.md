@@ -1,8 +1,7 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
-Migrations through `20270105120000` are installed on the linked DEVELOPMENT Supabase project;
-`reopen_mls_direct_conversation` is installed there for explicit caller-only reopening, while
-its `20270106120000` repo migration is not yet recorded in server migration history. No
+Migrations through `20270106120000` are recorded on the linked DEVELOPMENT Supabase project;
+`reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. No
 existing participant's hidden/clear state was altered by installing that function. This is NOT
 messaging security approval. ADR 0058 now selects automatic first-contact acceptance with
 **no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
@@ -56,6 +55,44 @@ cannot prove an opaque MLS Welcome or Commit is valid.
   MLS protocol marker and omits legacy inline reply and unauthenticated mark-read actions;
   iOS receives the generic APNs alert. This does **not** make the opaque server wire decryptable or prove APNs
   device delivery.
+
+**Development push deployment (2026-11-03):** The linked dev database had the MLS push
+trigger, pg_net and Vault webhook configuration, but the deployed `send-push` v14 function did
+not handle `mls_message`: six of six recent webhook responses were HTTP 200 with
+`ignored: unknown_type`. One current Android push registration and FCM secret name were present;
+secret values and tokens were not inspected. The MLS-only `send-push` bundle was deployed as
+v15 with JWT verification disabled for the authenticated pg_net webhook. An identifier-free
+`mls_message` smoke call through the actual database dispatch returned HTTP 200 with
+`ignored: missing_ids`, proving the dev function now takes the MLS route without addressing any
+user or provider. The historical failed events were **not** replayed. This does not prove that
+FCM accepted a real send, Android displayed it, or APNs is configured/delivered; no iOS token or
+APNs secret is recorded on this dev project. When Android is foregrounded, the service
+intentionally suppresses OS push in favor of in-app announcements; an open conversation is
+also suppressed by the in-app notification center. The center now reads BOTH direct and group
+lists and opens each candidate with the chat lists' owner-bound native MLS preview opener; it
+never turns an unauthenticated relay preview into an MLS banner. Stale server activity is used
+only to avoid opening old chats on each signal; a recent candidate still requires authenticated
+native content. One unreadable conversation or failed list RPC does not silence the others.
+New common Kotlin tests for foreground announcements, locked vaults, stale rows and account
+switching are written but could not be run in this environment (no JDK/Gradle). Desktop has no
+push-provider token and uses its own local notification path when the window is not focused.
+Foreground banners and real-device background FCM/APNs display remain unverified.
+
+Manual source/artifact check, without a CI/CD pipeline or real push providers:
+
+```sh
+npm exec --yes --package=esbuild@0.25.12 -- esbuild supabase/functions/send-push/index.ts --bundle --platform=browser --format=esm --target=es2022 --minify --legal-comments=none --outfile=.arena/send-push.bundle.js
+node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
+SEND_PUSH_BUNDLE=.arena/send-push.bundle.js node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
+node --experimental-transform-types supabase/functions/send-push/provider_errors.test.mjs
+```
+
+The Node-only source and bundle tests exercise a generic MLS payload to a fake FCM endpoint,
+plus silent-action/read suppression. The provider-error test confirms that fake tokens/response
+bodies do not enter Edge logs. `.arena/` is temporary and must never be committed. Building a
+bundle locally does not deploy it; a manual dev Edge deployment and a safe trigger-path readback
+are separate steps. Do not send test notifications to users or replay previous pg_net jobs.
+
 - `20261211120000_mls_key_package_availability.sql`: an authenticated installation can count
   its unclaimed, unexpired KeyPackages and confirm the exact public ref/wire/expiry after a lost
   publish response, even if one was subsequently claimed. No other installation can inspect
