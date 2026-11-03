@@ -92,11 +92,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         if (isMlsAction) {
             val boundary = intent.mlsBoundary(conversationId) ?: return
             if (text.isEmpty()) {
-                notifications.refresh(conversationId)
+                notifications.refresh(conversationId, expectedMls = boundary)
                 return
             }
             if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) {
-                notifications.refresh(conversationId)
+                notifications.refresh(conversationId, expectedMls = boundary)
                 toast(context, R.string.notification_mls_reply_failed)
                 return
             }
@@ -106,7 +106,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 is AppResult.Success -> {
                     // Do not echo the submitted plaintext into the panel: the preview preference
                     // could have changed since it was posted. The native outbox owns the reply.
-                    notifications.refresh(conversationId)
+                    notifications.refresh(conversationId, expectedMls = boundary)
                     toast(context, R.string.notification_reply_queued)
                     if (boundary.matches(notifications.thread(conversationId), AndroidPushSession.currentOwnerIdOrNull())) {
                         when (actions.markRead(ConversationId(conversationId), MessageId(boundary.messageId),
@@ -120,7 +120,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
                 }
                 is AppResult.Failure -> {
-                    notifications.refresh(conversationId)
+                    notifications.refresh(conversationId, expectedMls = boundary)
                     toast(context, R.string.notification_mls_reply_failed)
                 }
             }

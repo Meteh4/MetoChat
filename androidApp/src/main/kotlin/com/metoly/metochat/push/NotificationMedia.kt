@@ -19,8 +19,6 @@ import com.metoly.metochat.core.model.media.MlsMediaPath
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -91,7 +89,9 @@ internal class NotificationMedia(private val context: Context) {
         if (payload.isMls) return null
         payload.stickerId?.let { return bundledSticker(it) }
         val path = payload.attachmentPath ?: return null
-        val messageId = payload.messageId ?: path.hashCode().toString()
+        // Legacy wire IDs are provider-controlled. Never use one as a filesystem path segment.
+        val messageId = payload.messageId?.takeIf(SAFE_LEGACY_MESSAGE_ID::matches)
+            ?: path.hashCode().toString()
         val name = "media_$messageId"
         NotificationImages.cached(context, name)?.let { return NotificationImages.uriFor(context, it) }
         val maxSize = if (payload.messageKind == "sticker") STICKER_PX else PICTURE_PX
@@ -107,7 +107,7 @@ internal class NotificationMedia(private val context: Context) {
         ownerId: String, conversationId: String, messageId: String, deliveryOrder: Long,
     ): MlsNotificationPicture? {
         if (deliveryOrder <= 0 || AndroidPushSession.currentOwnerIdOrNull() != ownerId) return null
-        val name = mlsCacheName(ownerId, conversationId, messageId, deliveryOrder)
+        val name = MlsNotificationCacheNames.forDelivery(ownerId, conversationId, messageId, deliveryOrder)
         return try {
             val bitmap = when {
                 preview.bundledStickerId != null -> BUNDLED_STICKERS[preview.bundledStickerId]
@@ -153,22 +153,6 @@ internal class NotificationMedia(private val context: Context) {
         if (name != null) NotificationImages.delete(context, name)
     }
 
-    /** No routing ID, media key, filename or caption appears in the cache basename. */
-    private fun mlsCacheName(ownerId: String, conversationId: String,
-        messageId: String, order: Long): String {
-        // A new nonce keeps two simultaneous deliveries of the same push from deleting each
-        // other's image when one is canceled; the basename still discloses no IDs or keys.
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("$ownerId/$conversationId/$messageId/$order/${UUID.randomUUID()}".toByteArray())
-        return buildString {
-            append("mls_")
-            for (byte in digest) {
-                append(HEX[(byte.toInt() ushr 4) and 15])
-                append(HEX[byte.toInt() and 15])
-            }
-        }
-    }
-
     private fun bundledSticker(id: String): Uri? {
         val resId = BUNDLED_STICKERS[id] ?: return null
         val name = "sticker_$id"
@@ -212,7 +196,7 @@ internal class NotificationMedia(private val context: Context) {
 
     private companion object {
         private val MLS_RASTER_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
-        private const val HEX = "0123456789abcdef"
+        private val SAFE_LEGACY_MESSAGE_ID = Regex("[A-Za-z0-9_-]{1,80}")
         const val AVATAR_PX = 192
         const val PICTURE_PX = 1280
         const val STICKER_PX = 512

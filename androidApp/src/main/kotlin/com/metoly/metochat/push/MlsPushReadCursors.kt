@@ -13,6 +13,8 @@ import com.metoly.metochat.core.domain.notification.NotificationReadOrder
  * cursor is monotonic, so keep the maximum in app-private preferences. No decrypted content, MLS
  * keys, filenames or server-readable preview are stored. The preferences file is excluded from
  * Android backup/transfer and cleared at sign-out; IDs are additionally scoped to the owner.
+ * The same excluded preferences carry an owner marker so a cold FCM process can distinguish an
+ * older account's unowned social/legacy notifications from a fresh owner's MLS alert.
  *
  * All callers hold ConversationNotifications.threadLock. Use commit(), not apply(): the silent
  * push may be followed by process death before an out-of-order alert arrives.
@@ -41,6 +43,28 @@ internal class MlsPushReadCursors(context: Context) {
             .getOrDefault(false)
     }
 
+    /** The last signed-in owner observed by notification housekeeping, not an auth credential. */
+    fun observedOwner(): String? = runCatching {
+        preferences.getString(OWNER_KEY, null)?.takeIf(::valid)
+    }.getOrNull()
+
+    /** Forget prior owners without erasing an order already confirmed for this new account.
+     * Commit the marker alongside the pruning, under the notification lock. */
+    fun retainOwner(ownerId: String): Boolean {
+        if (!valid(ownerId)) return false
+        val retained = runCatching {
+            val foreign = preferences.all.keys.filterNot {
+                it == OWNER_KEY || it.startsWith("$ownerId/")
+            }
+            if (foreign.isEmpty() && observedOwner() == ownerId) true else preferences.edit().apply {
+                foreign.forEach { remove(it) }
+                putString(OWNER_KEY, ownerId)
+            }.commit()
+        }.getOrDefault(false)
+        if (!retained) log.w { "Could not persist MLS notification owner/read boundaries" }
+        return retained
+    }
+
     fun clear() {
         if (!preferences.edit().clear().commit()) {
             log.w { "Could not clear MLS notification read boundaries on sign-out" }
@@ -53,6 +77,7 @@ internal class MlsPushReadCursors(context: Context) {
 
     companion object {
         private const val FILE = "metochat.mls.push_read"
+        private const val OWNER_KEY = "notification_owner"
         private val UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
     }
 }

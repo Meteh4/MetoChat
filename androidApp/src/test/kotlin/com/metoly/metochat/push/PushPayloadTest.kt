@@ -114,6 +114,20 @@ class PushPayloadTest {
     }
 
     @Test
+    fun firstReleaseChatAlertsRejectMissingOrUnknownProtocolMarkers() {
+        for (type in listOf(PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION)) {
+            assertFalse(PushPayload(mapOf("type" to type, "body" to "provider text"))
+                .mayShowInFirstRelease())
+            assertFalse(PushPayload(mapOf("type" to type, "protocol" to "unknown"))
+                .mayShowInFirstRelease())
+            assertTrue(PushPayload(mapOf("type" to type, "protocol" to "mls"))
+                .mayShowInFirstRelease())
+        }
+        assertTrue(PushPayload(mapOf("type" to PushPayload.TYPE_FRIEND_REQUEST))
+            .mayShowInFirstRelease())
+    }
+
+    @Test
     fun remoteReadAndMlsAlertOrdersMustBePositiveAndFitALong() {
         val read = PushPayload(mapOf("type" to "conversation_read", "protocol" to "mls",
             "conversation_id" to conversation, "read_delivery_order" to "8"))

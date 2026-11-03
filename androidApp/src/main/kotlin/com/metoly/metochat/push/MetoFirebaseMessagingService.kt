@@ -55,6 +55,12 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
             log.w { "FCM delivered a message without a type; nothing can be shown." }
             return
         }
+        // First-release chat alerts are MLS-only. A missing/unknown protocol must never cause a
+        // sealed chat event from an older worker to enter the legacy provider-text/image route.
+        if (!payload.mayShowInFirstRelease()) {
+            log.w { "Dropped a chat push without an MLS protocol marker." }
+            return
+        }
         // A device token may still receive an old account's queued push after sign-out or account
         // switch. The service-role recipient marker and the published local owner must both match;
         // an older MLS push without the marker is deliberately dropped, not assigned to this owner.

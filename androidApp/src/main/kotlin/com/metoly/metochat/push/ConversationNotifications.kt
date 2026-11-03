@@ -31,9 +31,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * "Reply" field and a "Mark as read" button. A newer message of the same chat joins the thread
  * instead of replacing it; a reply typed in the panel joins it as "You".
  *
- * Posting is two-phase so a message is on screen at once: first with what is on disk (a lettered
- * disc when the avatar was never seen), then again, silently, with the avatar and the picture once
- * they are fetched. Both are the same notification (same tag), so the user sees one entry change.
+ * Posting is immediate with a cached/lettered avatar. Legacy media may add a silent second pass;
+ * MLS only does so when an owner-bound native image was actually opened. Both posts have the same
+ * tag, so the user sees one entry change rather than a duplicate alert.
  */
 internal class ConversationNotifications(private val context: Context) {
 
@@ -41,6 +41,7 @@ internal class ConversationNotifications(private val context: Context) {
     private val manager = NotificationManagerCompat.from(context)
     private val media = NotificationMedia(context)
     private val summary = NotificationSummary(context)
+    private val readCursors = MlsPushReadCursors(context)
 
     /** Shows the message; `false` when the user hides this kind of notification. */
     suspend fun show(
@@ -54,37 +55,46 @@ internal class ConversationNotifications(private val context: Context) {
         val quickAvatar = media.cachedAvatar(senderName, payload.senderAvatarUrl) ?: media.placeholderAvatar(senderName)
         if (!post(thread, payload, Parts(senderName, quickAvatar), alert = true, mlsOwnerId = mlsOwnerId)) return false
 
-        var pendingMlsCacheName: String? = null
+        if (thread.isMls) {
+            // The native opener already waited for this owner and checked current preview consent.
+            // Generic/text/audio alerts have no raster: avoid a redundant session wait and repost.
+            val image = mlsPreview?.takeIf { it.picture != null || it.bundledStickerId != null }
+            val ownerId = mlsOwnerId ?: return true
+            val messageId = thread.lastMessageId ?: return true
+            val order = thread.deliveryOrder ?: return true
+            if (image == null) return true
+            var preparedName: String? = null
+            val opened = withTimeoutOrNull(ENRICH_TIMEOUT) {
+                media.mlsPicture(image, ownerId, thread.conversationId, messageId, order)
+                    .also { preparedName = it?.cacheName }
+            }
+            if (opened == null) {
+                // Cancellation just after the PNG was written must not strand an unposted copy.
+                media.discardMlsPicture(preparedName)
+                return true
+            }
+            if (!post(thread, payload, Parts(senderName, quickAvatar, opened.uri),
+                    alert = false, mlsOwnerId = ownerId)
+            ) media.discardMlsPicture(opened.cacheName)
+            return true
+        }
+
         val rich = withTimeoutOrNull(ENRICH_TIMEOUT) {
             coroutineScope {
                 val avatar = async { media.avatar(senderName, payload.senderAvatarUrl) }
                 val hasSession = async { AndroidPushSession.awaitSession(SESSION_TIMEOUT) }
-                val picture = async {
-                    if (!hasSession.await()) null else if (thread.isMls) {
-                        if (mlsOwnerId == null || mlsPreview == null || thread.lastMessageId == null ||
-                            thread.deliveryOrder == null
-                        ) null else media.mlsPicture(mlsPreview, mlsOwnerId,
-                            thread.conversationId, thread.lastMessageId, thread.deliveryOrder)
-                            .also { pendingMlsCacheName = it?.cacheName }
-                    } else media.picture(payload)?.let { MlsNotificationPicture(it, "") }
-                }
+                val picture = async { if (hasSession.await()) media.picture(payload) else null }
                 val photo = async {
-                    if (thread.isGroup && !thread.isMls && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
+                    if (thread.isGroup && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
                 }
-                val opened = picture.await()
-                Parts(senderName, avatar.await(), opened?.uri, photo.await(), opened?.cacheName)
+                Parts(senderName, avatar.await(), picture.await(), photo.await())
             }
         }
         if (rich == null) {
-            // The image may have finished just as another child timed out; do not leave its
-            // plaintext thumbnail on disk when no notification could adopt it.
-            media.discardMlsPicture(pendingMlsCacheName)
             log.w { "The avatar and the picture were not fetched within $ENRICH_TIMEOUT; the first post stays." }
             return true
         }
-        if (!post(thread, payload, rich, alert = false, mlsOwnerId = mlsOwnerId)) {
-            media.discardMlsPicture(rich.mlsCacheName)
-        }
+        post(thread, payload, rich, alert = false, mlsOwnerId = mlsOwnerId)
         return true
     }
 
@@ -110,8 +120,13 @@ internal class ConversationNotifications(private val context: Context) {
 
     /** Posts the thread of [conversationId] again as it is; ends the panel's "sending" spinner. */
     @SuppressLint("MissingPermission") // It is already in the panel: the permission was there.
-    fun refresh(conversationId: String) = synchronized(threadLock) {
+    fun refresh(conversationId: String, expectedMls: MlsNotificationActionBoundary? = null) = synchronized(threadLock) {
         val posted = active(conversationId) ?: return@synchronized
+        val thread = ConversationThread.from(posted.notification) ?: return@synchronized
+        if (!NotificationChannels.canNotify(context, thread.channelId)) return@synchronized
+        if (thread.isMls) {
+            if (expectedMls?.matches(thread, AndroidPushSession.currentOwnerIdOrNull()) != true) return@synchronized
+        } else if (expectedMls != null) return@synchronized
         runCatching { manager.notify(conversationId, ID_CONVERSATION, posted.notification) }
     }
 
@@ -135,7 +150,7 @@ internal class ConversationNotifications(private val context: Context) {
         // arrive after this process is killed; the durable boundary then suppresses that alert.
         if (isMlsRead) {
             if (mlsOwnerId == null || AndroidPushSession.currentOwnerIdOrNull() != mlsOwnerId ||
-                !MlsPushReadCursors(context).record(mlsOwnerId, conversationId, readOrder)
+                !readCursors.record(mlsOwnerId, conversationId, readOrder)
             ) return@synchronized
         }
         val posted = active(conversationId) ?: return@synchronized
@@ -150,28 +165,94 @@ internal class ConversationNotifications(private val context: Context) {
         dismiss(conversationId)
     }
 
-    /** A process may start for another owner while an older owner's panel alert still exists. */
-    fun hasForeignMls(ownerId: String): Boolean = synchronized(threadLock) {
-        runCatching { manager.activeNotifications }.getOrDefault(emptyList()).any { posted ->
-            posted.id == ID_CONVERSATION &&
-                ConversationThread.from(posted.notification)?.let { it.isMls && it.mlsOwnerId != ownerId } == true
+    /** Account switches are serialized with posts and read commits. Never call cancelAll() for a
+     * new signed-in owner: it could erase their newly posted alert and confirmed read boundary. */
+    fun reconcileOwner(ownerId: String, ownerChanged: Boolean): Unit = synchronized(threadLock) {
+        if (ownerId.isBlank() || AndroidPushSession.currentOwnerIdOrNull()?.let { it != ownerId } == true) {
+            return@synchronized
         }
+        val observedOwner = readCursors.observedOwner()
+        val posted = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+        val current = posted.filter { it.id == ID_CONVERSATION }
+        val ownMls = current.filter {
+            ConversationThread.from(it.notification)?.let { thread ->
+                thread.isMls && thread.mlsOwnerId == ownerId
+            } == true
+        }
+        val foreign = current.filter {
+            ConversationThread.from(it.notification)?.let { thread ->
+                thread.isMls && thread.mlsOwnerId != ownerId
+            } == true
+        }
+        if (ownerChanged || observedOwner != ownerId || foreign.isNotEmpty()) {
+            // A persisted owner mismatch also catches an FCM-only cold start. An absent marker
+            // (e.g. an app upgrade) treats all unowned social/legacy alerts as unknown, not safe.
+            // Preserve only provably current-owner MLS threads.
+            val obsolete = posted.filterNot { item ->
+                item.id == ID_CONVERSATION && ConversationThread.from(item.notification)?.let {
+                    it.isMls && it.mlsOwnerId == ownerId
+                } == true
+            }
+            obsolete.forEach { old ->
+                MessagingStyle.extractMessagingStyleFromNotification(old.notification)?.messages
+                    ?.forEach { NotificationImages.deleteReferencedMls(context, it.dataUri) }
+                runCatching {
+                    if (old.tag == null) manager.cancel(old.id)
+                    else manager.cancel(old.tag, old.id)
+                }.onFailure { log.w { "Could not remove a prior owner's notification" } }
+            }
+            // Names are owner-scoped, so even a PNG being written between the quick and rich
+            // posts survives. Preserve published images made by an older build without an owner
+            // prefix, but remove all other old/unknown cached pictures on a detected switch.
+            NotificationImages.retainOwner(context, ownerId, ownMls.flatMap { own ->
+                MessagingStyle.extractMessagingStyleFromNotification(own.notification)
+                    ?.messages?.map { it.dataUri }.orEmpty()
+            })
+            ConversationShortcuts.removeAll(context)
+            // The retained notifications still name a shortcut. Restore their current-owner
+            // conversation entries so Android's conversation section/Reply UX stays intact.
+            ownMls.forEach { own ->
+                val thread = ConversationThread.from(own.notification) ?: return@forEach
+                val sender = MessagingStyle.extractMessagingStyleFromNotification(own.notification)
+                    ?.messages?.lastOrNull()?.person
+                ConversationShortcuts.push(context, thread.conversationId,
+                    thread.title ?: sender?.name?.toString().orEmpty().ifBlank {
+                        context.getString(R.string.app_name)
+                    }, icon = null, person = sender.takeUnless { thread.isGroup },
+                    deepLink = thread.deepLink)
+            }
+            summary.update(ownerId = ownerId)
+        }
+        readCursors.retainOwner(ownerId)
+    }
+
+    /** A delayed sign-out callback cannot clear a new owner's alert or read cursor. */
+    fun cancelIfNoOwner() = synchronized(threadLock) {
+        if (AndroidPushSession.currentOwnerIdOrNull() == null) cancelAll()
     }
 
     /** Clears everything of this account (sign-out): the panel, the shortcuts, the cached pictures. */
     fun cancelAll() = synchronized(threadLock) {
-        MlsPushReadCursors(context).clear()
+        readCursors.clear()
         manager.cancelAll()
         ConversationShortcuts.removeAll(context)
         NotificationImages.clear(context)
     }
 
     private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean, mlsOwnerId: String?): Boolean = synchronized(threadLock) {
+        // The user can disable the channel while the raster is being downloaded. A silent rich
+        // update must then be refused, and the caller removes its unused local thumbnail.
+        if (!NotificationChannels.canNotify(context, thread.channelId)) return@synchronized false
         if (thread.isMls && (mlsOwnerId == null || payload.mlsRecipientId != mlsOwnerId ||
                 AndroidPushSession.currentOwnerIdOrNull() != mlsOwnerId ||
-                !MlsPushReadCursors(context).mayShow(mlsOwnerId, thread.conversationId, thread.deliveryOrder)
+                !readCursors.mayShow(mlsOwnerId, thread.conversationId, thread.deliveryOrder)
             )
         ) return@synchronized false
+        // FCM may beat the asynchronous auth observer after a cold account switch. Remove an
+        // older owner's alert under the same lock BEFORE this owner's first quick post.
+        if (alert && thread.isMls && mlsOwnerId != null) {
+            reconcileOwner(mlsOwnerId, ownerChanged = false)
+        }
         val existing = active(thread.conversationId)?.notification
         val previous = existing?.let(ConversationThread::from)
         // FCM may deliver alerts out of order. Once a known MLS delivery is posted, an older or
@@ -233,7 +314,7 @@ internal class ConversationNotifications(private val context: Context) {
             deepLink = thread.deepLink,
         )
         if (!notify(thread, notification)) return@synchronized false
-        summary.update(payload.badge)
+        summary.update(payload.badge, ownerId = mlsOwnerId.takeIf { thread.isMls })
         true
     }
 
@@ -327,7 +408,6 @@ internal class ConversationNotifications(private val context: Context) {
         val avatar: Bitmap?,
         val picture: Uri? = null,
         val groupPhoto: Bitmap? = null,
-        val mlsCacheName: String? = null,
     )
 
     companion object {

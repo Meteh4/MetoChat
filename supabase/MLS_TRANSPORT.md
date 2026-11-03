@@ -97,8 +97,18 @@ decodes it to a bounded thumbnail, and silently updates the SAME still-active no
 a hash-named PNG through its notification FileProvider. Provider `attachment_path`, key, media
 metadata and caption never enter this path. The PNG is local plaintext available to Android's
 notification panel when the user permits previews; unused images are removed after canceled
-updates, the cache is cleared on sign-out or a detected account switch, and older entries are
-pruned after two days. Neither FCM/APNs nor Storage receives the decrypted image or caption.
+updates, the cache is cleared on sign-out or reconciled against the new owner on a detected
+account switch, and older entries are pruned after two days. Opaque owner-scoped names allow
+old/unknown cache files to be deleted without racing a current owner's pending thumbnail;
+published old-format files survive only when referenced by that owner's active notification.
+The backup-excluded read-cursor preferences also remember the last notification owner so a
+cold FCM process can reconcile old unowned alerts before posting a new owner's MLS message;
+sign-out clears that marker. Text/audio/generic MLS alerts now stay at their first post instead
+of waiting for an unnecessary second one. Rich image posts also recheck the channel, owner and
+active message/order. First-release Android message/mention pushes without an explicit MLS
+protocol marker are dropped, not passed to the legacy provider-text/image notification path;
+social alerts and legacy read/clear cleanup remain separate. Neither FCM/APNs nor Storage
+receives the decrypted image or caption.
 The separate Reply button queues an MLS-only owner-bound outbox delivery and refuses any later
 legacy routing; it does not echo the typed plaintext back into the panel after consent may have
 changed. Mark as read checks the exact owner/message/order against native protected history and

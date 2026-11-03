@@ -31,6 +31,9 @@ internal class PushPayload(private val data: Map<String, String>) {
     /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
     val protocol: String? get() = text("protocol")
     val isMls: Boolean get() = protocol == "mls"
+    /** First-release chat alerts cannot interpret an absent/unknown protocol as plaintext. */
+    fun mayShowInFirstRelease(): Boolean =
+        (type != TYPE_MESSAGE && type != TYPE_MENTION) || isMls
     /** Server-derived target for this installation, used only to scope MLS push state. */
     val mlsRecipientId: String? get() = if (isMls) text("recipient_id")?.takeIf(MLS_UUID::matches) else null
 

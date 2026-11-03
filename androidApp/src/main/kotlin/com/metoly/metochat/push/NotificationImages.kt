@@ -20,6 +20,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * Bitmaps for the notification panel: decoding within a size budget, round avatars, a lettered
@@ -32,7 +33,7 @@ internal object NotificationImages {
     private const val MAX_FILE_AGE_MILLIS = 2L * 24 * 60 * 60 * 1000
     private const val MAX_SOURCE_EDGE = 32_768
     private const val MAX_DECODE_PIXELS = 4_000_000L
-    private val MLS_CACHE_NAME = Regex("mls_[0-9a-f]{64}")
+    private val SAFE_CACHE_NAME = Regex("[A-Za-z0-9_-]{1,100}")
 
     private val AVATAR_COLOURS = intArrayOf(
         0xFF4C56AF.toInt(), 0xFF00897B.toInt(), 0xFFD81B60.toInt(), 0xFF6D4C41.toInt(),
@@ -105,17 +106,24 @@ internal object NotificationImages {
 
     /** Writes [bitmap] as PNG into the notification cache and returns the file. */
     fun write(context: Context, name: String, bitmap: Bitmap): File {
+        require(SAFE_CACHE_NAME.matches(name)) { "Invalid notification cache name" }
         val dir = directory(context)
         val file = File(dir, "$name.png")
         val temp = File.createTempFile("$name.", ".tmp", dir)
         try {
-            FileOutputStream(temp).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            FileOutputStream(temp).use {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                    throw IOException("Notification PNG encoding failed")
+                }
+            }
             if (!temp.renameTo(file)) {
                 temp.copyTo(file, overwrite = true)
                 temp.delete()
             }
         } catch (error: Throwable) {
             temp.delete()
+            // MLS names contain a fresh nonce; no published alert could still own a partial file.
+            if (MlsNotificationCacheNames.isMls(name)) file.delete()
             throw error
         }
         return file
@@ -123,11 +131,41 @@ internal object NotificationImages {
 
     /** The cached file [name], or `null` when it is not there. */
     fun cached(context: Context, name: String): File? =
-        File(directory(context), "$name.png").takeIf { it.isFile && it.length() > 0 }
+        name.takeIf(SAFE_CACHE_NAME::matches)
+            ?.let { File(directory(context), "$it.png") }
+            ?.takeIf { it.isFile && it.length() > 0 }
 
     /** Drop a picture prepared for a notification that was dismissed or changed owner mid-load. */
     fun delete(context: Context, name: String) {
-        if (name.matches(MLS_CACHE_NAME)) File(directory(context), "$name.png").delete()
+        if (MlsNotificationCacheNames.isMls(name)) File(directory(context), "$name.png").delete()
+    }
+
+    /** Delete only this app's hash-named MLS thumbnail, never an arbitrary provider URI. */
+    fun deleteReferencedMls(context: Context, uri: Uri?) {
+        val name = referencedMlsName(context, uri) ?: return
+        delete(context, name)
+    }
+
+    /** Account switches erase old/unknown pictures without racing a new owner's in-flight PNG.
+     * Keep the current owner's already published old-format images across an app upgrade. */
+    fun retainOwner(context: Context, ownerId: String, displayedUris: List<Uri?>) {
+        val displayed = displayedUris.mapNotNull { referencedMlsName(context, it) }
+            .map { "$it.png" }.toSet()
+        val prefix = MlsNotificationCacheNames.ownerPrefix(ownerId)
+        directory(context).listFiles()?.forEach { file ->
+            if (file.name !in displayed && !(file.name.startsWith(prefix) &&
+                    MlsNotificationCacheNames.belongsToOwner(file.name, ownerId))) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun referencedMlsName(context: Context, uri: Uri?): String? {
+        if (uri?.scheme != "content" || uri.authority != NotificationFileProvider.authority(context) ||
+            uri.pathSegments.firstOrNull() != CACHE_DIRECTORY) return null
+        val fileName = uri.lastPathSegment ?: return null
+        return fileName.takeIf { it.endsWith(".png") }?.removeSuffix(".png")
+            ?.takeIf(MlsNotificationCacheNames::isMls)
     }
 
     /** A content URI for [file] that the notification panel may read. */

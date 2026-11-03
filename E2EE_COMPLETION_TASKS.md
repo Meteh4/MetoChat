@@ -982,6 +982,22 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       order persists the local read cursor and dismisses the alert. The legacy read queue is not
       used. Native, policy and repository regressions are written but NOT run; offline read errors,
       action latency, send/receive/display and device UX remain OPEN.
+    - [x] **Code written (2026-11-03; Kotlin/Android tests NOT run):** MLS text/audio and generic
+      alerts no longer wait for another session or repost the unchanged notification; only a
+      native-opened, consented raster triggers a bounded silent thumbnail update. The channel,
+      owner and active message/order are rechecked before that update or a Reply refresh. The PNG
+      cache now has an opaque owner namespace so old-account cleanup removes orphan thumbnails
+      without deleting a newly signed-in owner's in-flight/published image; old-format images are
+      retained only while referenced by a current-owner notification. Account reconciliation also
+      preserves the new owner's confirmed read cursors/alerts and restores their shortcuts, while
+      discarding unowned older social/legacy alerts on a detected switch. The non-backed-up cursor
+      preferences now persist the observed owner so an FCM-only cold start or missing prior marker
+      reconciles unowned alerts before a new MLS post; sign-out clears it. Pure cache-name tests
+      were added but NOT run; cold-start/order races, OS panel behavior, read/reply buttons and
+      real image display still need device acceptance. First-release Android chat pushes without
+      an explicit MLS protocol marker are now rejected rather than entering the legacy provider
+      text/image route; social alerts and legacy read/clear cleanup are unchanged. A payload
+      regression was added but not run.
     - [x] **Code written (Kotlin tests not run):** the widget publisher now clears the previous
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar
