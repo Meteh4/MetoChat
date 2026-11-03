@@ -39,6 +39,12 @@ public interface MlsEpochCommitRemoteDataSource {
         beforeCommitId: String? = null, limit: Int = 50,
     ): List<MlsEpochWelcomeDto>
 
+    /** Returns no boundary unless THIS account's server exit predates its exact pending
+     * KeyPackage-backed Welcome. An omitted implementation cannot replace an old native group. */
+    public suspend fun rejoinExitBoundary(
+        recipientDeviceId: String, conversationId: String, commitId: String, packageRef: String,
+    ): MlsGroupExitBoundaryDto? = null
+
     /** Only an unacknowledged retained installation may enumerate its pending Commit IDs.
      * Fetch signed bytes via [eventsAfter]; this metadata NEVER authorizes an ACK or send. */
     public suspend fun pendingCommitInbox(

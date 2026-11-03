@@ -15,7 +15,7 @@ use crate::{application::{ApplicationCursor, ApplicationDelivery, ApplicationErr
     membership::{MembershipDelivery, MembershipError, MembershipIntent, MembershipOutcome,
         PreparedMembership}, ffi::MlsPublicBuffer, format_uuid,
     initial::{BootstrapError, ClaimedPackage, Member, PackageTarget, PreparedWelcome},
-    title_intent::{GroupTitleIntent, TitleIntentError}, valid_device_id,
+    rejoin::ExitBoundary, title_intent::{GroupTitleIntent, TitleIntentError}, valid_device_id,
     verification::{DeviceVerification, IdentityCheckError}, MlsDeviceStore};
 
 const OK: i32 = 0;
@@ -109,7 +109,7 @@ enum SessionOperation {
         roster: Vec<WireMember>, claimed: Vec<ClaimedWire> },
     LoadInitial { conversation_id: String },
     AcceptInitial { welcome: ReceivedWelcome },
-    AcceptEpochWelcome { welcome: ReceivedEpochWelcome },
+    AcceptEpochWelcome { welcome: ReceivedEpochWelcome, exit_boundary: Option<ExitBoundary> },
     UnackedEpochWelcomes,
     MarkEpochWelcomeAcknowledged { conversation_id: String, commit_id: String },
     HasGroup { conversation_id: String },
@@ -360,7 +360,7 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
                 &b64(&welcome.welcome_wire, 262_144)?).map_err(bootstrap_status)?;
             Ok(json!({"joined":true,"already_stored":applied == crate::initial::JoinOutcome::AlreadyStored}))
         }
-        SessionOperation::AcceptEpochWelcome { welcome } => {
+        SessionOperation::AcceptEpochWelcome { welcome, exit_boundary } => {
             if welcome.created_at.is_empty() || welcome.acknowledged_at.as_deref() == Some("") {
                 return Err(INVALID);
             }
@@ -379,7 +379,8 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
                 own_package_ref: b64_fixed(&welcome.package_ref)?, welcome_wire: &wire,
                 wire_version: welcome.wire_version, delivery_order: welcome.delivery_order,
             };
-            let joined = store.accept_epoch_welcome(&row).map_err(epoch_join_status)?;
+            let joined = store.accept_epoch_welcome_with_exit(&row, exit_boundary)
+                .map_err(epoch_join_status)?;
             Ok(json!({"joined":true,"already_stored":joined == crate::initial::JoinOutcome::AlreadyStored}))
         }
         SessionOperation::UnackedEpochWelcomes => Ok(Value::Array(store.unacked_epoch_welcomes()

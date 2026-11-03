@@ -424,6 +424,10 @@ fn historical_ciphertext_remains_bound_to_old_signed_roster_after_device_removal
         Some(ApplicationError::StaleEpoch));
 }
 
+mod rejoin_tests {
+    include!("rejoin_tests.rs");
+}
+
 #[test]
 fn changed_sender_key_or_delivery_order_cannot_replay_the_signed_transition() {
     let fixture = Fixture::new();

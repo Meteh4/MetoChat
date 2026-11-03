@@ -183,7 +183,9 @@ impl MlsDeviceStore {
         }
         let competing: i64 = self.connection().query_row(
             "select exists(select 1 from mls_rotation_outbox where conversation_id=?1 and
-                 activation_confirmed=0) + exists(select 1 from mls_rotation_outbox where
+                 activation_confirmed=0 and from_epoch>=coalesce((select max(to_epoch)
+                     from mls_rejoin_welcome_inbox where conversation_id=?1),1)) +
+                 exists(select 1 from mls_rotation_outbox where
                  conversation_id=?1 and from_epoch=?2) +
                  exists(select 1 from mls_membership_inbox where conversation_id=?1 and
                  from_epoch=?2)",
@@ -209,6 +211,8 @@ impl MlsDeviceStore {
                 i.to_roster from mls_membership_intent i
                 left join mls_membership_outbox o on o.commit_id=i.commit_id
                 where i.conversation_id=?1 and
+                    i.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=?1),1) and
                     (o.commit_id is null or o.activation_confirmed=0)
                 order by i.from_epoch desc limit 1",
             params![conversation.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,
@@ -234,7 +238,9 @@ impl MlsDeviceStore {
             let mut stmt = self.connection().prepare(
                 "select i.conversation_id from mls_membership_intent i
                  left join mls_membership_outbox o on o.commit_id=i.commit_id
-                 where o.commit_id is null or o.activation_confirmed=0
+                 where i.from_epoch>=coalesce((select max(to_epoch)
+                     from mls_rejoin_welcome_inbox where conversation_id=i.conversation_id),1)
+                   and (o.commit_id is null or o.activation_confirmed=0)
                  order by i.conversation_id,i.from_epoch")?;
             let collected = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -358,6 +364,8 @@ impl MlsDeviceStore {
                 "select from_roster,to_roster,recipients,wire,commit_id,welcome_wire,
                  group_id,from_epoch,from_revision,to_revision
                  from mls_membership_outbox where conversation_id=?1 and activation_confirmed=0
+                   and from_epoch>=coalesce((select max(to_epoch)
+                       from mls_rejoin_welcome_inbox where conversation_id=?1),1)
                  order by from_epoch desc limit 1",
                 params![conversation.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,
                     r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
@@ -454,6 +462,8 @@ impl MlsDeviceStore {
             "select exists(select 1 from mls_rotation_inbox where conversation_id=?1 and
                 (from_epoch=?2 or delivery_order=?3)) +
                 exists(select 1 from mls_epoch_welcome_inbox where conversation_id=?1 and
+                delivery_order=?3) +
+                exists(select 1 from mls_rejoin_welcome_inbox where conversation_id=?1 and
                 delivery_order=?3) +
                 exists(select 1 from mls_receive_inbox where conversation_id=?1 and
                 (message_id=?4 or delivery_order=?3)) +
@@ -621,8 +631,10 @@ impl MlsDeviceStore {
         let ids = {
             let mut stmt = self.connection().prepare(
                 "select conversation_id,commit_id,group_id,from_epoch,to_revision,to_roster,
-                    delivery_order from mls_membership_inbox where receipt_acked=0
-                    order by rowid")?;
+                    delivery_order from mls_membership_inbox i where i.receipt_acked=0 and
+                    i.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=i.conversation_id),1)
+                    order by i.rowid")?;
             let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?)))?

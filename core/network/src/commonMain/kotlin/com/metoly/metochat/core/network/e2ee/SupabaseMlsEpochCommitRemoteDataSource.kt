@@ -96,6 +96,16 @@ internal class SupabaseMlsEpochCommitRemoteDataSource(
             put("p_limit", limit)
         }).decodeList<MlsEpochWelcomeDto>()
 
+    override suspend fun rejoinExitBoundary(
+        recipientDeviceId: String, conversationId: String, commitId: String, packageRef: String,
+    ): MlsGroupExitBoundaryDto? =
+        supabase.postgrest.rpc("get_mls_group_rejoin_exit_boundary", buildJsonObject {
+            put("p_recipient_device_id", recipientDeviceId)
+            put("p_conversation_id", conversationId)
+            put("p_commit_id", commitId)
+            put("p_package_ref", packageRef)
+        }).decodeList<MlsGroupExitBoundaryDto>().singleOrNull()
+
     override suspend fun pendingCommitInbox(
         recipientDeviceId: String, beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int,
     ): List<MlsPendingCommitInboxDto> {

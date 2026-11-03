@@ -12,6 +12,7 @@ import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsGroupExitBoundaryDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
@@ -470,6 +471,16 @@ internal class NativeMlsSessionAdapter(
 
     override suspend fun acceptEpochWelcome(
         ownerId: String, recipientDeviceId: String, welcome: MlsEpochWelcomeDto,
+    ): Boolean = acceptEpochWelcomeWithExit(ownerId, recipientDeviceId, welcome, null)
+
+    override suspend fun acceptRejoinEpochWelcome(
+        ownerId: String, recipientDeviceId: String, welcome: MlsEpochWelcomeDto,
+        exit: MlsGroupExitBoundaryDto,
+    ): Boolean = acceptEpochWelcomeWithExit(ownerId, recipientDeviceId, welcome, exit)
+
+    private suspend fun acceptEpochWelcomeWithExit(
+        ownerId: String, recipientDeviceId: String, welcome: MlsEpochWelcomeDto,
+        exit: MlsGroupExitBoundaryDto?,
     ): Boolean {
         ensureOwner(ownerId)
         if (welcome.toRoster.count { it.userId == ownerId && it.deviceId == recipientDeviceId } != 1 ||
@@ -477,6 +488,9 @@ internal class NativeMlsSessionAdapter(
         ) return false
         val result = request(ownerId, "accept_epoch_welcome") {
             put("welcome", json.encodeToJsonElement(MlsEpochWelcomeDto.serializer(), welcome))
+            if (exit != null) put("exit_boundary", json.encodeToJsonElement(
+                MlsGroupExitBoundaryDto.serializer(), exit,
+            ))
         }
         return result.jsonObject["joined"]?.jsonPrimitive?.content == "true"
     }

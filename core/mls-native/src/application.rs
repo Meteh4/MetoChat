@@ -197,13 +197,17 @@ impl MlsDeviceStore {
         let tx = Transaction::begin(self.connection()).map_err(|_| ApplicationError::Storage)?;
         if self.outbox_row(client)?.is_some() { return Err(ApplicationError::DuplicateClientId); }
         let pending: i64 = self.connection().query_row(
-            "select exists(select 1 from mls_send_outbox where group_id=?1 and message_id is null)",
-            params![group_id.as_slice()], |row| row.get(0),
+            "select exists(select 1 from mls_send_outbox where group_id=?1 and
+                message_id is null and epoch>=coalesce((select max(to_epoch)
+                    from mls_rejoin_welcome_inbox where conversation_id=?2),1))",
+            params![group_id.as_slice(), conversation.as_slice()], |row| row.get(0),
         )?;
         let membership: i64 = self.connection().query_row(
             "select exists(select 1 from mls_membership_intent i
                 left join mls_membership_outbox o on o.commit_id=i.commit_id
                 where i.conversation_id=?1 and
+                i.from_epoch>=coalesce((select max(to_epoch) from mls_rejoin_welcome_inbox
+                    where conversation_id=?1),1) and
                 (o.commit_id is null or o.activation_confirmed=0))",
             params![conversation.as_slice()], |r| r.get(0),
         )?;
@@ -262,6 +266,14 @@ impl MlsDeviceStore {
         let epoch = u64::try_from(row.epoch).map_err(|_| ApplicationError::CorruptState)?;
         let revision = u32::try_from(row.revision).map_err(|_| ApplicationError::CorruptState)?;
         validate_content(&row.content, conversation, client).map_err(|_| ApplicationError::CorruptState)?;
+        let join_epoch: i64 = self.connection().query_row(
+            "select coalesce(max(to_epoch),1) from mls_rejoin_welcome_inbox
+                where conversation_id=?1", params![conversation.as_slice()], |r| r.get(0),
+        )?;
+        // Old ACKed sends remain historical; an old UNSENT wire cannot be replayed after exit.
+        if row.message_id.is_none() && row.epoch < join_epoch {
+            return Err(ApplicationError::StaleEpoch);
+        }
         if epoch == 0 || epoch >= i64::MAX as u64 || revision == 0 ||
             row.wire.len() < 32 || row.wire.len() > MAX_WIRE ||
             row.message_id.is_some() != row.time.is_some() ||
@@ -295,7 +307,9 @@ impl MlsDeviceStore {
     pub fn pending_applications(&self) -> Result<Vec<PreparedApplication>, ApplicationError> {
         let ids = {
             let mut stmt = self.connection().prepare(
-                "select client_id from mls_send_outbox where message_id is null order by rowid")?;
+                "select client_id from mls_send_outbox s where s.message_id is null and
+                    s.epoch>=coalesce((select max(to_epoch) from mls_rejoin_welcome_inbox
+                        where conversation_id=s.conversation_id),1) order by s.rowid")?;
             let ids = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             ids
@@ -419,6 +433,8 @@ impl MlsDeviceStore {
                     and conversation_id=?2 and delivery_order=?3) +
                     exists(select 1 from mls_epoch_welcome_inbox where commit_id=?1
                     and conversation_id=?2 and delivery_order=?3) +
+                    exists(select 1 from mls_rejoin_welcome_inbox where commit_id=?1
+                    and conversation_id=?2 and delivery_order=?3) +
                     exists(select 1 from mls_membership_inbox where commit_id=?1
                     and conversation_id=?2 and delivery_order=?3)",
                 params![id, conversation.as_slice(), delivery_order], |row| row.get(0),
@@ -458,7 +474,9 @@ impl MlsDeviceStore {
             "select exists(select 1 from mls_receive_inbox where
                 (group_id=?1 and (client_id=?2 or wire=?3)) or
                 (conversation_id=?4 and delivery_order=?5) or
-                (conversation_id=?4 and completed=0)) +
+                (conversation_id=?4 and completed=0 and
+                    epoch>=coalesce((select max(to_epoch) from mls_rejoin_welcome_inbox
+                        where conversation_id=?4),1))) +
                 exists(select 1 from mls_send_outbox where conversation_id=?4
                     and delivery_order=?5 and client_id!=?2)",
             params![row.group_id.as_slice(), row.client_id.as_slice(), row.wire,
@@ -567,7 +585,9 @@ impl MlsDeviceStore {
             }
             let earlier: i64 = self.connection().query_row(
                 "select exists(select 1 from mls_receive_inbox where conversation_id=?1
-                    and completed=0 and delivery_order<?2)",
+                    and completed=0 and delivery_order<?2 and
+                    epoch>=coalesce((select max(to_epoch) from mls_rejoin_welcome_inbox
+                        where conversation_id=?1),1))",
                 params![row.conversation_id.as_slice(), row.delivery_order], |r| r.get(0),
             )?;
             if earlier != 0 { return Err(ApplicationError::OutOfOrder); }
@@ -901,16 +921,43 @@ impl MlsDeviceStore {
         Ok(Snapshot { members, encoded: encoded.clone(), revision, epoch })
     }
 
-    /// Both signed membership changes and same-roster rotations form ONE contiguous epoch chain.
-    /// Historical rosters live in SQLCipher, not the current directory: revoked/removed device
-    /// pins must not be reintroduced to authenticate old messages. The CURRENT snapshot, however,
-    /// must still equal every first-observed pin before any send/receive or history access.
+    /// Within each membership segment, Commits form one contiguous epoch chain. A later
+    /// owner-bound Welcome can start a NEW segment after a confirmed server exit: neither the
+    /// removed interval nor pre-join epoch keys are reconstructed from relay claims. Historical
+    /// rosters stay in SQLCipher, but the CURRENT segment must still match its signer pins.
     pub(crate) fn epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32], epoch: u64)
         -> Result<Snapshot, ApplicationError> {
         if epoch == 0 || epoch >= i64::MAX as u64 { return Err(ApplicationError::StaleEpoch); }
         let mut snapshot = self.base_snapshot(conversation, group)?;
         let latest = self.latest_epoch(conversation, snapshot.epoch)?;
         if epoch < snapshot.epoch || epoch > latest { return Err(ApplicationError::StaleEpoch); }
+        let inaccessible: i64 = self.connection().query_row(
+            "select exists(select 1 from mls_rejoin_welcome_inbox
+                where conversation_id=?1 and group_id=?2 and prior_epoch<?3 and to_epoch>?3)",
+            params![conversation.as_slice(), group.as_slice(), epoch as i64], |r| r.get(0),
+        )?;
+        if inaccessible != 0 { return Err(ApplicationError::StaleEpoch); }
+        let anchor: Option<(i64, Vec<u8>, i64)> = self.connection().query_row(
+            "select to_revision,to_roster,to_epoch from mls_rejoin_welcome_inbox
+                where conversation_id=?1 and group_id=?2 and to_epoch<=?3
+                order by to_epoch desc limit 1",
+            params![conversation.as_slice(), group.as_slice(), epoch as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        if let Some((revision, encoded, joined_epoch)) = anchor {
+            let revision = u32::try_from(revision).map_err(|_| ApplicationError::CorruptState)?;
+            let joined_epoch = u64::try_from(joined_epoch).map_err(|_| ApplicationError::CorruptState)?;
+            let members: Vec<Member> = serde_json::from_slice(&encoded)
+                .map_err(|_| ApplicationError::CorruptState)?;
+            let mut ordered = members.clone();
+            ordered.sort_by_key(Member::credential);
+            if revision == 0 || joined_epoch < 2 || joined_epoch > epoch ||
+                !(1..=256).contains(&members.len()) || ordered != members ||
+                serde_json::to_vec(&members).ok().as_deref() != Some(encoded.as_slice())
+            { return Err(ApplicationError::CorruptState); }
+            self.own_member(&members)?;
+            snapshot = Snapshot { members, encoded, revision, epoch: joined_epoch };
+        }
         let total: i64 = self.connection().query_row(
             "select (select count(*) from mls_rotation_inbox where conversation_id=?1 and
                  from_epoch>=?2 and from_epoch<?3) +
@@ -964,7 +1011,9 @@ impl MlsDeviceStore {
             "select max(from_epoch) from (
                 select from_epoch from mls_rotation_inbox where conversation_id=?1
                 union all
-                select from_epoch from mls_membership_inbox where conversation_id=?1)",
+                select from_epoch from mls_membership_inbox where conversation_id=?1
+                union all
+                select to_epoch - 1 from mls_rejoin_welcome_inbox where conversation_id=?1)",
             params![conversation.as_slice()], |r| r.get(0),
         )?;
         match last {

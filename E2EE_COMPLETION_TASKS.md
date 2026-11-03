@@ -386,8 +386,10 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       another confirmation. The cache is deleted only after the server reports `Left`.
       Regression SQL covers both last-member paths, no premature close, exact retry, no
       plaintext event, non-member/session denial and blocked sends. The fixture uses placeholder
-      MLS wires, not native signatures. This migration is NOT installed on dev. Kotlin tests are
-      written but NOT run; live PostgreSQL races/RLS and real device behavior are still OPEN.
+      MLS wires, not native signatures. The exact 09 version is recorded on linked dev; a
+      read-only check found the terminal table RLS-enabled without authenticated table grants.
+      Kotlin tests are written but NOT run; live PostgreSQL races/RLS and real device behavior
+      are still OPEN.
     - [x] **Immediate self-leave code written (isolated SQL regression passed; product acceptance OPEN):**
       `20270110120000_mls_group_immediate_self_leave.sql` supersedes the earlier peer-wait
       behavior. The signed-in member's OWN request atomically removes their server participant
@@ -404,14 +406,29 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       Isolated SQL tests cover immediate revocation, frozen sends, batched departures, terminal
       closure, authenticated retries, server-side rejoin to the SAME group and permission denials.
       Kotlin repository/worker/coordinator, stale group-list page, in-flight group-search and
-      immediate-exit UI regressions are written but NOT compiled or run. A previously removed
-      installation still holds its old native MLS group: `accept_epoch_welcome` refuses to
-      overwrite that binding, so a fresh Welcome on that SAME installation is NOT accepted yet.
-      Do not erase protected history or reuse old epoch keys to fake a join; native rejoin and
-      key-gap handling remain OPEN. The full 27/27 isolated SQL suite passed. This migration
-      (and prerequisite 09) is NOT installed on dev. Live PostgreSQL RLS/concurrency and real
-      Android/iOS/Desktop native
-      MLS behavior are OPEN; do NOT mark T09 accepted.
+      immediate-exit UI regressions are written but NOT compiled or run. The full 28/28 isolated
+      SQL suite passed. The exact 09 and 10 migration versions are recorded on linked dev; a
+      read-only inspection found the immediate-exit RPCs and RLS-enabled private tables without
+      authenticated table grants. Live PostgreSQL RLS/concurrency and real Android/iOS/Desktop
+      native MLS behavior are OPEN; do NOT mark T09 accepted.
+    - [x] **Same-installation rejoin code written (isolated SQL tests passed; native/Kotlin builds
+      and device tests NOT run):** `20270111120000_mls_group_rejoin_exit_boundary.sql` retains
+      the authenticated device's own earlier exit epoch/revision when the older leave consent is
+      cleared by a genuine re-invitation. A session-bound RPC releases that boundary only to the
+      exact previously exited installation for its still-pending Welcome, native KeyPackage and
+      currently authorized participant. No participant grants access to the private history table.
+      The native v14 SQLCipher migration can transactionally archive the exact old OpenMLS group
+      provider records before staging the new public-API Welcome, retaining pre-exit protected
+      history while never importing skipped epoch keys. Only the exact exit boundary authorizes
+      this path; a relay Welcome alone cannot overwrite a stored group. Old unfinished sends,
+      incomplete receives, membership and rotation jobs are isolated from the new epoch segment.
+      The v2 FFI and KMP foreground receiver pass the boundary without fabricating one if the RPC
+      is missing or fails, retain owner checks and ACK only after native acceptance. SQL backfill,
+      session/package/rejoin denials and trigger tests passed in the isolated 28-script suite.
+      Native OpenMLS/SQLCipher rollback/history/FFI, repeated re-invite and v13→v14 upgrade
+      tests, plus Kotlin receiver regressions, were added but NOT compiled or run here. This
+      migration has NOT been applied to linked dev;
+      same-installation rejoin, PostgreSQL concurrency and product-device acceptance remain OPEN.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
       delivery-order sequence and a separately permissioned, exact-package Welcome for each new

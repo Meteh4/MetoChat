@@ -6,6 +6,7 @@ import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochWelcomeDto
+import com.metoly.metochat.core.network.e2ee.MlsGroupExitBoundaryDto
 import com.metoly.metochat.core.network.e2ee.MlsPendingCommitInboxDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
@@ -82,6 +83,42 @@ internal class MlsEpochWelcomeReceiverTest {
         remote.rows += row()
         native.reject = true
         assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), remote.acked)
+    }
+
+    @Test
+    fun formerInstallationRejoinsOnlyWithItsExactServerExitBoundary() = runTest {
+        val previous = row()
+        remote.rows += previous.copy(
+            fromEpoch = 2, toEpoch = 3, fromMembershipRevision = 5,
+            toMembershipRevision = 6, fromRoster = listOf(previous.fromRoster.first()),
+            toRoster = listOf(previous.fromRoster.first(), previous.toRoster.last()),
+        )
+        native.requiresBoundary = true
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        assertFalse(receiver.synchronize(bob, device))
+        assertEquals(emptyList(), remote.acked)
+        assertEquals(emptyList(), native.stored)
+        val boundary = MlsGroupExitBoundaryDto(fromEpoch = 1, fromMembershipRevision = 4)
+        remote.boundary = boundary
+        assertTrue(receiver.synchronize(bob, device))
+        assertEquals(boundary, native.receivedBoundary)
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit), remote.acked)
+        assertEquals(List(2) { Triple(device, conversation, commit) }, remote.boundaryRequests)
+    }
+
+    @Test
+    fun invalidExitBoundaryOrAccountSwitchNeverAcknowledgesTheWelcome() = runTest {
+        remote.rows += row()
+        remote.boundary = MlsGroupExitBoundaryDto(fromEpoch = 0, fromMembershipRevision = 4)
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), native.stored)
+        assertEquals(emptyList(), remote.acked)
+        remote.boundary = MlsGroupExitBoundaryDto(fromEpoch = 1, fromMembershipRevision = 4)
+        remote.onBoundary = { owner.userId.value = alice }
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), native.stored)
         assertEquals(emptyList(), remote.acked)
     }
 
@@ -183,17 +220,26 @@ private class FakeEpochWelcomeStore(private val account: String) : MlsNativeEpoc
     val pending = mutableListOf<MlsRotationReceipt>()
     var reject = false
     var omitReceipt = false
+    var requiresBoundary = false
+    var receivedBoundary: MlsGroupExitBoundaryDto? = null
     var onAccept: () -> Unit = {}
     override suspend fun acceptEpochWelcome(ownerId: String, recipientDeviceId: String,
         welcome: MlsEpochWelcomeDto): Boolean {
         check(ownerId == account && recipientDeviceId == "bob-desktop-03")
-        if (reject) return false
+        if (reject || requiresBoundary) return false
         if (welcome.commitId !in stored) {
             stored += welcome.commitId
             if (!omitReceipt) pending += MlsRotationReceipt(welcome.conversationId, welcome.commitId)
         }
         onAccept()
         return true
+    }
+    override suspend fun acceptRejoinEpochWelcome(ownerId: String, recipientDeviceId: String,
+        welcome: MlsEpochWelcomeDto, exit: MlsGroupExitBoundaryDto): Boolean {
+        if (!requiresBoundary) return false
+        receivedBoundary = exit
+        requiresBoundary = false
+        return acceptEpochWelcome(ownerId, recipientDeviceId, welcome)
     }
     override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> {
         check(ownerId == account)
@@ -210,6 +256,16 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     var failAck = false
     val failAckIds = mutableSetOf<String>()
     var onFetch: () -> Unit = {}
+    var onBoundary: () -> Unit = {}
+    var boundary: MlsGroupExitBoundaryDto? = null
+    val boundaryRequests = mutableListOf<Triple<String, String, String>>()
+    override suspend fun rejoinExitBoundary(recipientDeviceId: String, conversationId: String,
+        commitId: String, packageRef: String): MlsGroupExitBoundaryDto? {
+        check(packageRef.isNotBlank())
+        boundaryRequests += Triple(recipientDeviceId, conversationId, commitId)
+        onBoundary()
+        return boundary
+    }
     override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
         check(recipientDeviceId == "bob-desktop-03")

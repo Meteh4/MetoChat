@@ -79,9 +79,28 @@ internal class MlsEpochWelcomeReceiver(
                 if (owner.userId.value != ownerId) return false
                 val receipt = MlsRotationReceipt(row.conversationId, row.commitId)
                 if (receipt in failedReceipts) continue // Do not retry a failed ACK twice in one pass.
+                if (!isValid(row, ownerId, recipientDeviceId)) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
+                // The server has already cleared live leave consent on real re-invitation.
+                // Only its durable, session-bound exit boundary can authorize native replacement;
+                // a fresh device still joins normally without one. An unavailable RPC never
+                // fabricates a boundary and the native old-group guard remains in force.
+                val exit = try {
+                    remote.rejoinExitBoundary(recipientDeviceId, row.conversationId,
+                        row.commitId, row.packageRef)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (owner.userId.value != ownerId) return false
                 val joined = try {
-                    isValid(row, ownerId, recipientDeviceId) &&
-                        native.acceptEpochWelcome(ownerId, recipientDeviceId, row)
+                    if (exit == null) native.acceptEpochWelcome(ownerId, recipientDeviceId, row)
+                    else exit.fromEpoch > 0 && exit.fromMembershipRevision > 0 &&
+                        native.acceptRejoinEpochWelcome(ownerId, recipientDeviceId, row, exit)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

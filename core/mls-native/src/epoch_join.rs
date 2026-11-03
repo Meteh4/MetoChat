@@ -9,7 +9,8 @@ use openmls::prelude::{tls_codec::Deserialize as _, *};
 use rusqlite::{params, OptionalExtension};
 
 use crate::{application::ApplicationError, initial::{leaf_matches, parse_welcome,
-    BootstrapError, JoinOutcome, Member}, valid_device_id, MlsDeviceStore, Transaction, SUITE};
+    BootstrapError, JoinOutcome, Member}, rejoin::ExitBoundary, valid_device_id,
+    MlsDeviceStore, Transaction, SUITE};
 
 const MAX_WIRE: usize = 262_144;
 
@@ -69,11 +70,16 @@ pub struct EpochWelcomeDelivery<'a> {
 }
 
 impl MlsDeviceStore {
-    /// Join ONLY on a fresh conversation binding. OpenMLS verifies the encrypted Welcome and its
-    /// signed GroupInfo; compare its *entire* tree, sender, own leaf, group ID and successor epoch
-    /// before first-observed pins are persisted. No old ciphertext or pre-join keys are imported.
+    /// A fresh device can accept a successor Welcome without a prior exit. An installation
+    /// with an existing native group needs a session-bound, still-pending Welcome AND its
+    /// durable server exit boundary; a relay's arbitrary newer epoch is never such a proof.
     pub fn accept_epoch_welcome(&self, row: &EpochWelcomeDelivery<'_>)
         -> Result<JoinOutcome, EpochJoinError> {
+        self.accept_epoch_welcome_with_exit(row, None)
+    }
+
+    pub fn accept_epoch_welcome_with_exit(&self, row: &EpochWelcomeDelivery<'_>,
+        exit: Option<ExitBoundary>) -> Result<JoinOutcome, EpochJoinError> {
         validate(row)?;
         let tx = Transaction::begin(self.connection()).map_err(|_| EpochJoinError::Storage)?;
         let from = canonical_roster(row.from_roster)?;
@@ -95,8 +101,15 @@ impl MlsDeviceStore {
             Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64)> = self.connection().query_row(
             "select commit_id,group_id,from_epoch,to_epoch,from_revision,to_revision,
                     from_roster,to_roster,own_package_ref,sender_credential,sender_key,wire,
-                    delivery_order from mls_epoch_welcome_inbox where conversation_id=?1",
-            params![row.conversation_id.as_slice()], |r| Ok((r.get(0)?, r.get(1)?,
+                    delivery_order from mls_epoch_welcome_inbox
+                    where conversation_id=?1 and commit_id=?2
+             union all
+             select commit_id,group_id,from_epoch,to_epoch,from_revision,to_revision,
+                    from_roster,to_roster,own_package_ref,sender_credential,sender_key,wire,
+                    delivery_order from mls_rejoin_welcome_inbox
+                    where conversation_id=?1 and commit_id=?2",
+            params![row.conversation_id.as_slice(), row.commit_id.as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?,
                 r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
                 r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?)),
         ).optional()?;
@@ -128,16 +141,37 @@ impl MlsDeviceStore {
             tx.commit().map_err(|_| EpochJoinError::Storage)?;
             return Ok(JoinOutcome::AlreadyStored);
         }
-        // A different initial group, Welcome, or OpenMLS group at this conversation/group ID
-        // is never overwritten, even if the relay presents an allegedly newer epoch.
-        if self.connection().query_row(
-            "select 1 from mls_group_binding where conversation_id=?1",
-            params![row.conversation_id.as_slice()], |r| r.get::<_, i64>(0),
-        ).optional()?.is_some() ||
-            MlsGroup::load(self.storage(), &GroupId::from_slice(&row.group_id))
-                .map_err(|_| EpochJoinError::Storage)?.is_some() ||
-            self.application_cursor(row.conversation_id)?.is_some()
-        { return Err(EpochJoinError::Conflict); }
+        // Never replace an active group on the strength of a Welcome or a relay epoch alone.
+        // If a group already exists, the server's durable OWN exit must be later than this
+        // installation's last authenticated local epoch, yet earlier than the Welcome's signed
+        // predecessor. No old source keys are used to synthesize the inaccessible interval.
+        let bound: Option<Vec<u8>> = self.connection().query_row(
+            "select group_id from mls_group_binding where conversation_id=?1",
+            params![row.conversation_id.as_slice()], |r| r.get(0),
+        ).optional()?;
+        let prior = if let Some(saved_group) = bound {
+            if saved_group.as_slice() != row.group_id.as_slice() {
+                return Err(EpochJoinError::Conflict);
+            }
+            let exit = exit.ok_or(EpochJoinError::Conflict)?;
+            let old = self.current_epoch_snapshot(row.conversation_id, row.group_id)?;
+            let previous = self.open_current_group(row.group_id, &old)?;
+            let cursor = self.application_cursor(row.conversation_id)?;
+            if exit.from_epoch < old.epoch || exit.from_epoch >= row.from_epoch ||
+                exit.from_revision < old.revision || exit.from_revision >= row.from_revision ||
+                row.to_epoch <= old.epoch + 1 ||
+                row.from_roster.iter().any(|member| member.user_id == self.owner()) ||
+                cursor.is_some_and(|cursor| cursor.delivery_order >= row.delivery_order)
+            { return Err(EpochJoinError::Conflict); }
+            Some((old.epoch, previous))
+        } else {
+            if exit.is_some() ||
+                MlsGroup::load(self.storage(), &GroupId::from_slice(&row.group_id))
+                    .map_err(|_| EpochJoinError::Storage)?.is_some() ||
+                self.application_cursor(row.conversation_id)?.is_some()
+            { return Err(EpochJoinError::Conflict); }
+            None
+        };
         let own_wire: Option<Vec<u8>> = self.connection().query_row(
             "select wire from package_outbox where package_ref=?1",
             params![row.own_package_ref.as_slice()], |r| r.get(0),
@@ -167,8 +201,13 @@ impl MlsDeviceStore {
             !references.contains(row.own_package_ref.as_slice())
         { return Err(EpochJoinError::WrongWelcome); }
         let config = MlsGroupJoinConfig::builder().use_ratchet_tree_extension(true).build();
-        // Staging consumes the private KeyPackage. An invalid Welcome, sender or roster rolls
-        // back that consumption on the SAME keyed connection, so a correct retry remains viable.
+        // OpenMLS rejects staging when this GroupId is already active. Archive the previous
+        // group BEFORE staging, but within the SAME immediate SQLCipher transaction. Any
+        // invalid Welcome, signer or roster restores the old native group and private package.
+        if let Some((prior_epoch, previous)) = prior.as_mut() {
+            self.archive_group_for_rejoin(row.conversation_id, row.group_id,
+                *prior_epoch, previous)?;
+        }
         let staged = StagedWelcome::new_from_welcome(self, &config, welcome, None)
             .map_err(|_| EpochJoinError::WrongWelcome)?;
         if staged.group_context().group_id().as_slice() != row.group_id.as_slice() ||
@@ -183,30 +222,51 @@ impl MlsDeviceStore {
             !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own))
         { return Err(EpochJoinError::WrongWelcome); }
         self.check_members(group.members(), row.to_roster)?;
-        self.connection().execute(
-            "insert into mls_group_binding(conversation_id,group_id) values(?1,?2)",
-            params![row.conversation_id.as_slice(), row.group_id.as_slice()],
-        ).map_err(|_| EpochJoinError::Conflict)?;
+        if prior.is_none() {
+            self.connection().execute(
+                "insert into mls_group_binding(conversation_id,group_id) values(?1,?2)",
+                params![row.conversation_id.as_slice(), row.group_id.as_slice()],
+            ).map_err(|_| EpochJoinError::Conflict)?;
+        }
         self.connection().execute(
             "insert into mls_accepted_refs(package_ref,conversation_id) values(?1,?2)",
             params![row.own_package_ref.as_slice(), row.conversation_id.as_slice()],
         ).map_err(|_| EpochJoinError::Conflict)?;
-        self.connection().execute(
-            "insert into mls_epoch_welcome_inbox(conversation_id,commit_id,group_id,
-                from_epoch,to_epoch,from_revision,to_revision,from_roster,to_roster,
-                own_package_ref,sender_credential,sender_key,wire,delivery_order)
-             values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-            params![row.conversation_id.as_slice(), row.commit_id.as_slice(),
-                row.group_id.as_slice(), row.from_epoch as i64, row.to_epoch as i64,
-                i64::from(row.from_revision), i64::from(row.to_revision), &from, &to,
-                row.own_package_ref.as_slice(), sender.credential(),
-                sender.signature_key.as_slice(), row.welcome_wire, row.delivery_order],
-        )?;
-        self.connection().execute(
+        if let Some((prior_epoch, _)) = prior.as_ref() {
+            let exit = exit.ok_or(EpochJoinError::Conflict)?;
+            self.connection().execute(
+                "insert into mls_rejoin_welcome_inbox(conversation_id,commit_id,group_id,
+                    prior_epoch,exit_epoch,exit_revision,from_epoch,to_epoch,from_revision,
+                    to_revision,from_roster,to_roster,own_package_ref,sender_credential,
+                    sender_key,wire,delivery_order)
+                 values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                params![row.conversation_id.as_slice(), row.commit_id.as_slice(),
+                    row.group_id.as_slice(), *prior_epoch as i64, exit.from_epoch as i64,
+                    i64::from(exit.from_revision), row.from_epoch as i64, row.to_epoch as i64,
+                    i64::from(row.from_revision), i64::from(row.to_revision), &from, &to,
+                    row.own_package_ref.as_slice(), sender.credential(),
+                    sender.signature_key.as_slice(), row.welcome_wire, row.delivery_order],
+            )?;
+        } else {
+            self.connection().execute(
+                "insert into mls_epoch_welcome_inbox(conversation_id,commit_id,group_id,
+                    from_epoch,to_epoch,from_revision,to_revision,from_roster,to_roster,
+                    own_package_ref,sender_credential,sender_key,wire,delivery_order)
+                 values(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                params![row.conversation_id.as_slice(), row.commit_id.as_slice(),
+                    row.group_id.as_slice(), row.from_epoch as i64, row.to_epoch as i64,
+                    i64::from(row.from_revision), i64::from(row.to_revision), &from, &to,
+                    row.own_package_ref.as_slice(), sender.credential(),
+                    sender.signature_key.as_slice(), row.welcome_wire, row.delivery_order],
+            )?;
+        }
+        if self.connection().execute(
             "insert into mls_receive_cursor(conversation_id,delivery_order,message_id)
-             values(?1,?2,?3)",
+             values(?1,?2,?3) on conflict(conversation_id) do update set
+             delivery_order=excluded.delivery_order,message_id=excluded.message_id
+             where mls_receive_cursor.delivery_order < excluded.delivery_order",
             params![row.conversation_id.as_slice(), row.delivery_order, row.commit_id.as_slice()],
-        )?;
+        )? != 1 { return Err(EpochJoinError::Conflict); }
         tx.commit().map_err(|_| EpochJoinError::Storage)?;
         // Only expose the receipt after a real reopen of the committed OpenMLS group and cursor.
         let snapshot = self.current_epoch_snapshot(row.conversation_id, row.group_id)?;
@@ -257,9 +317,18 @@ impl MlsDeviceStore {
         -> Result<Vec<([u8; 16], [u8; 16])>, EpochJoinError> {
         let rows = {
             let mut stmt = self.connection().prepare(
-                "select conversation_id,commit_id,group_id,to_epoch,to_roster,own_package_ref,
-                    delivery_order from mls_epoch_welcome_inbox where receipt_acked=0
-                    order by rowid")?;
+                "select w.conversation_id,w.commit_id,w.group_id,w.to_epoch,w.to_roster,
+                    w.own_package_ref,w.delivery_order from mls_epoch_welcome_inbox w
+                    where w.receipt_acked=0 and not exists(
+                        select 1 from mls_rejoin_welcome_inbox j
+                        where j.conversation_id=w.conversation_id)
+                 union all
+                 select w.conversation_id,w.commit_id,w.group_id,w.to_epoch,w.to_roster,
+                    w.own_package_ref,w.delivery_order from mls_rejoin_welcome_inbox w
+                    where w.receipt_acked=0 and not exists(
+                        select 1 from mls_rejoin_welcome_inbox j
+                        where j.conversation_id=w.conversation_id and j.to_epoch>w.to_epoch)
+                 order by delivery_order")?;
             let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, Vec<u8>>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?)))?
@@ -271,12 +340,14 @@ impl MlsDeviceStore {
             let commit: [u8; 16] = commit.try_into().map_err(|_| EpochJoinError::CorruptState)?;
             let group: [u8; 32] = group.try_into().map_err(|_| EpochJoinError::CorruptState)?;
             let reference: [u8; 32] = reference.try_into().map_err(|_| EpochJoinError::CorruptState)?;
-            let base = self.base_epoch_welcome(conversation, group)?;
+            let epoch = u64::try_from(epoch).map_err(|_| EpochJoinError::CorruptState)?;
+            if epoch < 2 { return Err(EpochJoinError::CorruptState); }
+            let base = self.epoch_snapshot(conversation, group, epoch)?;
             let saved: Option<Vec<u8>> = self.connection().query_row(
                 "select conversation_id from mls_accepted_refs where package_ref=?1",
                 params![reference.as_slice()], |r| r.get(0),
             ).optional()?;
-            if epoch != base.epoch as i64 || roster != base.encoded ||
+            if epoch != base.epoch || roster != base.encoded ||
                 saved.as_deref() != Some(conversation.as_slice()) ||
                 self.application_cursor(conversation)?.is_none_or(|cursor|
                     cursor.delivery_order < order ||
@@ -293,39 +364,33 @@ impl MlsDeviceStore {
         -> Result<(), EpochJoinError> {
         if conversation == [0; 16] || commit == [0; 16] { return Err(EpochJoinError::InvalidInput); }
         let tx = Transaction::begin(self.connection()).map_err(|_| EpochJoinError::Storage)?;
-        if !self.unacked_epoch_welcomes()?.contains(&(conversation, commit)) {
-            // Idempotent only for an exact, already-acknowledged native row.
-            let saved: Option<i64> = self.connection().query_row(
-                "select receipt_acked from mls_epoch_welcome_inbox
-                    where conversation_id=?1 and commit_id=?2",
-                params![conversation.as_slice(), commit.as_slice()], |r| r.get(0),
-            ).optional()?;
-            if saved != Some(1) { return Err(EpochJoinError::Conflict); }
-            let group: Vec<u8> = self.connection().query_row(
-                "select group_id from mls_epoch_welcome_inbox where conversation_id=?1",
-                params![conversation.as_slice()], |r| r.get(0),
-            )?;
-            let group: [u8; 32] = group.try_into().map_err(|_| EpochJoinError::CorruptState)?;
-            let current = self.current_epoch_snapshot(conversation, group)?;
-            self.open_current_group(group, &current)?;
+        let saved: Option<(Vec<u8>, i64)> = self.connection().query_row(
+            "select group_id,receipt_acked from mls_epoch_welcome_inbox
+                where conversation_id=?1 and commit_id=?2
+             union all
+             select group_id,receipt_acked from mls_rejoin_welcome_inbox
+                where conversation_id=?1 and commit_id=?2",
+            params![conversation.as_slice(), commit.as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let (group, acknowledged) = saved.ok_or(EpochJoinError::Conflict)?;
+        if acknowledged != 1 && !self.unacked_epoch_welcomes()?.contains(&(conversation, commit)) {
+            return Err(EpochJoinError::Conflict);
         }
-        self.connection().execute(
+        let group: [u8; 32] = group.try_into().map_err(|_| EpochJoinError::CorruptState)?;
+        let current = self.current_epoch_snapshot(conversation, group)?;
+        self.open_current_group(group, &current)?;
+        let changed = self.connection().execute(
             "update mls_epoch_welcome_inbox set receipt_acked=1
                 where conversation_id=?1 and commit_id=?2",
             params![conversation.as_slice(), commit.as_slice()],
+        )? + self.connection().execute(
+            "update mls_rejoin_welcome_inbox set receipt_acked=1
+                where conversation_id=?1 and commit_id=?2",
+            params![conversation.as_slice(), commit.as_slice()],
         )?;
+        if changed != 1 { return Err(EpochJoinError::CorruptState); }
         tx.commit().map_err(|_| EpochJoinError::Storage)
-    }
-
-    fn base_epoch_welcome(&self, conversation: [u8; 16], group: [u8; 32])
-        -> Result<crate::application::Snapshot, EpochJoinError> {
-        let epoch: i64 = self.connection().query_row(
-            "select to_epoch from mls_epoch_welcome_inbox where conversation_id=?1 and group_id=?2",
-            params![conversation.as_slice(), group.as_slice()], |r| r.get(0),
-        ).map_err(|_| EpochJoinError::CorruptState)?;
-        let epoch = u64::try_from(epoch).map_err(|_| EpochJoinError::CorruptState)?;
-        if epoch < 2 { return Err(EpochJoinError::CorruptState); }
-        Ok(self.epoch_snapshot(conversation, group, epoch)?)
     }
 }
 

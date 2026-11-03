@@ -17,6 +17,7 @@ pub mod ffi;
 pub mod initial;
 pub mod media;
 pub mod membership;
+pub mod rejoin;
 pub mod session_ffi;
 pub mod title_intent;
 pub mod verification;
@@ -31,9 +32,9 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only additive local migrations (v2…v12→v13). Relay delivery order is stored with
+// Only additive local migrations (v2…v13→v14). Relay delivery order is stored with
 // the exact native sender ACK; neither a timestamp nor a first-observed pin verifies a signer.
-const STORE_FORMAT: i64 = 13;
+const STORE_FORMAT: i64 = 14;
 const LOCAL_DELIVERY_ORDER_SCHEMA: &str = "
     alter table mls_send_outbox add column delivery_order integer
         check (delivery_order is null or delivery_order > 0);
@@ -123,6 +124,73 @@ const LOCAL_EPOCH_JOIN_SCHEMA: &str = "
     create index mls_epoch_welcome_unacked_idx on mls_epoch_welcome_inbox(conversation_id)
         where receipt_acked=0;
 ";
+// The old signed-tree state stays sealed in SQLCipher, but cannot remain the active OpenMLS
+// group with the same GroupId as a real later Welcome. Archive all group-scoped provider rows
+// and keep the earlier application/epoch ledger unchanged. Never treat these rows as a
+// current send authorization or as keys for the inaccessible epoch gap.
+const LOCAL_REJOIN_SCHEMA: &str = "
+    create table if not exists mls_rejoin_welcome_inbox (
+        conversation_id blob not null check (length(conversation_id)=16),
+        commit_id blob not null unique check (length(commit_id)=16),
+        group_id blob not null check (length(group_id)=32),
+        prior_epoch integer not null check (prior_epoch>0),
+        exit_epoch integer not null check (exit_epoch>=prior_epoch),
+        exit_revision integer not null check (exit_revision>0),
+        from_epoch integer not null check (from_epoch>exit_epoch),
+        to_epoch integer not null check (to_epoch=from_epoch+1),
+        from_revision integer not null check (from_revision>exit_revision),
+        to_revision integer not null check (to_revision>=from_revision),
+        from_roster blob not null check (length(from_roster) between 2 and 262144),
+        to_roster blob not null check (length(to_roster) between 2 and 262144),
+        own_package_ref blob not null unique check (length(own_package_ref)=32),
+        sender_credential blob not null check (length(sender_credential) between 1 and 256),
+        sender_key blob not null check (length(sender_key)=32),
+        wire blob not null check (length(wire) between 32 and 262144),
+        delivery_order integer not null check (delivery_order>0),
+        receipt_acked integer not null default 0 check (receipt_acked in (0,1)),
+        primary key(conversation_id,to_epoch)
+    );
+    create index if not exists mls_rejoin_welcome_unacked_idx
+        on mls_rejoin_welcome_inbox(conversation_id) where receipt_acked=0;
+    create table if not exists mls_archived_openmls_group_data (
+        conversation_id blob not null check (length(conversation_id)=16),
+        prior_epoch integer not null check (prior_epoch>0),
+        provider_version integer not null,
+        group_id blob not null,
+        data_type text not null,
+        group_data blob not null,
+        primary key(conversation_id,prior_epoch,data_type)
+    );
+    create table if not exists mls_archived_openmls_epoch_keys (
+        conversation_id blob not null check (length(conversation_id)=16),
+        prior_epoch integer not null check (prior_epoch>0),
+        provider_version integer not null,
+        group_id blob not null,
+        epoch_id blob not null,
+        leaf_index integer not null,
+        key_pairs blob not null,
+        primary key(conversation_id,prior_epoch,epoch_id,leaf_index)
+    );
+    create table if not exists mls_archived_openmls_leaf_nodes (
+        conversation_id blob not null check (length(conversation_id)=16),
+        prior_epoch integer not null check (prior_epoch>0),
+        provider_version integer not null,
+        original_id integer not null,
+        group_id blob not null,
+        leaf_node blob not null,
+        primary key(conversation_id,prior_epoch,original_id)
+    );
+    create table if not exists mls_archived_openmls_proposals (
+        conversation_id blob not null check (length(conversation_id)=16),
+        prior_epoch integer not null check (prior_epoch>0),
+        provider_version integer not null,
+        group_id blob not null,
+        proposal_ref blob not null,
+        proposal blob not null,
+        primary key(conversation_id,prior_epoch,proposal_ref)
+    );
+";
+
 const LOCAL_EPOCH_SCHEMA: &str = "
     create table mls_rotation_outbox (
         commit_id blob primary key not null check (length(commit_id) = 16),
@@ -404,6 +472,7 @@ impl MlsDeviceStore {
         store.connection.execute_batch(media::MEDIA_SCHEMA)?;
         store.connection.execute_batch(LOCAL_EPOCH_SCHEMA)?;
         store.connection.execute_batch(LOCAL_EPOCH_JOIN_SCHEMA)?;
+        store.connection.execute_batch(LOCAL_REJOIN_SCHEMA)?;
         store.connection.execute_batch(LOCAL_MEMBERSHIP_SCHEMA)?;
         store.connection.execute_batch(LOCAL_VERIFICATION_SCHEMA)?;
         store.connection.execute_batch(title_intent::TITLE_INTENT_SCHEMA)?;
@@ -427,7 +496,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && !matches!(version, 2..=12) {
+        if version != STORE_FORMAT && !matches!(version, 2..=13) {
             return Err(StoreError::IncompleteIdentity);
         }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
@@ -499,6 +568,15 @@ impl MlsDeviceStore {
             connection.prepare("select delivery_order from mls_send_outbox limit 1")
                 .map_err(|_| StoreError::IncompleteIdentity)?;
         }
+        if version >= 14 {
+            for sql in ["select commit_id,prior_epoch,exit_epoch,to_epoch from mls_rejoin_welcome_inbox limit 1",
+                "select group_id,group_data from mls_archived_openmls_group_data limit 1",
+                "select group_id,key_pairs from mls_archived_openmls_epoch_keys limit 1",
+                "select group_id,leaf_node from mls_archived_openmls_leaf_nodes limit 1",
+                "select group_id,proposal from mls_archived_openmls_proposals limit 1"] {
+                connection.prepare(sql).map_err(|_| StoreError::IncompleteIdentity)?;
+            }
+        }
         // Authenticate the encrypted owner, installation AND OpenMLS signer before touching an
         // older file. The only upgrades are additive: no ciphertext, ratchet or pin is rewritten.
         if version != STORE_FORMAT {
@@ -517,6 +595,7 @@ impl MlsDeviceStore {
                 title_intent::backfill_title_index(&connection)?;
             }
             if version < 13 { connection.execute_batch(LOCAL_DELIVERY_ORDER_SCHEMA)?; }
+            if version < 14 { connection.execute_batch(LOCAL_REJOIN_SCHEMA)?; }
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
@@ -532,6 +611,13 @@ impl MlsDeviceStore {
             .map_err(|_| StoreError::IncompleteIdentity)?;
         connection.prepare("select commit_id,own_package_ref,receipt_acked from mls_epoch_welcome_inbox limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
+        for sql in ["select commit_id,prior_epoch,exit_epoch,to_epoch from mls_rejoin_welcome_inbox limit 1",
+            "select group_id,group_data from mls_archived_openmls_group_data limit 1",
+            "select group_id,key_pairs from mls_archived_openmls_epoch_keys limit 1",
+            "select group_id,leaf_node from mls_archived_openmls_leaf_nodes limit 1",
+            "select group_id,proposal from mls_archived_openmls_proposals limit 1"] {
+            connection.prepare(sql).map_err(|_| StoreError::IncompleteIdentity)?;
+        }
         connection.prepare("select user_id,device_id,signature_key from mls_device_verification limit 1")
             .map_err(|_| StoreError::IncompleteIdentity)?;
         connection.prepare("select conversation_id,client_id,members,title from mls_group_title_intent limit 1")

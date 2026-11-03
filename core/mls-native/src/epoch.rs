@@ -101,6 +101,8 @@ impl MlsDeviceStore {
                 "select exists(select 1 from mls_membership_intent i
                     left join mls_membership_outbox o on o.commit_id=i.commit_id
                     where i.conversation_id=?1 and
+                    i.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=?1),1) and
                     (o.commit_id is null or o.activation_confirmed=0))",
                 params![conversation.as_slice()], |r| r.get::<_, i64>(0),
             )? != 0
@@ -172,6 +174,8 @@ impl MlsDeviceStore {
         let ids = {
             let mut stmt = self.connection().prepare(
                 "select o.commit_id from mls_rotation_outbox o where o.activation_confirmed=0
+                    and o.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=o.conversation_id),1)
                     order by o.rowid")?;
             let collected = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -234,6 +238,8 @@ impl MlsDeviceStore {
                 exists(select 1 from mls_membership_intent i
                 left join mls_membership_outbox o on o.commit_id=i.commit_id
                 where i.conversation_id=?1 and
+                    i.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=?1),1) and
                     (o.commit_id is null or o.activation_confirmed=0))",
             params![row.conversation_id.as_slice(), row.from_epoch as i64,
                 row.delivery_order, row.commit_id.as_slice()], |r| r.get(0),
@@ -347,7 +353,10 @@ impl MlsDeviceStore {
             let mut stmt = self.connection().prepare(
                 "select conversation_id,commit_id,group_id,from_epoch,membership_revision,
                     roster,delivery_order,sender_credential,sender_key,wire
-                 from mls_rotation_inbox where receipt_acked=0 order by rowid")?;
+                 from mls_rotation_inbox i where i.receipt_acked=0 and
+                    i.from_epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=i.conversation_id),1)
+                 order by i.rowid")?;
             let collected = stmt.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?,
                 r.get::<_, Vec<u8>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?,
                 r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?, r.get::<_, Vec<u8>>(7)?,
@@ -412,8 +421,12 @@ impl MlsDeviceStore {
 
     pub(crate) fn unfinished_application(&self, conversation: [u8; 16]) -> Result<bool, EpochError> {
         let count: i64 = self.connection().query_row(
-            "select exists(select 1 from mls_receive_inbox where conversation_id=?1 and completed=0)
+            "select exists(select 1 from mls_receive_inbox i where i.conversation_id=?1
+                    and i.completed=0 and i.epoch>=coalesce((select max(to_epoch)
+                        from mls_rejoin_welcome_inbox where conversation_id=?1),1))
                 or exists(select 1 from mls_send_outbox s where s.conversation_id=?1 and
+                  s.epoch>=coalesce((select max(to_epoch)
+                      from mls_rejoin_welcome_inbox where conversation_id=?1),1) and
                   not exists(select 1 from mls_receive_inbox i where i.message_id=s.message_id
                     and i.conversation_id=s.conversation_id and i.completed=1))",
             params![conversation.as_slice()], |r| r.get(0),
