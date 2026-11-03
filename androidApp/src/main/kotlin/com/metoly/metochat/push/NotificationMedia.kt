@@ -109,10 +109,13 @@ internal class NotificationMedia(private val context: Context) {
         if (deliveryOrder <= 0 || AndroidPushSession.currentOwnerIdOrNull() != ownerId) return null
         val name = MlsNotificationCacheNames.forDelivery(ownerId, conversationId, messageId, deliveryOrder)
         return try {
+            // Cross-module public properties cannot be smart-cast; capture stable nullable values.
+            val stickerId = preview.bundledStickerId
+            val picture = preview.picture
             val bitmap = when {
-                preview.bundledStickerId != null -> BUNDLED_STICKERS[preview.bundledStickerId]
+                stickerId != null -> BUNDLED_STICKERS[stickerId]
                     ?.let { NotificationImages.vector(context, it, STICKER_PX) }
-                preview.picture != null -> openedMlsBitmap(preview.picture,
+                picture != null -> openedMlsBitmap(picture,
                     if (preview.kind == MlsPushPreview.MediaKind.Sticker) STICKER_PX else PICTURE_PX)
                 else -> null
             } ?: return null
