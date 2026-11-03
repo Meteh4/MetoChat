@@ -73,6 +73,9 @@ public class GroupSearchController(
     public val state: StateFlow<GroupSearchState> = _state.asStateFlow()
 
     private var job: Job? = null
+    // An answer fetched before a confirmed server exit must not repopulate the search after
+    // remove(), even if a remote adapter completes despite cancellation.
+    private var generation: Long = 0
 
     /**
      * The term to search for; the empty string turns the search off and drops what it found. A query
@@ -81,6 +84,7 @@ public class GroupSearchController(
     public fun search(query: String) {
         val normalized = query.trim().take(64)
         if (_state.value.query == normalized) return
+        generation++
         job?.cancel()
         job = null
         _state.value = GroupSearchState(query = normalized)
@@ -88,10 +92,22 @@ public class GroupSearchController(
         start(query = normalized, cursor = null)
     }
 
-    /** Remove a group that the viewer has just left from the current search snapshot. */
+    /** Remove a group only after confirmed server exit. Drop any older response, and restart
+     * an in-flight search at page one: a later genuine rejoin is never hidden by a tombstone. */
     public fun remove(conversationId: String) {
-        _state.update { current ->
-            current.copy(conversations = current.conversations.filterNot { it.id.value == conversationId })
+        generation++
+        job?.cancel()
+        job = null
+        val current = _state.value
+        if (current.isActive && current.status == LoadMoreStatus.Loading) {
+            _state.value = GroupSearchState(query = current.query)
+            start(current.query, cursor = null)
+        } else {
+            _state.update { snapshot ->
+                snapshot.copy(conversations = snapshot.conversations.filterNot {
+                    it.id.value == conversationId
+                })
+            }
         }
     }
 
@@ -110,10 +126,13 @@ public class GroupSearchController(
     }
 
     private fun start(query: String, cursor: ConversationCursor?) {
+        val startedGeneration = generation
         _state.update { it.copy(status = LoadMoreStatus.Loading) }
         job = scope.launch {
             val shown = _state.value
-            when (val result = search(query, cursor)) {
+            val result = search(query, cursor)
+            if (startedGeneration != generation) return@launch
+            when (result) {
                 is AppResult.Success -> _state.value = GroupSearchState(
                     query = query,
                     // A page after the first adds to what is shown; the first one replaces it.

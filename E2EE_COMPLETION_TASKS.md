@@ -402,11 +402,16 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       pending consent can be finished without asking the user again. A simultaneous unfinished epoch
       mutation fails closed for a later retry; it is NOT a peer's approval requirement.
       Isolated SQL tests cover immediate revocation, frozen sends, batched departures, terminal
-      closure, authenticated retries, rejoin to the SAME group and permission denials. Kotlin
-      repository/worker/coordinator and stale group-list page race tests are written but NOT
-      compiled or run. The full 27/27 isolated SQL suite passed. This migration (and the
-      prerequisite 09) is NOT installed on dev. Live PostgreSQL RLS/concurrency and
-      real Android/iOS/Desktop native MLS behavior are OPEN; do NOT mark T09 accepted.
+      closure, authenticated retries, server-side rejoin to the SAME group and permission denials.
+      Kotlin repository/worker/coordinator, stale group-list page, in-flight group-search and
+      immediate-exit UI regressions are written but NOT compiled or run. A previously removed
+      installation still holds its old native MLS group: `accept_epoch_welcome` refuses to
+      overwrite that binding, so a fresh Welcome on that SAME installation is NOT accepted yet.
+      Do not erase protected history or reuse old epoch keys to fake a join; native rejoin and
+      key-gap handling remain OPEN. The full 27/27 isolated SQL suite passed. This migration
+      (and prerequisite 09) is NOT installed on dev. Live PostgreSQL RLS/concurrency and real
+      Android/iOS/Desktop native
+      MLS behavior are OPEN; do NOT mark T09 accepted.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
       delivery-order sequence and a separately permissioned, exact-package Welcome for each new

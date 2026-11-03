@@ -30,8 +30,8 @@ internal data class GroupsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val dialog: GroupDialogUi? = null,
-    /** Keep a pending exit visible even during the gap between participant removal and
-     * the peer's signed MLS Commit activation, when the preview is no longer authorized. */
+    /** Keep an unfinished exit visible until an authenticated status confirms server revocation.
+     * A retained peer's later MLS rekey does not gate completion of this account's exit. */
     val pendingLeave: Boolean = false,
     val isSearchOpen: Boolean = false,
     val query: String = "",

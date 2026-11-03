@@ -47,8 +47,9 @@ public sealed interface GroupError {
     @Serializable
     public data object AwaitingEncryption : GroupError
 
-    /** Own leave request was accepted, but a remaining member has not activated its MLS
-     * Remove Commit. This is an informational pending result, NOT a completed leave. */
+    /** An older consent or competing epoch mutation has not yet produced an authenticated
+     * server-side exit. The member has NOT left; retry their own request after it resolves.
+     * A retained peer's MLS rekey is never approval for this account to leave. */
     @Serializable
     public data object LeavePending : GroupError
 

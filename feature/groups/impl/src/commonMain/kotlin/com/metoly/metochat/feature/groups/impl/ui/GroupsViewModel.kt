@@ -581,8 +581,8 @@ internal class GroupsViewModel(
         leaveWatch?.cancel()
         leaveWatchedGroup = groupId
         leaveWatch = viewModelScope.launch {
-            // Only a visible pending sheet is polled, and only a read-only authenticated RPC.
-            // A different device must complete the native Commit; no local timeout pretends so.
+            // Poll only an unfinished exit through the read-only authenticated status RPC.
+            // A competing mutation may need retry; no peer approval or local timeout ends access.
             while (isActive && (local.value.dialog as? GroupsLocalDialog.Manage)?.let {
                     it.groupId == groupId && it.leavePending
                 } == true
@@ -600,7 +600,7 @@ internal class GroupsViewModel(
         local.update { it.copy(dialog = active.copy(isLeaving = true)) }
         viewModelScope.launch {
             when (val result = leaveGroup(ConversationId(active.groupId))) {
-                // The group is gone from the device: so is everything that was open about it.
+                // Server membership has ended; close this UI without erasing native history.
                 is AppResult.Success -> {
                     local.update { it.copy(dialog = null) }
                     groupSearch.remove(active.groupId)

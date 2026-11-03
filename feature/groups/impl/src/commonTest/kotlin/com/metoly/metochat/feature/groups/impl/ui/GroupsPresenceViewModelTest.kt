@@ -175,7 +175,44 @@ class GroupsPresenceViewModelTest {
     }
 
     @Test
-    fun `leave request remains visible and only activated status emits LeftGroup`() = runTest(dispatcher) {
+    fun `confirmed server exit closes the group immediately without waiting for peer rekey`() =
+        runTest(dispatcher) {
+            val group = ConversationPreview(
+                id = ConversationId("design-circle"), kind = ConversationKind.Group,
+                title = "Design Circle", currentUserRole = ConversationRole.Member,
+                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Member),
+                    ConversationParticipant(profile = riley, role = ConversationRole.Admin)),
+            )
+            var status = GroupLeaveStatus.NotRequested
+            var statusReads = 0
+            var exits = 0
+            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
+                onLeaveStatus = { statusReads++; AppResult.Success(status) },
+                onLeave = {
+                    exits++
+                    status = GroupLeaveStatus.Left // The authenticated server revoked membership.
+                    AppResult.Success(Unit) // Retained devices have NOT rekeyed yet.
+                })
+            backgroundScope.launch { viewModel.state.collect {} }
+            advanceUntilIdle()
+            viewModel.onAction(GroupsAction.RequestLeave)
+            runCurrent()
+            assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).isLeaveConfirmationVisible)
+            assertEquals(0, exits, "opening settings or confirmation cannot submit an exit")
+            viewModel.onAction(GroupsAction.ConfirmLeave)
+            runCurrent()
+            assertEquals(1, exits)
+            assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
+            assertNull(viewModel.state.value.dialog)
+            assertFalse(viewModel.state.value.pendingLeave)
+            val readsAfterExit = statusReads
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(readsAfterExit, statusReads, "peer rekey must not keep exit polling alive")
+        }
+
+    @Test
+    fun `unfinished server exit stays visible until authenticated status reports Left`() = runTest(dispatcher) {
         val group = ConversationPreview(
             id = ConversationId("design-circle"), kind = ConversationKind.Group,
             title = "Design Circle", currentUserRole = ConversationRole.Admin,
@@ -203,7 +240,7 @@ class GroupsPresenceViewModelTest {
         assertEquals(GroupsEffect.LeaveRequested, viewModel.effects.first())
         assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).leavePending)
         assertTrue(viewModel.state.value.pendingLeave)
-        status = GroupLeaveStatus.Left
+        status = GroupLeaveStatus.Left // Server revoked the earlier consent; peer rekey is independent.
         advanceTimeBy(15_000)
         runCurrent()
         assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
@@ -212,7 +249,7 @@ class GroupsPresenceViewModelTest {
     }
 
     @Test
-    fun `pending leave tile can complete an activated singleton without asking for consent again`() =
+    fun `pending earlier consent can finish server exit without asking for consent again`() =
         runTest(dispatcher) {
             val group = ConversationPreview(
                 id = ConversationId("design-circle"), kind = ConversationKind.Group,

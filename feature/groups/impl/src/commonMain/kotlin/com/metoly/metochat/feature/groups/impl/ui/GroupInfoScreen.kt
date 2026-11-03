@@ -179,8 +179,8 @@ private fun GroupInfoContent(
                     GroupInfoOverview(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto, topInset = topInset)
                 }
             }
-            // The relay drops this account's participant row before Commit ACK/activation.
-            // Show the honest pending state rather than an unavailable or completed group.
+            // Only an unfinished server exit can be pending. Once access is revoked the
+            // authenticated status is Left, regardless of the retained peers' MLS rekey.
             state.pendingLeave -> Text(
                 text = stringResource(Res.string.groups_leave_pending_screen),
                 style = MaterialTheme.typography.bodyLarge,
