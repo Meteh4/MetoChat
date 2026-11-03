@@ -8,16 +8,23 @@ import com.metoly.metochat.core.data.e2ee.MlsMediaReferences
 import com.metoly.metochat.core.data.e2ee.MlsOpenedApplicationMessage
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRetainedMediaRow
+import com.metoly.metochat.core.data.e2ee.toMessage
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMediaFileDao
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
+import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.message.VideoAttachment
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,9 +68,31 @@ class MlsRetainedMediaTest {
     )
     private val index = FakeProtectedMediaIndex(opened)
 
-    private fun TestScope.store(): PersistentMediaFileRepository = PersistentMediaFileRepository(
-        remote, files, records, clock, crypto, StandardTestDispatcher(testScheduler), owner, locks, index,
+    private fun TestScope.store(
+        fileStore: LocalFileStore = files,
+        protectedIndex: MlsProtectedMediaIndex = index,
+    ): PersistentMediaFileRepository = PersistentMediaFileRepository(
+        remote, fileStore, records, clock, crypto, StandardTestDispatcher(testScheduler), owner, locks, protectedIndex,
     )
+
+    /** FileKit's atomic move requires the destination directory; the ordinary fake does not. */
+    private fun strictRetainedDirectoryFiles(): LocalFileStore = object : LocalFileStore by files {
+        private val created = mutableSetOf<String>()
+
+        override fun createDirectory(path: String) {
+            files.createDirectory(path)
+            created += path
+        }
+
+        override suspend fun move(from: String, to: String) {
+            if (to.startsWith("${files.mediaDirectory()}/mls-sealed/")) {
+                check(to.substringBeforeLast('/') in created) {
+                    "Atomic move cannot create a missing retained-ciphertext directory"
+                }
+            }
+            files.move(from, to)
+        }
+    }
 
     private fun prepareRemote() {
         val sealed = Buffer()
@@ -81,6 +110,63 @@ class MlsRetainedMediaTest {
         assertNull(MlsMediaReferences.forSource(opened, source.copy(sizeBytes = 72)))
         assertNull(MlsMediaReferences.forSource(opened, source.copy(fileExtension = "png")))
         assertNull(MlsMediaReferences.forPath(opened, "mls/$CONVERSATION/$SENDER/$CLIENT/1.bin"))
+    }
+
+    @Test
+    fun firstConfirmedDownloadOpensAndRetainsEachMlsMediaKindWithoutExposingMetadata() = runTest {
+        // The real UI supplies a friendly name ending in .bin for MLS Storage objects. The
+        // use case must select the encrypted reference's extension, and FileKit must be able to
+        // move the authenticated ciphertext into a previously nonexistent persistent directory.
+        for ((position, extension) in listOf("jpg", "mp4", "m4a", "pdf", "mp3", "webp").withIndex()) {
+            val media = source.copy(path = source.path.replace("/0.bin", "/$position.bin"),
+                key = crypto.newFileKey(64 * 1024), fileExtension = extension)
+            val poster = if (extension == "mp4") media.copy(
+                path = media.path.replace("/1.bin", "/6.bin"),
+                key = crypto.newFileKey(64 * 1024), fileExtension = "jpg",
+            ) else null
+            val content: MessageContent = when (extension) {
+                "jpg" -> MessageContent.Image(ImageAttachment(media, sizeBytes = 71, mimeType = "image/jpeg"))
+                "mp4" -> MessageContent.Video(VideoAttachment(media, thumbnail = poster,
+                    sizeBytes = 71, mimeType = "video/mp4", thumbnailSizeBytes = 71))
+                "m4a" -> MessageContent.Audio(AudioAttachment(media, durationMillis = 1000,
+                    sizeBytes = 71, mimeType = "audio/mp4"))
+                "pdf" -> MessageContent.Document(DocumentAttachment(media, "report.pdf",
+                    sizeBytes = 71, mimeType = "application/pdf"))
+                "mp3" -> MessageContent.AudioFile(AudioFileAttachment(media, "song.mp3",
+                    sizeBytes = 71, mimeType = "audio/mpeg"))
+                "webp" -> MessageContent.Sticker(StickerArt.Uploaded(ImageAttachment(media,
+                    sizeBytes = 71, mimeType = "image/webp")))
+                else -> error("Unrecognized media test case")
+            }
+            val message = opened.copy(content = SealedContent.encodeMls(content,
+                SealedContent.Context(CONVERSATION, CLIENT)))
+            assertEquals(content, message.toMessage(CONVERSATION).content)
+            val mediaStore = store(strictRetainedDirectoryFiles(), FakeProtectedMediaIndex(message))
+            val download = DownloadMediaUseCase(mediaStore)
+            for (attachment in listOfNotNull(media, poster)) {
+                val sealedBytes = Buffer()
+                EncryptedFiles.seal(crypto, requireNotNull(attachment.key),
+                    Buffer().apply { write(plaintext) }, sealedBytes)
+                remote.objects[attachment.path] = sealedBytes.readByteArray()
+                val kind = when {
+                    attachment == poster -> MediaFileKind.Image
+                    extension == "mp4" -> MediaFileKind.Video
+                    extension in listOf("m4a", "mp3") -> MediaFileKind.Audio
+                    extension == "pdf" -> MediaFileKind.Document
+                    else -> MediaFileKind.Image
+                }
+                val result = download(attachment, "MetoChat-20261103-161351.bin", kind)
+                val copy = (result as AppResult.Success).data
+                val localExtension = requireNotNull(attachment.fileExtension)
+                assertTrue(copy.endsWith("/${attachment.path.substringAfterLast('/').substringBefore('.')}.${localExtension}"))
+                assertTrue(plaintext.contentEquals(files.files[copy]))
+                val sealed = MlsRetainedCiphertext.target(files, crypto, OWNER, attachment.path,
+                    requireNotNull(attachment.key), 71)
+                assertTrue(files.files[sealed]!!.contentEquals(remote.objects[attachment.path]))
+                assertEquals(copy, mediaStore.cachedMlsCopy(attachment))
+            }
+            assertTrue(records.rows.value.isEmpty(), "MLS media cannot write private names or keys to Room")
+        }
     }
 
     @Test

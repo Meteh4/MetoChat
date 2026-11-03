@@ -89,7 +89,10 @@ and the server-scoped conversation kind/mute, and opens only the exact latest co
 native message with matching recipient, conversation, message ID and delivery order. Unknown,
 locked, timed-out, stale, hidden or silent events keep generic wording. The notification builder
 now retains that separately authenticated in-memory preview rather than resetting it to the
-provider's generic line. There is no plaintext Edge/FCM/APNs or Room preview field. Android
+provider's generic line. Captionless media now selects a local Android kind resource only
+when the exact native message has passed those same checks; on any miss it stays generic.
+Neither provider nor Storage receives the original media name, caption or decrypted contents.
+There is no plaintext Edge/FCM/APNs or Room preview field. Android
 lock-screen, foreground/background delivery, consent changes, cross-account switching and
 native group decoding still require real-device acceptance; iOS APNs remains generic.
 
@@ -404,7 +407,15 @@ without a network request. The global storage view/pages and gallery-save flag d
 owner-bound native index. Account erasure clears the ciphertext, cache and MLS scratch before a
 new owner can be published. A crash before native send may leave an undecryptable encrypted object
 orphan; client deletion is disabled to avoid deleting an object a native pending wire may still
-reference. This new media path has not been built or tested on Android/iOS/Desktop. Do not feed
+reference. A 2026-11-03 code fix creates the hashed persistent ciphertext parent before
+FileKit's first atomic move (otherwise even a successfully GCM-opened attachment failed to
+finish its download). Own sent MLS photos and sealed video posters now request the same verified
+local copy as received photos, and Coil cannot fall back to a ciphertext URL after failed opening
+or from a keyless MLS path.
+Fake directory-enforcing photo/video/poster/voice/file/sticker and UI regressions are written but
+Kotlin compilation and actual Android/iOS/Desktop media acceptance remain unverified. The linked
+dev backend has an opaque MLS-bucket object paired with an application wire; server metadata
+cannot attest that a client encrypted its bytes or that a recipient opened a playable local file. Do not feed
 Welcome bytes, plaintext media keys or MLS drafts to Room's JSON outbox.
 
 The isolated PGlite SQL tests (no live database or PostgreSQL concurrency verification) are:

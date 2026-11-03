@@ -64,7 +64,7 @@ internal object PushPreviewEnricher {
 
     /** The caller first strips all provider-controlled MLS display fields with genericMls.
      * Only an exact native row and current owner/order may replace the generic line. */
-    suspend fun openMls(safe: PushPayload, recipientId: String): String? {
+    suspend fun openMls(safe: PushPayload, recipientId: String): MlsPushPreview.Preview? {
         return try {
             if (!safe.isMls || safe.type != PushPayload.TYPE_MESSAGE ||
                 safe.mlsRecipientId != recipientId

@@ -899,6 +899,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       source voice recording's offline cache is no longer moved into the outbox. PGlite RLS tests
       exercise member, pending, removed, malformed-path and legacy-bucket denial; new Kotlin
       forwarding regressions are written, not run in this sandbox.
+    - [x] **Code written (2026-11-03; Kotlin/device tests NOT run):** a confirmed MLS download
+      creates its hashed persistent ciphertext destination before FileKit's atomic move. Previously
+      that first move could fail after AES-GCM had successfully opened the media, deleting its
+      temporary plaintext and making photos, video, voice, files and stickers appear undownloadable.
+      A FileKit-like directory-enforcing fake now covers first downloads of those kinds and a
+      separately sealed video poster, from an exact native v2 message through the domain download
+      use case; the tests have NOT been compiled or run here. Own sent MLS photos now use the same
+      explicit local open/auto-download as incoming photos, including a retry control on failure;
+      video posters also use only decrypted local copies. The shared image interceptor refuses
+      to fall back to a ciphertext URL when opening fails or the MLS reference lacks a key.
+      One opaque linked dev MLS-bucket object matched an application wire, but server metadata
+      cannot attest encryption or recipient decryption, rendering, or platform device acceptance.
+      T13 remains OPEN.
     - **Still open:** no cross-installation/device media acceptance or release review; unconfirmed
       ciphertext orphans need a reviewed retention policy. Group avatars now use the distinct
       small inline MLS event described under T12, not this media bucket; its cross-device and
@@ -944,6 +957,13 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       tests are written but could not be compiled or device-accepted here. iOS still displays a
       generic APNs alert without a local decryption extension; provider delivery and lock-screen
       privacy inspection remain open. This does NOT complete T14.
+    - [x] **Code written (2026-11-03; Kotlin/Android tests NOT run):** a captionless MLS photo,
+      album, video, voice, audio file, document or sticker can now display a *local Android resource*
+      for its kind after that exact native message passes the same owner, policy, consent and
+      delivery-order checks as text previews. Provider display fields are still stripped; on a
+      locked vault, failed open, disabled previews, wrong owner or mismatch the alert stays generic.
+      The photo/attachment itself is not sent to FCM/APNs. Real background push and lock-screen
+      privacy acceptance, including iOS, remains OPEN.
     - [x] **Code written (Kotlin tests not run):** the widget publisher now clears the previous
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar

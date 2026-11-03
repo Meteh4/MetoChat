@@ -9,7 +9,15 @@ import coil3.request.ImageResult
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import okio.Path.Companion.toPath
+
+/** Do not let an unavailable, tampered or wrong-owner sealed image become a network URL. */
+internal suspend fun sealedImageFile(repository: MediaRepository, source: MediaSource.Remote): String {
+    require(source.isSealed)
+    return (repository.decryptedCopy(source) as? AppResult.Success)?.data
+        ?: error("Sealed media could not be opened")
+}
 
 /**
  * Lets the UI load any [MediaSource] with Coil (`AsyncImage(model = source)`):
@@ -25,20 +33,16 @@ internal class StoredMediaInterceptor(private val mediaRepository: MediaReposito
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val request = chain.request
         val mapped = when (val data = request.data) {
-            is MediaSource.Remote -> {
-                // A sealed object (ADR 0048 §2.6) is ciphertext: the loader gets a decrypted local
-                // copy instead of a URL it could not decode.
-                val localCopy = if (data.isSealed) mediaRepository.decryptedCopy(data) else null
-                val decrypted = (localCopy as? AppResult.Success)?.data
-                if (decrypted != null) {
-                    request.newBuilder().data(decrypted.toPath()).build()
-                } else {
-                    val authorized = mediaRepository.authorizedUrl(data.path)
-                    val headers = NetworkHeaders.Builder().apply {
-                        authorized.headers.forEach { (name, value) -> set(name, value) }
-                    }.build()
-                    request.newBuilder().data(authorized.url).httpHeaders(headers).build()
-                }
+            is MediaSource.Remote -> if (data.isSealed || data.path.startsWith(MlsMediaPath.PREFIX)) {
+                // Even a keyless MLS path is a FAILED image request, never permission to send
+                // ciphertext to Coil's decoder or fall back to an authenticated Storage URL.
+                request.newBuilder().data(sealedImageFile(mediaRepository, data).toPath()).build()
+            } else {
+                val authorized = mediaRepository.authorizedUrl(data.path)
+                val headers = NetworkHeaders.Builder().apply {
+                    authorized.headers.forEach { (name, value) -> set(name, value) }
+                }.build()
+                request.newBuilder().data(authorized.url).httpHeaders(headers).build()
             }
             is MediaSource.Local -> request.newBuilder().data(localData(data.uri)).build()
             else -> return chain.proceed()

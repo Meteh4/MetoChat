@@ -9,6 +9,7 @@ import com.google.firebase.messaging.RemoteMessage
 import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
 import com.metoly.metochat.core.data.notification.AndroidPushTargets
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
 
@@ -98,7 +99,7 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
                 getString(R.string.app_name), getString(R.string.notification_mls_generic),
             )
             val locallyOpened = if (safe.isMls && mlsOwnerId != null) {
-                PushPreviewEnricher.openMls(safe, mlsOwnerId)
+                PushPreviewEnricher.openMls(safe, mlsOwnerId)?.localNotificationLine()
             } else null
             val enriched = if (safe.isMls) safe else PushPreviewEnricher.enrich(payload)
             AppNotifications.show(this@MetoFirebaseMessagingService, enriched, mlsOwnerId,
@@ -112,6 +113,21 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
                     "(system settings), or the payload had no text."
             }
         }
+    }
+
+    /** The provider never supplies a media label. Only the exact locally opened MLS kind may
+     * select a resource, and only after the owner's preview preference allowed this lookup. */
+    private fun MlsPushPreview.Preview.localNotificationLine(): String = when (this) {
+        is MlsPushPreview.Preview.Text -> value
+        is MlsPushPreview.Preview.Media -> getString(when (kind) {
+            MlsPushPreview.MediaKind.Photo -> R.string.notification_mls_photo
+            MlsPushPreview.MediaKind.Photos -> R.string.notification_mls_photos
+            MlsPushPreview.MediaKind.Video -> R.string.notification_mls_video
+            MlsPushPreview.MediaKind.Voice -> R.string.notification_mls_voice
+            MlsPushPreview.MediaKind.Audio -> R.string.notification_mls_audio
+            MlsPushPreview.MediaKind.Document -> R.string.notification_mls_document
+            MlsPushPreview.MediaKind.Sticker -> R.string.notification_mls_sticker
+        })
     }
 
     private companion object {

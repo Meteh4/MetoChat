@@ -74,6 +74,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
+import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
@@ -107,6 +108,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -684,6 +686,14 @@ private fun BubbleBody(
                     enabled = interactive && !isSending,
                     onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
                     onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    downloads = downloads,
+                    onDownloadPoster = { poster ->
+                        callbacks.onDownloadMedia(poster, MediaFileUi(
+                            fileName = "poster.${poster.fileExtension ?: "jpg"}",
+                            kind = MediaFileKind.Image, mimeType = "image/jpeg",
+                            sizeBytes = poster.sizeBytes,
+                        ), /* isAutomatic = */ true)
+                    },
                     isOwn = message.isMine,
                     modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                     overlay = uploadOverlay,

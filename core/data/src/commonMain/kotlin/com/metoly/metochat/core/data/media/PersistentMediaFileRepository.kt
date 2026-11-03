@@ -379,6 +379,10 @@ internal class PersistentMediaFileRepository(
             }
             if (owner.userId.value != userId) throw OwnerChanged()
             if (sealed != null) {
+                // FileKit.atomicMove does not create the destination's parents. A first MLS
+                // download has no retained-ciphertext directory yet: failing this move used to
+                // discard the successfully opened plaintext and leave every photo undownloadable.
+                files.createDirectory(MlsRetainedCiphertext.directory(files, crypto, userId, path))
                 if (files.exists(sealed)) files.delete(sealed) // replace a short/corrupt retained copy
                 files.move(sealedScratch, sealed)
             }

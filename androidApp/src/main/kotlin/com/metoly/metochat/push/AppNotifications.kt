@@ -28,8 +28,8 @@ internal object AppNotifications {
         context: Context, received: PushPayload, mlsOwnerId: String? = null,
         locallyOpenedMlsPreview: String? = null,
     ): Boolean {
-        // The exact native text is the ONLY possible MLS exception to generic provider wording.
-        // Sanitize first, then add it; a second genericMls call would erase the local preview.
+        // Only exact native text or a locally authenticated media-kind resource may replace MLS
+        // generic wording. Sanitize first; a second genericMls call would erase the local preview.
         val payload = received.forNotification(
             context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
             mlsOwnerId, locallyOpenedMlsPreview,

@@ -33,6 +33,7 @@ import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
@@ -50,6 +51,10 @@ private const val MAX_SINGLE_RATIO = 1.9f
 private const val MAX_TILES = 4
 private const val MORE_SCRIM_ALPHA = 0.5f
 
+/** A sealed Storage object is never an image-loader URL, including on the sender's device. */
+internal fun photoNeedsLocalCopy(source: MediaSource, autoDownload: Boolean): Boolean =
+    autoDownload || (source as? MediaSource.Remote)?.path?.startsWith(MlsMediaPath.PREFIX) == true
+
 /**
  * Photos of a message, [MediaBubbleWidth] wide: one photo in its own shape (within limits), two
  * side by side, three as one large and two small, four or more as a grid whose last tile shows
@@ -58,7 +63,8 @@ private const val MORE_SCRIM_ALPHA = 0.5f
  * A photo of somebody else is fetched onto this device as soon as it is seen ([autoDownload]): its
  * tile keeps the shape the photo will fill, shows the download arriving in it, and then shows the
  * photo from the copy on the device — so it is there again with no connection at all. A photo the
- * user sent is left to the image loader as it always was: it is theirs, and it is on its way out.
+ * user sent from legacy Storage may stream, but even an own confirmed MLS photo must first be
+ * downloaded and opened locally; the image loader must never receive its sealed Storage URL.
  *
  * [onDownload] is asked with `isAutomatic = true` when a tile fetches its own photo and with
  * `isAutomatic = false` when the user pressed the button: only the second may complain aloud.
@@ -257,7 +263,7 @@ private fun AlbumTile(
 ) {
     val download = downloads.stateOf(image.source)
     val localPath = (download as? MediaDownloadUi.Downloaded)?.localPath
-    val isWaiting = autoDownload && localPath == null
+    val isWaiting = photoNeedsLocalCopy(image.source, autoDownload) && localPath == null
     // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
     val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
     LaunchedEffect(needsFetch) {

@@ -10,6 +10,7 @@ import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Clock
@@ -35,7 +36,7 @@ internal class NativeMlsPushPreview(
     override suspend fun open(
         conversationId: ConversationId, messageId: MessageId,
         recipientId: UserId, deliveryOrder: Long,
-    ): String? {
+    ): MlsPushPreview.Preview? {
         return try {
             val userId = recipientId.value
             if (userId.isBlank() || owner.userId.value != userId || deliveryOrder <= 0) return null
@@ -58,10 +59,25 @@ internal class NativeMlsPushPreview(
                 message.conversationId != conversationId || message.senderId.value == userId
             ) return null
             val text = message.content.previewText().replace(WHITESPACE, " ").trim()
-            if (text.isBlank()) return null
+            val preview = if (text.isNotBlank()) {
+                val limited = if (text.length <= MAX_PREVIEW_LENGTH) text
+                    else text.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
+                MlsPushPreview.Preview.Text(limited)
+            } else {
+                val kind = when (message.content) {
+                    is MessageContent.Image -> MlsPushPreview.MediaKind.Photo
+                    is MessageContent.MultiImage -> MlsPushPreview.MediaKind.Photos
+                    is MessageContent.Video -> MlsPushPreview.MediaKind.Video
+                    is MessageContent.Audio -> MlsPushPreview.MediaKind.Voice
+                    is MessageContent.AudioFile -> MlsPushPreview.MediaKind.Audio
+                    is MessageContent.Document -> MlsPushPreview.MediaKind.Document
+                    is MessageContent.Sticker -> MlsPushPreview.MediaKind.Sticker
+                    else -> return null
+                }
+                MlsPushPreview.Preview.Media(kind)
+            }
             log.i { "An MLS push was opened from authenticated local history." }
-            if (text.length <= MAX_PREVIEW_LENGTH) text
-            else text.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
+            preview
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
