@@ -79,7 +79,6 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_de
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_cancel
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_back
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_body
@@ -345,12 +344,11 @@ internal fun ConversationsScreen(
 @Composable
 private fun EmptyConversations(onCreateChatClick: () -> Unit, modifier: Modifier = Modifier) {
     MetoEmptyState(
-        icon = MetoIcons.ChatBubble,
+        icon = null,
         title = stringResource(Res.string.conversations_empty_headline),
         body = stringResource(Res.string.conversations_empty_body),
         modifier = modifier,
         variant = MetoEmptyStateVariant.Welcome,
-        caption = stringResource(Res.string.conversations_empty),
         action = {
             MetoPrimaryButton(text = stringResource(Res.string.conversations_action_create_chat), onClick = onCreateChatClick)
         },

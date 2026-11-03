@@ -53,7 +53,6 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_empty_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_headline
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_offline_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_offline_title
-import com.metoly.metochat.feature.groups.impl.resources.groups_empty_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_manage_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_empty
@@ -185,12 +184,11 @@ private fun EmptyGroups(isOffline: Boolean, onCreate: () -> Unit, modifier: Modi
         }
     } else {
         MetoEmptyState(
-            icon = MetoIcons.Groups,
+            icon = null,
             title = stringResource(Res.string.groups_empty_headline),
             body = stringResource(Res.string.groups_empty_body),
             modifier = modifier,
             variant = MetoEmptyStateVariant.Welcome,
-            caption = stringResource(Res.string.groups_empty_title),
             action = { MetoPrimaryButton(text = stringResource(Res.string.groups_create_group), onClick = onCreate) },
         )
     }

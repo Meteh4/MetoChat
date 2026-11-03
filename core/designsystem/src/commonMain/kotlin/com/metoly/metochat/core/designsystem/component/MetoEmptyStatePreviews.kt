@@ -19,7 +19,6 @@ import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.designsystem_preview_empty_action
 import com.metoly.metochat.core.designsystem.resources.designsystem_preview_empty_after_action
 import com.metoly.metochat.core.designsystem.resources.designsystem_preview_empty_body
-import com.metoly.metochat.core.designsystem.resources.designsystem_preview_empty_caption
 import com.metoly.metochat.core.designsystem.resources.designsystem_preview_empty_title
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -37,10 +36,16 @@ private fun WelcomeEmptyDarkPreview() {
     EmptyStatePreview(darkTheme = true, variant = MetoEmptyStateVariant.Welcome)
 }
 
-@Preview(name = "Welcome empty state — compact", widthDp = 320, heightDp = 480)
+@Preview(name = "Welcome empty state — compact light", widthDp = 320, heightDp = 480)
 @Composable
 private fun WelcomeEmptyCompactPreview() {
     EmptyStatePreview(darkTheme = false, variant = MetoEmptyStateVariant.Welcome)
+}
+
+@Preview(name = "Welcome empty state — compact dark", widthDp = 320, heightDp = 480)
+@Composable
+private fun WelcomeEmptyCompactDarkPreview() {
+    EmptyStatePreview(darkTheme = true, variant = MetoEmptyStateVariant.Welcome)
 }
 
 @Preview(name = "Standard empty state — light")
@@ -62,18 +67,13 @@ private fun EmptyStatePreview(darkTheme: Boolean, variant: MetoEmptyStateVariant
         Surface(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize().padding(MetoSpacing.lg), contentAlignment = Alignment.Center) {
                 MetoEmptyState(
-                    icon = MetoIcons.ChatBubble,
+                    icon = if (variant == MetoEmptyStateVariant.Welcome) null else MetoIcons.ChatBubble,
                     title = stringResource(
                         if (actionClicked) Res.string.designsystem_preview_empty_after_action
                         else Res.string.designsystem_preview_empty_title,
                     ),
                     body = stringResource(Res.string.designsystem_preview_empty_body),
                     variant = variant,
-                    caption = if (variant == MetoEmptyStateVariant.Welcome) {
-                        stringResource(Res.string.designsystem_preview_empty_caption)
-                    } else {
-                        null
-                    },
                     modifier = if (variant == MetoEmptyStateVariant.Welcome) Modifier.fillMaxSize() else Modifier,
                     action = {
                         MetoPrimaryButton(text = stringResource(Res.string.designsystem_preview_empty_action), onClick = { actionClicked = !actionClicked })
