@@ -126,6 +126,12 @@ private fun ConversationsEmptyDarkPreview() {
     ConversationsPreview(ConversationsUiState(isLoading = false, isListLoaded = true), darkTheme = true)
 }
 
+@Preview(name = "Chats welcome — compact", widthDp = 320, heightDp = 568)
+@Composable
+private fun ConversationsEmptyCompactPreview() {
+    ConversationsPreview(ConversationsUiState(isLoading = false, isListLoaded = true), darkTheme = false)
+}
+
 @Preview(name = "Chats without local data — offline")
 @Composable
 private fun ConversationsOfflineEmptyPreview() {

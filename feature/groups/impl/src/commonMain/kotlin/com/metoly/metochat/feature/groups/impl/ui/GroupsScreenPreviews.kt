@@ -157,6 +157,12 @@ private fun GroupsEmptyDarkPreview() {
     GroupsPreview(darkTheme = true, empty = true)
 }
 
+@Preview(name = "Groups welcome — compact", widthDp = 320, heightDp = 568)
+@Composable
+private fun GroupsEmptyCompactPreview() {
+    GroupsPreview(darkTheme = false, empty = true)
+}
+
 @Preview(name = "Groups without local data — offline")
 @Composable
 private fun GroupsOfflineEmptyPreview() {
