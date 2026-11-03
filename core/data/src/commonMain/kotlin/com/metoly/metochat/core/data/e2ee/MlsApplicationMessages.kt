@@ -892,9 +892,10 @@ internal class MlsApplicationMessages(
                     return@withLock null
                 }
                 val latest = native.receiveCursor(recipientId, conversationId)
-                if (latest?.deliveryOrder != deliveryOrder || latest?.messageId != messageId) {
-                    // A delayed push must not reveal an older message or the contents of an
-                    // unrelated newer native row. Silent events count in the same relay order.
+                if (!isLatestVisiblePush(recipientId, conversationId, messageId, deliveryOrder, latest)) {
+                    // A newer visible row, Commit, incomplete history or unverified action keeps
+                    // the generic notification. A later *authenticated silent action* alone does
+                    // not make a reply's already opened text unfit for this push.
                     return@withLock null
                 }
                 if (owner.userId.value != recipientId || opened.messageId != messageId ||
@@ -918,6 +919,35 @@ internal class MlsApplicationMessages(
             // No native/authenticated row means generic wording, NEVER an older relay preview.
             null
         }
+    }
+
+    /** A fast reply may be followed by an edit/reaction/vote before FCM wakes this device.
+     * The receive cursor then points to that silent action, not the reply. Only a short, gap-free
+     * suffix of *native-opened* UUIDv8 silent actions can separate the exact pushed message from
+     * that cursor. A newer visible row, hidden row, Commit or incomplete order stays generic.
+     * This is only a display decision: read/clear still use the pushed message's own boundary. */
+    private suspend fun isLatestVisiblePush(
+        ownerId: String, conversationId: String, messageId: String,
+        deliveryOrder: Long, cursor: MlsReceiveCursor?,
+    ): Boolean {
+        if (cursor == null || cursor.deliveryOrder < deliveryOrder) return false
+        if (cursor.deliveryOrder == deliveryOrder) return cursor.messageId == messageId
+        val newer = cursor.deliveryOrder - deliveryOrder
+        if (newer > MAX_PUSH_SILENT_LOOKAHEAD) return false
+        val count = (newer + 1).toInt()
+        val records = native.historyByDeliveryOrder(ownerId, conversationId, beforeOrder = null, limit = count)
+        if (records.size != count) return false
+        for ((index, record) in records.withIndex()) {
+            val expectedOrder = cursor.deliveryOrder - index
+            if (record.deliveryOrder != expectedOrder || record.conversationId != conversationId ||
+                record.isHidden || (index == 0 && record.messageId != cursor.messageId)
+            ) return false
+            if (expectedOrder == deliveryOrder) return record.messageId == messageId
+            if (!MlsSilentEventIds.isSilent(record.clientId) ||
+                record.toVisibleMessage(conversationId)?.content?.let(MlsSilentEventIds::isAction) != true
+            ) return false
+        }
+        return false
     }
 
     /** Read only from native protected history when offline. On reconnect or a realtime signal,
@@ -2680,5 +2710,7 @@ internal class MlsApplicationMessages(
         const val MAX_WINDOW = 500
         const val SEARCH_PAGE_SIZE = 30
         const val MAX_SEARCH_SCAN = 500
+        /** A push is timely; do not scan unbounded native history just to improve its wording. */
+        const val MAX_PUSH_SILENT_LOOKAHEAD = 16
     }
 }

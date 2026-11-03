@@ -22,7 +22,7 @@
     <string name="notification_mls_reply_failed">Your reply could not be queued. Open the chat to try again.</string>
     <string name="notification_reply_queued">Reply queued securely</string>
     <string name="notification_mark_read_failed">Could not mark this chat as read. Open the chat to try again.</string>
-    <string name="notification_mls_generic">New encrypted message</string>
+    <string name="notification_mls_generic">New message</string>
     <!-- Shown only after this installation authenticates and opens the exact MLS message. -->
     <string name="notification_mls_photo">Photo</string>
     <string name="notification_mls_photos">Photos</string>

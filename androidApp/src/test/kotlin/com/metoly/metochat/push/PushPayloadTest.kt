@@ -28,15 +28,15 @@ class PushPayloadTest {
             "recipient_id" to conversation,
             "read_delivery_order" to "9999999999999999999999",
         ))
-        val safe = original.genericMls("MetoChat", "New encrypted message")
+        val safe = original.genericMls("MetoChat", "New message")
 
         assertTrue(safe.isMls)
         assertFalse(safe.isMention)
         assertEquals(PushPayload.TYPE_MESSAGE, safe.type)
         assertEquals("MetoChat", safe.title)
         assertEquals("MetoChat", safe.senderName)
-        assertEquals("New encrypted message", safe.body)
-        assertEquals("New encrypted message", safe.preview)
+        assertEquals("New message", safe.body)
+        assertEquals("New message", safe.preview)
         assertEquals(conversation, safe.conversationId)
         assertEquals(message, safe.messageId)
         assertEquals(42L, safe.deliveryOrder)
@@ -66,24 +66,24 @@ class PushPayloadTest {
             "title" to "forged group", "sender_name" to "forged sender",
             "sender_avatar_url" to "https://example.com/forged.png",
         ))
-        val shown = raw.forNotification("MetoChat", "New encrypted message", conversation, "Native text")
+        val shown = raw.forNotification("MetoChat", "New message", conversation, "Native text")
         assertEquals("Native text", shown.preview)
-        assertEquals("New encrypted message", shown.body)
+        assertEquals("New message", shown.body)
         assertEquals("MetoChat", shown.title)
         assertNull(shown.senderAvatarUrl)
-        assertEquals("New encrypted message", raw.forNotification(
-            "MetoChat", "New encrypted message", "another-user", "Native text",
+        assertEquals("New message", raw.forNotification(
+            "MetoChat", "New message", "another-user", "Native text",
         ).preview)
-        assertEquals("New encrypted message", raw.forNotification(
-            "MetoChat", "New encrypted message", null, "Native text",
+        assertEquals("New message", raw.forNotification(
+            "MetoChat", "New message", null, "Native text",
         ).preview)
-        assertEquals("New encrypted message", PushPayload(mapOf(
+        assertEquals("New message", PushPayload(mapOf(
             "type" to "message", "protocol" to "mls",
             "recipient_id" to conversation, "message_id" to message,
             "conversation_id" to conversation,
-        )).forNotification("MetoChat", "New encrypted message", conversation, "Native text").preview)
+        )).forNotification("MetoChat", "New message", conversation, "Native text").preview)
         val legacy = PushPayload(mapOf("type" to "message", "preview" to "original"))
-        assertSame(legacy, legacy.forNotification("MetoChat", "New encrypted message", null, "ignored"))
+        assertSame(legacy, legacy.forNotification("MetoChat", "New message", null, "ignored"))
     }
 
     @Test
@@ -91,7 +91,7 @@ class PushPayloadTest {
         val safe = PushPayload(mapOf(
             "type" to "message", "protocol" to "mls", "conversation_id" to conversation,
             "message_id" to message, "recipient_id" to conversation, "delivery_order" to "42",
-        )).genericMls("MetoChat", "New encrypted message")
+        )).genericMls("MetoChat", "New message")
         val thread = requireNotNull(ConversationThread.of(safe))
         val action = MlsNotificationActionBoundary(conversation, conversation, message, 42)
         assertTrue(action.matches(thread, conversation))
@@ -144,13 +144,13 @@ class PushPayloadTest {
         val invalid = PushPayload(mapOf("protocol" to "mls", "type" to "friend_request",
             "conversation_id" to "../../another-chat", "deep_link" to "https://example.com",
             "recipient_id" to "not-an-owner"))
-        val safe = invalid.genericMls("MetoChat", "New encrypted message")
+        val safe = invalid.genericMls("MetoChat", "New message")
         assertNull(safe.conversationId)
         assertNull(safe.deepLink)
         assertNull(safe.mlsRecipientId)
         assertEquals(PushPayload.TYPE_MESSAGE, safe.type)
 
         val legacy = PushPayload(mapOf("type" to "message", "preview" to "legacy text"))
-        assertSame(legacy, legacy.genericMls("MetoChat", "New encrypted message"))
+        assertSame(legacy, legacy.genericMls("MetoChat", "New message"))
     }
 }

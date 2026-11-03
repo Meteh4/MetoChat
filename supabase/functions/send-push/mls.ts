@@ -91,7 +91,7 @@ export function mlsNotification(
 ): Omit<PushNotification, "badge"> {
   return {
     title: "MetoChat",
-    body: "New encrypted message",
+    body: "New message",
     data: {
       type: "message",
       protocol: "mls",
@@ -104,7 +104,7 @@ export function mlsNotification(
       message_kind: "encrypted",
       // The Android thread uses a generic sender label, not an untrusted server profile.
       sender_name: "MetoChat",
-      preview: "New encrypted message",
+      preview: "New message",
       sent_at: `${Date.parse(message.created_at)}`,
     },
     collapseKey: `conversation:${message.conversation_id}`,

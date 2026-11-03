@@ -165,14 +165,14 @@ Deno.test("MLS push provider never receives the wire, roster or guessed plaintex
   };
   const notification = mlsNotification(input, true);
   equal(notification.title, "MetoChat");
-  equal(notification.body, "New encrypted message");
+  equal(notification.body, "New message");
   equal(notification.data.protocol, "mls");
   equal(notification.data.conversation_kind, "group");
   equal(notification.data.conversation_id, message.conversation_id);
   equal(notification.data.message_id, message.id);
   equal(notification.data.delivery_order, `${message.delivery_order}`);
   equal(notification.data.type, "message");
-  equal(notification.data.preview, "New encrypted message");
+  equal(notification.data.preview, "New message");
   equal(notification.collapseKey, `conversation:${message.conversation_id}`);
   equal(JSON.stringify(notification).includes("must-not-leak"), false);
   deepEqual(

@@ -118,7 +118,7 @@ assert.equal(sent.data.conversation_id, conversationId);
 assert.equal(sent.data.message_id, messageId);
 assert.equal(sent.data.delivery_order, "7");
 assert.equal(sent.data.title, "MetoChat");
-assert.equal(sent.data.body, "New encrypted message");
+assert.equal(sent.data.body, "New message");
 assert.equal(JSON.stringify(sent).includes("untrusted-hint"), false);
 assert.equal(JSON.stringify(sent).includes("fixture-service-role"), false);
 recipientReadOrder = 7;

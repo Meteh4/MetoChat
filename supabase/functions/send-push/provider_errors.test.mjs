@@ -17,7 +17,7 @@ const apnsPrivateKey = generateKeyPairSync("ec", {
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
 const alert = {
-  title: "MetoChat", body: "New encrypted message", badge: 1,
+  title: "MetoChat", body: "New message", badge: 1,
   data: { type: "message", protocol: "mls" }, collapseKey: "conversation:fixture",
 };
 const fcm = {

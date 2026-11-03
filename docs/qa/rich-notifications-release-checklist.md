@@ -5,8 +5,29 @@ Date: 2026-10-27 · Platforms: Android (phase 1). iOS NSE is phase 2 and is **no
 This checklist is for a real toolchain and two physical devices. `scripts/verify-rich-push.sh`
 only performs static checks; it does not compile Kotlin, build Android or send a push.
 
+## Current MLS reply regression (first-release protocol)
+
+- [ ] On Android with previews enabled, receive a reply that quotes a message while the app is
+      backgrounded. The notification shows the **reply body**, not the quoted text or an
+      "Encrypted message" placeholder; opening it shows the same reply in the timeline.
+- [ ] Send a reply followed immediately by a native-authenticated silent reaction/edit/vote before
+      the receiving device catches up. The silent action makes **no** extra alert; the reply's
+      own push still shows its decrypted body when it remains the latest visible message.
+- [ ] A later visible message, Commit, locally hidden row, missing order, locked vault, changed
+      account or disabled preview must **not** reuse an old reply's plaintext. The fallback reads
+      "New message"; it never includes the quote, ciphertext or an untrusted provider preview.
+- [ ] Check the network payload on Android/iOS: only generic text, routing metadata and order reach
+      FCM/APNs. A local Android preview never writes text to Room, a PendingIntent or a log.
+
+Without an iOS Notification Service Extension, background APNs alerts remain **generic** even for
+replies. The neutral wording does not mean that iOS decrypted the message. The older ADR 0050
+steps below describe the historical sealed-direct phase; they are not MLS device acceptance.
+
 ## 0. Server state (must be true before the device tests)
 
+- [ ] For the neutral "New message" fallback, the deployed `send-push` bundle matches the current
+      `supabase/functions/send-push/mls.ts`. Linked dev v15 still sends the older generic wording;
+      passing local bundle tests does not update the deployed function.
 - [ ] `send-push` is ACTIVE, `verify_jwt = false`, and its version is **14 or newer**.
 - [ ] `GET https://<project>.supabase.co/functions/v1/send-push` answers
       `{"error":"Method not allowed"}` — the deployed module boots.

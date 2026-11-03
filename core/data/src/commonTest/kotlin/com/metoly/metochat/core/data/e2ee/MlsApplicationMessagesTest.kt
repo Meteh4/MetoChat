@@ -175,6 +175,64 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun replyPushOpensAfterASilentActionButNotAfterANewerMessage() = runTest {
+        val replyId = "10000000-0000-4000-8000-000000000321"
+        val replyClient = "20000000-0000-4000-8000-000000000321"
+        val quoted = ReplyPreview(MessageId("10000000-0000-4000-8000-000000000320"),
+            UserId(alice), MessageKind.Text, text = "quoted privately")
+        remote.rows += remote.row(replyId, replyClient, conversation, bob)
+        native.incomingContent[replyId] = SealedContent.encodeMls(MessageContent.Text("Reply body"),
+            SealedContent.Context(conversation, replyClient), quoted)
+
+        // The relay suppresses this tagged action's own push, but it still advances the native
+        // receive cursor. Previously that forced the reply notification to generic wording.
+        val actionId = "10000000-0000-4000-8000-000000000322"
+        val actionClient = "20000000-0000-8e2e-8000-000000000322"
+        remote.rows += remote.row(actionId, actionClient, conversation, bob)
+        native.incomingContent[actionId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(replyId), "👍"),
+            SealedContent.Context(conversation, actionClient))
+        val service = service()
+        val opened = assertNotNull(service.authenticatedPushMessage(conversation, replyId, alice, 1, true))
+        assertEquals(MessageContent.Text("Reply body"), opened.content)
+        assertEquals(quoted, opened.replyTo)
+        assertNull(service.authenticatedPushMessage(conversation, actionId, alice, 2, false),
+            "A silent action must never create a visible message notification")
+
+        val newerId = "10000000-0000-4000-8000-000000000323"
+        val newerClient = "20000000-0000-4000-8000-000000000323"
+        remote.rows += remote.row(newerId, newerClient, conversation, bob)
+        native.incomingContent[newerId] = text(newerClient, "newer visible message")
+        service.syncForPreview(conversation)
+        assertNull(service.authenticatedPushMessage(conversation, replyId, alice, 1, false),
+            "A later visible message makes the earlier reply's push stale")
+        assertEquals(MessageContent.Text("newer visible message"),
+            assertNotNull(service.authenticatedPushMessage(conversation, newerId, alice, 3, false)).content)
+    }
+
+    @Test
+    fun replyPushDoesNotTrustIncompleteOrLocallyHiddenActionHistory() = runTest {
+        val replyId = "10000000-0000-4000-8000-000000000331"
+        val replyClient = "20000000-0000-4000-8000-000000000331"
+        val actionId = "10000000-0000-4000-8000-000000000333"
+        val actionClient = "20000000-0000-8e2e-8000-000000000333"
+        remote.rows += remote.row(replyId, replyClient, conversation, bob)
+        native.incomingContent[replyId] = text(replyClient, "a private reply")
+        remote.rows += remote.row(actionId, actionClient, conversation, bob, deliveryOrder = 3)
+        native.incomingContent[actionId] = SealedContent.encodeMls(
+            MessageContent.Reaction(MessageId(replyId), "👍"),
+            SealedContent.Context(conversation, actionClient))
+        val service = service()
+        assertNull(service.authenticatedPushMessage(conversation, replyId, alice, 1, true),
+            "A missing order might be a newer visible message or a Commit")
+
+        // Even with a contiguous feed, hiding the intervening action removes it from visible
+        // native pages. An incomplete page must never be interpreted as consent to show text.
+        native.hideForMe(alice, conversation, listOf(actionId))
+        assertNull(service.authenticatedPushMessage(conversation, replyId, alice, 1, false))
+    }
+
+    @Test
     fun nativePushNeverShowsSuppressedEventsOrContentFromARejectedWire() = runTest {
         val titleId = "10000000-0000-4000-8000-000000000311"
         val titleClient = "20000000-0000-4000-8000-000000000311"

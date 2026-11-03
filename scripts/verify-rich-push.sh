@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Toolchain-free structural verification of ADR 0050 phase 1 (locally decrypted rich push).
+# Toolchain-free structural verification of ADR 0050 and first-release MLS rich push.
 #
 # This does NOT compile Kotlin, build Android or send a push. It catches the drift a static review
 # can catch without a JDK/Gradle/Xcode: a missing Koin binding, an enrichment call that happens
 # after the first post, a second copy of the preview-text mapping, plaintext leaking into a log or
 # a persisted field, a preview bound that no longer matches the server, and an iOS phase-2 header
-# sneaking into the phase-1 server source. Run the Gradle commands in
+# sneaking into the phase-1 server source. The legacy sealed-direct path is retained in source but
+# is not dispatched for chat events in the MLS-only first release. Run the Gradle commands in
 # docs/qa/rich-notifications-release-checklist.md on a real toolchain as well.
 set -euo pipefail
 
@@ -146,8 +147,14 @@ check("catch (error: Exception)" in enricher,
       "an unexpected Koin/database failure must fall back to the generic wording")
 check("payload.type != PushPayload.TYPE_MESSAGE || payload.isMention" in enricher,
       "the enricher must skip non-message and mention pushes")
-check("if (payload.isGroup) return payload" in enricher,
-      "plaintext group pushes must not pay for a preference request or a sync")
+check("payload.isMls || payload.isGroup) return payload" in enricher,
+      "the legacy sealed resolver must skip MLS and plaintext group pushes")
+check("safe.mlsRecipientId != recipientId" in enricher and "safe.deliveryOrder ?: return null" in enricher and
+      "resolver.open(ConversationId(chat), MessageId(message), UserId(recipientId), order)" in enricher,
+      "MLS previews must use the owner- and delivery-order-bound local resolver")
+check(service.index("payload.genericMls(") < service.index("PushPreviewEnricher.openMls(") <
+      service.index("AppNotifications.show("),
+      "MLS display fields must be sanitized before a local open and the first notification post")
 check(re.search(r"log\.[a-z]+ \{[^}]*\$opened", enricher) is None,
       "the enricher must not log the opened text")
 check("fun withPreview(text: String): PushPayload" in payload,
@@ -166,13 +173,18 @@ for path in new_kotlin:
 content = text(CONTENT_TS)
 apns = text(APNS_TS)
 send_push = text(SEND_PUSH)
+mls_push = text("supabase/functions/send-push/mls.ts")
 check("const MAX_PREVIEW_LENGTH = 140" in content, "the server preview bound changed")
 check("MAX_PREVIEW_LENGTH = 140" in preview, "the device preview bound no longer matches the server")
 check("if (message.is_encrypted) return null" in content,
-      "content.ts must keep refusing attachments for sealed rows")
-check("is_encrypted" in send_push, "send-push no longer selects is_encrypted")
-check("if (message.is_encrypted) return null" in send_push,
-      "send-push no longer skips the attachment lookup for sealed rows")
+      "the retained legacy content helper must keep refusing sealed attachments")
+check("ignoreLegacyChatPushEvent(event)" in send_push and 'case "mls_message"' in send_push,
+      "first-release Edge must reject legacy chat events and route MLS separately")
+check('select: "id,conversation_id,sender_id,client_id,created_at,delivery_order"' in send_push and
+      "if (isSilentMlsAction(message.client_id))" in send_push,
+      "MLS Edge must read only routing metadata and suppress persisted silent actions")
+check('body: "New message"' in mls_push and 'preview: "New message"' in mls_push,
+      "MLS provider fallback must remain generic without technical or plaintext content")
 check("mutable-content" not in apns,
       "phase 2 (iOS NSE) must not land in the phase-1 server source")
 check("mutable-content" not in send_push,
