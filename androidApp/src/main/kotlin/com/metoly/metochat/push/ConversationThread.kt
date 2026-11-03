@@ -19,7 +19,7 @@ internal class ConversationThread(
     /** The newest message the thread shows; what "Mark as read" reports as read. */
     val lastMessageId: String?,
     val isMention: Boolean = false,
-    /** MLS alerts are generic until the native store authenticates a message in the app. */
+    /** MLS alerts remain generic unless this device authenticates the exact native message. */
     val isMls: Boolean = false,
     /** Ordered MLS delivery; never infer it from the transaction-start timestamp. */
     val deliveryOrder: Long? = null,

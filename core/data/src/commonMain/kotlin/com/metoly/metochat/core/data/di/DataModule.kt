@@ -72,6 +72,8 @@ import com.metoly.metochat.core.data.message.RetentionJobRepositoryImpl
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
 import com.metoly.metochat.core.data.notification.InAppNotificationDecider
+import com.metoly.metochat.core.data.notification.MlsPushConversationPolicy
+import com.metoly.metochat.core.data.notification.NativeMlsPushPreview
 import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
 import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
 import com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreview
@@ -125,6 +127,7 @@ import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
@@ -143,6 +146,7 @@ import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
@@ -631,6 +635,26 @@ public val dataModule: Module = module {
             preferences = get(),
             owner = get(),
             network = get(),
+        )
+    }
+    single<MlsPushPreview> {
+        val nativeMessages = get<MlsApplicationRuntime>().messages
+        val direct = get<ConversationRemoteDataSource>()
+        val groups = get<GroupRemoteDataSource>()
+        NativeMlsPushPreview(
+            owner = get(), preferences = get(), network = get(),
+            conversationPolicy = { chatId ->
+                val row = direct.fetchConversation(chatId) ?: groups.fetchGroup(chatId)
+                when (row?.conversationKind) {
+                    "direct" -> MlsPushConversationPolicy(false, row?.mutedUntil)
+                    "group" -> MlsPushConversationPolicy(true, row?.mutedUntil)
+                    else -> null
+                }
+            },
+            authenticatedMessage = { chatId, messageId, recipientId, order, allowSync ->
+                nativeMessages?.authenticatedPushMessage(chatId, messageId, recipientId,
+                    order, allowSync)
+            },
         )
     }
     single<InAppNotificationCenter>(createdAtStart = true) {

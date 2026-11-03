@@ -57,6 +57,36 @@ class PushPayloadTest {
     }
 
     @Test
+    fun onlyLocallyOpenedMlsTextSurvivesProviderSanitizationForTheCurrentOwner() {
+        val raw = PushPayload(mapOf(
+            "type" to "message", "protocol" to "mls",
+            "conversation_id" to conversation, "message_id" to message,
+            "recipient_id" to conversation, "delivery_order" to "42",
+            "preview" to "forged provider preview", "body" to "forged provider body",
+            "title" to "forged group", "sender_name" to "forged sender",
+            "sender_avatar_url" to "https://example.com/forged.png",
+        ))
+        val shown = raw.forNotification("MetoChat", "New encrypted message", conversation, "Native text")
+        assertEquals("Native text", shown.preview)
+        assertEquals("New encrypted message", shown.body)
+        assertEquals("MetoChat", shown.title)
+        assertNull(shown.senderAvatarUrl)
+        assertEquals("New encrypted message", raw.forNotification(
+            "MetoChat", "New encrypted message", "another-user", "Native text",
+        ).preview)
+        assertEquals("New encrypted message", raw.forNotification(
+            "MetoChat", "New encrypted message", null, "Native text",
+        ).preview)
+        assertEquals("New encrypted message", PushPayload(mapOf(
+            "type" to "message", "protocol" to "mls",
+            "recipient_id" to conversation, "message_id" to message,
+            "conversation_id" to conversation,
+        )).forNotification("MetoChat", "New encrypted message", conversation, "Native text").preview)
+        val legacy = PushPayload(mapOf("type" to "message", "preview" to "original"))
+        assertSame(legacy, legacy.forNotification("MetoChat", "New encrypted message", null, "ignored"))
+    }
+
+    @Test
     fun remoteReadAndMlsAlertOrdersMustBePositiveAndFitALong() {
         val read = PushPayload(mapOf("type" to "conversation_read", "protocol" to "mls",
             "conversation_id" to conversation, "read_delivery_order" to "8"))

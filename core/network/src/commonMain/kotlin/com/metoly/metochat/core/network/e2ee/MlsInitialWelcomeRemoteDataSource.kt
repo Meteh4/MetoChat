@@ -48,6 +48,13 @@ public interface MlsInitialWelcomeRemoteDataSource {
     /** Routing receipt only; call AFTER a verified native join is durably stored and re-opened. */
     public suspend fun acknowledge(conversationId: String, bootstrapId: String, recipientDeviceId: String): Boolean
 
+    /** Restore a stranded named group's initial membership counter ONLY if the authenticated
+     * original sender, unchanged initial Welcome and live roster satisfy server recovery guards.
+     * Neither a recipient ACK nor an MLS session is created by this call. Not for direct chats. */
+    public suspend fun repairInitialGroupRevision(
+        conversationId: String, bootstrapId: String, senderDeviceId: String,
+    ): Boolean
+
     /** Only the original enrolled sender may enable the relay; SQL requires every exact
      * recipient installation's receipt and an unchanged membership/directory snapshot. This
      * does NOT attest the cryptographic correctness of the native group or unlock verification. */

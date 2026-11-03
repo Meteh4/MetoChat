@@ -62,6 +62,20 @@ internal class PushPayload(private val data: Map<String, String>) {
         return PushPayload(safe)
     }
 
+    /** Sanitize provider-controlled MLS fields BEFORE adding locally authenticated text. A
+     * provider preview, even one labeled as native, cannot survive this transformation. The
+     * caller supplies [openedLocalPreview] only from the exact owner-bound native MLS record. */
+    fun forNotification(
+        appTitle: String, genericBody: String, ownerId: String?, openedLocalPreview: String?,
+    ): PushPayload {
+        val safe = genericMls(appTitle, genericBody)
+        val local = openedLocalPreview?.takeIf { it.isNotBlank() }
+        return if (safe.isMls && ownerId != null && safe.mlsRecipientId == ownerId &&
+            safe.conversationId != null && safe.messageId != null && safe.deliveryOrder != null &&
+            local != null
+        ) safe.withPreview(local) else safe
+    }
+
     /** The message calls this account by name, so it gets its own channel and wording (ADR 0040). */
     val isMention: Boolean get() = type == TYPE_MENTION
 

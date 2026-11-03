@@ -38,7 +38,9 @@ internal class MlsInitialActivation(
     private val native: MlsNativeInitialGroupStore,
     private val owner: LocalDataOwner,
 ) {
-    suspend fun activate(conversationId: String, senderDeviceId: String): MlsInitialActivationOutcome {
+    suspend fun activate(
+        conversationId: String, senderDeviceId: String, repairNamedGroupRevision: Boolean = false,
+    ): MlsInitialActivationOutcome {
         val userId = owner.userId.value ?: return MlsInitialActivationOutcome.SessionChanged
         if (conversationId.isBlank() || senderDeviceId.isBlank()) {
             return MlsInitialActivationOutcome.NoPreparedWelcome
@@ -77,6 +79,30 @@ internal class MlsInitialActivation(
         } ?: return MlsInitialActivationOutcome.PublicationUnconfirmed
         if (owner.userId.value != userId) return MlsInitialActivationOutcome.SessionChanged
         if (!matches(userId, prepared, published)) return MlsInitialActivationOutcome.PublicationConflict
+        if (repairNamedGroupRevision) {
+            // Only the author with the exact owner-bound prepared Welcome requests recovery.
+            // Never touch an already active group (a title may still be awaiting its native ACK).
+            val prior = try {
+                application.state(conversationId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return MlsInitialActivationOutcome.RetryActivation
+            }
+            if (owner.userId.value != userId) return MlsInitialActivationOutcome.SessionChanged
+            if (prior?.enabled != true) {
+                val safe = try {
+                    welcome.repairInitialGroupRevision(conversationId, prepared.bootstrapId,
+                        senderDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return MlsInitialActivationOutcome.RetryActivation
+                }
+                if (owner.userId.value != userId) return MlsInitialActivationOutcome.SessionChanged
+                if (!safe) return MlsInitialActivationOutcome.RetryActivation
+            }
+        }
         // A timeout may occur AFTER the server committed. Never create or publish a second group.
         try {
             welcome.activate(conversationId, prepared.bootstrapId, senderDeviceId)

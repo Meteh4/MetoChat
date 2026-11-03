@@ -213,7 +213,9 @@ internal class MlsNamedGroupCreation(
         // A process may die AFTER activation and after the Room bootstrap intent was cleared,
         // but BEFORE the title was ACKed. Try activation first with the same prepared Welcome,
         // without reserving another bootstrap or claiming another set of KeyPackages.
-        val alreadyEnabled = if (prepared == null) null else activate.activate(intent.conversationId, deviceId)
+        val alreadyEnabled = if (prepared == null) null else activate.activate(
+            intent.conversationId, deviceId, repairNamedGroupRevision = true,
+        )
         if (owner.userId.value != userId) return MlsNamedGroupOutcome.SessionChanged
         val bootstrapId = if (alreadyEnabled is MlsInitialActivationOutcome.Enabled) {
             prepared!!.prepared.bootstrapId
@@ -227,7 +229,8 @@ internal class MlsNamedGroupCreation(
             when (val started = bootstrap.start(intent.conversationId, deviceId,
                 intent.memberIds.toSet())) {
                 is MlsInitialGroupOutcome.Published -> {
-                    when (activate.activate(intent.conversationId, deviceId)) {
+                    when (activate.activate(intent.conversationId, deviceId,
+                        repairNamedGroupRevision = true)) {
                         is MlsInitialActivationOutcome.Enabled -> started.bootstrapId
                         MlsInitialActivationOutcome.SessionChanged -> return MlsNamedGroupOutcome.SessionChanged
                         MlsInitialActivationOutcome.UntrustedDirectory -> return MlsNamedGroupOutcome.UntrustedDirectory

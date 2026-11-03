@@ -24,11 +24,15 @@ internal object AppNotifications {
      * hides notifications of this kind. The caller logs it, which is what makes a push that arrived
      * but stayed invisible distinguishable from one that never arrived.
      */
-    suspend fun show(context: Context, received: PushPayload, mlsOwnerId: String? = null): Boolean {
-        // The MLS marker is a routing hint, not permission to render sender-supplied fields.
-        // Normalize BEFORE choosing a channel or calling the media/shortcut builders.
-        val payload = received.genericMls(
+    suspend fun show(
+        context: Context, received: PushPayload, mlsOwnerId: String? = null,
+        locallyOpenedMlsPreview: String? = null,
+    ): Boolean {
+        // The exact native text is the ONLY possible MLS exception to generic provider wording.
+        // Sanitize first, then add it; a second genericMls call would erase the local preview.
+        val payload = received.forNotification(
             context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
+            mlsOwnerId, locallyOpenedMlsPreview,
         )
         return when (payload.type) {
             PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload, mlsOwnerId)

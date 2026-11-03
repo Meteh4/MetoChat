@@ -137,6 +137,58 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun pushedMessageOpensOnlyTheExactCompletedNativeRowAndOrder() = runTest {
+        val firstId = "10000000-0000-4000-8000-000000000301"
+        val secondId = "10000000-0000-4000-8000-000000000302"
+        val firstClient = "20000000-0000-4000-8000-000000000301"
+        val secondClient = "20000000-0000-4000-8000-000000000302"
+        val first = remote.row(firstId, firstClient, conversation, bob)
+        remote.rows += first
+        val second = remote.row(secondId, secondClient, conversation, bob)
+        remote.rows += second
+        native.incomingContent[firstId] = text(firstClient, "first private text")
+        native.incomingContent[secondId] = text(secondClient, "second private text")
+        val service = service()
+        assertNull(service.authenticatedPushMessage(conversation, secondId, alice, 2, false),
+            "An unopened push must not use a different or cached message")
+        assertEquals("second private text", (assertNotNull(service.authenticatedPushMessage(
+            conversation, secondId, alice, 2, true)).content as MessageContent.Text).body)
+        assertEquals(listOf(firstId, secondId), native.completed)
+        assertNull(service.authenticatedPushMessage(conversation, firstId, alice, 1, false),
+            "A delayed push for an older completed message keeps the generic wording")
+        assertNull(service.authenticatedPushMessage(conversation, firstId, alice, 2, false),
+            "The native row must match the push delivery order")
+        assertNull(service.authenticatedPushMessage(conversation, secondId, bob, 2, false),
+            "A different published account must not open this local vault")
+        assertNull(service.authenticatedPushMessage(conversation, secondId, alice, 3, false))
+        native.simulatePreOrderAck(firstId)
+        assertNull(service.authenticatedPushMessage(conversation, secondId, alice, 2, false),
+            "A pre-order native ACK prevents timestamp-based preview guesses")
+        native.restoreOrderForTest(firstId, 1)
+        native.hideForMe(alice, conversation, listOf(secondId))
+        assertNull(service.authenticatedPushMessage(conversation, secondId, alice, 2, false),
+            "authenticatedRecord includes hidden rows; a hidden push must be generic")
+    }
+
+    @Test
+    fun nativePushNeverShowsSuppressedEventsOrContentFromARejectedWire() = runTest {
+        val titleId = "10000000-0000-4000-8000-000000000311"
+        val titleClient = "20000000-0000-4000-8000-000000000311"
+        remote.rows += remote.row(titleId, titleClient, conversation, bob)
+        native.incomingContent[titleId] = SealedContent.encodeMls(MessageContent.System(
+            GroupMembershipEvent(GroupMembershipEvent.Kind.TitleChanged, bob, "", "new name")),
+            SealedContent.Context(conversation, titleClient))
+        val service = service()
+        assertNull(service.authenticatedPushMessage(conversation, titleId, alice, 1, true),
+            "A metadata event is not a message preview")
+        val badId = "10000000-0000-4000-8000-000000000312"
+        remote.rows += remote.row(badId, "20000000-0000-4000-8000-000000000312", conversation, bob)
+        native.incomingContent[badId] = text("20000000-0000-4000-8000-000000000313", "forged private text")
+        assertNull(service.authenticatedPushMessage(conversation, badId, alice, 2, true))
+        assertNull(service.authenticatedPushMessage(conversation, badId, alice, 2, false))
+    }
+
+    @Test
     fun nativeOrRelayRefusalDoesNotClaimThatTheDeviceLostItsConnection() = runTest {
         assertEquals(MessageError.Network, mlsTimelineError(RemoteFailure.Network))
         assertEquals(MessageError.SessionExpired, mlsTimelineError(RemoteFailure.SessionExpired))

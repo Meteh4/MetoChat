@@ -186,6 +186,11 @@ internal class FakeMlsApplicationStore(
         history[messageId] = history.getValue(messageId).copy(deliveryOrder = null)
     }
 
+    fun restoreOrderForTest(messageId: String, order: Long) {
+        check(order > 0)
+        history[messageId] = history.getValue(messageId).copy(deliveryOrder = order)
+    }
+
     override suspend fun hasCompleteDeliveryOrder(ownerId: String, conversationId: String): Boolean {
         check(hasLocalGroup(ownerId, conversationId))
         return history.values.filter { it.conversationId == conversationId }.all { it.deliveryOrder != null }

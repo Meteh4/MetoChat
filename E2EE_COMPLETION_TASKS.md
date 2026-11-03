@@ -932,6 +932,18 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       a roster; a pending Welcome, absent/locked vault, missing server state or owner switch
       shows no active lock. This is not an identity-verification badge or permission to send.
       Kotlin fake regressions were added, not compiled or device-tested here.
+    - [x] **Code written (Kotlin/Android tests NOT run):** Android MLS background notifications
+      now sanitize all provider-controlled title/body/preview/avatar fields *before* adding an
+      in-memory, owner-bound native MLS preview. The exact committed message ID and delivery
+      order must equal the native receive cursor's newest row; hidden, suppressed, own, stale,
+      malformed, mismatched or unavailable rows stay generic. A fresh server preference read
+      must allow previews and the authenticated conversation kind's notification switch; a
+      current mute, missing/locked vault, unknown owner, offline policy or timeout keeps generic
+      wording. The same MLS receive/mutation projection as the timeline supplies text/captions;
+      neither FCM/APNs nor Room obtains plaintext. Android payload and Kotlin fake regression
+      tests are written but could not be compiled or device-accepted here. iOS still displays a
+      generic APNs alert without a local decryption extension; provider delivery and lock-screen
+      privacy inspection remain open. This does NOT complete T14.
     - [x] **Code written (Kotlin tests not run):** the widget publisher now clears the previous
       account's snapshot and cached avatars when the signed-in identity disagrees with Room's
       owner, without waiting for a content debounce. It rechecks ownership after draft and avatar
@@ -1028,6 +1040,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       verification, offline recipient behavior and cross-platform product tests remain open.
       T15 acceptance is
       not complete.
+    - [x] **Code written (isolated SQL suite 25/25 passed; Kotlin/device tests NOT run):**
+      `20270107120000_mls_group_revision_isolation.sql` is installed on the linked dev backend.
+      Legacy `device_keys` writes still rotate legacy groups but cannot advance an MLS-from-birth
+      membership revision. A previous drifted initial Welcome can be repaired ONLY by its
+      authenticated creator installation with the same bootstrap, unchanged live roster and
+      membership, and no active/inactive MLS session, Commit, application wire, legacy message or
+      sender-key delivery. The owner-bound native prepared Welcome is compared to the server's
+      immutable Welcome before the app requests repair. It never inserts an ACK or session or
+      downgrades the chat. The current dev group's version is still 7 while its Welcome says 3;
+      its target has not ACKed and it has no MLS session. An updated creator app must run the
+      narrow RPC, then the recipient's real native join and ACK must succeed before activation;
+      neither is claimed to have happened. PostgreSQL authorization/race and real-device group
+      send/receive acceptance remain open. This does NOT complete T09 or T15.
     - [x] **Code written (isolated SQL 18/18 passed; dev migration installed):** an additive INSERT trigger
       rejects new application ciphertext in a predecessor epoch with a reserved add/remove
       intent, including privileged direct INSERTs before the participant roster changes. Exact

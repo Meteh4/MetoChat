@@ -32,6 +32,45 @@ internal class MlsInitialActivationTest {
             activation.activate(fixture.conversation, fixture.aliceDevice))
         assertEquals(listOf(fixture.aliceDevice), welcome.activated)
         assertEquals(1, application.reads)
+        assertEquals(emptyList(), welcome.revisionRepairs,
+            "Direct chats and general activation never request the named-group repair")
+    }
+
+    @Test
+    fun namedGroupRepairNeedsTheExactNativeWelcomeAndNeverForgesAReceipt() = runTest {
+        assertEquals(MlsInitialActivationOutcome.RetryActivation,
+            activation.activate(fixture.conversation, fixture.aliceDevice,
+                repairNamedGroupRevision = true))
+        assertEquals(listOf(Triple(fixture.conversation, prepared.bootstrapId, fixture.aliceDevice)),
+            welcome.revisionRepairs)
+        assertEquals(listOf(fixture.aliceDevice), welcome.activated)
+        assertEquals(2, application.reads) // Check prior state, then confirm actual activation.
+        application.current = state()
+        assertEquals(MlsInitialActivationOutcome.Enabled(prepared.groupId),
+            activation.activate(fixture.conversation, fixture.aliceDevice,
+                repairNamedGroupRevision = true))
+        assertEquals(1, welcome.revisionRepairs.size,
+            "An already activated group must not roll back its membership revision")
+    }
+
+    @Test
+    fun unsafeOrUntrustedGroupRevisionNeverInvokesActivation() = runTest {
+        welcome.rejectRevisionRepair = true
+        assertEquals(MlsInitialActivationOutcome.RetryActivation,
+            activation.activate(fixture.conversation, fixture.aliceDevice,
+                repairNamedGroupRevision = true))
+        assertEquals(emptyList(), welcome.activated)
+        native.trusted = false
+        assertEquals(MlsInitialActivationOutcome.UntrustedDirectory,
+            activation.activate(fixture.conversation, fixture.aliceDevice,
+                repairNamedGroupRevision = true))
+        assertEquals(1, welcome.revisionRepairs.size)
+        native.trusted = true
+        welcome.confirmed = welcome.row(prepared).copy(welcomeWire = "forged")
+        assertEquals(MlsInitialActivationOutcome.PublicationConflict,
+            activation.activate(fixture.conversation, fixture.aliceDevice,
+                repairNamedGroupRevision = true))
+        assertEquals(1, welcome.revisionRepairs.size)
     }
 
     @Test

@@ -861,6 +861,63 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** A background push is only a hint. Open the EXACT completed native row, under the same
+     * per-chat receiver lock as the timeline. Never show a newer/different message for a delayed
+     * push, a hidden row, a self echo, a suppressed event, or a mismatched relay order. */
+    suspend fun authenticatedPushMessage(
+        conversationId: String, messageId: String, recipientId: String,
+        deliveryOrder: Long, allowSync: Boolean,
+    ): Message? {
+        if (recipientId.isBlank() || owner.userId.value != recipientId ||
+            conversationId.isBlank() || messageId.isBlank() || deliveryOrder <= 0
+        ) return null
+        return try {
+            lockFor(recipientId, conversationId).withLock {
+                if (owner.userId.value != recipientId || !native.hasLocalGroup(recipientId, conversationId)) {
+                    return@withLock null
+                }
+                var record = native.authenticatedRecord(recipientId, conversationId, messageId)
+                if (record == null && allowSync) {
+                    // The push can arrive before the normal closed-chat catch-up. A bad wire
+                    // blocks the contiguous ratchet instead of being skipped for a preview.
+                    synchronize(recipientId, conversationId)
+                    record = native.authenticatedRecord(recipientId, conversationId, messageId)
+                }
+                val opened = record ?: return@withLock null
+                if (!native.hasCompleteDeliveryOrder(recipientId, conversationId)) {
+                    // Timeline compatibility can project v12 sender ACKs by timestamp. An OS
+                    // preview must not guess an event order while any native order is missing.
+                    return@withLock null
+                }
+                val latest = native.receiveCursor(recipientId, conversationId)
+                if (latest?.deliveryOrder != deliveryOrder || latest?.messageId != messageId) {
+                    // A delayed push must not reveal an older message or the contents of an
+                    // unrelated newer native row. Silent events count in the same relay order.
+                    return@withLock null
+                }
+                if (owner.userId.value != recipientId || opened.messageId != messageId ||
+                    opened.conversationId != conversationId || opened.deliveryOrder != deliveryOrder ||
+                    opened.senderId == recipientId || opened.isHidden
+                ) return@withLock null
+                val visible = opened.toVisibleMessage(conversationId) ?: return@withLock null
+                if (visible.content is MessageContent.System || visible.content is MessageContent.Reaction ||
+                    visible.content is MessageContent.Edit || visible.content is MessageContent.Retraction ||
+                    visible.content is MessageContent.PollVote || visible.content == MessageContent.Deleted ||
+                    visible.content is MessageContent.Encrypted
+                ) return@withLock null
+                val projected = MlsMessageMutationProjection.apply(native, owner, recipientId,
+                    conversationId, listOf(visible)).single()
+                if (owner.userId.value != recipientId || projected.content == MessageContent.Deleted) null
+                else projected
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // No native/authenticated row means generic wording, NEVER an older relay preview.
+            null
+        }
+    }
+
     /** Read only from native protected history when offline. On reconnect or a realtime signal,
      * consume server wires in ascending order so one bad row cannot be skipped by the ratchet. */
     fun observe(

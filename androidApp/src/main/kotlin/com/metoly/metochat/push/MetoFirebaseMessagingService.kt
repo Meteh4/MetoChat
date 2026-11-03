@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import co.touchlab.kermit.Logger
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
 import com.metoly.metochat.core.data.notification.AndroidPushTargets
 import kotlin.time.Duration.Companion.seconds
@@ -93,8 +94,15 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
         // A sealed message is opened here, before the first post, so the quick post and the silent
         // rich re-post carry the same line (ADR 0050). A miss costs at most a few seconds.
         val shown = runBlocking {
-            val enriched = PushPreviewEnricher.enrich(payload)
-            AppNotifications.show(this@MetoFirebaseMessagingService, enriched, mlsOwnerId)
+            val safe = payload.genericMls(
+                getString(R.string.app_name), getString(R.string.notification_mls_generic),
+            )
+            val locallyOpened = if (safe.isMls && mlsOwnerId != null) {
+                PushPreviewEnricher.openMls(safe, mlsOwnerId)
+            } else null
+            val enriched = if (safe.isMls) safe else PushPreviewEnricher.enrich(payload)
+            AppNotifications.show(this@MetoFirebaseMessagingService, enriched, mlsOwnerId,
+                locallyOpenedMlsPreview = locallyOpened)
         }
         if (shown) {
             log.i { "Showed the notification of a pushed $type." }

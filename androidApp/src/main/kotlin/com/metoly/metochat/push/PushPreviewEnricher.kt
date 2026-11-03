@@ -4,26 +4,24 @@ package com.metoly.metochat.push
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.data.notification.AndroidPushSession
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.mp.KoinPlatform
 
 /**
- * The last metre of an E2EE push on Android (ADR 0050, phase 1).
+ * The final local step of an E2EE push on Android (ADR 0050). The MLS provider sends data-only,
+ * generic wording, never plaintext. The app strips every display field, then resolves the exact
+ * native MLS row under the published account and current preferences; only that in-memory result
+ * can replace the generic line. The legacy sealed direct-chat resolver remains a separate route.
  *
- * `send-push` has no plaintext to put in a notification, so a sealed message arrives with a generic
- * "New message" line. FCM delivers it as **data**, which means this app — not Firebase — builds the
- * notification. Before [AppNotifications] posts anything, the device tries to open the ciphertext
- * it already holds and replaces only that line.
- *
- * This runs on FCM's background thread, so the whole attempt has a hard budget. Every miss — app
- * not signed in, Koin not up yet, offline, previews off, old app data, a key that was replaced —
- * returns the payload untouched and the generic notification is posted as before. A plaintext push
- * is never touched: its preview is already the real text.
+ * FCM background work is bounded. A missing session/vault, stale message, switched owner, closed
+ * preview preference or failed relay/policy read returns null and keeps generic wording.
  */
 internal object PushPreviewEnricher {
 
@@ -64,7 +62,35 @@ internal object PushPreviewEnricher {
         return payload.withPreview(opened)
     }
 
-    /** Bounds the total FCM work added by phase 1 (the fast path is a Room read, not a network call). */
+    /** The caller first strips all provider-controlled MLS display fields with genericMls.
+     * Only an exact native row and current owner/order may replace the generic line. */
+    suspend fun openMls(safe: PushPayload, recipientId: String): String? {
+        return try {
+            if (!safe.isMls || safe.type != PushPayload.TYPE_MESSAGE ||
+                safe.mlsRecipientId != recipientId
+            ) return null
+            val chat = safe.conversationId ?: return null
+            val message = safe.messageId ?: return null
+            val order = safe.deliveryOrder ?: return null
+            withTimeoutOrNull(MLS_RESOLVE_TIMEOUT) {
+                if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT) ||
+                    AndroidPushSession.currentOwnerIdOrNull() != recipientId
+                ) return@withTimeoutOrNull null
+                val resolver = KoinPlatform.getKoinOrNull()?.getOrNull<MlsPushPreview>()
+                    ?: return@withTimeoutOrNull null
+                resolver.open(ConversationId(chat), MessageId(message), UserId(recipientId), order)
+                    ?.takeIf { AndroidPushSession.currentOwnerIdOrNull() == recipientId }
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            log.w { "Opening a native MLS push failed; the generic wording stays." }
+            null
+        }
+    }
+
+    /** Bound the receiver's FCM background work; a miss always posts the generic alert. */
+    private val MLS_RESOLVE_TIMEOUT = 6.seconds
     private val RESOLVE_TIMEOUT = 3.seconds
     private val OWNER_TIMEOUT = 2.seconds
 }

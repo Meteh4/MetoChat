@@ -249,6 +249,9 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     var activated = mutableListOf<String>()
     var rejectActivation = false
     var onActivate: () -> Unit = {}
+    val revisionRepairs = mutableListOf<Triple<String, String, String>>()
+    var rejectRevisionRepair = false
+    var onRevisionRepair: () -> Unit = {}
 
     override suspend fun claimInitialPackage(
         senderDeviceId: String, conversationId: String, bootstrapId: String,
@@ -306,6 +309,13 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
         acknowledgements += recipientDeviceId
         if (!rejectAck) acknowledgedConversations += conversationId
         return !rejectAck
+    }
+    override suspend fun repairInitialGroupRevision(
+        conversationId: String, bootstrapId: String, senderDeviceId: String,
+    ): Boolean {
+        revisionRepairs += Triple(conversationId, bootstrapId, senderDeviceId)
+        onRevisionRepair()
+        return !rejectRevisionRepair
     }
     override suspend fun activate(conversationId: String, bootstrapId: String, senderDeviceId: String): Boolean {
         activated += senderDeviceId

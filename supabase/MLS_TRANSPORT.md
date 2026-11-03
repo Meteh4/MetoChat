@@ -1,9 +1,13 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
-Migrations through `20270106120000` are recorded on the linked DEVELOPMENT Supabase project;
-`reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. No
-existing participant's hidden/clear state was altered by installing that function. This is NOT
-messaging security approval. ADR 0058 now selects automatic first-contact acceptance with
+Migrations through `20270107120000` are recorded on the linked DEVELOPMENT Supabase project;
+`reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
+revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
+RPC, but did NOT update any existing group, receipt or MLS session. The current dev group still
+has live revision 7 versus initial Welcome revision 3, zero recipient ACKs and zero MLS sessions.
+Only an updated, signed-in creator app with its exact native prepared Welcome may ask the new
+RPC to recover the counter; the target must still perform a real native join and ACK before
+activation. This is NOT messaging security approval. ADR 0058 now selects automatic first-contact acceptance with
 **no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
 authenticated; the native signed-tree/live-relay/epoch/pending/outbox checks still gate sends.
 Do not treat this dev installation as a production release switch until current Android, iOS and
@@ -77,6 +81,17 @@ New common Kotlin tests for foreground announcements, locked vaults, stale rows 
 switching are written but could not be run in this environment (no JDK/Gradle). Desktop has no
 push-provider token and uses its own local notification path when the window is not focused.
 Foreground banners and real-device background FCM/APNs display remain unverified.
+
+**Android MLS background preview (code written; Kotlin/Android tests NOT run):** The FCM
+payload and provider alert remain generic. The Android receiver first erases every provider
+preview/title/avatar, waits for the published local owner, checks current preview preferences
+and the server-scoped conversation kind/mute, and opens only the exact latest completed, visible
+native message with matching recipient, conversation, message ID and delivery order. Unknown,
+locked, timed-out, stale, hidden or silent events keep generic wording. The notification builder
+now retains that separately authenticated in-memory preview rather than resetting it to the
+provider's generic line. There is no plaintext Edge/FCM/APNs or Room preview field. Android
+lock-screen, foreground/background delivery, consent changes, cross-account switching and
+native group decoding still require real-device acceptance; iOS APNs remains generic.
 
 Manual source/artifact check, without a CI/CD pipeline or real push providers:
 
@@ -246,8 +261,19 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   can unhide only the caller's existing MLS-from-birth direct chat. Neither a background birth
   retry nor the peer's own hidden/cleared preference changes. The client calls this only after
   its owner-bound native group matches the enabled relay. It never authorizes an MLS send.
-  The SQL fixture tests its permissions and retained history; the function is installed on the
-  linked dev project, but its migration history entry remains pending.
+  The SQL fixture tests its permissions and retained history; the function and its migration
+  history entry are installed on the linked dev project.
+- `20270107120000_mls_group_revision_isolation.sql`: legacy `device_keys` mutations still
+  rotate legacy group sender keys, but can no longer advance the independent initial MLS group
+  revision. The linked dev project's initial Welcome is stranded (live 7 versus published 3);
+  applying this migration alone does NOT change that value. The only recovery RPC requires the
+  original authenticated creator installation, exact published bootstrap, unchanged live MLS
+  roster and initial group membership, and no MLS session/Commit/message or legacy group key/
+  message. It restores only the stale counter and does not synthesize a native group, ACK or
+  encrypted title. A new client first compares its owner-bound prepared Welcome against the
+  immutable published one, then requests guarded repair and waits for every recipient's real
+  native join/ACK before ordinary activation. The isolated full SQL suite passed 25/25; Kotlin,
+  native, Android/iOS/Desktop interoperability and live PostgreSQL concurrency were not run.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
