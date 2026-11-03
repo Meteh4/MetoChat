@@ -15,8 +15,6 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
@@ -182,14 +180,6 @@ private data class LocalState(
     val security: ChatSecurityUi? = null,
     /** Null until the route is known. An unknown route cannot reuse the legacy safety number. */
     val isNativeMls: Boolean? = null,
-    /** UI-only hint from a fresh native signed-tree + live roster read, never a send permit. */
-    val isMlsVerified: Boolean = false,
-    val mlsDeviceIdentities: ImmutableList<MlsDeviceIdentityUi> = persistentListOf(),
-    val isMlsIdentityDialogVisible: Boolean = false,
-    val isMlsIdentityLoading: Boolean = false,
-    val selectedMlsIdentityUserId: String? = null,
-    val selectedMlsIdentityDeviceId: String? = null,
-    val isMlsIdentityMismatch: Boolean = false,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
     val isEncrypted: Boolean = false,
     val isSecurityDialogVisible: Boolean = false,
@@ -305,8 +295,6 @@ internal class ChatViewModel(
 
     /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
     private var scanActive: Boolean = false
-    /** Invalidate in-flight signer reads/confirmations after a route, owner or dialog change. */
-    private var mlsIdentityDialogGeneration: Long = 0
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -632,20 +620,12 @@ internal class ChatViewModel(
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
             isNativeMls = local.isNativeMls == true,
-            isMlsVerified = local.isNativeMls == true && local.isEncrypted && local.isMlsVerified,
             security = local.security?.copy(
                 isDialogVisible = local.isSecurityDialogVisible,
                 isMismatch = local.isSafetyNumberMismatch,
                 isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
                 isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
             ),
-            mlsDeviceIdentities = local.mlsDeviceIdentities,
-            isMlsIdentityDialogVisible = local.isMlsIdentityDialogVisible,
-            isMlsIdentityLoading = local.isMlsIdentityLoading,
-            selectedMlsIdentityUserId = local.selectedMlsIdentityUserId,
-            selectedMlsIdentityDeviceId = local.selectedMlsIdentityDeviceId,
-            isMlsIdentityMismatch = local.isMlsIdentityMismatch,
-            canScanMlsIdentity = qrCodeScanner.isAvailable,
         )
     }.stateIn(
         viewModelScope,
@@ -657,7 +637,6 @@ internal class ChatViewModel(
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             canCompressVideos = useCases.media.compressVideo.isSupported,
-            canScanMlsIdentity = qrCodeScanner.isAvailable,
         ),
     )
 
@@ -947,11 +926,9 @@ internal class ChatViewModel(
         }
     }
 
-    /**
-     * Keeps what the chat says about its encryption current (ADR 0048 §2.2): the safety number
-     * follows the conversation (a new chat pins its peer key on the first send, and the number is
-     * there from then on) and disappears when the chat is not encrypted at all.
-     */
+    /** Recheck the product MLS route, owner-bound native group and relay when the chat is opened
+     * or foregrounded. Never reuse a legacy safety number to label an MLS sender verified or
+     * keep an old encryption indicator through an unresolved device/epoch transition. */
     private fun followEncryption() {
         viewModelScope.launch {
             combine(
@@ -969,13 +946,13 @@ internal class ChatViewModel(
                 .collect { (peerId, _, _) ->
                     // A foreground/route change must first withdraw any old badge and composer
                     // hint. A concurrent native or relay transition fails closed while loading.
-                    localState.update { it.copy(isMlsVerified = false) }
+                    localState.update { it.copy(isEncrypted = false, isNativeMls = null) }
                     val route = suspendRunCatching { useCases.sealed?.nativeMlsRoute(conversationId) }
                         .getOrElse { error ->
                             log.w(error) { "Looking up the MLS route failed; hiding legacy identity" }
                             null
                         }
-                    val mayUseLegacyIdentity = useCases.sealed == null || route == false
+                    val mayUseLegacyIdentity = useCases.sealed == null
                     val security = if (mayUseLegacyIdentity) suspendRunCatching { securityOf(peerId) }
                         .getOrElse { error ->
                             log.w(error) { "Loading the legacy safety number failed" }
@@ -996,29 +973,12 @@ internal class ChatViewModel(
                         log.w(error) { "Confirming the active chat cipher failed" }
                         false
                     }
-                    val verified = if (route == true && isEncrypted) {
-                        suspendRunCatching { allMlsDevicesCompared(readMlsIdentityCodes()) }
-                            .getOrElse { error ->
-                                log.w(error) { "Checking the current MLS device comparison failed" }
-                                false
-                            }
-                    } else false
-                    mlsIdentityDialogGeneration++
                     localState.update { local ->
                         val changed = security?.changedSafetyNumber
                         local.copy(
                             security = security,
                             isNativeMls = route,
                             isEncrypted = isEncrypted,
-                            isMlsVerified = verified,
-                            // Any route/cipher refresh invalidates a displayed device snapshot.
-                            // A changed tree or a lost owner must never leave an old code open.
-                            mlsDeviceIdentities = persistentListOf(),
-                            isMlsIdentityDialogVisible = false,
-                            isMlsIdentityLoading = false,
-                            selectedMlsIdentityUserId = null,
-                            selectedMlsIdentityDeviceId = null,
-                            isMlsIdentityMismatch = false,
                             isSecurityDialogVisible = mayUseLegacyIdentity && local.isSecurityDialogVisible,
                             isSafetyNumberMismatch = mayUseLegacyIdentity && local.isSafetyNumberMismatch,
                             isPeerKeyChangeMismatch = mayUseLegacyIdentity &&
@@ -1041,8 +1001,7 @@ internal class ChatViewModel(
      * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
      * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
      */
-    private fun mayUseLegacySafetyNumber(): Boolean =
-        useCases.sealed == null || localState.value.isNativeMls == false
+    private fun mayUseLegacySafetyNumber(): Boolean = useCases.sealed == null
 
     private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
         val route = useCases.sealed
@@ -1059,10 +1018,7 @@ internal class ChatViewModel(
 
     /** A new chat can fetch its first directory key only after the chat is loaded / online. */
     private fun openSecurityDialog() {
-        if (useCases.sealed != null && localState.value.isNativeMls != false) {
-            emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
-            return
-        }
+        if (useCases.sealed != null) return // No legacy code/QR path in the MLS product.
         val current = localState.value.security
         if (current != null) {
             localState.update { it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
@@ -1083,331 +1039,17 @@ internal class ChatViewModel(
         }
     }
 
-    /** An MLS signer is never verified by the legacy safety-number store. Read only this
-     * owner's reopened native tree, and throw away any response after a route/dialog change. */
-    private suspend fun readMlsIdentityCodes(): ImmutableList<MlsDeviceIdentityUi>? {
-        val sealed = useCases.sealed ?: return null
-        if (sealed.nativeMlsRoute(conversationId) != true) return null
-        val codes = sealed.mlsDeviceIdentities(conversationId) ?: return null
-        if (codes.size !in 2..256 || codes.count { it.isCurrentInstallation } != 1 ||
-            sealed.nativeMlsRoute(conversationId) != true) return null
-        val preview = (conversation.value as? ConversationState.Loaded)?.preview
-        val groupNames = preview?.toGroupMemberNames().orEmpty()
-        return codes.map { code ->
-            val peer = preview?.peer?.takeIf { it.id == code.userId }
-            val displayName = groupNames[code.userId.value] ?: peer?.displayName?.takeIf(String::isNotBlank)
-                ?: peer?.username?.let { "@$it" }
-            MlsDeviceIdentityUi(
-                userId = code.userId.value, deviceId = code.deviceId,
-                displayName = displayName, comparisonCode = code.comparisonCode,
-                independentlyChecked = code.independentlyChecked,
-                isCurrentInstallation = code.isCurrentInstallation,
-            )
-        }.toImmutableList()
-    }
-
-    /** Codes came from the exact live MLS tree, never from the legacy safety-number store.
-     * The repository must still recheck the native receipts AND the relay on every send. */
-    private fun allMlsDevicesCompared(codes: List<MlsDeviceIdentityUi>?): Boolean =
-        codes != null && codes.size in 2..256 && codes.count { it.isCurrentInstallation } == 1 &&
-            codes.all { code -> if (code.isCurrentInstallation) !code.independentlyChecked
-                else code.independentlyChecked }
-
-    private fun openMlsIdentityDialog() {
-        if (localState.value.isNativeMls != true || localState.value.isMlsIdentityLoading) {
-            emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-            return
-        }
-        val generation = ++mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsVerified = false,
-            isMlsIdentityDialogVisible = true, isMlsIdentityLoading = true,
-            mlsDeviceIdentities = persistentListOf(), selectedMlsIdentityUserId = null,
-            selectedMlsIdentityDeviceId = null, isMlsIdentityMismatch = false) }
-        viewModelScope.launch {
-            try {
-                val codes = readMlsIdentityCodes()
-                if (generation != mlsIdentityDialogGeneration) return@launch
-                // A pending Commit hides an out-of-date signer list, but its owner-bound
-                // SQLCipher outbox can still be resumed without displaying or approving codes.
-                val pending = codes == null && useCases.sealed?.hasPendingMlsEpoch(conversationId) == true
-                if (generation != mlsIdentityDialogGeneration) return@launch
-                if ((codes == null && !pending) || localState.value.isNativeMls != true) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                    return@launch
-                }
-                localState.update { local -> if (local.isMlsIdentityDialogVisible)
-                    local.copy(mlsDeviceIdentities = codes ?: persistentListOf(),
-                        isMlsVerified = allMlsDevicesCompared(codes)) else local }
-            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Reading the MLS device identities failed" }
-                if (generation == mlsIdentityDialogGeneration) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                }
-            } finally {
-                if (generation == mlsIdentityDialogGeneration) {
-                    localState.update { it.copy(isMlsIdentityLoading = false) }
-                }
-            }
-        }
-    }
-
-    private fun dismissMlsIdentityDialog() {
-        mlsIdentityDialogGeneration++
-        localState.update { it.copy(isMlsIdentityDialogVisible = false,
-            isMlsIdentityLoading = false, mlsDeviceIdentities = persistentListOf(),
-            selectedMlsIdentityUserId = null, selectedMlsIdentityDeviceId = null,
-            isMlsIdentityMismatch = false) }
-    }
-
-    /** The user initiates a native installation Commit from the security dialog. Pending
-     * membership changes stay in their admin path; a successful Commit never unlocks send. */
-    private fun syncMlsDevices() {
-        val local = localState.value
-        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible ||
-            local.isMlsIdentityLoading || local.mlsDeviceIdentities.none { it.isCurrentInstallation }) return
-        val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
-            isMlsVerified = false) }
-        viewModelScope.launch {
-            try {
-                val result = useCases.sealed?.syncMlsDevices(conversationId)
-                    ?: MlsDeviceSyncResult.Unavailable
-                if (generation != mlsIdentityDialogGeneration || localState.value.isNativeMls != true) return@launch
-                if (result == MlsDeviceSyncResult.SessionChanged || result == MlsDeviceSyncResult.Conflict ||
-                    result == MlsDeviceSyncResult.Unavailable || result == MlsDeviceSyncResult.Offline
-                ) {
-                    // A changed account or an unconfirmed tree cannot keep its old codes open.
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.MlsDevicesSynced(result))
-                    return@launch
-                }
-                if (result == MlsDeviceSyncResult.Updated || result == MlsDeviceSyncResult.UpToDate ||
-                    result == MlsDeviceSyncResult.AwaitingReceipts || result == MlsDeviceSyncResult.RetryExactCommit
-                ) {
-                    // A membership Commit can remove the selected signer or lock the tree.
-                    if (!refreshMlsCodesAfterCommit(generation)) return@launch
-                }
-                emit(ChatEffect.MlsDevicesSynced(result))
-            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Reconciling MLS installations failed" }
-                if (generation == mlsIdentityDialogGeneration) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Unavailable))
-                }
-            } finally {
-                if (generation == mlsIdentityDialogGeneration) {
-                    localState.update { it.copy(isMlsIdentityLoading = false) }
-                }
-            }
-        }
-    }
-
-    /** Read from the current signed tree after either Commit kind; a locked/pending tree hides
-     * stale codes but does not erase a truthful activation or retry outcome. A dismissed dialog
-     * never receives a late result. */
-    private suspend fun refreshMlsCodesAfterCommit(generation: Long): Boolean {
-        val refreshed = try {
-            readMlsIdentityCodes()
-        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            log.w(error) { "Refreshing MLS signers after a Commit failed" }
-            null
-        }
-        if (generation != mlsIdentityDialogGeneration) return false
-        val pending = if (refreshed == null) try {
-            useCases.sealed?.hasPendingMlsEpoch(conversationId) == true
-        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            log.w(error) { "Checking the pending MLS Commit failed" }
-            false
-        } else false
-        if (generation != mlsIdentityDialogGeneration) return false
-        if ((refreshed == null && !pending) || localState.value.isNativeMls != true) {
-            dismissMlsIdentityDialog()
-        } else {
-            localState.update { current ->
-                val stillSelected = refreshed?.any { it.userId == current.selectedMlsIdentityUserId &&
-                    it.deviceId == current.selectedMlsIdentityDeviceId } == true
-                current.copy(mlsDeviceIdentities = refreshed ?: persistentListOf(),
-                    isMlsVerified = allMlsDevicesCompared(refreshed),
-                    selectedMlsIdentityUserId = current.selectedMlsIdentityUserId.takeIf { stillSelected },
-                    selectedMlsIdentityDeviceId = current.selectedMlsIdentityDeviceId.takeIf { stillSelected })
-            }
-        }
-        return true
-    }
-
-    /** Explicit same-roster self-update. Identity comparison and send verification remain
-     * independent; a relay receipt alone never reports an activated epoch. */
-    private fun rotateMlsEpoch() {
-        val local = localState.value
-        val retryOnly = local.mlsDeviceIdentities.isEmpty()
-        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible ||
-            local.isMlsIdentityLoading ||
-            (!retryOnly && local.mlsDeviceIdentities.none { it.isCurrentInstallation })) return
-        val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
-            isMlsVerified = false) }
-        viewModelScope.launch {
-            try {
-                val result = useCases.sealed?.rotateMlsEpoch(conversationId, retryOnly)
-                    ?: MlsEpochUpdateResult.Unavailable
-                if (generation != mlsIdentityDialogGeneration || localState.value.isNativeMls != true) return@launch
-                if (result == MlsEpochUpdateResult.SessionChanged || result == MlsEpochUpdateResult.Conflict ||
-                    result == MlsEpochUpdateResult.Unavailable || result == MlsEpochUpdateResult.Offline
-                ) {
-                    dismissMlsIdentityDialog()
-                } else if (!refreshMlsCodesAfterCommit(generation)) {
-                    return@launch
-                }
-                emit(ChatEffect.MlsEpochRotated(result))
-            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Rotating the MLS epoch failed" }
-                if (generation == mlsIdentityDialogGeneration) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Unavailable))
-                }
-            } finally {
-                if (generation == mlsIdentityDialogGeneration) {
-                    localState.update { it.copy(isMlsIdentityLoading = false) }
-                }
-            }
-        }
-    }
-
-    private fun selectMlsIdentityDevice(userId: String, deviceId: String) {
-        val local = localState.value
-        if (!local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
-            local.mlsDeviceIdentities.none { it.userId == userId && it.deviceId == deviceId }) return
-        localState.update { it.copy(selectedMlsIdentityUserId = userId,
-            selectedMlsIdentityDeviceId = deviceId, isMlsIdentityMismatch = false) }
-    }
-
-    private fun compareMlsIdentityDevice(action: ChatAction.CompareMlsIdentityDevice) {
-        val local = localState.value
-        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
-            local.selectedMlsIdentityUserId != action.userId ||
-            local.selectedMlsIdentityDeviceId != action.deviceId ||
-            local.mlsDeviceIdentities.none { it.userId == action.userId &&
-                it.deviceId == action.deviceId && !it.isCurrentInstallation }) return
-        val generation = mlsIdentityDialogGeneration
-        localState.update { it.copy(isMlsIdentityLoading = true, isMlsIdentityMismatch = false,
-            isMlsVerified = false) }
-        viewModelScope.launch {
-            try {
-                val sealed = useCases.sealed ?: return@launch
-                val matched = sealed.compareMlsDeviceIdentity(conversationId,
-                    UserId(action.userId), action.deviceId, action.entered)
-                val refreshed = readMlsIdentityCodes()
-                if (generation != mlsIdentityDialogGeneration) return@launch
-                if (refreshed == null || localState.value.isNativeMls != true) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                    return@launch
-                }
-                localState.update { current -> if (current.isMlsIdentityDialogVisible)
-                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = !matched,
-                        isMlsVerified = matched && allMlsDevicesCompared(refreshed))
-                    else current }
-            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Comparing the MLS device identity failed" }
-                if (generation == mlsIdentityDialogGeneration) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                }
-            } finally {
-                if (generation == mlsIdentityDialogGeneration) {
-                    localState.update { it.copy(isMlsIdentityLoading = false) }
-                }
-            }
-        }
-    }
-
-    private fun revokeMlsIdentityDevice(action: ChatAction.RevokeMlsIdentityDevice, mismatch: Boolean = false) {
-        val local = localState.value
-        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
-            local.selectedMlsIdentityUserId != action.userId ||
-            local.selectedMlsIdentityDeviceId != action.deviceId ||
-            local.mlsDeviceIdentities.none { it.userId == action.userId &&
-                it.deviceId == action.deviceId && !it.isCurrentInstallation }) return
-        val generation = mlsIdentityDialogGeneration
-        // A wrong QR is an explicit failed comparison. Hide any old approval immediately while
-        // the owner-bound native store removes it, and never pretend a failed write succeeded.
-        localState.update { current -> current.copy(isMlsIdentityLoading = true,
-            isMlsIdentityMismatch = mismatch, isMlsVerified = false,
-            mlsDeviceIdentities = if (!mismatch) current.mlsDeviceIdentities else
-                current.mlsDeviceIdentities.map { identity ->
-                    if (identity.userId == action.userId && identity.deviceId == action.deviceId)
-                        identity.copy(independentlyChecked = false) else identity
-                }.toImmutableList(),
-        ) }
-        viewModelScope.launch {
-            try {
-                val sealed = useCases.sealed ?: return@launch
-                val revoked = sealed.revokeMlsDeviceIdentity(conversationId,
-                    UserId(action.userId), action.deviceId)
-                val refreshed = readMlsIdentityCodes()
-                if (generation != mlsIdentityDialogGeneration) return@launch
-                if (!revoked || refreshed == null || localState.value.isNativeMls != true) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                    return@launch
-                }
-                localState.update { current -> if (current.isMlsIdentityDialogVisible)
-                    current.copy(mlsDeviceIdentities = refreshed, isMlsIdentityMismatch = mismatch,
-                        isMlsVerified = false)
-                    else current }
-            } catch (error: kotlin.coroutines.cancellation.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Revoking the MLS device comparison failed" }
-                if (generation == mlsIdentityDialogGeneration) {
-                    dismissMlsIdentityDialog()
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                }
-            } finally {
-                if (generation == mlsIdentityDialogGeneration) {
-                    localState.update { it.copy(isMlsIdentityLoading = false) }
-                }
-            }
-        }
-    }
-
     /** A UX preflight only: native preparation and every retry check the live send policy. */
     private fun requireVerifiedForSend(): Boolean {
         val local = localState.value
-        // A legacy safety number never approves an MLS signer. Unknown routing cannot queue a
-        // legacy or MLS send, even if the cached UI once showed a verified pill.
-        if (useCases.sealed != null) when (local.isNativeMls) {
-            true -> {
-                if (!local.isEncrypted) {
-                    emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                    return false
-                }
-                if (local.isMlsVerified) return true
-                if (!local.isMlsIdentityDialogVisible && !local.isMlsIdentityLoading) {
-                    openMlsIdentityDialog()
-                }
-                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
-                return false
-            }
-            null -> {
-                emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
-                return false
-            }
-            false -> Unit
+        // In the MLS product route the composer never asks for a code. First-observed keys
+        // are NOT independently verified; the native sender and delivery path must still
+        // require a reopened signed tree, active relay state and protected outbox. Unknown or
+        // legacy routing cannot silently fall back to a different protocol or plaintext.
+        if (useCases.sealed != null) {
+            if (local.isNativeMls == true && local.isEncrypted) return true
+            emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
+            return false
         }
         val kind = (conversation.value as? ConversationState.Loaded)?.preview?.kind
         if ((!local.isEncrypted && local.security == null) || kind == ConversationKind.Group) return true
@@ -1486,77 +1128,6 @@ internal class ChatViewModel(
                 // A mismatch is security-relevant even if this key was verified in the past.
                 TrustDecision.Untrusted, TrustDecision.Unknown -> reportSafetyNumberMismatch(changedKey = false)
             }
-        }
-    }
-
-    /** Scan only the selected MLS installation's own screen. A tagged QR from a different
-     * account/device or the legacy ceremony is a mismatch, not an implicit selection change.
-     * Native rechecks the current signed roster before saving or revoking any comparison. */
-    private fun scanMlsIdentityDevice(action: ChatAction.ScanMlsIdentityDevice) {
-        val local = localState.value
-        if (local.isNativeMls != true || !local.isMlsIdentityDialogVisible || local.isMlsIdentityLoading ||
-            local.selectedMlsIdentityUserId != action.userId ||
-            local.selectedMlsIdentityDeviceId != action.deviceId ||
-            local.mlsDeviceIdentities.none { identity ->
-                identity.userId == action.userId && identity.deviceId == action.deviceId &&
-                    !identity.isCurrentInstallation
-            }
-        ) return
-        if (!qrCodeScanner.isAvailable) {
-            _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
-            return
-        }
-        if (scanActive) return
-        val generation = mlsIdentityDialogGeneration
-        scanActive = true
-        val callback = object : QrCodeScannerCallback {
-            private var finished = false
-
-            private fun finish(block: () -> Unit = {}) {
-                if (finished) return
-                finished = true
-                scanActive = false
-                block()
-            }
-
-            override fun onCode(value: String) = finish {
-                val current = localState.value
-                if (generation != mlsIdentityDialogGeneration || current.isNativeMls != true ||
-                    !current.isMlsIdentityDialogVisible || current.isMlsIdentityLoading ||
-                    current.selectedMlsIdentityUserId != action.userId ||
-                    current.selectedMlsIdentityDeviceId != action.deviceId
-                ) return@finish
-                val scanned = MlsDeviceQrPayload.parse(value)
-                if (scanned != null && scanned.userId.equals(action.userId, ignoreCase = true) &&
-                    scanned.deviceId == action.deviceId
-                ) {
-                    compareMlsIdentityDevice(ChatAction.CompareMlsIdentityDevice(
-                        action.userId, action.deviceId, scanned.digits))
-                } else {
-                    revokeMlsIdentityDevice(ChatAction.RevokeMlsIdentityDevice(
-                        action.userId, action.deviceId), mismatch = true)
-                }
-            }
-
-            override fun onCancelled() = finish()
-
-            override fun onPermissionDenied() = finish {
-                if (generation == mlsIdentityDialogGeneration && localState.value.isMlsIdentityDialogVisible)
-                    _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
-            }
-
-            override fun onUnavailable() = finish {
-                if (generation == mlsIdentityDialogGeneration && localState.value.isMlsIdentityDialogVisible)
-                    _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
-            }
-        }
-        try {
-            qrCodeScanner.startScan(action.accentArgb, action.title, action.subtitle,
-                action.cancelLabel, callback)
-        } catch (error: Exception) {
-            scanActive = false
-            log.w(error) { "Opening the scanner for an MLS device failed" }
-            _effects.trySend(ChatEffect.MlsIdentityScanUnavailable)
         }
     }
 
@@ -1818,14 +1389,6 @@ internal class ChatViewModel(
             ChatAction.DismissSecurityDialog -> localState.update {
                 it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
             }
-            ChatAction.OpenMlsIdentityDialog -> openMlsIdentityDialog()
-            ChatAction.DismissMlsIdentityDialog -> dismissMlsIdentityDialog()
-            ChatAction.SyncMlsDevices -> syncMlsDevices()
-            ChatAction.RotateMlsEpoch -> rotateMlsEpoch()
-            is ChatAction.SelectMlsIdentityDevice -> selectMlsIdentityDevice(action.userId, action.deviceId)
-            is ChatAction.CompareMlsIdentityDevice -> compareMlsIdentityDevice(action)
-            is ChatAction.ScanMlsIdentityDevice -> scanMlsIdentityDevice(action)
-            is ChatAction.RevokeMlsIdentityDevice -> revokeMlsIdentityDevice(action)
             ChatAction.ReportSafetyNumberMismatch ->
                 reportSafetyNumberMismatch(changedKey = localState.value.isPeerKeyChangeDialogVisible)
             is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)

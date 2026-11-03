@@ -328,8 +328,9 @@ internal class OfflineFirstGroupRepository(
     }
 
     /** Never write the new title to a relay group row, Room or a legacy system-message RPC.
-     * An independently verified native sender publishes it as a bound MLS application event;
-     * an unavailable vault, server route, role or signer stops before preparing any ciphertext. */
+     * An owner-bound native sender publishes it as a bound MLS application event only when the
+     * signed tree matches the live relay; unavailable vault, route, role or signer stops safely.
+     * First-observed signers are NOT independently authenticated by this check. */
     override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> {
         val normalized = normalizedMlsGroupTitle(title) ?: return AppResult.Failure(GroupError.InvalidTitle)
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
@@ -515,8 +516,8 @@ internal class OfflineFirstGroupRepository(
 
     // All selected accounts share ONE durable MLS Commit and one atomic server mutation.
     // A missing or unenrolled target installation blocks the entire proposal; newly joined
-    // signers remain unverified, so application sends stay separately gated. No partial adds,
-    // plaintext member-added system events or automatic first-contact approval.
+    // signers remain only first-observed; sending waits for signed Commit/activation and an exact
+    // active relay match. No partial adds or plaintext member-added system events.
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> {
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)

@@ -9,6 +9,7 @@ import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -29,69 +30,68 @@ internal class MlsSendPolicyTest {
     private val owner = FakeLocalDataOwner(alice)
     private val native = FakeMlsApplicationStore(alice, own, group)
     private val remote = FakeMlsApplicationRemote(alice, group)
-    private var independent = false
-    private var checks = 0
-    private val policy = MlsSendPolicy(native, remote, owner) { user, conversation ->
-        checks++
-        independent && user == alice && conversation == chat
-    }
+    private val policy = MlsSendPolicy(native, remote, owner)
 
-    private fun setup(checked: List<Boolean> = listOf(false, true, true)) {
+    private fun setup(checked: List<Boolean> = listOf(false, false, false)) {
         val roster = listOf(aliceRow, bobPhone, bobTablet)
         native.localSnapshot = MlsNativeComparisonSnapshot(group, 2, 3, own, roster, checked)
         remote.current = MlsConversationStateDto(true, group, 2, 3, roster)
     }
 
+    private fun messages(scope: kotlinx.coroutines.CoroutineScope) = MlsApplicationMessages(
+        native = native, remote = remote,
+        delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
+        owner = owner, applicationScope = scope, verifiedForSend = policy::canSend,
+        verifiedAgainstState = policy::matchesLiveState,
+    )
+
     @Test
-    fun primaryIndependentPolicyNeverOpensFromLocalReceiptsOrServerStateAlone() = runTest {
+    fun untouchedDeviceCodesAllowEncryptedSendOnlyForTheOwnerAndCurrentLiveTree() = runTest {
         setup()
-        assertFalse(policy.canSend(alice, chat))
-        assertEquals(1, checks, "a local complete roster cannot bypass the primary verification gate")
+        assertTrue(native.localSnapshot!!.checked.none { it }, "no code was compared")
+        assertTrue(policy.canSend(alice, chat), "no QR or verification click is required")
         assertFalse(policy.canSend(bob, chat), "another owner cannot reuse this native session")
+        assertTrue(native.localSnapshot!!.checked.none { it }, "sending does not forge verification receipts")
     }
 
     @Test
-    fun everySiblingDeviceMustBeLocallyCheckedAgainstTheExactLiveTree() = runTest {
-        independent = true // Test-only: the production native adapter remains false.
-        setup(listOf(false, true, false))
-        assertFalse(policy.canSend(alice, chat))
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, true))
-        assertTrue(policy.canSend(alice, chat))
-        assertTrue(checks >= 4, "trust is re-read after the network response")
-        remote.current = remote.current?.copy(transitionPending = true)
-        assertFalse(policy.canSend(alice, chat), "a pending server Commit stops an otherwise complete roster")
+    fun anUncomparedSiblingIsIncludedAndAChangedTreeStillBlocks() = runTest {
         setup()
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(true, true, true))
-        assertFalse(policy.canSend(alice, chat), "the current installation cannot self-approve")
+        val ownTablet = MlsWireRecipientDto(alice, 1, "alice-tablet-02", "key-four",
+            "metochat:mls:v1:$alice:alice-tablet-02")
+        val roster = listOf(aliceRow, ownTablet, bobPhone)
+        native.localSnapshot = MlsNativeComparisonSnapshot(group, 2, 3, own, roster,
+            listOf(false, false, false))
+        remote.current = MlsConversationStateDto(true, group, 2, 3, roster)
+        assertTrue(policy.canSend(alice, chat), "another installation must receive without manual pairing")
+        remote.current = remote.current?.copy(roster = roster + bobTablet)
+        assertFalse(policy.canSend(alice, chat), "a new installation requires an actual MLS Commit")
+        native.localSnapshot = native.localSnapshot?.copy(roster = roster + bobTablet,
+            checked = listOf(false, false, false, false))
+        assertTrue(policy.canSend(alice, chat), "the signed native tree must include the new installation")
+        remote.current = remote.current?.copy(transitionPending = true)
+        assertFalse(policy.canSend(alice, chat), "a pending server Commit prevents sending")
+    }
+
+    @Test
+    fun unsignedSubstitutionMissingSiblingAndNoncanonicalOrderNeverPass() = runTest {
         setup()
         remote.current = remote.current?.copy(roster = listOf(aliceRow, bobPhone))
         assertFalse(policy.canSend(alice, chat), "the relay cannot omit a tablet")
         setup()
         remote.current = remote.current?.copy(roster = remote.current!!.roster.reversed())
-        assertFalse(policy.canSend(alice, chat), "a noncanonical order cannot strand a prepared wire")
+        assertFalse(policy.canSend(alice, chat), "a server-only reorder strands a native wire")
         setup()
         remote.current = remote.current?.copy(roster = listOf(aliceRow, bobPhone,
             bobTablet.copy(signatureKey = "substituted-signer")))
-        assertFalse(policy.canSend(alice, chat), "a signer change cannot inherit an old check")
+        assertFalse(policy.canSend(alice, chat), "a substituted signer is not in the signed tree")
+        setup()
+        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(true, false, false))
+        assertFalse(policy.canSend(alice, chat), "the own installation cannot self-approve")
     }
 
     @Test
-    fun anotherInstallationOfTheOwnerIsAlsoAnUnverifiedRecipientUntilChecked() = runTest {
-        independent = true
-        val ownTablet = MlsWireRecipientDto(alice, 1, "alice-tablet-02", "key-four",
-            "metochat:mls:v1:$alice:alice-tablet-02")
-        val roster = listOf(aliceRow, ownTablet, bobPhone)
-        native.localSnapshot = MlsNativeComparisonSnapshot(group, 2, 3, own, roster,
-            listOf(false, false, true))
-        remote.current = MlsConversationStateDto(true, group, 2, 3, roster)
-        assertFalse(policy.canSend(alice, chat), "the other device of the same owner is not self")
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, true))
-        assertTrue(policy.canSend(alice, chat))
-    }
-
-    @Test
-    fun staleEpochMissingStoreAndMidFlightAccountOrTrustChangesStopThePolicy() = runTest {
-        independent = true
+    fun staleEpochUnavailableStoreAndMidFlightAccountSwitchStopThePolicy() = runTest {
         setup()
         remote.current = remote.current?.copy(epoch = 3)
         assertFalse(policy.canSend(alice, chat))
@@ -103,38 +103,25 @@ internal class MlsSendPolicyTest {
         assertFalse(policy.canSend(alice, chat))
         setup()
         remote.onState = { owner.userId.value = bob }
-        assertFalse(policy.canSend(alice, chat), "a relay response from an old account is not authorization")
+        assertFalse(policy.canSend(alice, chat), "an old account cannot reuse a suspended state read")
         owner.userId.value = alice
-        remote.onState = { independent = false }
-        assertFalse(policy.canSend(alice, chat), "a receipt withdrawn during the relay call is refused")
+        remote.onState = {}
     }
 
     @Test
-    fun newTextRatchetIsNotPreparedWhenOneSiblingOrRelaySignerDisagrees() = runTest {
-        independent = true // Synthetic policy callback, never the shipping adapter.
-        setup(listOf(false, true, false))
-        val messages = MlsApplicationMessages(
-            native = native, remote = remote,
-            delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
-            owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
-            verifiedAgainstState = policy::matchesLiveState,
-        )
-        val client = "44444444-4444-4444-4444-444444444444"
-        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
-            messages.sendText(chat, client, "never encrypt with an unchecked tablet"))
-        assertEquals(0, native.prepareCalls)
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, true))
-        remote.current = remote.current?.copy(roster = listOf(aliceRow, bobPhone,
-            bobTablet.copy(signatureKey = "substituted-signer")))
-        assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
-            messages.sendText(chat, client, "never encrypt under a replaced signer"))
-        assertEquals(0, native.prepareCalls)
-        assertEquals(emptyList(), remote.sent)
+    fun newTextRatchetCanCommitWithoutComparingAnyDeviceCode() = runTest {
+        setup()
+        val result = messages(backgroundScope).sendText(chat,
+            "44444444-4444-4444-4444-444444444444", "encrypted without a code")
+        assertIs<MlsTextSendOutcome.Confirmed>(result)
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, remote.sent.size)
+        assertEquals(remote.current!!.roster, remote.sent.single().roster)
+        assertTrue(native.localSnapshot!!.checked.none { it })
     }
 
     @Test
     fun secondRelayStateDriftStopsANewRatchetBeforeNativePreparation() = runTest {
-        independent = true
         setup()
         var stateReads = 0
         remote.onState = {
@@ -145,38 +132,24 @@ internal class MlsSendPolicyTest {
                     else member
                 })
         }
-        val messages = MlsApplicationMessages(
-            native = native, remote = remote,
-            delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
-            owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
-            verifiedAgainstState = policy::matchesLiveState,
-        )
         assertEquals(MlsTextSendOutcome.Failed(MessageError.VerificationRequired),
-            messages.sendText(chat, "44444444-4444-4444-4444-444444444444", "stop before the ratchet"))
+            messages(backgroundScope).sendText(chat, "44444444-4444-4444-4444-444444444444",
+                "stop before the ratchet"))
         assertEquals(2, stateReads)
         assertEquals(0, native.prepareCalls)
         assertEquals(emptyList(), remote.sent)
     }
 
     @Test
-    fun mediaPreflightUsesTheSameFailClosedPolicyBeforeAnyUpload() = runTest {
+    fun mediaPreflightRequiresTheSameLiveTreeBeforeAnyUploadButNotACode() = runTest {
         setup()
-        val messages = MlsApplicationMessages(
-            native = native, remote = remote,
-            delivery = MlsApplicationDelivery(native, remote, owner, policy::canSend),
-            owner = owner, applicationScope = backgroundScope, verifiedForSend = policy::canSend,
-            verifiedAgainstState = policy::matchesLiveState,
-        )
-        assertEquals(MessageError.VerificationRequired, messages.preflightMediaUpload(chat,
-            "44444444-4444-4444-4444-444444444444"))
-        assertEquals(0, native.prepareCalls)
-        independent = true // A synthetic callback; product is still disabled.
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, false))
-        assertEquals(MessageError.VerificationRequired, messages.preflightMediaUpload(chat,
-            "44444444-4444-4444-4444-444444444444"))
-        native.localSnapshot = native.localSnapshot?.copy(checked = listOf(false, true, true))
+        val messages = messages(backgroundScope)
         assertEquals(null, messages.preflightMediaUpload(chat,
             "44444444-4444-4444-4444-444444444444"))
+        remote.current = remote.current?.copy(roster = listOf(aliceRow, bobPhone))
+        assertEquals(MessageError.VerificationRequired, messages.preflightMediaUpload(chat,
+            "44444444-4444-4444-4444-444444444444"))
+        setup()
         var stateReads = 0
         remote.onState = {
             stateReads++

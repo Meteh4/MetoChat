@@ -94,7 +94,7 @@ internal fun mlsTimelineError(failure: RemoteFailure): MessageError = when (fail
 /** A rotation is not independent identity verification and never enables application sends. */
 internal sealed interface MlsEpochRotationOutcome {
     data class Activated(val epoch: Long) : MlsEpochRotationOutcome
-    /** Only an explicit device-only request may report an unchanged complete roster. */
+    /** A device-only reconciliation found the complete signed tree already current. */
     data object AlreadyCurrent : MlsEpochRotationOutcome
     data object AwaitingReceipts : MlsEpochRotationOutcome
     /** A target cannot provide a fresh one-time package. A native reservation MAY exist:
@@ -120,7 +120,8 @@ internal sealed interface MlsGroupRoleOutcome {
  * transactional MLS store. No MLS plaintext enters Room messages or the legacy JSON outbox.
  * Only native-authenticated content from protected history reaches the UI; bad ciphertext stops
  * the ordered feed without advancing its cursor or trying a legacy RPC. A platform installation
- * still requires its owner-bound native vault and independently verified send policy.
+ * still requires its owner-bound native vault and a fresh signed-tree/live-relay send policy;
+ * the automatically accepted first-observed identities are not independently verified.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MlsApplicationMessages(
@@ -131,7 +132,7 @@ internal class MlsApplicationMessages(
     applicationScope: CoroutineScope,
     private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
     // Product DI also binds the SECOND relay read to a fresh signed native roster. Synthetic
-    // coordinator fixtures without a native snapshot retain their explicit verification callback.
+    // coordinator fixtures without a native snapshot retain an explicit test-only callback.
     private val verifiedAgainstState: suspend (ownerId: String, conversationId: String,
         state: MlsConversationStateDto) -> Boolean = { userId, conversationId, _ ->
         verifiedForSend(userId, conversationId)
@@ -244,10 +245,9 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** An out-of-band ceremony still needs a stable CURRENT group, not only a signed but stale
-     * local tree. Do not display an old installation list while another device has reserved a
-     * membership change or the server is waiting for Commit/Welcome receipts. The relay's match
-     * is a freshness refusal, NOT identity proof and never a send permit. */
+    /** Historical diagnostic code enumeration requires a stable CURRENT group, not merely an
+     * old signed local tree. No product code/QR ceremony calls this path. A pending transition
+     * or roster drift hides diagnostics; a relay match is NOT independent identity proof. */
     private suspend fun stableIdentityTree(
         userId: String, conversationId: String, identity: MlsNativeIdentityStore,
     ): MlsNativeComparisonSnapshot? {
@@ -725,9 +725,10 @@ internal class MlsApplicationMessages(
                             ) return@withLock MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed)
                         }
                     }
-                    // The old verify-before-send policy is not a UI decoration. An initial Welcome
-                    // or a server directory result cannot authorize a new native ratchet step.
-                    val verified = try {
+                    // A Welcome or directory alone cannot authorize a new ratchet step. Reopen
+                    // the signed tree and compare the active live roster/epoch immediately before
+                    // preparation; an independent code comparison is no longer required.
+                    val liveMatch = try {
                         verifiedForSend(userId, conversationId)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -735,7 +736,7 @@ internal class MlsApplicationMessages(
                         false
                     }
                     if (owner.userId.value != userId) return@withLock MlsTextSendOutcome.Failed(MessageError.SessionExpired)
-                    if (!verified) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
+                    if (!liveMatch) return@withLock MlsTextSendOutcome.Failed(MessageError.VerificationRequired)
                     // Do not advance this sender ratchet again while an earlier committed wire may
                     // still be missing from the relay. Re-encrypting a later draft could strand a
                     // peer at a generation gap. The native store MUST enforce this atomically too.
@@ -1593,8 +1594,8 @@ internal class MlsApplicationMessages(
 
     /** Add every selected account and its enrolled installations with ONE Commit. The server
      * rechecks the entire prospective roster after SQLCipher reserves the exact Commit ID,
-     * BEFORE any single-use KeyPackage is claimed. New signers remain UNVERIFIED; this never
-     * weakens the independent verify-before-send policy or performs partial group adds. */
+     * BEFORE any single-use KeyPackage is claimed. New signers remain first-observed, NOT
+     * independently authenticated; no partial group add or plaintext fallback is allowed. */
     suspend fun addGroupMembers(conversationId: String, targetUserIds: List<String>): MlsEpochRotationOutcome {
         val userId = owner.userId.value ?: return MlsEpochRotationOutcome.SessionChanged
         val membership = membershipNative ?: return MlsEpochRotationOutcome.Unavailable
@@ -1720,18 +1721,18 @@ internal class MlsApplicationMessages(
         return reconcileMembership(conversationId, onlyPending = true)
     }
 
-    /** Explicitly reconcile a user-authorized roster change. Never interpret a server directory
-     * update or a successful ACK as independent identity verification. The native Commit intent
-     * is stored BEFORE any server KeyPackage claim; interrupted partial claims resume by the same
-     * Commit ID. Only an already reserved exact admin group-mutation intent can run the
-     * separate add/remove-account RPC. Device updates and leaves are NOT auto-authorized;
-     * none of these receipts weakens verify-before-send. */
+    /** Reconcile an existing protected roster change. Never interpret a server directory update
+     * or a successful ACK as independent identity proof. The native Commit intent is stored
+     * BEFORE KeyPackage claims; interrupted claims resume by the same ID. Only an already
+     * reserved exact admin intent can run the separate add/remove-account RPC. Device-only
+     * updates may start automatically; a person/role change cannot be authorized by this sweep. */
     suspend fun reconcileMembership(conversationId: String): MlsEpochRotationOutcome =
         reconcileMembership(conversationId, onlyPending = false)
 
-    /** Explicit user request to repair a direct/group chat after an installation was enrolled
-     * or revoked. The exact account set and participant revision MUST remain unchanged. Adding or
-     * removing a person is exclusively the separate admin-authorized group mutation path. */
+    /** Reconcile a direct/group chat after an installation was enrolled or revoked. Called
+     * automatically in foreground as well as by the retained internal diagnostic action. The
+     * account set and participant revision MUST remain unchanged: adding/removing a person is
+     * exclusively the separate admin-authorized group mutation path. */
     suspend fun reconcileDevices(conversationId: String): MlsEpochRotationOutcome =
         reconcileMembership(conversationId, onlyPending = false, devicesOnly = true)
 
@@ -1750,8 +1751,9 @@ internal class MlsApplicationMessages(
                 if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
                     return@withLock MlsEpochRotationOutcome.SessionChanged
                 }
-                // Native catch-up must precede a new epoch, but a previously reserved intent is
-                // still used after a crash. No automatic *new* roster change on reconnect.
+                // Native catch-up must precede a new epoch. The foreground sweep may start a
+                // NEW device-only change; a previously reserved exact intent wins after a crash.
+                // Account mutations remain exclusively on the admin-authorized path.
                 synchronize(userId, conversationId)
                 val pending = membership.pendingMemberships(userId)
                     .filter { it.intent.conversationId == conversationId }
@@ -1766,8 +1768,8 @@ internal class MlsApplicationMessages(
                 ) return@withLock MlsEpochRotationOutcome.Unavailable
                 val resumed = pending.singleOrNull()?.intent
                 if (devicesOnly && resumed != null) {
-                    // An earlier admin add/remove may have an unfinished native attempt. A
-                    // "sync devices" tap must NEVER resume or authorize that account mutation.
+                    // An earlier admin add/remove may have an unfinished native attempt.
+                    // Device-only reconciliation must NEVER authorize that account mutation.
                     val before = if (state.epoch == resumed.fromEpoch + 1)
                         membership.loadPreparedMembership(userId, conversationId)?.prepared?.fromRoster
                     else state.roster

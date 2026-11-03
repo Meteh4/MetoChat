@@ -26,6 +26,7 @@ import com.metoly.metochat.core.data.e2ee.MlsApplicationRuntime
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
+import com.metoly.metochat.core.data.e2ee.MlsDeviceAutoReconciler
 import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.MlsRegisteredDeviceSetup
@@ -245,10 +246,9 @@ public val dataModule: Module = module {
     // New chat creation, Welcome publication and text send use the SAME native device database.
     // Start the foreground/reconnect retry loop at app startup: it must not depend on opening
     // the new-chat screen after a crash with a pending direct birth, group title or Welcome.
-    // Android/iOS/Desktop each register an owner-bound OS-vault provider. First-observed pins
-    // never pass independent send verification, even after onboarding; missing native/remote
-    // state never calls legacy RPCs. Desktop needs matching native artifacts at build time and
-    // independently audited/signed artifacts before release.
+    // Android/iOS/Desktop each register an owner-bound OS-vault provider. Initial device pins
+    // remain first-observed, NOT independently verified. Missing native/remote state never calls
+    // legacy RPCs. Desktop still needs audited/signed native artifacts before release.
     single(createdAtStart = true) {
         val native = getOrNull<MlsNativeSessionStore>()
         val activation = native?.let { store ->
@@ -274,8 +274,15 @@ public val dataModule: Module = module {
         if (native != null && activation != null) {
             // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
             // ACK a durable native Commit; the author retries activation on every foreground
-            // tick without synthesizing another MLS Commit or bypassing send verification.
+            // tick. New device-only Commits use the same protected outbox and membership guard.
             val pendingMessages = get<MlsApplicationRuntime>().messages
+            val autoDevices = pendingMessages?.let { messages ->
+                MlsDeviceAutoReconciler(
+                    owner = get(), conversations = get(), groups = get(),
+                    hasLocalGroup = native::hasLocalGroup,
+                    reconcileDevices = messages::reconcileDevices, clock = get(),
+                )
+            }
             MlsWelcomeLifecycle(
                 native = native,
                 receiver = requireNotNull(initialReceiver),
@@ -283,7 +290,7 @@ public val dataModule: Module = module {
                 network = get(), liveUpdates = get(), ioDispatcher = get(named(IO_DISPATCHER)),
                 namedGroups = get<MlsNamedGroupCreation>(), directChats = provisioner,
                 packageSupply = get<MlsDeviceEnrollment>(), clock = get(),
-                pendingMessages = pendingMessages,
+                pendingMessages = pendingMessages, autoDevices = autoDevices,
                 pendingCommits = pendingMessages?.let { receiver ->
                     MlsPendingEpochCommitReceiver(remote = get(), messages = receiver, owner = get())
                 },
@@ -537,7 +544,7 @@ public val dataModule: Module = module {
             val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
             val identity = get<DeviceIdentity>()
             val owner = get<LocalDataOwner>()
-            val policy = MlsSendPolicy(store, remote, owner, store::isVerifiedForSend)
+            val policy = MlsSendPolicy(store, remote, owner)
             MlsApplicationMessages(
                 native = store,
                 remote = remote,

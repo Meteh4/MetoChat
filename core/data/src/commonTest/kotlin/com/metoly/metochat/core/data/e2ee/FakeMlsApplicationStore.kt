@@ -101,7 +101,7 @@ internal class FakeMlsApplicationStore(
         prepareCalls++
         val attempt = MlsProtectedAttempt(userId, MlsPreparedWireDto(
             conversationId, clientId, deviceId, groupId, state.epoch, state.membershipRevision, 1,
-            listOf(MlsWireRecipientDto(userId, 1, deviceId, "pinned-test-key", "test")),
+            state.roster,
             "fake-mls-wire-$clientId",
         ))
         prepared[clientId] = attempt
@@ -293,7 +293,9 @@ internal class FakeMlsApplicationRemote(
                 senderId = userId,
                 senderDeviceId = prepared.senderDeviceId,
                 wire = prepared.wire,
-            ).copy(roster = prepared.roster).also { rows += it }
+            ).copy(roster = prepared.roster, epoch = prepared.epoch,
+                membershipRevision = prepared.membershipRevision, wireVersion = prepared.wireVersion,
+            ).also { rows += it }
     }
 
     override suspend fun confirm(conversationId: String, clientId: String): MlsApplicationMessageDto? =

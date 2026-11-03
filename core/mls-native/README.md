@@ -1,7 +1,7 @@
 # MLS native store (in progress)
 
-This **pre-release, Android-hosted and signed iOS-simulator-tested (3/3 native smoke; 501/501
-`core:data` suite; product app untested)** Rust library starts the SQLCipher-only product engine.
+This **pre-release** Rust library (earlier signed iOS simulator: 3/3 native smoke and
+501/501 `core:data`; product app and current edits untested) starts the SQLCipher-only product engine.
 It generates an Ed25519 MLS device signer and one-time MLS 1.0 KeyPackages on a single keyed
 SQLite connection.
 The private OpenMLS KeyPackage material and the publication retry queue commit atomically. The
@@ -18,8 +18,8 @@ system event with the send-time admin bit in authenticated local history can cle
 native ACK can be recovered by reading back the exact old relay wire without sending again.
 An exact ACK with a false admin bit instead leaves the title hidden and the intent pending;
 only the native vault can atomically renew its client ID after proving that historical rejection.
-The old outbox/history/ratchet stay intact and the new attempt still requires independent device
-verification and a fresh administrator check. The relay and Room receive no title.
+The old outbox/history/ratchet stay intact; a new attempt still requires a fresh signed
+roster/live-relay check and administrator check. The relay and Room receive no title.
 The v12 title/role changes and the v13 relay-order changes and their new Rust/Kotlin tests
 have NOT been compiled or device-tested here. The server snapshots each sender's group-admin role while serializing the exact opaque
 send, and SQLCipher preserves that bit beside the MLS-authenticated sender across restart.
@@ -28,10 +28,10 @@ the sender cannot clear a named-title intent with such an ACK. V12 indexes only 
 references in the same ACK or receiver-completion transaction and backfills authorized completed
 v11 history. Group previews reopen the authenticated title rather than scanning only 500 messages;
 hiding a title reveals the preceding authorized one, not any server-supplied name. This trusts the
-server as the role authority, NOT as an MLS signer or independent device verifier. The
-native send-verification gate now requires owner-bound receipts for EVERY other installation;
-the KMP sender also matches the exact signed tree to the enabled, nonpending relay state on
-new sends and each delivery retry. A single receipt or server role never permits a send.
+server as the role authority, NOT as an MLS signer or independent device verifier. The KMP
+sender matches the owner-bound native signed tree to the complete enabled, nonpending relay
+state on new sends and every delivery retry. No independent device receipt or user comparison
+is required. Neither relay role nor the signed tree independently authenticates first contact.
 The new sender path has not been compiled or exercised on product devices in this sandbox.
 
 V13 stores a positive relay delivery order beside each exact, confirmed sender ACK without
@@ -42,7 +42,8 @@ v12 sender rows have unknown order until their own exact echo or confirmed readb
 no timestamp or UUID is promoted into an invented relay order. Until every completed row in a
 conversation has an order, that conversation temporarily keeps the old timestamp-based mutation
 projection. The SQLite schema/keyset was checked in isolation, but the new Rust/KMP code has not
-been compiled or exercised across devices here. This does not relax `verify_before_send`.
+been compiled or exercised across devices here. Automatic first-contact acceptance has no
+independent identity guarantee; the signed-tree/relay/outbox gates remain mandatory.
 
 It records complete first-observed device rosters as **unverified**, rejecting changed keys,
 devices and stale revisions. It creates an epoch-1 OpenMLS group with a transactionally persisted
@@ -62,8 +63,8 @@ in this sandbox. The `epoch.rs` slice stages a same-roster OpenMLS self-update i
 SQLCipher outbox; retained installations authenticate and merge the exact ordered Commit (the
 sender merges only its own matching pending Commit) and advance the shared application/Commit
 cursor atomically. A recipient ACK is sent only after native merge, and its lost response is
-retried from the local inbox. Sender activation is retried from the same outbox and independently
-checked against the relay state; it cannot independently satisfy `verify_before_send`.
+retried from the local inbox. Sender activation is retried from the same outbox and checked against the relay state;
+this check does not independently authenticate a first-observed signer.
 Existing first-observed
 pins, initial Welcomes and prior application history remain bound to the unchanged roster across
 rotations. Separately, `epoch_join.rs` allows a NEW installation to validate and durably open a
@@ -85,27 +86,28 @@ blocked. The server cannot prove that reservation or native
 Commit signature, and first-observed pins still do not count as independent identity verification.
 Format 9 now adds a separate local per-device signer comparison, derived from the own SQLCipher
 identity or the currently signed MLS tree (not a server directory). The v2 ABI exposes the own
-comparison code and an exact per-installation out-of-band compare/revoke command; the app's MLS
-identity dialog never displays the peer's expected code beside the input. A signed device-removal
-Commit deletes that installation's local approval so re-addition does not inherit a receipt.
+comparison code and an exact per-installation out-of-band compare/revoke command for historical
+pre-release diagnostics. The app no longer exposes the identity/code/QR dialog or requires its
+receipt to send. A signed device-removal Commit deletes an old local approval so re-addition
+cannot inherit it.
 The separate read-only `local_comparison_snapshot` v2 command also binds that current signed
 roster to its group, epoch and membership revision, with one comparison bit per installation.
 The KMP chat lock now requires that exact native header/roster to match an enabled live relay
-state, rather than trusting a remote flag or an old local group by itself. This check can race a
-later relay change and cannot authorize a send. These new Rust/Kotlin paths and their three-device/
-migration/ABI/UI tests are **written but not compiled or run**; a local comparison is not a
-reviewed enrollment/reconciliation policy. Product DI additionally uses that signed snapshot
-and the full live relay roster as a fail-closed condition for media preflight, new message
-preparation and retries, always AFTER the separate independent-verification gate. The v2
+state, rather than trusting a remote flag or an old local group by itself. The signed native
+roster plus live relay match is a required product send condition, but cannot guarantee relay
+freshness after the read or verify a real-world identity. These Rust/Kotlin paths and their
+three-device/migration/ABI tests were written, but **current edits have not been compiled or run**.
+Product DI uses the signed tree and full live relay roster as a fail-closed condition for media
+preflight, new message preparation and retries; there is no separate code/receipt gate. The v2
 `prepare_content` request now requires a complete canonical live roster; Rust compares it with
 its current signed tree inside the SQLCipher sender-ratchet transaction and rejects a mismatch
 before advancing a generation. A committed ciphertext is never posted under a different
 relay roster, even if epoch/revision are unchanged. New native ABI, policy and retry regression
 tests are **written but not run**. A network read cannot prove server freshness after the read.
-No existing sender/receiver may send under an unverified device: `isVerifiedForSend` remains
-`false`. Rust/Kotlin membership and existing
-rotation/successor-join tests are **written but not compiled or run** in this sandbox; earlier
-smoke runs do not validate these changes.
+First-observed signers may send after the owner-bound MLS tree, live relay epoch/roster,
+pending-transition and native outbox checks pass. Their real-world identity is NOT independently
+verified. Rust/Kotlin membership and rotation/successor-join tests for the current edits are
+**not compiled or run** in this sandbox; earlier smoke runs do not validate these changes.
 
 The bounded `metochat_mls_v2_execute` C ABI exposes these initial/session operations through the
 **same** owner-bound handle as v1 enrollment (see the header for its exact wire/ownership contract).
@@ -138,14 +140,16 @@ Keychain/SQLCipher tests passed (3/3) on 2026-11-01**. A subsequent signed `all`
 file-based stdout/stderr capture passed the **full 501/501 `core:data` suite**, including the
 corrected adapter test. The iOS device archive, frameworks and product app remain unverified;
 this is NOT iOS product validation.
-Server migrations have **not** been deployed, so live onboarding/chat has not worked or been
-tested. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
+The MLS migrations and direct-reopen function were applied to the linked development project;
+a live direct/group send between actual installations after the current edits has **not** been
+validated. The separate authorized three-chat dev cleanup did not delete profiles, device
+sessions/directory, Storage or local histories. An isolated macOS arm64 Desktop native/JVM smoke passed, but Windows/Linux builds,
 Desktop product execution, complete offline/reconnect lifecycle and membership Commit builds,
-remaining member-edit/metadata UI integration, independent identity verification, full-database rollback detection and cross-installation
-validation of the newly written MLS ciphertext-media app path remain open. Never ship the incomplete engine or substitute the disposable `tools/openmls-feasibility`
-probe (which also supports plaintext storage). `verify_before_send` stays in force and product
-adapters reject every unverified send; the isolated smoke tests use synthetic accounts and never
-contact Supabase.
+remaining member-edit/metadata UI integration, independent review of first-contact risk, full-database rollback detection and cross-installation
+validation of the MLS ciphertext-media app path remain open. Never ship an unreviewed engine or substitute the disposable `tools/openmls-feasibility`
+probe (which also supports plaintext storage). Product adapters now accept first-observed signers
+without a code/receipt, but still enforce owner/signed-tree/relay/epoch/outbox protections. The
+older isolated smoke tests used synthetic accounts and did not contact Supabase.
 
 ## Manual verification on a Rust-equipped machine
 
@@ -178,8 +182,8 @@ rustup target add aarch64-linux-android
 ./scripts/build-android-mls-native.sh arm64-v8a
 adb devices
 ./gradlew :core:data:connectedAndroidDeviceTest --stacktrace
-# Optional: install the actual app with the packaged native host (MLS server migrations are
-# not deployed; this cannot currently send a production chat).
+# Optional: compile the actual app with packaged native host. Dev MLS migrations are installed;
+# this still does NOT prove a live direct/group product send or production deployment.
 ./gradlew :androidApp:assembleDebug --stacktrace
 adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 ```
@@ -193,8 +197,9 @@ close/reopen, first-observed pins, a removed Keystore key, a partial provisionin
 wrong installation/owner. A separate three-store test creates and joins an epoch-1 Welcome,
 rejects a tampered Welcome/application wire, stages/completes authenticated application content,
 checks exact retry/cursors/history and reopens an encrypted draft. That test calls the native ABI
-**directly** with synthetic accounts to exercise crypto; the production KMP adapter STILL blocks
-send without independent verification. No package is published and no real chat/server is used.
+**directly** with synthetic accounts to exercise crypto; the product sender now accepts
+first-observed signers only after signed-tree/live-relay/epoch/outbox checks. No package is
+published and no real chat/server is used in this isolated smoke.
 The generated `.so` files under `core/data/src/androidMain/jniLibs/<abi>` are gitignored;
 review signatures/ABI/license inventory and package **all** supported ABIs before a release.
 For an emulator, install the x86_64 Rust target and rerun the script with `x86_64`.
@@ -229,9 +234,10 @@ and manifest **built on the user's Mac**; the filtered, isolated three-case macO
 subsequently reported `BUILD SUCCESSFUL`. Windows/Linux builds, product OS-vault behavior,
 installation packages and live-server flows are not verified. A release still needs code signing,
 transitive license/artifact audit, OS storage review and cross-platform tests.
-The verify-before-send policy remains in force: wiring a native provider alone never grants
-permission to send to an independently unverified device or fall back to plaintext. A complete
-local comparison still requires the matching live MLS roster/epoch and no pending transition.
+Native provider wiring alone never grants send permission or allows plaintext fallback. The
+product now accepts a first-observed signer without a comparison receipt, but requires a fresh
+owner-bound signed MLS tree, exact active relay roster/epoch, no pending transition and its
+protected outbox. This does NOT independently authenticate a peer.
 
 ## Manual macOS Desktop native smoke (offline; no app account or Supabase changes)
 
@@ -360,8 +366,8 @@ signer and exact KeyPackage bytes across close/reopen, a SQLCipher (not plaintex
 header, a wrong key/owner, a missing Keychain item, a partial reservation, and service-scoped
 erasure. The installation ID test ignores a backed-up legacy preference and checks rotation.
 A build/smoke result is NOT live onboarding, three-device interoperability or a product send
-permit. This smoke cannot satisfy the independent comparison and live-roster checks; do not
-delete a real vault to make a failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
+permit. This smoke cannot establish the product signed-tree/live-relay send checks or prove
+first-contact identity; do not delete a real vault to make a failed open pass. If a command fails, share that first error and its stacktrace for a code fix.
 Gradle's `--stacktrace` does not print the individual test exceptions. From the project root,
 run the following separately to extract failures from the existing simulator XML (no rerun):
 

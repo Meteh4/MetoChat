@@ -4,10 +4,12 @@ Migrations through `20270105120000` are installed on the linked DEVELOPMENT Supa
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening, while
 its `20270106120000` repo migration is not yet recorded in server migration history. No
 existing participant's hidden/clear state was altered by installing that function. This is NOT
-messaging security approval or a replacement for `verify_before_send`. Do not use this dev
-installation as a production release switch until native Android, iOS and Desktop implementations, native
-membership-Commit processing and recovery verified on supported devices, independently verified encrypted-media handling,
-authenticated per-device identity, and full end-to-end tests exist. In particular, a database
+messaging security approval. ADR 0058 now selects automatic first-contact acceptance with
+**no** QR/code/“verified” user ceremony. The first server-observed signer is not independently
+authenticated; the native signed-tree/live-relay/epoch/pending/outbox checks still gate sends.
+Do not treat this dev installation as a production release switch until current Android, iOS and
+Desktop builds, Commit/recovery/media behavior, first-contact risk review and real cross-device
+end-to-end tests pass. In particular, a database
 cannot prove an opaque MLS Welcome or Commit is valid.
 
 - `20261202120000_mls_device_key_packages.sql`: current GoTrue installation directory, Ed25519
@@ -35,7 +37,7 @@ cannot prove an opaque MLS Welcome or Commit is valid.
 - `20261207120000_mls_initial_activation.sql`: only the enrolled original sender can activate
   the exact epoch-1 group after **every** target installation has acknowledged its Welcome and
   the participant and device snapshot still matches. A server receipt is not native MLS proof;
-  a native group must first be re-opened with independently authenticated device pins.
+  a native group must first be re-opened with owner-bound first-observed signer pins.
 - `20261208120000_mls_forward_inbox.sql`: ordered application-message cursor and join boundary;
   a new device cannot read earlier opaque wire rows. This is separate from UI timeline paging.
 - `20261209120000_mls_only_new_conversations.sql`: revoke authenticated access to legacy
@@ -113,18 +115,18 @@ calls only the MLS-from-birth provisioner. If that native store has not enrolled
 installation, it refuses creation **before** calling any RPC. A conditional foreground/reconnect
 loop joins and ACKs recipient Welcomes and retries durable sender activation when a native store
 is installed. MLS text send, including replay of a previously committed wire, requires an
-independent native `isVerifiedForSend` check while the verify-before-send policy remains in force.
+owner-bound native signed-tree and active relay roster/epoch check on every send and retry.
 The group repository now routes a chosen title through the native v11 creation intent,
 client-ID-bound MLS title sender and idempotent MLS-from-birth RPC. No UI success is returned
 until the native history contains the exact acknowledged title. It never drops the name to
-create an unnamed legacy group; an absent vault, activation/verification wait or uncertain
+create an unnamed legacy group; an absent vault, activation/roster wait or uncertain
 confirmation leaves a retryable protected intent and reports an error. The foreground lifecycle
 retries it under the same account and installation. An admin removal or single-/multi-friend
 addition reserves a native Commit intent before the role-checked, no-plaintext mutation RPC
 and uses the common feed/ACK/activation retry. A separate admin-authorized role-only path
 changes no MLS tree or content. Self-leave and plaintext group-photo upload remain blocked.
 Protected rename likewise prepares a bound MLS event only after native group, MLS
-routing, admin and independent sender-verification checks; opened titles are projected in memory
+routing, admin and signed-tree/live-relay sender checks; opened titles are projected in memory
 from owner-bound SQLCipher, never relay/Room title. The v12 native opaque-reference index now
 looks up authenticated title records beyond the former 500-message preview scan, skips locally
 hidden titles and backfills authorized completed v11 history. This index and the named-creation/
@@ -133,7 +135,7 @@ open. Recipients now require an immutable server snapshot
 of the author's ADMIN role at the exact send transaction in addition to the authenticated MLS
 sender and content; a regular member's forged title is suppressed without blocking the next MLS
 message. The snapshot is trusted server role authority, NOT a cryptographic role signature or
-independent device identity proof. The native verification gate still blocks sends.
+independent device identity proof. The native roster/epoch/outbox checks still block unsafe sends.
 
 - `20261219120000_mls_membership_state_roster.sql`: updates the authenticated,
   participant-scoped state RPC to return the FROZEN predecessor roster. A prospective device
@@ -146,8 +148,8 @@ independent device identity proof. The native verification gate still blocks sen
   to the participant revision bump; a lost RPC response retries without deleting twice. The
   server refuses direct participant edits and a competing publisher for that mutation, but it
   **cannot** attest that the author actually reserved a native intent or signed the Commit.
-  The Kotlin caller stores the intent FIRST, retries it on reconnect, and sends no unverified
-  application content. Isolated authorization, guard, replay, no-plaintext and ACK/activation
+  The Kotlin caller stores the intent FIRST, retries it on reconnect, and sends no
+  application content until its signed tree and live roster/epoch agree. Isolated authorization, guard, replay, no-plaintext and ACK/activation
   regression passed. Live migration and native builds NOT run.
 - `20261221120000_mls_group_addition.sql`: an admin can request an authorization-checked,
   read-only prospective roster for exactly one accepted friend; every target installation must
@@ -184,8 +186,8 @@ independent device identity proof. The native verification gate still blocks sen
   repository pass their entire selection to the Kotlin coordinator, but Kotlin/native builds
   and product multi-device tests have NOT run. The isolated real-migration SQL test and full
   manual PGlite chain passed 22/22 groups; this does NOT attest MLS signatures or live
-  PostgreSQL concurrency. This migration is installed on the linked dev project. `verify_before_send` remains
-  closed; no plaintext group system event or independent device approval is introduced.
+  PostgreSQL concurrency. This migration is installed on the linked dev project. The signed
+  native tree and live relay checks remain; no plaintext group system event is introduced.
 - `20270104120000_mls_atomic_epoch_package_claims.sql`: the complete, canonical set of new
   installations for ONE reserved changed-roster Commit is claimed in ONE PostgreSQL transaction.
   The function checks the active sender, frozen predecessor, complete live target roster and
@@ -202,7 +204,7 @@ independent device identity proof. The native verification gate still blocks sen
   route for a one-device direct chat. Neither SQL wrapper proves MLS signatures or independently
   approves a human identity. The real-migration PGlite tests and full chain passed 23/23; these
   migrations are installed on dev, but Kotlin/native/device and live-concurrency tests have NOT run.
-  The independent send gate and self-leave are unchanged.
+  The signed-tree/live-relay gate and self-leave constraints remain unchanged.
 - `20270106120000_mls_explicit_direct_reopen.sql`: an authenticated, explicit New Chat action
   can unhide only the caller's existing MLS-from-birth direct chat. Neither a background birth
   retry nor the peer's own hidden/cleared preference changes. The client calls this only after
@@ -221,11 +223,11 @@ independent device identity proof. The native verification gate still blocks sen
   authenticated EXECUTE so an old client cannot strand an unnamed group on a lost response.
   Only member IDs cross the new RPC boundary.
   The app reserves the name and immutable group/title-client IDs first in SQLCipher v11, then
-  publishes/activates the exact Welcome and sends the title via the independently gated MLS
+  publishes/activates the exact Welcome and sends the title via the signed-tree-gated MLS
   application outbox. Both direct and named client bootstraps compare the COMPLETE directory/
   prepared-native Welcome's user set to the intended friend/invitees before a KeyPackage claim.
   A lost answer or restart retries the same IDs. Waiting on other devices or
-  identity verification does NOT count as success. Isolated PGlite suite 19/19 passed, not live
+  unsafe roster/epoch state does NOT count as success. Isolated PGlite suite 19/19 passed, not live
   PostgreSQL concurrency; Rust/Kotlin code and device tests have NOT been compiled or run here.
   This migration is installed on the linked dev project.
 - `20261227120000_mls_sender_role_at_delivery.sql`: a BEFORE INSERT trigger snapshots the
@@ -283,7 +285,7 @@ independent device identity proof. The native verification gate still blocks sen
   Both read-only routing migrations passed the isolated real-migration SQL suite (21/21 total).
   Kotlin syntax was parsed, but Kotlin/Rust tests, device behavior, live PostgreSQL concurrency
   and live product behavior have NOT been verified. Both migrations are installed on dev;
-  neither grants sender verification or
+  neither authenticates the first-contact signer or
   changes any existing user, message, Storage object or previously stored envelope.
 
 `core/mls-native` provides a SQLCipher-backed, owner-bound epoch-1 group/Welcome,
@@ -306,8 +308,7 @@ isolated PGlite test here; it has **not** been applied to the linked project. An
 rather than appearing empty.
 Android, iOS and Desktop bridges are registered. Earlier native smoke tests and a signed iOS data
 suite ran before the newest epoch code; this is
-**not** a cross-installation product acceptance, security review or approval to send before
-independent identity verification. For **unchanged first-observed pins only**, the native store
+**not** a cross-installation product acceptance or security review of automatic first contact. For **unchanged first-observed pins only**, the native store
 now stages an MLS self-update and exact SQLCipher outbox, processes each signed previous-epoch
 Commit (or matching own pending Commit), and commits the successor ratchet with the shared feed
 cursor. Product KMP retries lost recipient ACKs and sender activation without creating a new
@@ -315,18 +316,16 @@ Commit. A fresh installation's successor Welcome can now be opened on the same n
 with rollback-safe first-observed pins, a shared cursor and retryable target ACK. A v8 local
 Commit intent survives partial claims, and changed-roster native sender/receiver code keeps
 historical messages bound to their OWN signed epoch roster. The common product feed, retry
-coordinator and admin group mutation UI are wired in source, but independent identity
-verification, concurrent Commit resolution and cross-platform build/device tests remain missing.
-Admin removal, single-/multi-account addition and role-only changes have protected product triggers; self-leave,
-independent verification and encrypted photo still fail closed. Named group creation and encrypted
-rename are wired in source, but cannot send with the current closed verification gate. Recipients
-now bind historical administrator authorization to a server-frozen send-time role snapshot and
-the MLS-authenticated sender, not to independent device verification or a cryptographic role proof.
-`verify_before_send`
-remains false. `tools/openmls-feasibility/` is an
+coordinator and admin group mutation UI are wired in source, but concurrent Commit resolution,
+first-contact security review and cross-platform builds/device tests remain open. Admin removal,
+single-/multi-account addition and role-only changes have protected product triggers; self-leave
+remains blocked. Named group creation and encrypted title/photo paths are wired in source; a send
+requires a valid signed-tree/live-relay/epoch/outbox match, NOT a comparison receipt. Recipients
+bind historical administrator authorization to a server-frozen send-time role snapshot and the
+MLS-authenticated sender, not to a cryptographic role or real-world identity proof. `tools/openmls-feasibility/` is an
 isolated plaintext-capable experiment, not the shipping provider.
 
-The composer now prepares MLS media in a cache-only scratch directory after native verification,
+The composer now prepares MLS media in a cache-only scratch directory after native roster preflight,
 seals each object under its own random key, and sends a bound MLS application payload containing
 only sealed paths, keys, file extensions and authenticated plaintext lengths. Every Storage
 object has a generated `.bin` name; the encrypted extension is restored only for local playback.
@@ -399,14 +398,14 @@ have been written, but Rust and Kotlin
 could not be compiled or executed in this sandbox (no Cargo/JDK/Gradle). The PGlite fixtures
 above contain placeholder wires and do not validate OpenMLS signatures or epoch transitions.
 
-Still missing before release: independent device-identity verification, a resolved native
+Still missing before release: independent *review of the first-contact risk*, a resolved native
 lockfile/artifact review, built/tested membership Commits and self-leave UI,
-protected group-photo metadata and on-device verification of the encrypted title path,
+protected group-photo metadata and on-device validation of the encrypted title path,
 media-orphan lifecycle policy and protected metadata device audit, durable offline unsent user
-drafts, verified cross-installation encrypted-media transfer, and real device and PostgreSQL
-concurrency tests. The old RPC
-*definitions* remain for historical compatibility, but `20261209120000` removes their client
-EXECUTE privileges on the linked dev project. This is not a working universal E2EE cutover: a
-missing native provider refuses new chats, and named group creation is written in code but
-blocked by the closed independent-verification gate. The `verify_before_send` policy remains in
-place. Do not mistake the dev deployment for working native send/receive on every target.
+drafts, validated cross-installation encrypted-media transfer, and real device and PostgreSQL
+concurrency tests. The old RPC *definitions* remain for historical compatibility, but
+`20261209120000` removes their client EXECUTE privileges on the linked dev project. This is not
+a working universal E2EE cutover: a missing native provider refuses new chats. Named group
+creation and automatic first-contact send are written in source, but current Kotlin/Rust builds
+and real-device sends are not validated. A server-supplied first signer is NOT independently
+authenticated. Do not mistake dev deployment for working native send/receive on every target.

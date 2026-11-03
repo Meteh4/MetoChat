@@ -5,7 +5,6 @@ package com.metoly.metochat.feature.profile.impl.di
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.profile.impl.navigation.ProfileEntryProviderInstaller
 import com.metoly.metochat.feature.profile.impl.ui.ProfileViewModel
-import com.metoly.metochat.feature.profile.impl.ui.devices.DeviceLinkViewModel
 import com.metoly.metochat.feature.profile.impl.ui.blocked.BlockedUsersViewModel
 import com.metoly.metochat.feature.profile.impl.ui.devices.DevicesViewModel
 import com.metoly.metochat.feature.profile.impl.ui.storage.StorageViewModel
@@ -75,6 +74,5 @@ val profileFeatureModule: Module = module {
             setBlocked = get(),
         )
     }
-    viewModel { DeviceLinkViewModel(linkDevice = get(), scanner = get()) }
     single<EntryProviderInstaller>(named("profile")) { ProfileEntryProviderInstaller() }
 }

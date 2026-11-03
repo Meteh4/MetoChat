@@ -310,7 +310,7 @@ impl MlsDeviceStore {
     }
 
     /// Local retry marker only. The host first confirms the exact published server row AND
-    /// successor state; this flag never changes MLS keys, pins or verify-before-send policy.
+    /// successor state; this flag never changes MLS keys, pins or the host's live-roster send gate.
     pub fn mark_rotation_activated(&self, conversation: [u8; 16], commit: [u8; 16])
         -> Result<(), EpochError> {
         if conversation == [0; 16] || commit == [0; 16] { return Err(EpochError::InvalidInput); }

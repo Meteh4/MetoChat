@@ -61,7 +61,7 @@
     <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
     <string name="groups_error_encryption_unavailable">This secure group action could not finish. The app will not fall back to an unencrypted change.</string>
-    <string name="groups_error_verification_required">Compare the security codes of every other installation, including your own devices, before the encrypted group name can be sent. The group is not finished yet.</string>
+    <string name="groups_error_verification_required">The encrypted group is still setting up on this device. Please try again shortly. No unencrypted name was sent.</string>
     <string name="groups_error_confirmation_unknown">The encrypted group name has not been confirmed yet. Do not submit a different name; this device will retry the same protected attempt.</string>
     <string name="groups_settings_summary">%1$s · %2$s</string>
     <string name="groups_admin_count_one">1 administrator</string>

@@ -1,11 +1,8 @@
-//! Independent, per-installation MLS device comparison. A first-observed directory or a
-//! signed Welcome is NOT this ceremony. The code is derived only from the native signer's
-//! credential and is read from the other installation over an independently trusted channel.
-//! The comparison is stored in SQLCipher, never in Room or the server's directory.
-//!
-//! These local receipts do NOT themselves authorize an application send: server activation,
-//! full roster reconciliation, change warnings and cross-device validation must additionally
-//! pass before the product's verify-before-send gate can be opened.
+//! Historical per-installation comparison diagnostics. The product does not show a code/QR
+//! ceremony or require a checked receipt to send. A first-observed directory or signed Welcome
+//! is NOT independent identity authentication. Receipts remain local to SQLCipher for older
+//! pre-release fixtures and never turn a first-observed signer into a product "verified" badge.
+//! Send authorization instead checks a reopened signed tree, live relay state and native outbox.
 
 use openmls::prelude::{OpenMlsCrypto, OpenMlsProvider};
 use rusqlite::{params, OptionalExtension};

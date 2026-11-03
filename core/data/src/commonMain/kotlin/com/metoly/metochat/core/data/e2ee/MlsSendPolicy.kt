@@ -11,8 +11,9 @@ import kotlinx.coroutines.CancellationException
 /** A read-only match, NOT an authorization token. A server can change after this read. */
 internal data class MlsComparisonStatus(val compared: Int, val required: Int)
 
-/** Check the ENTIRE installed roster, including another device of the same account. An enabled
- * relay flag, matching group ID alone, or a directory response never verifies a person's key. */
+/** Match the ENTIRE installed roster, including another device of the same account. A relay
+ * flag, group ID or directory response never verifies a person's identity: this compares a
+ * signed native tree to active transport state, not to an independent source. */
 internal object MlsDeviceRosterComparison {
     fun compare(
         ownerId: String, local: MlsNativeComparisonSnapshot, live: MlsConversationStateDto,
@@ -35,22 +36,18 @@ internal object MlsDeviceRosterComparison {
     }
 }
 
-/** Additional product send guard, applied to BOTH new native ratchets/media preflight and exact
- * committed-wire retries via the same DI callback. It never upgrades first-observed pins and is
- * not sufficient on its own to permit a send: the native adapter must confirm owner-bound,
- * independently compared receipts for every other signer; this policy then rechecks the live
- * exact roster/epoch before preparing and at every ciphertext delivery attempt. */
+/** Product send guard for new native ratchets, media preflight and committed-wire retries.
+ * A freshly reopened, owner-bound signed MLS tree must agree exactly with the active relay
+ * roster/epoch before each operation. This does NOT authenticate first-observed signers against
+ * an independent source. The native ratchet repeats the exact state check in its transaction. */
 internal class MlsSendPolicy(
     private val native: MlsNativeIdentityStore,
     private val remote: MlsApplicationRemoteDataSource,
     private val owner: LocalDataOwner,
-    private val independentlyVerified: suspend (ownerId: String, conversationId: String) -> Boolean,
 ) {
     suspend fun canSend(ownerId: String, conversationId: String): Boolean {
         if (owner.userId.value != ownerId || conversationId.isBlank()) return false
         return try {
-            // This is the PRIMARY gate. A complete tree or receipt alone cannot turn it on.
-            if (!independentlyVerified(ownerId, conversationId) || owner.userId.value != ownerId) return false
             val live = remote.state(conversationId) ?: return false
             matchesLiveState(ownerId, conversationId, live)
         } catch (cancelled: CancellationException) {
@@ -67,16 +64,12 @@ internal class MlsSendPolicy(
     ): Boolean {
         if (owner.userId.value != ownerId || conversationId.isBlank()) return false
         return try {
-            if (!independentlyVerified(ownerId, conversationId) || owner.userId.value != ownerId) return false
             val local = native.localComparisonSnapshot(ownerId, conversationId)
             if (owner.userId.value != ownerId) return false
-            val status = MlsDeviceRosterComparison.compare(ownerId, local, live) ?: return false
+            if (MlsDeviceRosterComparison.compare(ownerId, local, live) == null) return false
             // The native outbox serializes its canonical signed order. Reject even a relay-only
             // reordering BEFORE committing a wire, rather than stranding an unsendable ratchet.
-            if (local.roster != live.roster || status.required <= 0 ||
-                status.compared != status.required || owner.userId.value != ownerId) return false
-            // A receipt can be revoked while the relay request suspends; never cache a true answer.
-            independentlyVerified(ownerId, conversationId) && owner.userId.value == ownerId
+            local.roster == live.roster && owner.userId.value == ownerId
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

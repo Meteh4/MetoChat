@@ -3,8 +3,8 @@
 //! Uses the *same* owner/installation-bound SQLCipher connection, OpenMLS provider and signer as
 //! `initial`/`epoch`. No plaintext SQLite fallback, relay trust or legacy message fallback. Only
 //! signed membership transitions share this store with same-roster rotations; first-observed
-//! identities are NOT independently verified. The caller must recheck the live relay state and
-//! the independent verify-before-send policy before publishing application content.
+//! identities are NOT independently authenticated. The caller must match the owner-bound
+//! signed tree to the active live relay roster/epoch before publishing content or retrying wire.
 
 use std::collections::HashSet;
 
@@ -162,9 +162,10 @@ impl MlsDeviceStore {
         Ok(true)
     }
 
-    /// The caller must first check independent identity verification and live relay state.
+    /// The caller must check the owner-bound signed tree against fresh live relay state.
     /// The UNTRUSTED complete live roster is compared to the signed native tree INSIDE the
     /// ratchet transaction. A substituted/omitted signer cannot advance a sender generation.
+    /// This match does not independently authenticate first-observed recipient identities.
     /// No ciphertext escapes until the ratchet, wire and local history have all committed.
     pub fn prepare_application_for_roster(
         &self, conversation: [u8; 16], client: [u8; 16], content: &[u8],

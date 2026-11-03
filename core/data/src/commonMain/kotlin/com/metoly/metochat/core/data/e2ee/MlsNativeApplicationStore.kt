@@ -52,8 +52,9 @@ internal data class MlsOpenedApplicationMessage(
  * plaintext SQLite provider. Its OS key must not be saved beside the database.
  *
  * A missing implementation is an unavailable MLS conversation, never a reason to use legacy
- * message, upload, preview, or system-event RPCs. Commit epochs and independent device trust
- * are mandatory before an implementation can be registered in the application DI graph.
+ * message, upload, preview, or system-event RPCs. Owner binding, signed roster, live epoch,
+ * pending-transition and protected-outbox checks are mandatory in the application DI graph.
+ * First-observed identities are not independently authenticated by those checks.
  */
 internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
     /** Reopen an owner-bound, pinned native group for an offline cold start. A missing, corrupt or

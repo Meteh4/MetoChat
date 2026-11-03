@@ -79,7 +79,8 @@ public sealed interface MessageError {
     @Serializable
     public data object Unknown : MessageError
 
-    /** E2EE: sending is blocked until the current peer key is independently verified. */
+    /** Legacy wire name: secure send is unavailable. In MLS this means the local signed tree,
+     * active relay roster/epoch or pending transition is not ready; it does NOT ask for a code. */
     @Serializable
     public data object VerificationRequired : MessageError
 

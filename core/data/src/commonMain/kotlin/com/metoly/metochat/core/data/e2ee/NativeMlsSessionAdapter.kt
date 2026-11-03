@@ -663,15 +663,13 @@ internal class NativeMlsSessionAdapter(
     ): MlsProtectedAttempt {
         ensureOwner(ownerId)
         require(state.enabled)
-        check(isVerifiedForSend(ownerId, conversationId)) { "MLS independent verification required" }
-        // The coordinator reads relay state again after the send policy. Tie THIS exact state
-        // passed into the native ratchet to the signed local tree and every sibling-device check;
-        // a prior successful comparison is not reusable across a suspended network read.
+        // The coordinator reads relay state again after the send policy. Reopen the owner-bound
+        // signed tree and bind THIS exact state to it before the native ratchet; no comparison
+        // ceremony or cached UI state is required to encrypt for a first-observed signer.
         val signed = localComparisonSnapshot(ownerId, conversationId)
-        val match = MlsDeviceRosterComparison.compare(ownerId, signed, state)
-        check(match != null && signed.roster == state.roster && match.required > 0 &&
-            match.compared == match.required && owner.userId.value == ownerId) {
-            "MLS live roster or device verification changed"
+        check(MlsDeviceRosterComparison.compare(ownerId, signed, state) != null &&
+            signed.roster == state.roster && owner.userId.value == ownerId) {
+            "MLS live roster or epoch changed"
         }
         val result = request(ownerId, "prepare_content") {
             put("conversation_id", conversationId)

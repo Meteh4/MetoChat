@@ -233,6 +233,20 @@ internal class NativeMlsSessionAdapterTest {
                 "read_draft" -> draft?.let(::JsonPrimitive) ?: JsonNull
                 "save_draft" -> JsonPrimitive(true).also { draft = command["content"]?.jsonPrimitive?.content }
                 "clear_draft" -> JsonPrimitive(true).also { draft = null }
+                "prepare_content" -> buildJsonObject {
+                    put("ownerId", ownerId)
+                    put("prepared", buildJsonObject {
+                        put("conversation_id", command.getValue("conversation_id"))
+                        put("client_id", command.getValue("client_id"))
+                        put("sender_device_id", "alice-phone-01")
+                        put("group_id", command.getValue("group_id"))
+                        put("epoch", command.getValue("epoch"))
+                        put("membership_revision", command.getValue("membership_revision"))
+                        put("wire_version", 1)
+                        put("roster", command.getValue("roster"))
+                        put("wire", Base64.Default.encode(byteArrayOf(4, 5, 6)))
+                    })
+                }
                 "prepared_for_content", "load_content" -> prepared
                 "stage", "complete" -> {
                     val row = command.getValue("row").jsonObject
@@ -382,25 +396,49 @@ internal class NativeMlsSessionAdapterTest {
     }
 
     @Test
-    fun nativeReceiptsAndExactLiveTreeMustBothAgreeBeforeTheSendPolicyOpens() = runBlocking {
+    fun noCodeIsRequiredButExactLiveTreeAndOwnerMustAgreeBeforeTheSendPolicyOpens() = runBlocking {
         val bridge = Bridge()
         val adapter = NativeMlsSessionAdapter(bridge, owner)
         val remote = FakeMlsApplicationRemote(alice, groupId).apply {
             current = MlsConversationStateDto(true, groupId, 1, 1, roster)
         }
-        val policy = MlsSendPolicy(adapter, remote, owner, adapter::isVerifiedForSend)
-        assertFalse(policy.canSend(alice, conversation))
-        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01", bridge.bobCode))
-        assertFalse(policy.canSend(alice, conversation))
-        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-tablet-02", bridge.tabletCode))
-        assertTrue(policy.canSend(alice, conversation))
+        val policy = MlsSendPolicy(adapter, remote, owner)
+        assertTrue(policy.canSend(alice, conversation), "no peer device has been manually compared")
+        assertEquals(listOf(false, false, false), adapter.localComparisonSnapshot(alice, conversation).checked)
         remote.current = remote.current?.copy(roster = roster.reversed())
         assertFalse(policy.canSend(alice, conversation), "a server-only order change cannot authorize a wire")
         remote.current = remote.current?.copy(roster = roster, transitionPending = true)
         assertFalse(policy.canSend(alice, conversation), "a pending Commit revokes send permission")
         remote.current = remote.current?.copy(transitionPending = false)
-        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
-        assertFalse(policy.canSend(alice, conversation), "a withdrawn receipt cannot be cached")
+        owner.userId.value = bob
+        try {
+            assertFalse(policy.canSend(alice, conversation), "a switched account cannot reuse the store")
+        } finally {
+            owner.userId.value = alice
+        }
+    }
+
+    @Test
+    fun nativeAdapterForwardsCodeFreePreparationOnlyForTheExactSignedRoster() = runBlocking {
+        val bridge = Bridge()
+        val adapter = NativeMlsSessionAdapter(bridge, owner)
+        val live = MlsConversationStateDto(true, groupId, 1, 1, roster)
+        val content = byteArrayOf(2, 123, 125)
+        val prepared = adapter.prepareContent(alice, conversation, client, content, live)
+        assertEquals(roster, prepared.prepared.roster)
+        assertEquals(listOf(false, false, false), adapter.localComparisonSnapshot(alice, conversation).checked)
+        assertEquals("prepare_content", bridge.requests.last { it.jsonObject["operation"]?.jsonPrimitive?.content ==
+            "prepare_content" }.jsonObject.getValue("operation").jsonPrimitive.content)
+        val before = bridge.requests.size
+        assertFailsWith<IllegalStateException> {
+            adapter.prepareContent(alice, conversation, client, content,
+                live.copy(roster = roster.dropLast(1)))
+        }
+        assertEquals(before + 1, bridge.requests.size, "only the native snapshot was re-read")
+        assertFailsWith<IllegalStateException> {
+            adapter.prepareContent(alice, conversation, client, content,
+                live.copy(transitionPending = true))
+        }
     }
 
     @Test

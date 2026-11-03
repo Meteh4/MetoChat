@@ -2,7 +2,9 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.data.fake.FakeConversationRemote
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.NoGroupRemote
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -15,6 +17,10 @@ import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationStateDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedWireDto
+import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Clock
@@ -63,6 +69,7 @@ internal class MlsWelcomeLifecycleTest {
         intentStore: MlsBootstrapIntentStore = intents,
         directChats: MlsConversationProvisioner? = null,
         packageSupply: MlsExistingDevicePackageSupply? = null,
+        autoDevices: MlsDeviceAutoReconciler? = null,
         clock: Clock = Clock.System,
     ) = MlsWelcomeLifecycle(
         native = store,
@@ -71,8 +78,34 @@ internal class MlsWelcomeLifecycleTest {
         intents = intentStore, owner = owner, identity = identity, network = network,
         liveUpdates = foreground, ioDispatcher = dispatcher,
         pendingMessages = pendingMessages, directChats = directChats,
-        packageSupply = packageSupply, clock = clock,
+        packageSupply = packageSupply, autoDevices = autoDevices, clock = clock,
     )
+
+    @Test
+    fun foregroundPassStartsDeviceOnlyReconciliationWithoutOpeningAChat() = runTest {
+        val visited = mutableListOf<String>()
+        val conversations = object : ConversationRemoteDataSource by FakeConversationRemote() {
+            override suspend fun fetchMyConversations(
+                before: ConversationCursorDto?, limit: Int, archived: Boolean,
+            ): List<ConversationPreviewDto> = if (archived) emptyList() else listOf(
+                ConversationPreviewDto(fixture.conversation, Instant.parse("2026-11-03T12:00:00Z")),
+            )
+        }
+        val groups = object : GroupRemoteDataSource by NoGroupRemote() {
+            override suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+                emptyList()
+        }
+        val devices = MlsDeviceAutoReconciler(owner, conversations, groups,
+            hasLocalGroup = { user, id -> user == fixture.bob && id == fixture.conversation },
+            reconcileDevices = { id -> visited += id; MlsEpochRotationOutcome.AlreadyCurrent },
+        )
+        val coordinator = lifecycle(native, autoDevices = devices)
+        assertEquals(true, coordinator.synchronizeOnce())
+        assertEquals(listOf(fixture.conversation), visited)
+        assertEquals(true, coordinator.synchronizeOnce()) // Archive page, no second device Commit.
+        assertEquals(true, coordinator.synchronizeOnce()) // Group page, no second device Commit.
+        assertEquals(listOf(fixture.conversation), visited)
+    }
 
     @Test
     fun recipientOnlyAcknowledgesAfterNativeJoinAndRetriesAnUnknownReceipt() = runTest {

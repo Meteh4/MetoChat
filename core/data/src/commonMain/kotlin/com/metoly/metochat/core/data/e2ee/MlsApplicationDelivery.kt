@@ -39,7 +39,7 @@ internal sealed interface MlsDeliveryOutcome {
     @Serializable data object VerificationRequired : MlsDeliveryOutcome
     @Serializable data object StaleEpoch : MlsDeliveryOutcome
     @Serializable data object RetryExactWire : MlsDeliveryOutcome
-    /** Read-only lookup found no committed row; only the normal verified sender may retry its
+    /** Read-only lookup found no committed row; only the roster-checked sender may retry its
      * already persisted wire. This is NOT evidence the wire can be re-encrypted or discarded. */
     @Serializable data object ReadbackMissing : MlsDeliveryOutcome
     @Serializable data object ConfirmationUnknown : MlsDeliveryOutcome
@@ -50,9 +50,9 @@ internal sealed interface MlsDeliveryOutcome {
  * plaintext content or media, and never calls legacy send_message/send_encrypted_message.
  *
  * The Android/iOS/Desktop app graphs bind the owner-bound native SQLCipher outbox. Binding it
- * does not authorize an application send: independent per-installation verification and current
- * roster/epoch checks still gate preparation and exact-wire delivery. The product gate remains
- * closed until its device and group safety conditions are independently validated.
+ * alone does not authorize a send: the current signed native roster/epoch must agree with the
+ * active relay before preparation AND exact-wire delivery. Automatic first contact accepts
+ * first-observed signers without a separate identity check; it does not prove who owns them.
  */
 internal class MlsApplicationDelivery(
     private val outbox: MlsProtectedOutbox,
@@ -128,9 +128,9 @@ internal class MlsApplicationDelivery(
             }
         }
 
-        // A prepared ciphertext is not permission to transmit it. Recheck independently pinned
-        // native identities on EVERY attempt, including after a restart. If a previous attempt
-        // actually committed, a read-only exact confirmation is still safe after trust changed.
+        // A prepared ciphertext is not permission to transmit it. Reopen the native signed tree
+        // and match the active live roster on EVERY attempt, including after a restart. If a
+        // previous attempt committed, read-only exact confirmation is safe after state changed.
         val authorized = try {
             verifiedForSend(userId, prepared.conversationId)
         } catch (cancelled: CancellationException) {

@@ -49,7 +49,7 @@ class GroupErrorMessagesTest {
     }
 
     @Test
-    fun `a group title change asks for independent device verification`() {
+    fun `a group title change reports pending encryption without requesting device codes`() {
         assertEquals(Res.string.groups_error_verification_required,
             GroupError.VerificationRequired.message())
         assertEquals(Res.string.groups_error_confirmation_unknown,

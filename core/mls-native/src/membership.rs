@@ -1,8 +1,9 @@
 //! A *reserved*, immutable membership transition is signed by the current MLS group. The
 //! reservation survives a crash BEFORE the server claims single-use KeyPackages. The staged
 //! Commit, optional Welcome, package refs and previous roster are then stored in one SQLCipher
-//! transaction BEFORE publication. Neither relay metadata nor a first-observed key verifies an
-//! identity; a signed Commit is necessary, but never sufficient to lift verify-before-send.
+//! transaction BEFORE publication. Neither relay metadata nor a first-observed key independently
+//! authenticates an identity. A signed Commit plus exact active relay state is necessary for
+//! sending after a device-only roster change; no manual comparison is required.
 
 use std::collections::{BTreeMap, BTreeSet};
 

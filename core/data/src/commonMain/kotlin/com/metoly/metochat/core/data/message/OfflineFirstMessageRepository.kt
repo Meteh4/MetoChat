@@ -926,7 +926,7 @@ internal class OfflineFirstMessageRepository(
         if (opened != null) {
             if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
             // A stale Room ID can never authorize the old plaintext edit RPC. The native sender
-            // reopens the exact target and applies the independent verification gate itself.
+            // reopens the exact target and applies the signed-tree/live-relay send gate itself.
             val mode = try {
                 mlsMode(opened.conversationId.value)
             } catch (cancelled: CancellationException) {

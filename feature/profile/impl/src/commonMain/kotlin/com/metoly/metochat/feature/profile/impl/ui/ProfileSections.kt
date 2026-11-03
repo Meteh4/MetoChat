@@ -50,8 +50,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_st
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_state_missing
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_device_subtitle
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_device_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_subtitle
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
@@ -186,7 +184,6 @@ internal fun ProfileSettingsGroup(
     onOpenRetention: () -> Unit,
     onOpenKeyBackup: () -> Unit = {},
     onOpenKeyRestore: () -> Unit = {},
-    onOpenDeviceLink: () -> Unit = {},
     /** Whether the account holds a key backup — the one thing a reinstall depends on (ADR 0048 §2.9). */
     backupState: BackupState = BackupState.Unknown,
     onDeleteKeyBackup: () -> Unit = {},
@@ -254,14 +251,6 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Devices,
             tint = securityColor,
             supportingText = devicesSupportingText,
-            enabled = !state.isSigningOut && !state.isDeletingAccount,
-        )
-        MetoDisclosureRow(
-            title = stringResource(Res.string.profile_e2ee_link_device_title),
-            onClick = onOpenDeviceLink,
-            icon = MetoIcons.Devices,
-            tint = securityColor,
-            supportingText = stringResource(Res.string.profile_e2ee_link_device_subtitle),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         // The row says whether a backup exists rather than only offering to make one: a user who

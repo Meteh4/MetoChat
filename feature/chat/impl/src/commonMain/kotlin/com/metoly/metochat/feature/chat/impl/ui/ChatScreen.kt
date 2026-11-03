@@ -58,7 +58,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -88,8 +87,6 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -154,28 +151,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning
 import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_export_write_failure
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_title
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_subtitle
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_identity_scan_unavailable
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_current
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_updated
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_pending
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_retry
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_conflict
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_offline
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_unavailable
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_sync_session
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_activated
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_pending
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_retry
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_conflict
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_offline
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_unavailable
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_epoch_update_session
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -388,22 +364,6 @@ internal fun ChatDestination(
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
-            }
-            is ChatEffect.MlsDevicesSynced -> scope.launch {
-                val kind = when (effect.result) {
-                    MlsDeviceSyncResult.Updated -> MetoToastKind.Success
-                    MlsDeviceSyncResult.UpToDate, MlsDeviceSyncResult.AwaitingReceipts -> MetoToastKind.Info
-                    else -> MetoToastKind.Error
-                }
-                toastState.show(effect.message(), kind)
-            }
-            is ChatEffect.MlsEpochRotated -> scope.launch {
-                val kind = when (effect.result) {
-                    MlsEpochUpdateResult.Activated -> MetoToastKind.Success
-                    MlsEpochUpdateResult.AwaitingReceipts -> MetoToastKind.Info
-                    else -> MetoToastKind.Error
-                }
-                toastState.show(effect.message(), kind)
             }
             // Every other effect reports a failure.
             else -> scope.launch {
@@ -682,17 +642,16 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    // MLS directs AND groups require every other installation's own code to be compared.
-    // A legacy safety number never verifies an MLS signer; the repository rechecks the live
-    // roster before it can prepare or deliver even when this UI hint is true.
-    val needsPeerVerification = state.needsPeerVerification()
+    // Preserve the draft if encryption has not come up; native preparation rechecks the
+    // owner-bound signed MLS tree and relay state. No QR/code approval belongs in the composer.
+    val encryptionUnavailable = state.isEncryptionUnavailableForSend()
     val composerActions = remember(onAction, onComposerSend, requestMicrophone, playback, haptics,
-        pickers, navigation, needsPeerVerification) {
+        pickers, navigation, encryptionUnavailable) {
         ComposerActions(
             onSend = { text ->
                 onComposerSend?.invoke(text) ?: run {
                     onAction(ChatAction.SendMessage(text))
-                    !needsPeerVerification
+                    !encryptionUnavailable
                 }
             },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
@@ -889,17 +848,8 @@ internal fun ChatScreen(
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
-                                isVerified = if (state.isNativeMls) state.isMlsVerified
-                                    else state.security?.isVerified == true,
                                 isNativeMls = state.isNativeMls,
                                 onExportLocal = if (state.isNativeMls) onExportLocal else null,
-                                onOpenSecurity = when {
-                                    state.isNativeMls -> { { onAction(ChatAction.OpenMlsIdentityDialog) } }
-                                    state.isEncrypted && state.peer?.isGroup != true -> {
-                                        { onAction(ChatAction.OpenSecurityDialog) }
-                                    }
-                                    else -> null
-                                },
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -994,7 +944,7 @@ internal fun ChatScreen(
                 canEditVideos = state.canEditVideos,
                 canCompressVideos = state.canCompressVideos,
                 captionState = composerState,
-                requiresPeerVerification = needsPeerVerification,
+                requiresPeerVerification = false, // Encryption failures are reported by the repository; no code sheet.
                 toastState = mediaToastState,
                 onAction = onAction,
                 onAddMore = pickers.pickMedia,
@@ -1027,7 +977,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                if (!needsPeerVerification) isPollSheetOpen = false
+                if (!encryptionUnavailable) isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
@@ -1089,61 +1039,6 @@ internal fun ChatScreen(
             onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
         )
-    }
-    // The native camera sheet lives outside Compose: resolve its copy before opening either
-    // safety-number dialog, and carry the number shown when the scan started for key changes.
-    val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
-    val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
-    val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
-    val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
-    val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
-        { changedKeyNumber: String? ->
-            onAction(
-                ChatAction.ScanSafetyNumber(
-                    accentArgb = accentArgb,
-                    title = scanTitle,
-                    subtitle = scanSubtitle,
-                    cancelLabel = scanCancel,
-                    changedKeyNumber = changedKeyNumber,
-                ),
-            )
-        }
-    }
-    if (state.isNativeMls && state.isMlsIdentityDialogVisible) {
-        val mlsScanTitle = stringResource(Res.string.chat_mls_identity_scan_title)
-        val mlsScanSubtitle = stringResource(Res.string.chat_mls_identity_scan_subtitle)
-        MlsDeviceIdentityDialog(state = state, onAction = onAction, onScan = { userId, deviceId ->
-            onAction(ChatAction.ScanMlsIdentityDevice(userId, deviceId, accentArgb,
-                mlsScanTitle, mlsScanSubtitle, scanCancel))
-        })
-    }
-    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
-        // A first-use number is only marked verified after the other screen was compared.
-        SafetyNumberVerificationDialog(
-            safetyNumber = security.safetyNumber,
-            isMismatch = security.isMismatch,
-            isVerified = security.isVerified,
-            onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
-            onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
-            onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
-            canScan = security.canScanSafetyNumber,
-            onScan = { onScanSafetyNumber(null) },
-        )
-    }
-    // A reinstall, restore or directory substitution: a different key stays pending until the
-    // number on the peer's screen is entered/scanned, not merely accepted with a tap.
-    state.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
-        security.changedSafetyNumber?.let { changedSafetyNumber ->
-            PeerKeyChangedDialog(
-                newSafetyNumber = changedSafetyNumber,
-                isMismatch = security.isKeyChangeMismatch,
-                onAccept = { entered -> onAction(ChatAction.AcceptPeerKeyChange(entered, changedSafetyNumber)) },
-                onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
-                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
-                canScan = security.canScanSafetyNumber,
-                onScan = { onScanSafetyNumber(changedSafetyNumber) },
-            )
-        }
     }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(
@@ -1374,26 +1269,6 @@ private suspend fun ChatEffect.message(): String = when (this) {
     }
     // The camera could not be used to read their code; typing it in still works.
     ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
-    ChatEffect.MlsIdentityScanUnavailable -> getString(Res.string.chat_mls_identity_scan_unavailable)
-    is ChatEffect.MlsDevicesSynced -> getString(when (result) {
-        MlsDeviceSyncResult.UpToDate -> Res.string.chat_mls_device_sync_current
-        MlsDeviceSyncResult.Updated -> Res.string.chat_mls_device_sync_updated
-        MlsDeviceSyncResult.AwaitingReceipts -> Res.string.chat_mls_device_sync_pending
-        MlsDeviceSyncResult.RetryExactCommit -> Res.string.chat_mls_device_sync_retry
-        MlsDeviceSyncResult.Conflict -> Res.string.chat_mls_device_sync_conflict
-        MlsDeviceSyncResult.Offline -> Res.string.chat_mls_device_sync_offline
-        MlsDeviceSyncResult.Unavailable -> Res.string.chat_mls_device_sync_unavailable
-        MlsDeviceSyncResult.SessionChanged -> Res.string.chat_mls_device_sync_session
-    })
-    is ChatEffect.MlsEpochRotated -> getString(when (result) {
-        MlsEpochUpdateResult.Activated -> Res.string.chat_mls_epoch_update_activated
-        MlsEpochUpdateResult.AwaitingReceipts -> Res.string.chat_mls_epoch_update_pending
-        MlsEpochUpdateResult.RetryExactCommit -> Res.string.chat_mls_epoch_update_retry
-        MlsEpochUpdateResult.Conflict -> Res.string.chat_mls_epoch_update_conflict
-        MlsEpochUpdateResult.Offline -> Res.string.chat_mls_epoch_update_offline
-        MlsEpochUpdateResult.Unavailable -> Res.string.chat_mls_epoch_update_unavailable
-        MlsEpochUpdateResult.SessionChanged -> Res.string.chat_mls_epoch_update_session
-    })
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,

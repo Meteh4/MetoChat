@@ -41,9 +41,6 @@ import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -277,6 +274,7 @@ class ChatViewModelTest {
         compressor: VideoCompressor = NoVideoCompressor,
         openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
         encrypted: Boolean = false,
+        forceProductRouting: Boolean = false,
         deviceKeys: FakeChatDeviceKeys = FakeChatDeviceKeys(),
         qrCodeScanner: QrCodeScanner = NoQrCodeScanner,
     ): Pair<ChatViewModel, List<ChatEffect>> {
@@ -352,7 +350,13 @@ class ChatViewModelTest {
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
                 security = security,
                 verifySafetyNumber = if (encrypted) VerifySafetyNumberUseCase(cryptoPlatform) else null,
-                sealed = IsSealedConversationUseCase(messages),
+                // Historical legacy-only tests intentionally omit the MLS product route.
+                // Native product tests opt in before construction; a legacy code is never
+                // permitted to approve an MLS send in those tests.
+                sealed = if (forceProductRouting || messages.requiresSealedSend || messages.activeGroupEncryption ||
+                    conversationId.value in messages.mlsConversations ||
+                    conversationId.value in messages.unavailableMlsConversations
+                ) IsSealedConversationUseCase(messages) else null,
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -461,7 +465,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `returning to an empty MLS chat rechecks the native group before showing a lock`() = runTest(dispatcher) {
+    fun `returning to an empty MLS chat rechecks the native group and allows a code free send`() = runTest(dispatcher) {
         messages.mlsConversations += conversationId.value
         messages.requiresSealedSend = true
         val (viewModel, effects) = createViewModel()
@@ -482,14 +486,14 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.isNativeMls)
         assertTrue(viewModel.state.value.isEncrypted,
             "foreground must re-read the native state, not retain the first failed lookup")
-        viewModel.onAction(ChatAction.SendMessage("Still unverified"))
+        viewModel.onAction(ChatAction.SendMessage("Code free MLS send"))
         advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+        assertEquals(listOf(MessageDraft.Text("Code free MLS send")), messages.sent)
+        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
     }
 
     @Test
-    fun `MLS direct chat never inherits a verified legacy safety number or queues an unverified send`() = runTest(dispatcher) {
+    fun `MLS direct chat ignores a legacy safety number and sends without an identity dialog`() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val legacyKey = CryptoPlatform().ensureIdentity().publicKey
         val legacyNumber = cryptoPlatform.safetyNumberOf(legacyKey)!!
@@ -507,26 +511,28 @@ class ChatViewModelTest {
         assertNull(viewModel.state.value.security, "a legacy peer key cannot verify an MLS signer")
         viewModel.onAction(ChatAction.OpenSecurityDialog)
         viewModel.onAction(ChatAction.VerifySafetyNumber(legacyNumber))
-        viewModel.onAction(ChatAction.SendMessage("Keep this protected draft"))
+        viewModel.onAction(ChatAction.SendMessage("Code free MLS draft"))
         advanceUntilIdle()
         assertNull(viewModel.state.value.security)
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+        assertEquals(listOf(MessageDraft.Text("Code free MLS draft")), messages.sent)
+        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
     }
 
     @Test
-    fun `switching from a legacy chat to MLS closes the old verification dialog`() = runTest(dispatcher) {
+    fun `product legacy route never offers a code and becomes encrypted after MLS activation`() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val legacyKey = CryptoPlatform().ensureIdentity().publicKey
-        val (viewModel, _) = createViewModel(encrypted = true,
+        val (viewModel, effects) = createViewModel(encrypted = true, forceProductRouting = true,
             deviceKeys = FakeChatDeviceKeys(pinnedKey = legacyKey))
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        assertNotNull(viewModel.state.value.security)
+        assertNull(viewModel.state.value.security, "legacy safety numbers are not a product send route")
         viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.SendMessage("Never fall back"))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
 
         messages.mlsConversations += conversationId.value
         messages.activeGroupEncryption = true
@@ -534,7 +540,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.state.value.isNativeMls)
         assertTrue(viewModel.state.value.isEncrypted)
-        assertNull(viewModel.state.value.security, "a stale legacy safety dialog cannot outlive MLS routing")
+        assertNull(viewModel.state.value.security)
     }
 
     @Test
@@ -560,467 +566,56 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `MLS direct requires the owners other installation as well as the peers code`() = runTest(dispatcher) {
-        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
-        val sibling = MlsDeviceIdentity(UserId("me"), "my-tablet-02", "23456 ".repeat(8).trim(), false, false)
-        val peer = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false)
+    fun `active MLS direct queues without a code QR or an identity dialog`() = runTest(dispatcher) {
         messages.mlsConversations += conversationId.value
         messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(own, sibling, peer)
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsVerified)
-        viewModel.onAction(ChatAction.SendMessage("Hold this draft"))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(messages.sent.isEmpty())
-
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, peer.deviceId))
-        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, peer.deviceId, peer.comparisonCode))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsVerified, "the sender's tablet is a separate signer")
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice("me", sibling.deviceId))
-        viewModel.onAction(ChatAction.CompareMlsIdentityDevice("me", sibling.deviceId, sibling.comparisonCode))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsVerified)
-        assertNull(viewModel.state.value.security, "an MLS approval cannot come from a legacy key")
-        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
-        viewModel.onAction(ChatAction.SendMessage("Compare all installed signers"))
-        advanceUntilIdle()
-        assertEquals(1, messages.sent.size, "the UI now queues a verified MLS draft for repository rechecking")
-
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice("me", sibling.deviceId))
-        viewModel.onAction(ChatAction.RevokeMlsIdentityDevice("me", sibling.deviceId))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsVerified)
-        viewModel.onAction(ChatAction.SendMessage("No stale approval"))
-        advanceUntilIdle()
-        assertEquals(1, messages.sent.size)
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `MLS identity dialog compares each group device separately before a send`() = runTest(dispatcher) {
-        val ownCode = "12345 ".repeat(8).trim()
-        val phoneCode = "54321 ".repeat(8).trim()
-        val tabletCode = "67890 ".repeat(8).trim()
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", ownCode, false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", phoneCode, false, false),
-            MlsDeviceIdentity(jane.id, "jane-tablet-02", tabletCode, false, false),
-        )
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertEquals(3, viewModel.state.value.mlsDeviceIdentities.size)
-        assertEquals(1, viewModel.state.value.mlsDeviceIdentities.count { it.isCurrentInstallation })
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
-        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-phone-01", ownCode))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
-
-        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-phone-01", phoneCode))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityMismatch)
-        assertEquals(1, viewModel.state.value.mlsDeviceIdentities.count { it.independentlyChecked })
-        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-tablet-02" }
-            .independentlyChecked, "a checked phone cannot verify the tablet")
-        assertFalse(viewModel.state.value.isMlsVerified)
-        viewModel.onAction(ChatAction.SendMessage("Still wait for multi-device validation"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-tablet-02"))
-        viewModel.onAction(ChatAction.CompareMlsIdentityDevice(jane.id.value, "jane-tablet-02", tabletCode))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsVerified)
-        viewModel.onAction(ChatAction.SendMessage("A group draft with all signers compared"))
-        advanceUntilIdle()
-        assertEquals(1, messages.sent.size)
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
-        viewModel.onAction(ChatAction.RevokeMlsIdentityDevice(jane.id.value, "jane-phone-01"))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsVerified)
-        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-phone-01" }
-            .independentlyChecked)
-        assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
-        viewModel.onAction(ChatAction.SendMessage("No stale group receipt"))
-        advanceUntilIdle()
-        assertEquals(1, messages.sent.size)
-    }
-
-    @Test
-    fun `direct MLS epoch rotation is explicit single flight and never unlocks send`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        val gate = CompletableDeferred<Unit>()
-        messages.epochUpdateResult = MlsEpochUpdateResult.Activated
-        messages.epochUpdateGate = gate
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        assertTrue(messages.epochUpdateCalls.isEmpty(), "a closed security dialog cannot start a Commit")
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        runCurrent()
-        assertTrue(messages.deviceSyncCalls.isEmpty(),
-            "a device Commit cannot start while a self-update is in flight")
-        assertEquals(listOf(conversationId), messages.epochUpdateCalls,
-            "two taps cannot prepare two concurrent epoch updates")
-        assertTrue(viewModel.state.value.isMlsIdentityLoading)
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityLoading)
-        assertEquals(2, viewModel.state.value.mlsDeviceIdentities.size)
-        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
-        viewModel.onAction(ChatAction.SendMessage("Epoch update is not device trust"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `group epoch rotation awaiting receipts never claims an activated epoch`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.epochUpdateResult = MlsEpochUpdateResult.AwaitingReceipts
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        advanceUntilIdle()
-        assertEquals(listOf(conversationId), messages.epochUpdateCalls)
-        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.AwaitingReceipts)))
-        assertFalse(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
-        viewModel.onAction(ChatAction.SendMessage("Waiting on peers"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-    }
-
-    @Test
-    fun `pending MLS epoch retry stays reachable without displaying stale device codes`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.pendingEpoch = true
-        messages.epochUpdateResult = MlsEpochUpdateResult.AwaitingReceipts
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertEquals(2, viewModel.state.value.mlsDeviceIdentities.size)
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        messages.nativeIdentityCodes = null // the relay now has a transition pending
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty(), "never show old signer codes")
-        assertEquals(listOf(false), messages.epochRetryOnlyCalls)
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        advanceUntilIdle()
-        assertTrue(messages.deviceSyncCalls.isEmpty())
-        assertEquals(listOf(false, true), messages.epochRetryOnlyCalls)
-        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible,
-            "the native outbox is reachable after reopening without a signer list")
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
-        viewModel.onAction(ChatAction.RotateMlsEpoch)
-        advanceUntilIdle()
-        assertEquals(listOf(false, true, true), messages.epochRetryOnlyCalls)
-        assertTrue(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.AwaitingReceipts)))
-        assertFalse(effects.contains(ChatEffect.MlsEpochRotated(MlsEpochUpdateResult.Activated)))
-        messages.pendingEpoch = false
-        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible,
-            "no native pending intent means no code-less recovery button")
-    }
-
-    @Test
-    fun `direct chat installation sync is explicit refreshes signers and never unlocks send`() = runTest(dispatcher) {
-        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
-        val phone = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false)
-        val tablet = MlsDeviceIdentity(jane.id, "jane-tablet-02", "67890 ".repeat(8).trim(), false, false)
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(own, phone)
-        messages.deviceSyncResult = MlsDeviceSyncResult.Updated
-        val gate = CompletableDeferred<Unit>()
-        messages.deviceSyncGate = gate
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        assertTrue(messages.deviceSyncCalls.isEmpty(), "a closed security dialog must not start a Commit")
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        runCurrent()
-        assertEquals(listOf(conversationId), messages.deviceSyncCalls,
-            "a second tap must not reserve a second native Commit")
-        assertTrue(viewModel.state.value.isMlsIdentityLoading)
-        messages.nativeIdentityCodes = listOf(own, phone, tablet)
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityLoading)
-        assertEquals(3, viewModel.state.value.mlsDeviceIdentities.size)
-        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == tablet.deviceId }
-            .independentlyChecked, "enrollment never compares a new signer automatically")
-        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
-        viewModel.onAction(ChatAction.SendMessage("Not verified by sync"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `group chat sync reports awaiting device receipts without claiming activation`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.deviceSyncResult = MlsDeviceSyncResult.AwaitingReceipts
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        advanceUntilIdle()
-        assertEquals(listOf(conversationId), messages.deviceSyncCalls)
-        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.AwaitingReceipts)))
-        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        viewModel.onAction(ChatAction.SendMessage("Still waiting"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-    }
-
-    @Test
-    fun `pending device sync preserves its retry status when native codes are temporarily hidden`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.deviceSyncResult = MlsDeviceSyncResult.RetryExactCommit
-        val gate = CompletableDeferred<Unit>()
-        messages.deviceSyncGate = gate
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        runCurrent()
+        // No device-code list was fetched or compared: native policy, not this fake UI, checks
+        // the signed roster and relay state when the repository actually encrypts the draft.
         messages.nativeIdentityCodes = null
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
-        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.RetryExactCommit)))
-        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)))
-    }
-
-    @Test
-    fun `session change during MLS device sync clears the old identity snapshot`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.deviceSyncResult = MlsDeviceSyncResult.SessionChanged
         val (viewModel, effects) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
-        assertTrue(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.SessionChanged)))
-    }
-
-    @Test
-    fun `a late device sync cannot restore a dismissed or switched MLS identity dialog`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        messages.deviceSyncResult = MlsDeviceSyncResult.Updated
-        val gate = CompletableDeferred<Unit>()
-        messages.deviceSyncGate = gate
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SyncMlsDevices)
-        runCurrent()
-        assertEquals(listOf(conversationId), messages.deviceSyncCalls)
-        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
-        assertFalse(effects.contains(ChatEffect.MlsDevicesSynced(MlsDeviceSyncResult.Updated)),
-            "an old callback must not claim success in a different dialog/session")
-    }
-
-    @Test
-    fun mlsQrScanChecksTheSelectedInstallationAndRevokesOnMismatch() = runTest(dispatcher) {
-        val ownCode = "12345 ".repeat(8).trim()
-        val phoneCode = "54321 ".repeat(8).trim()
-        val tabletCode = "67890 ".repeat(8).trim()
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", ownCode, false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", phoneCode, false, false),
-            MlsDeviceIdentity(jane.id, "jane-tablet-02", tabletCode, false, false),
-        )
-        val scanner = ManualQrCodeScanner()
-        val (viewModel, effects) = createViewModel(qrCodeScanner = scanner)
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.canScanMlsIdentity)
-        viewModel.onAction(ChatAction.SelectMlsIdentityDevice(jane.id.value, "jane-phone-01"))
-        val scan = ChatAction.ScanMlsIdentityDevice(jane.id.value, "jane-phone-01",
-            0L, "Scan", "Use their own screen", "Cancel")
-        // A code for the same user's other installation must NOT approve this phone.
-        viewModel.onAction(scan)
-        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
-            "jane-tablet-02", tabletCode)!!.encode())
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
-        assertEquals(listOf(jane.id to "jane-phone-01"), messages.revokedMlsDevices)
-        assertTrue(messages.comparedMlsDevices.isEmpty())
-
-        viewModel.onAction(scan)
-        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
-            "jane-phone-01", phoneCode)!!.encode())
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityMismatch)
-        assertEquals(listOf(jane.id to "jane-phone-01"), messages.comparedMlsDevices)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-phone-01" }
-            .independentlyChecked)
-        assertFalse(viewModel.state.value.mlsDeviceIdentities.single { it.deviceId == "jane-tablet-02" }
-            .independentlyChecked)
-
-        // A raw legacy QR may not inherit the previously compared native receipt.
-        viewModel.onAction(scan)
-        scanner.deliver(phoneCode.replace(" ", ""))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityMismatch)
-        assertEquals(2, messages.revokedMlsDevices.size)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.none { it.independentlyChecked })
-        viewModel.onAction(ChatAction.SendMessage("A QR comparison alone cannot enable sending"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-
-        // A scanner answer after the dialog was dismissed cannot approve a stale selection.
-        viewModel.onAction(scan)
-        viewModel.onAction(ChatAction.DismissMlsIdentityDialog)
-        scanner.deliver(MlsDeviceQrPayload.fromOwnCode(jane.id.value,
-            "jane-phone-01", phoneCode)!!.encode())
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertEquals(1, messages.comparedMlsDevices.size)
-    }
-
-    @Test
-    fun `MLS identity dialog closes when its route becomes unknown`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(
-            MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true),
-            MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), false, false),
-        )
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenMlsIdentityDialog)
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsIdentityDialogVisible)
-        messages.unavailableMlsConversations += conversationId.value
-        connectivity.isOnline.value = false
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isNativeMls)
-        assertFalse(viewModel.state.value.isMlsIdentityDialogVisible)
-        assertTrue(viewModel.state.value.mlsDeviceIdentities.isEmpty())
-    }
-
-    @Test
-    fun `active MLS group shows unverified state and cannot queue a message`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
         assertTrue(viewModel.state.value.isNativeMls)
         assertTrue(viewModel.state.value.isEncrypted)
-        assertNull(viewModel.state.value.security)
-        viewModel.onAction(ChatAction.SendMessage("Wait for independent verification"))
+        viewModel.onAction(ChatAction.SendMessage("Hello without QR"))
+        advanceUntilIdle()
+        assertEquals(listOf(MessageDraft.Text("Hello without QR")), messages.sent)
+        assertTrue(messages.comparedMlsDevices.isEmpty())
+        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `active MLS group queues without requiring every installation to be compared`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = true
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted)
+        viewModel.onAction(ChatAction.SendMessage("Group without codes"))
+        advanceUntilIdle()
+        assertEquals(listOf(MessageDraft.Text("Group without codes")), messages.sent)
+        assertTrue(messages.comparedMlsDevices.isEmpty())
+        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
+    fun `missing local MLS cipher does not open a code dialog or queue plaintext`() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.activeGroupEncryption = false
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertFalse(viewModel.state.value.isEncrypted)
+        viewModel.onAction(ChatAction.SendMessage("Wait for Welcome"))
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
     }
 
     @Test
@@ -1710,17 +1305,14 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aRepositoryQueueRefusalKeepsTheVerifiedMlsCaptionAndEveryStagedFile() = runTest(dispatcher) {
-        val own = MlsDeviceIdentity(UserId("me"), "my-phone-01", "12345 ".repeat(8).trim(), false, true)
-        val peer = MlsDeviceIdentity(jane.id, "jane-phone-01", "54321 ".repeat(8).trim(), true, false)
+    fun aRepositoryQueueRefusalKeepsTheMlsCaptionAndEveryStagedFile() = runTest(dispatcher) {
         messages.mlsConversations += conversationId.value
         messages.activeGroupEncryption = true
-        messages.nativeIdentityCodes = listOf(own, peer)
+        messages.nativeIdentityCodes = null // A code list must not be needed to keep this draft.
         val (viewModel, effects) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMlsVerified)
 
         viewModel.onAction(ChatAction.InputChanged(" Keep my caption "))
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), source = AttachSource.Media))

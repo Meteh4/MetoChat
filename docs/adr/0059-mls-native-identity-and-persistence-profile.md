@@ -1,8 +1,9 @@
 # ADR 0059: Proposed native MLS identity and storage profile
 
 - **Status:** Proposed for implementation and security review; **not approved for release**.
-- **Context:** ADR 0058 selects protocol-first automatic E2EE as a target, not permission to ship an
-  experimental MLS ABI or remove `verify_before_send`. `E2EE_COMPLETION_TASKS.md` T01 is still open.
+- **Context:** ADR 0058 now selects automatic first contact **without** a QR/code/verified
+  ceremony. This pre-release policy is implemented in source, but is not permission to ship an
+  unreviewed MLS ABI; `E2EE_COMPLETION_TASKS.md` T01 and T20 remain open.
 - **Scope:** One installation of one signed-in owner, direct/group MLS sessions, three app targets.
 
 ## Candidate dependencies and license boundary
@@ -18,7 +19,7 @@ first-contact and license assumptions. `core/mls-native` now contains a SQLCiphe
 Welcome, application outbox/receive/history/draft code and a versioned C session ABI. Android,
 iOS and Desktop product bridges are registered in source; isolated native smoke tests ran on
 Android and macOS, and a signed iOS simulator suite passed. Cross-installation product flows,
-release artifacts, ordered Commits and independent identity verification are still unaccepted.
+release artifacts, ordered Commits and first-contact security risk acceptance are still unaccepted.
 T03 must pin its resolved dependencies in `Cargo.lock` and inventory transitive/native licenses;
 T20 requires a separate review of the actual implementation. Neither review blocks writing code, but both block
 release. Do not ship a plaintext SQLite feature even in debug builds that can touch real account
@@ -51,19 +52,20 @@ profile. There is no committed native `Cargo.lock` or resolved SQLCipher/OpenSSL
    data. Compare claimed package reference and signer to OpenMLS-validated bytes; a server row,
    Welcome ACK or session flag is not proof of a valid encrypted group. Replays and inconsistent
    server delivery order fail closed.
-3. **Normal first contact.** After the cross-platform protocol and security gates pass, a user may
-   start a chat without scanning a QR **for every conversation**. A first unverified key may be
-   pinned as *first observed* (TOFU) under an explicitly reviewed policy; it must never be labelled
-   *independently verified*. The optional safety-number/QR comparison changes only the latter
-   identity-assurance state. A new own installation can use a one-time device-link/recovery
-   ceremony without creating a per-chat prompt.
+3. **Normal first contact.** The pre-release product now allows a user to start a chat and send
+   without scanning or comparing any QR/code or confirming a “verified” state. A first key is
+   automatically pinned as *first observed* (TOFU), never labelled *independently verified*.
+   The current product does not expose an optional safety-number/QR comparison. Cross-platform
+   tests and security review remain release gates, not prerequisites to this source-policy change.
+   A new own installation may need account enrollment/recovery, not a per-chat matching prompt.
 4. **Untrusted key directory.** A compromised Supabase directory can substitute a first-contact
-   key and read that conversation's later content if a user never verifies it independently.
+   key and read that conversation's later content. The current product has no independent
+   identity-check UI to detect that first substitution.
    TOFU, an Ed25519 signature on a KeyPackage and transport TLS do **not** prevent this attack.
    A stronger claim requires an independently witnessed, auditable key-transparency scheme and
-   consistency checks, not a log controlled solely by the same server. Decide whether TOFU's
-   residual risk is acceptable for the product and describe it accurately **before** making
-   verification optional. This ADR does not itself approve that relaxation.
+   consistency checks, not a log controlled solely by the same server. ADR 0058 records the
+   decision to accept first-observed signers automatically in the pre-release source. Independently
+   review the residual risk and document release acceptance before claiming security approval.
 5. **Subsequent changes.** Pin the observed signer and complete device roster locally; record
    revisions and reject unexpected replacement, disappearance, new devices, stale snapshots,
    reordered Commit/Welcome and retargeted pending sends. An authenticated new device, membership
@@ -97,5 +99,5 @@ profile. There is no committed native `Cargo.lock` or resolved SQLCipher/OpenSSL
 target OS key-vault choices and first-contact risk acceptance; have an independent AppSec/MLS
 reviewer assess those design decisions, record the review and product owner's acceptance, then
 change this ADR's status. Pin and audit the *resolved production* dependency graph in T03 and
-review the implementation independently in T20. This proposal does not assert that an OpenMLS
-binary has been built, audited or integrated.
+review the implementation independently in T20. Earlier synthetic OpenMLS binaries were built;
+the current product changes have not been compiled or audited across devices.

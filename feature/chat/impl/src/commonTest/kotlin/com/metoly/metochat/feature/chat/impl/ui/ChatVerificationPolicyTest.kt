@@ -12,24 +12,20 @@ internal class ChatVerificationPolicyTest {
     private val group = direct.copy(isGroup = true)
 
     @Test
-    fun mlsDirectAndGroupKeepTheDraftUntilTheirOwnDeviceReceiptsAreComplete() {
+    fun directAndGroupComposerNeedOnlyAnActiveCipherNotAnyComparedDeviceCode() {
         for (peer in listOf(direct, group)) {
-            val unverified = ChatUiState(peer = peer, isNativeMls = true, isEncrypted = true,
-                security = ChatSecurityUi("legacy safety number", isVerified = true))
-            assertTrue(unverified.needsPeerVerification(), "legacy approval cannot verify MLS")
-            assertFalse(unverified.copy(isMlsVerified = true).needsPeerVerification())
-            assertTrue(unverified.copy(isMlsVerified = true, isEncrypted = false).needsPeerVerification(),
-                "no active local cipher means no send even after an earlier comparison")
+            val firstContact = ChatUiState(peer = peer, isNativeMls = true, isEncrypted = true,
+                security = ChatSecurityUi("old legacy code"))
+            assertFalse(firstContact.isEncryptionUnavailableForSend(),
+                "neither MLS nor legacy manual comparison is a UI send prerequisite")
+            assertTrue(firstContact.copy(isEncrypted = false).isEncryptionUnavailableForSend(),
+                "a server-only birth must not clear the draft before native MLS is active")
         }
     }
 
     @Test
-    fun legacyDirectStillUsesItsOwnSafetyNumberAndDoesNotApplyItToGroups() {
-        val unverified = ChatUiState(peer = direct, isEncrypted = true,
-            security = ChatSecurityUi("legacy safety number"))
-        assertTrue(unverified.needsPeerVerification())
-        assertFalse(unverified.copy(security = unverified.security?.copy(isVerified = true))
-            .needsPeerVerification())
-        assertFalse(unverified.copy(peer = group).needsPeerVerification())
+    fun unknownOrUnavailableCipherNeverAppearsReadyToTheComposer() {
+        assertTrue(ChatUiState(peer = direct).isEncryptionUnavailableForSend())
+        assertTrue(ChatUiState(peer = group, isNativeMls = true).isEncryptionUnavailableForSend())
     }
 }

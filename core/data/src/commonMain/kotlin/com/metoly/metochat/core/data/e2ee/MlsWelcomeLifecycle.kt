@@ -27,11 +27,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Cold-start, foreground and reconnect work for a real native MLS installation. The recipient
- * independently opens and ACKs every pending Welcome; retained installations process
- * closed-chat Commit hints through the existing native-authenticated ordered feed. The original
- * sender retries its previously reserved direct-peer, bootstrap, title and Commit intents until
- * server activation and native state agree. Neither a server hint nor a retry independently
- * verifies a signer.
+ * opens and ACKs every pending Welcome; retained installations process closed-chat Commit hints
+ * through the existing native-authenticated ordered feed. The original sender retries its
+ * previously reserved direct-peer, bootstrap, title and Commit intents until server activation
+ * and native state agree. A bounded foreground sweep also starts device-only membership changes
+ * without a chat-screen action. Neither a server hint nor a retry independently verifies a signer.
  *
  * The server inbox is keyset paginated; failed native joins remain unacknowledged for the next
  * pass while other chats can progress now. The periodic foreground pass is a fallback for
@@ -54,6 +54,7 @@ internal class MlsWelcomeLifecycle(
     private val pendingCommits: MlsPendingEpochCommitReceiver? = null,
     private val pendingMessages: MlsApplicationMessages? = null,
     private val packageSupply: MlsExistingDevicePackageSupply? = null,
+    private val autoDevices: MlsDeviceAutoReconciler? = null,
     private val clock: Clock = Clock.System,
 ) {
     private data class SupplyAttempt(
@@ -112,6 +113,7 @@ internal class MlsWelcomeLifecycle(
                     // Packages may have been claimed while backgrounded or offline. Re-entry
                     // must check immediately, not reuse an earlier healthy 15-minute result.
                     supplyLock.withLock { lastSupplyAttempt = null }
+                    autoDevices?.reset()
                 } else {
                     while (currentCoroutineContext().isActive) {
                         try {
@@ -298,10 +300,22 @@ internal class MlsWelcomeLifecycle(
                 else -> bootstrapHealthy = false // No fresh Welcome/KeyPackage is prepared here.
             }
         }
+        // Start at most one page of device-only changes per foreground pass. Reconciliation
+        // checks the complete directory, the unchanged account set and native signed tree;
+        // it cannot authorize a group-account mutation or bypass a pending Commit. The
+        // existing exact-outbox retry above finishes a change after a lost acknowledgement.
+        val devicesHealthy = try {
+            autoDevices?.synchronizeOnce(userId) ?: true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return false
         // This pass is only completed when any reserved group title has been ACKed in native
-        // sealed history. Waiting for a peer or verification must not look like a titled group.
+        // sealed history. Waiting for a peer or device receipts cannot look like completion.
         return supplyHealthy && inboxHealthy && epochHealthy && commitHealthy && outboxHealthy &&
-            namedResult == MlsNamedGroupReplay.Complete &&
+            devicesHealthy && namedResult == MlsNamedGroupReplay.Complete &&
             directResult == MlsDirectBirthReplay.Complete && bootstrapHealthy &&
             owner.userId.value == userId
     }

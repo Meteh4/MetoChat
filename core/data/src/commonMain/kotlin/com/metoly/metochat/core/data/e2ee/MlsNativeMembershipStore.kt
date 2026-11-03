@@ -12,8 +12,8 @@ import kotlinx.serialization.Serializable
 
 /** A membership Commit changes the full MLS tree. A native reservation MUST precede any remote
  * single-use package claim. Only an exact published row permits its own pending Commit to merge;
- * other devices verify the previous member's signature and entire successor tree. All of this
- * remains separate from independently approving identities for verify-before-send. */
+ * other devices validate the previous member's signature and entire successor tree. These
+ * checks authorize the MLS transition, NOT the real-world identity behind a first-seen signer. */
 internal interface MlsNativeMembershipStore {
     suspend fun reserveMembership(
         ownerId: String, conversationId: String, commitId: String,

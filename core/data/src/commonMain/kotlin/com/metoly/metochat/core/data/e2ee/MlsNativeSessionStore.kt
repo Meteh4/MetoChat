@@ -16,9 +16,8 @@ internal interface MlsNativeSessionStore : MlsNativeInitialGroupStore, MlsNative
      * device MUST return false; the remote RPCs separately check live server revocation. */
     suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean
 
-    /** Until the protocol/device-change tests and policy review are complete, preserve the
-     * verify-before-send requirement for EVERY device in this native group. Only an independent,
-     * locally confirmed identity check may return true. A server directory reply or a Welcome
-     * receipt cannot silently mark a recipient verified. Revocation/roster changes return false. */
+    /** Historical comparison-only introspection for old native fixtures; NOT part of the
+     * product send or cipher-readiness policy. No server reply may mark a signer verified.
+     * Missing independent receipts return false even when automatic MLS sending is allowed. */
     suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean
 }

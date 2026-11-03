@@ -16,8 +16,6 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.DateLabel
@@ -96,7 +94,8 @@ internal data class StickerEditorUi(
 internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
 /**
- * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
+ * Historical legacy-only security state retained for isolated tests; the current MLS product
+ * screen has no code/QR/verified UI and never uses this state to authorize a send.
  *
  * @property safetyNumber the number of this device and the peer's device; both people see the same
  *   one, which is what makes reading it out to each other mean something.
@@ -123,19 +122,6 @@ internal data class ChatSecurityUi(
     val changedSafetyNumber: String? = null,
     val isKeyChangeDialogVisible: Boolean = false,
     val canScanSafetyNumber: Boolean = false,
-)
-
-/** One signer from the current owner-bound MLS tree, never an older safety-number record. */
-@Immutable
-@Serializable
-internal data class MlsDeviceIdentityUi(
-    val userId: String,
-    val deviceId: String,
-    /** A contact label from the chat, not an authenticated identity assertion. */
-    val displayName: String? = null,
-    val comparisonCode: String,
-    val independentlyChecked: Boolean,
-    val isCurrentInstallation: Boolean,
 )
 
 /**
@@ -226,28 +212,16 @@ internal data class ChatUiState(
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
     val security: ChatSecurityUi? = null,
-    /** MLS identity approval is separate from the older one-to-one safety-number store. */
+    /** A live native MLS cipher, not an independent identity-authentication badge. */
     val isNativeMls: Boolean = false,
-    /** All other installations had their current signed-tree codes compared out of band.
-     * Only a UI hint: the repository rechecks the complete live tree at every send. */
-    val isMlsVerified: Boolean = false,
     val isEncrypted: Boolean = false,
-    val mlsDeviceIdentities: ImmutableList<MlsDeviceIdentityUi> = persistentListOf(),
-    val isMlsIdentityDialogVisible: Boolean = false,
-    val isMlsIdentityLoading: Boolean = false,
-    val selectedMlsIdentityUserId: String? = null,
-    val selectedMlsIdentityDeviceId: String? = null,
-    val isMlsIdentityMismatch: Boolean = false,
-    /** Only a platform with a native scanner offers the per-installation QR shortcut. */
-    val canScanMlsIdentity: Boolean = false,
+
 )
 
-/** The composer keeps its draft until the identity UI is satisfied. An MLS group has the same
- * per-installation requirement as a direct chat; a legacy safety number is a different protocol.
- * This is a UI preflight only, not the live native/relay send authorization. */
-internal fun ChatUiState.needsPeerVerification(): Boolean =
-    if (isNativeMls) !isEncrypted || !isMlsVerified else
-        (isEncrypted || security != null) && peer?.isGroup != true && security?.isVerified != true
+/** Keep the draft if the cipher is not ready; never ask for QR or a verified status.
+ * This is only a composer hint. The MLS repository still checks the signed native tree and
+ * live relay state at send time, including after a pending epoch/device transition. */
+internal fun ChatUiState.isEncryptionUnavailableForSend(): Boolean = !isEncrypted
 
 @Serializable
 internal sealed interface ChatAction {
@@ -507,37 +481,6 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissSecurityDialog : ChatAction
 
-    /** Native MLS per-installation code comparison; NOT the legacy safety-number ceremony. */
-    @Serializable
-    data object OpenMlsIdentityDialog : ChatAction
-
-    @Serializable
-    data object DismissMlsIdentityDialog : ChatAction
-
-    /** User-initiated device-only MLS Commit; never adds/removes a person or verifies a signer. */
-    @Serializable
-    data object SyncMlsDevices : ChatAction
-
-    /** User-initiated same-roster MLS self-update; not a device/membership change or send permit. */
-    @Serializable
-    data object RotateMlsEpoch : ChatAction
-
-    @Serializable
-    data class SelectMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
-
-    @Serializable
-    data class CompareMlsIdentityDevice(val userId: String, val deviceId: String, val entered: String) : ChatAction
-
-    /** Camera scan of the selected installation's own screen, never the legacy safety number. */
-    @Serializable
-    data class ScanMlsIdentityDevice(
-        val userId: String, val deviceId: String,
-        val accentArgb: Long, val title: String, val subtitle: String, val cancelLabel: String,
-    ) : ChatAction
-
-    @Serializable
-    data class RevokeMlsIdentityDevice(val userId: String, val deviceId: String) : ChatAction
-
     data object ReportSafetyNumberMismatch : ChatAction
 
     /** The number the user read off the peer's screen; trusted when it matches. */
@@ -645,18 +588,6 @@ internal sealed interface ChatEffect {
      */
     @Serializable
     data object SafetyNumberScanUnavailable : ChatEffect
-
-    /** The MLS scanner failed; the per-installation code can still be entered by hand. */
-    @Serializable
-    data object MlsIdentityScanUnavailable : ChatEffect
-
-    /** A device-only Commit is not a verified send; tell the user its actual activation state. */
-    @Serializable
-    data class MlsDevicesSynced(val result: MlsDeviceSyncResult) : ChatEffect
-
-    /** An epoch self-update is not a trusted-identity or verified-send receipt. */
-    @Serializable
-    data class MlsEpochRotated(val result: MlsEpochUpdateResult) : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

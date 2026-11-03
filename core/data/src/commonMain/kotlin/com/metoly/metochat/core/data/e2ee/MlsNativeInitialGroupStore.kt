@@ -7,17 +7,17 @@ import com.metoly.metochat.core.network.e2ee.MlsReceivedWelcomeDto
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 
 /**
- * Native protocol boundary, deliberately NOT implemented by Room or a test-only C ABI. The
- * eventual Android/iOS/Desktop implementation must use an owner-bound SQLCipher store and
- * OS-protected keys. A server directory may seed only an explicitly UNVERIFIED first-observed
- * signing-key pin; it never establishes independent identity assurance. First-contact policy,
- * authorized identity/device changes and rollback protection remain review/implementation gates.
- * Until a production provider exists, the composer refuses MLS rather than downgrading.
+ * Native protocol boundary, deliberately NOT implemented by Room or the disposable probe.
+ * Android/iOS/Desktop hosts bind an owner-bound SQLCipher store and OS-protected keys; their
+ * current product/device behavior still needs validation. A server directory seeds only a
+ * first-observed signing-key pin, never independently authenticated identity. Pending device
+ * changes and rollback protection remain review/implementation gates. Missing provider or
+ * unreadable vault stops MLS instead of downgrading to plaintext.
  */
 internal interface MlsNativeInitialGroupStore {
     /** Reject missing, changed or incomplete *first-observed* per-device pins. This only checks
      * consistency with the local observation; it NEVER authenticates a person or authorizes send.
-     * The independent verify-before-send policy is checked separately on every send. */
+     * Each send separately requires the signed native tree, active relay roster/epoch and outbox. */
     suspend fun verifyDirectory(
         ownerId: String,
         conversationId: String,

@@ -25,12 +25,12 @@ internal sealed interface MlsInitialActivationOutcome {
  * Cut over the *initial* MLS group after recipients have joined on their own installations.
  * Neither publication nor an ack alone enables application sends. The server requires every
  * frozen recipient's receipt; only the native store can decide whether the sender still owns the
- * durable group and its independent device pins. Run again after reconnection/receipt changes:
+ * durable group and its first-observed device pins. Run again after reconnection/receipt changes:
  * activation is idempotent, and an unknown RPC result is confirmed by reading the exact state.
  *
- * This path does not handle a later membership change or eliminate verify_before_send. The
- * creation path invokes it only with the same native session store used for Welcome and text;
- * no production provider is registered on any OS yet.
+ * This initial activation does not handle later membership changes. The creation path invokes it
+ * with the owner-bound native store used for Welcome and messages. A send still needs the full
+ * signed native tree, active live relay roster/epoch and protected-outbox checks; no user code.
  */
 internal class MlsInitialActivation(
     private val welcome: MlsInitialWelcomeRemoteDataSource,

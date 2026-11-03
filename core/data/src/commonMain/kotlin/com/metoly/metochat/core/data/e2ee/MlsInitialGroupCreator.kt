@@ -21,8 +21,9 @@ import kotlinx.coroutines.CancellationException
  * bootstrap ID before any claim for an unknown-response retry to be recoverable;
  * [MlsBootstrapIntentStore] provides that durable owner/device-bound reservation. Multiple
  * recipients are claimed in one transaction; a single recipient still uses the original RPC.
- * Neither a directory reply nor a publication result bypasses verify_before_send. New chat
- * creation calls this coordinator only with an installed owner-bound native session store.
+ * Neither a directory reply nor publication authenticates a first-observed signer. New chat
+ * creation calls this coordinator only with an installed owner-bound native session store;
+ * sending then requires an active signed tree, matching relay roster/epoch and protected outbox.
  */
 internal class MlsInitialGroupCreator(
     private val directory: MlsKeyPackageRemoteDataSource,

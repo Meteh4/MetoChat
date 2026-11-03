@@ -1,10 +1,10 @@
 //! Encrypted, owner- and installation-bound MLS device identity and KeyPackage store.
 //!
-//! This is an incomplete native product engine, NOT a shippable MLS session yet.
-//! It can persist the first Welcome, a new installation's successor Welcome, application messages
-//! and same-roster epoch rotations, but cannot yet authorize existing members' roster changes or
-//! independently verify a first contact. The product DI
-//! binds it fail-closed behind verify-before-send while remaining protocol work is implemented.
+//! This is a pre-release native product engine, NOT yet proven shippable across devices.
+//! It persists first/successor Welcomes, application messages and guarded membership/epoch
+//! Commits. The product now sends for first-observed signers automatically after checking the
+//! owner-bound signed tree, live relay roster/epoch and protected outbox. This does NOT
+//! independently authenticate a first contact or make a relay-supplied identity trustworthy.
 //! The caller supplies a 32-byte key from an OS-protected vault; this crate never persists it
 //! outside SQLCipher. All OpenMLS storage and our package outbox use the SAME keyed connection.
 //! The host must serialize calls to a store, bind the handle to the signed-in owner/installation,
