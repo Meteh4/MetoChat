@@ -42,7 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -56,8 +56,9 @@ import kotlinx.serialization.Serializable
  * collected imperatively, and the streams stop shortly after the tab leaves the screen while the
  * last state stays available for an instant return.
  *
- * The Archive is a list of its own (ADR 0033), not a narrowing of this one: choosing its pill
- * switches which pager feeds the rows, and "load more" and the search follow the same choice.
+ * The Archive has its own pager (ADR 0033), but both pagers are observed while this screen is
+ * visible. Switching pills only selects a ready device-backed list; it neither re-subscribes nor
+ * presents the previous pill's rows or empty state while a new subscription starts.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ConversationsViewModel(
@@ -105,15 +106,22 @@ internal class ConversationsViewModel(
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
-    /** Re-subscribing also forces the pager's on-start remote first-page reconciliation. */
+    /** A resume re-subscribes both pagers for first-page reconciliation, not a filter change. */
     private val resumeGeneration = MutableStateFlow(0)
 
-    /** The chat list or Archive; a resume must refresh even when the filter has not changed. */
-    private val conversations: Flow<PagedList<ConversationPreview>> = combine(
-        listing.map { it.filter.toConversationList() }.distinctUntilChanged(),
-        resumeGeneration,
-    ) { list, generation -> list to generation }
-        .flatMapLatest { (list, _) -> conversationList(list) }
+    /** Both Room-backed lists stay warm. The inactive list can take longer to open protected
+     * previews; its initial unknown snapshot must not delay the selected list's first render.
+     * Only a resume restarts the pagers, never a filter change. */
+    private val conversations: Flow<ConversationLists> = resumeGeneration.flatMapLatest {
+        val selected = currentList()
+        val chatSource: Flow<PagedList<ConversationPreview>?> = conversationList(ConversationList.Chats)
+        val archiveSource: Flow<PagedList<ConversationPreview>?> = conversationList(ConversationList.Archive)
+        // null means the other list has not emitted its first local page yet. It is NOT an
+        // empty Archive (especially offline) and cannot delay the selected list's first render.
+        val chats = if (selected == ConversationList.Chats) chatSource else chatSource.onStart { emit(null) }
+        val archive = if (selected == ConversationList.Archive) archiveSource else archiveSource.onStart { emit(null) }
+        combine(chats, archive) { chatPage, archivePage -> ConversationLists(chatPage, archivePage) }
+    }
 
     /** Keeps showing the last good list when a refresh fails, and reports the failure once. */
     private fun conversationList(list: ConversationList): Flow<PagedList<ConversationPreview>> = flow {
@@ -156,7 +164,11 @@ internal class ConversationsViewModel(
     val archivedUnreadCount: StateFlow<Int> = observeArchivedUnreadCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
-    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
+    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { lists, env, control ->
+        // Choose from the same emission as the filter. A delayed Room/remote answer for the
+        // other list can no longer temporarily wear this pill's empty state or rows.
+        val selectedPage = lists.forList(control.listing.filter.toConversationList())
+        val paged = selectedPage ?: PagedList()
         val searchState = control.search
         // Online searches scan membership pages without the term and open/filter them locally;
         // offline only the already stored pages can answer (§8.8).
@@ -169,10 +181,11 @@ internal class ConversationsViewModel(
         val now = clock.now()
         val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
-            // Offline with nothing stored: the empty state with the offline banner, not placeholders.
-            // Not knowing the list means placeholders — also while offline with a term in flight,
-            // where the empty list would otherwise read as "no chats match".
-            isLoading = !shown.list.isLoaded && (env.isOnline || control.search.isActive),
+            // Offline with nothing stored: use the existing unknown-list empty state. A list
+            // that has not yet emitted its FIRST local snapshot still shows placeholders, even
+            // offline, so a slow native preview cannot falsely say "No archived chats".
+            isLoading = !shown.list.isLoaded &&
+                (env.isOnline || control.search.isActive || selectedPage == null),
             isListLoaded = shown.list.isLoaded,
             conversations = shown.list.items
                 // The pending action is hidden immediately. Once deletion succeeds the local
@@ -349,6 +362,17 @@ private data class Environment(
     val loadMoreStatus: LoadMoreStatus,
     val deletion: DeletionState,
 )
+
+/** Independent snapshots. null is a not-yet-emitted page, not a known empty list. */
+private data class ConversationLists(
+    val chats: PagedList<ConversationPreview>?,
+    val archive: PagedList<ConversationPreview>?,
+) {
+    fun forList(list: ConversationList): PagedList<ConversationPreview>? = when (list) {
+        ConversationList.Chats -> chats
+        ConversationList.Archive -> archive
+    }
+}
 
 /** The term, the chip and the search answering the term. */
 private data class Controls(val listing: ListingState, val search: ConversationSearchState)

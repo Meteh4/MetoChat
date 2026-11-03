@@ -130,6 +130,11 @@ Archive: the Archive holds chats the user chose to keep, and this one was delete
 - The filter pills of the Chats tab gain **Archive** (All, Unread, Muted, Archive), wearing the
   Archive's unread count. Choosing it is a different list, not a narrowing: "load more" and the
   search follow the choice, so a term is always answered for the list on screen (R-PAGE-8).
+  While the Chats screen is visible, both pagers observe their own device-backed lists. Switching
+  pills selects that list's latest snapshot without restarting either pager. If its first local
+  page is still opening, it stays loading instead of borrowing the other list's empty state or
+  claiming an empty Archive while offline. Foreground resume, Realtime and the bounded fallback
+  refresh still reconcile both first pages independently.
 - A long press on a row opens the menu with **Pin chat / Unpin chat**, **Archive chat /
   Unarchive chat** and **Delete chat** — pin first, archive next, delete last and destructive.
 - Pin and archive are independent: archiving keeps the pin (a pinned archived chat leads the

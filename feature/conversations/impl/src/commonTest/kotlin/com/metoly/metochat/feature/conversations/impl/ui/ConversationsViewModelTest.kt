@@ -32,9 +32,11 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -95,16 +97,19 @@ class ConversationsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(): ConversationsViewModel = ConversationsViewModel(
-        observeConversations = ObserveConversationsUseCase(repository),
+    private fun viewModel(
+        conversationRepository: ConversationRepository = repository,
+        connection: ConnectivityRepository = connectivity,
+    ): ConversationsViewModel = ConversationsViewModel(
+        observeConversations = ObserveConversationsUseCase(conversationRepository),
         observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
-        observeConnectivity = ObserveConnectivityUseCase(connectivity),
-        loadMoreConversations = LoadMoreConversationsUseCase(repository),
-        searchConversations = SearchConversationsUseCase(repository),
-        deleteConversation = DeleteConversationUseCase(repository),
-        setConversationPinned = SetConversationPinnedUseCase(repository),
-        setConversationArchived = SetConversationArchivedUseCase(repository),
-        observeArchivedUnreadCount = ObserveArchivedUnreadCountUseCase(repository),
+        observeConnectivity = ObserveConnectivityUseCase(connection),
+        loadMoreConversations = LoadMoreConversationsUseCase(conversationRepository),
+        searchConversations = SearchConversationsUseCase(conversationRepository),
+        deleteConversation = DeleteConversationUseCase(conversationRepository),
+        setConversationPinned = SetConversationPinnedUseCase(conversationRepository),
+        setConversationArchived = SetConversationArchivedUseCase(conversationRepository),
+        observeArchivedUnreadCount = ObserveArchivedUnreadCountUseCase(conversationRepository),
         clock = object : Clock {
             override fun now(): Instant = NOW
         },
@@ -130,8 +135,9 @@ class ConversationsViewModelTest {
         val subscriptions = repository.observedLists.size
         viewModel.onAction(ConversationsAction.Resumed)
         advanceUntilIdle()
-        assertEquals(subscriptions + 1, repository.observedLists.size,
-            "coming back to the tab forces a first-page reconciliation even with the same filter")
+        assertEquals(listOf(ConversationList.Chats, ConversationList.Archive),
+            repository.observedLists.drop(subscriptions),
+            "returning to the tab revalidates both lists even when its filter is unchanged")
     }
 
     @Test
@@ -149,6 +155,135 @@ class ConversationsViewModelTest {
         assertTrue(states.last().isArchiveSelected)
         // An empty Archive is a list that is empty, not a narrowed chat list.
         assertEquals(false, states.last().isFiltering)
+    }
+
+    @Test
+    fun emptyArchiveToLoadedChatsNeverFlashesAFalseEmptyStateOrRestartsThePagers() = runTest(dispatcher) {
+        val source = FakeConversationRepository(mutableMapOf(
+            ConversationList.Chats to listOf(chat), ConversationList.Archive to emptyList(),
+        ))
+        val viewModel = viewModel(source)
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        assertEquals(2, source.observedLists.size)
+        assertEquals(setOf(ConversationList.Chats, ConversationList.Archive), source.observedLists.toSet())
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id })
+
+        val beforeArchive = states.size
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.Archived))
+        advanceUntilIdle()
+        val archived = states.drop(beforeArchive).filter { it.isArchiveSelected }
+        assertTrue(archived.isNotEmpty())
+        assertTrue(archived.all { it.conversations.isEmpty() && it.isListLoaded && !it.isLoading })
+
+        val beforeChats = states.size
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.All))
+        advanceUntilIdle()
+        val chats = states.drop(beforeChats).filter { it.filter == ConversationListFilter.All }
+        assertTrue(chats.isNotEmpty())
+        assertTrue(chats.all { it.conversations.map { item -> item.id } == listOf(CHAT) &&
+            it.isListLoaded && !it.isLoading }, "Returning to All must not show No chats yet")
+        assertEquals(2, source.observedLists.size, "Pill changes must not restart either pager")
+    }
+
+    @Test
+    fun emptyChatsToLoadedArchiveNeverFlashesTheChatsStateInArchive() = runTest(dispatcher) {
+        val source = FakeConversationRepository(mutableMapOf(
+            ConversationList.Chats to emptyList(), ConversationList.Archive to listOf(archivedChat),
+        ))
+        val viewModel = viewModel(source)
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        assertEquals(2, source.observedLists.size)
+        assertTrue(states.last().conversations.isEmpty())
+
+        val beforeArchive = states.size
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.Archived))
+        advanceUntilIdle()
+        val archived = states.drop(beforeArchive).filter { it.isArchiveSelected }
+        assertTrue(archived.isNotEmpty())
+        assertTrue(archived.all { it.conversations.map { item -> item.id } == listOf(ARCHIVED) &&
+            it.isListLoaded && !it.isLoading }, "The Archive must not briefly say No archived chats")
+
+        val beforeChats = states.size
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.All))
+        advanceUntilIdle()
+        val chats = states.drop(beforeChats).filter { it.filter == ConversationListFilter.All }
+        assertTrue(chats.isNotEmpty())
+        assertTrue(chats.all { it.conversations.isEmpty() && it.isListLoaded && !it.isLoading })
+        assertEquals(2, source.observedLists.size)
+    }
+
+    @Test
+    fun inactiveListKeepsReceivingChangesWithoutARefreshOnSelection() = runTest(dispatcher) {
+        val source = FakeConversationRepository(mutableMapOf(
+            ConversationList.Chats to listOf(chat), ConversationList.Archive to emptyList(),
+        ))
+        val viewModel = viewModel(source)
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        source.replace(ConversationList.Archive, listOf(archivedChat))
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id })
+
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.Archived))
+        advanceUntilIdle()
+        assertEquals(listOf(ARCHIVED), states.last().conversations.map { it.id })
+        source.replace(ConversationList.Chats, listOf(chat, chat.copy(id = ConversationId("second-chat"))))
+        advanceUntilIdle()
+        assertEquals(listOf(ARCHIVED), states.last().conversations.map { it.id })
+
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.All))
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT, "second-chat"), states.last().conversations.map { it.id })
+        assertEquals(2, source.observedLists.size)
+    }
+
+    @Test
+    fun slowArchiveSnapshotDoesNotDelayChatsOrPretendOfflineArchiveIsEmpty() = runTest(dispatcher) {
+        val source = FakeConversationRepository(mutableMapOf(
+            ConversationList.Chats to listOf(chat), ConversationList.Archive to listOf(archivedChat),
+        )).apply { archiveGate = CompletableDeferred() }
+        val viewModel = viewModel(source, FakeConnectivityRepository(isOnline = false))
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id })
+        assertFalse(states.last().isLoading)
+        assertEquals(2, source.observedLists.size)
+
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.Archived))
+        advanceUntilIdle()
+        assertTrue(states.last().isArchiveSelected)
+        assertTrue(states.last().isLoading, "A pending local page is not an empty Archive, even offline")
+        assertFalse(states.last().isListLoaded)
+        source.archiveGate?.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(ARCHIVED), states.last().conversations.map { it.id })
+        assertFalse(states.last().isLoading)
+        assertEquals(2, source.observedLists.size)
+    }
+
+    @Test
+    fun slowChatsSnapshotDoesNotDelayArchiveOrInventAnEmptyAllList() = runTest(dispatcher) {
+        val source = FakeConversationRepository(mutableMapOf(
+            ConversationList.Chats to listOf(chat), ConversationList.Archive to listOf(archivedChat),
+        )).apply { chatGate = CompletableDeferred() }
+        val viewModel = viewModel(source)
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.Archived))
+        val states = recordStates(viewModel)
+        advanceUntilIdle()
+        assertEquals(listOf(ARCHIVED), states.last().conversations.map { it.id })
+        assertFalse(states.last().isLoading)
+
+        viewModel.onAction(ConversationsAction.SelectFilter(ConversationListFilter.All))
+        advanceUntilIdle()
+        assertTrue(states.last().isLoading)
+        assertFalse(states.last().isListLoaded)
+        source.chatGate?.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(CHAT), states.last().conversations.map { it.id })
+        assertFalse(states.last().isLoading)
+        assertEquals(2, source.observedLists.size)
     }
 
     @Test
@@ -266,9 +401,12 @@ private class FakeConversationRepository(
     val archiveCalls = mutableListOf<Pair<String, Boolean>>()
     var loadMoreResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
     var archiveResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
+    var chatGate: CompletableDeferred<Unit>? = null
+    var archiveGate: CompletableDeferred<Unit>? = null
 
     override fun observeConversations(list: ConversationList): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> = flow {
         observedLists += list
+        if (list == ConversationList.Archive) archiveGate?.await() else chatGate?.await()
         emitAll(
             channel.map { held ->
                 AppResult.Success(PagedList(items = held[list].orEmpty(), hasMore = false, isLoaded = true))
@@ -276,11 +414,17 @@ private class FakeConversationRepository(
         )
     }
 
-    private val channel = MutableStateFlow(rows)
+    private val channel = MutableStateFlow(rows.toMap())
+
+    fun replace(list: ConversationList, previews: List<ConversationPreview>) {
+        channel.value = channel.value.toMutableMap().apply { this[list] = previews }
+    }
 
     override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = loadMoreResult
 
-    override fun observeArchivedUnreadCount(): Flow<Int> = flow { emit(rows[ConversationList.Archive].orEmpty().sumOf { it.unreadCount }) }
+    override fun observeArchivedUnreadCount(): Flow<Int> = channel.map { held ->
+        held[ConversationList.Archive].orEmpty().sumOf { it.unreadCount }
+    }
 
     override suspend fun searchConversations(
         query: String,
