@@ -69,6 +69,7 @@
     <!-- Create chat -->
     <string name="create_chat_title">New chat</string>
     <string name="create_chat_subtitle">Choose one friend to start a private conversation.</string>
+    <string name="create_chat_search_section_title">Find a friend</string>
     <string name="create_chat_search">Search friends</string>
     <string name="create_chat_search_clear">Clear search</string>
     <string name="create_chat_section_friends">Your friends</string>
