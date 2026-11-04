@@ -193,11 +193,12 @@ private fun UsernameAvailabilityBadge(availability: UsernameAvailabilityUi) {
         UsernameAvailabilityUi.Checking -> CircularProgressIndicator(
             modifier = Modifier.size(MetoSpacing.lg),
             strokeWidth = MetoSpacing.xxs,
+            color = ProfileSectionColors.Account,
         )
         UsernameAvailabilityUi.Available -> Icon(
             painter = painterResource(MetoIcons.Check),
             contentDescription = stringResource(Res.string.profile_username_available),
-            tint = MaterialTheme.colorScheme.primary,
+            tint = ProfileSectionColors.Account,
         )
         UsernameAvailabilityUi.Taken -> Icon(
             painter = painterResource(MetoIcons.Close),

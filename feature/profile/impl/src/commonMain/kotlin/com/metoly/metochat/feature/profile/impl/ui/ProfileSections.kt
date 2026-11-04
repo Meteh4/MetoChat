@@ -32,7 +32,6 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoLabeledIconButton
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -100,7 +99,7 @@ internal fun ProfileHeader(
     onAction: (ProfileAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = MetoSettingColors.Profile
+    val accent = ProfileSectionColors.Account
     val fullName = state.fullName?.takeIf { it.isNotBlank() }
     val nickname = state.nickname?.takeIf { it.isNotBlank() }
     val canEdit = !state.isSigningOut && !state.isDeletingAccount
@@ -188,7 +187,7 @@ internal fun ProfileHeader(
                 MetoLabeledIconButton(
                     icon = MetoIcons.Notifications,
                     label = stringResource(Res.string.profile_shortcut_notifications),
-                    tint = MetoSettingColors.Storage,
+                    tint = ProfileSectionColors.App,
                     onClick = { onAction(ProfileAction.OpenNotificationsClicked) },
                     enabled = canEdit,
                     modifier = Modifier.weight(1f),
@@ -199,8 +198,8 @@ internal fun ProfileHeader(
 }
 
 /**
- * Profile settings use one existing design-system color per section: account, security and app
- * settings. Account deletion retains the error color as a destructive action.
+ * Every destination keeps the tint of its Profile tab group: account, security or app.
+ * Account deletion retains the error color as a destructive action.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -217,9 +216,9 @@ internal fun ProfileSettingsGroup(
     onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val accountColor = MetoSettingColors.Profile
-    val securityColor = MetoSettingColors.Privacy
-    val settingsColor = MetoSettingColors.Storage
+    val accountColor = ProfileSectionColors.Account
+    val securityColor = ProfileSectionColors.Security
+    val settingsColor = ProfileSectionColors.App
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

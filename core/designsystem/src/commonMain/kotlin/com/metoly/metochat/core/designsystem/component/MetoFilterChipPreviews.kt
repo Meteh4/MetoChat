@@ -19,9 +19,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
-/** Light/dark and interactive previews of the neutral pill and its selected navigation lens. */
+/** Light/dark and interactive previews of default chips and a section-accented selection. */
 @Preview(name = "MetoFilterChip light", showBackground = true)
 @Composable
 private fun MetoFilterChipLightPreview() {
@@ -60,6 +61,18 @@ private fun MetoFilterChipPreviewContent() {
                 }
                 MetoFilterChip(selected = false, onClick = {}, icon = MetoIcons.Audiotrack) {
                     Text("Audio")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
+                val sectionColors = MetoFilterChipDefaults.colors(
+                    selectedColor = MetoSettingColors.Storage,
+                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                )
+                MetoFilterChip(selected = true, onClick = {}, colors = sectionColors, icon = MetoIcons.Storage) {
+                    Text("Storage")
+                }
+                MetoFilterChip(selected = false, onClick = {}, colors = sectionColors) {
+                    Text("All")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {

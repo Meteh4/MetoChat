@@ -35,12 +35,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
+import com.metoly.metochat.core.designsystem.component.MetoRadioButtonDefaults
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -137,7 +137,7 @@ private fun ThemeOptionTile(
     MetoSettingTile(
         title = stringResource(option.labelResource()),
         icon = option.iconResource(),
-        tint = MetoSettingColors.Appearance,
+        tint = ProfileSectionColors.App,
         supportingText = stringResource(option.descriptionResource()),
         selected = isSelected,
         role = Role.RadioButton,
@@ -172,7 +172,13 @@ private fun ThemeOptionTile(
                     ?: onSelect(option)
             }
         },
-        trailing = { MetoRadioButton(selected = isSelected, onClick = null) },
+        trailing = {
+            MetoRadioButton(
+                selected = isSelected,
+                onClick = null,
+                colors = MetoRadioButtonDefaults.colors(selectedColor = ProfileSectionColors.App),
+            )
+        },
     )
 }
 

@@ -23,7 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -31,6 +30,7 @@ import com.metoly.metochat.feature.profile.impl.resources.storage_file_count
 import com.metoly.metochat.feature.profile.impl.resources.storage_hint
 import com.metoly.metochat.feature.profile.impl.resources.storage_types_section
 import com.metoly.metochat.feature.profile.impl.resources.storage_used_label
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -39,17 +39,17 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun StorageOverview(total: String, fileCount: Int, breakdown: List<StorageKindSummary>) {
     val colors = MaterialTheme.colorScheme
-    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = MetoSettingColors.Storage.copy(alpha = 0.07f)) {
+    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = ProfileSectionColors.App.copy(alpha = 0.07f)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
                 Box(
-                    modifier = Modifier.size(MetoSpacing.xxl).background(MetoSettingColors.Storage.copy(alpha = 0.15f), CircleShape),
+                    modifier = Modifier.size(MetoSpacing.xxl).background(ProfileSectionColors.App.copy(alpha = 0.15f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(painterResource(MetoIcons.Storage), contentDescription = null, tint = MetoSettingColors.Storage,
+                    Icon(painterResource(MetoIcons.Storage), contentDescription = null, tint = ProfileSectionColors.App,
                         modifier = Modifier.size(MetoSpacing.lg))
                 }
                 Text(stringResource(Res.string.storage_used_label), style = MaterialTheme.typography.labelLarge,
@@ -66,6 +66,7 @@ internal fun StorageOverview(total: String, fileCount: Int, breakdown: List<Stor
                     .background(colors.surfaceContainerHighest),
             ) {
                 if (totalBytes > 0) {
+                    // The chart distinguishes file kinds by color; controls and tiles keep the App blue.
                     breakdown.filter { it.bytes > 0 }.forEach { category ->
                         Box(Modifier.weight(category.bytes.toFloat() / totalBytes.toFloat()).height(MetoSpacing.sm)
                             .background(category.kind.storageColor()))
@@ -86,7 +87,8 @@ internal fun StorageOverview(total: String, fileCount: Int, breakdown: List<Stor
                             Column(Modifier.fillMaxWidth().padding(MetoSpacing.md), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                                     Icon(painterResource(category.kind.storageIcon()), contentDescription = null,
-                                        tint = category.kind.storageColor(), modifier = Modifier.size(MetoSpacing.lg))
+                                        tint = ProfileSectionColors.App, modifier = Modifier.size(MetoSpacing.lg))
+                                    Box(Modifier.size(MetoSpacing.sm).background(category.kind.storageColor(), CircleShape))
                                     Text(stringResource(category.kind.storageLabel()), style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1)
                                 }

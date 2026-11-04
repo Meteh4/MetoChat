@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -44,7 +43,7 @@ internal fun KeySheetHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
-        MetoIconDisc(icon = icon, tint = MetoSettingColors.Privacy)
+        MetoIconDisc(icon = icon, tint = ProfileSectionColors.Security)
         ProfileSheetHeader(title = title, subtitle = subtitle, modifier = Modifier.weight(1f))
     }
 }

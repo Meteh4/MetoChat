@@ -5,13 +5,11 @@ package com.metoly.metochat.feature.profile.impl.ui.storage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,8 +17,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoCheckbox
+import com.metoly.metochat.core.designsystem.component.MetoCheckboxDefaults
+import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaFileKind
@@ -28,11 +29,11 @@ import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.storage_saved_to_device
 import com.metoly.metochat.feature.profile.impl.resources.storage_select
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val DiscSize = MetoSpacing.xxl
-private val KindIconSize = MetoSpacing.lg
 private val SavedIconSize = MetoSpacing.lg
 
 /**
@@ -57,7 +58,10 @@ internal fun StorageFileRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .background(if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow)
+            .background(
+                if (isSelected) ProfileSectionColors.App.copy(alpha = 0.14f).compositeOver(colors.surfaceContainerLow)
+                else colors.surfaceContainerLow,
+            )
             .combinedClickable(
                 onClick = { if (isSelectionMode) onToggle() else onStartSelection() },
                 onLongClick = { if (isSelectionMode) onToggle() else onStartSelection() },
@@ -68,7 +72,11 @@ internal fun StorageFileRow(
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
         if (isSelectionMode) {
-            MetoCheckbox(checked = isSelected, onCheckedChange = { onToggle() })
+            MetoCheckbox(
+                checked = isSelected,
+                onCheckedChange = { onToggle() },
+                colors = MetoCheckboxDefaults.colors(checkedColor = ProfileSectionColors.App),
+            )
         } else {
             KindBadge(file.kind)
         }
@@ -94,25 +102,15 @@ internal fun StorageFileRow(
             Icon(
                 painter = painterResource(MetoIcons.CheckCircle),
                 contentDescription = stringResource(Res.string.storage_saved_to_device),
-                tint = colors.primary,
+                tint = ProfileSectionColors.App,
                 modifier = Modifier.size(SavedIconSize),
             )
         }
     }
 }
 
-/** The kind of file, in the color the app gives that kind everywhere else. */
+/** The glyph distinguishes file types; the disc follows the Profile tab's Storage tint. */
 @Composable
 private fun KindBadge(kind: MediaFileKind) {
-    Box(
-        modifier = Modifier.size(DiscSize).background(kind.storageColor().copy(alpha = 0.14f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(kind.storageIcon()),
-            contentDescription = null,
-            tint = kind.storageColor(),
-            modifier = Modifier.size(KindIconSize),
-        )
-    }
+    MetoIconDisc(icon = kind.storageIcon(), tint = ProfileSectionColors.App, size = DiscSize)
 }
