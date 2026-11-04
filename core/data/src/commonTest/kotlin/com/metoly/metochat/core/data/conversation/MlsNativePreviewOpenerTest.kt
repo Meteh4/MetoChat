@@ -310,6 +310,49 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun failedPhotoScanCannotEraseIndependentlyAuthenticatedTitleOrLastMessage() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Protected title",
+        )), senderWasGroupAdmin = true)
+        val textId = "77777777-7777-7777-7777-777777777777"
+        val textClient = "88888888-8888-8888-8888-888888888888"
+        val text = remote.row(textId, textClient, chat, peer,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 1), deliveryOrder = 2)
+        native.incomingContent[textId] = SealedContent.encodeMls(
+            MessageContent.Text("Protected message"), SealedContent.Context(chat, textClient))
+        native.stage(me, text)
+        native.complete(me, text)
+        native.rejectHistoryReadNumber = 2 // The photo scan, after the verified preview/title.
+        val source = preview(ConversationKind.Group).copy(title = "Untrusted title",
+            groupPhotoPath = "relay/untrusted-photo.png")
+        val opened = opener().open(source)
+        assertEquals("Protected title", opened.title)
+        assertEquals("Protected message", opened.lastMessage?.text)
+        assertNull(opened.groupPhotoPath)
+        assertNull(opened.groupPhotoInline)
+    }
+
+    @Test
+    fun failedPreviewOrTitleIndexKeepsOnlyIndependentlyAuthenticatedContent() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Protected title",
+        )), senderWasGroupAdmin = true)
+        val source = preview(ConversationKind.Group).copy(title = "Untrusted title",
+            groupPhotoPath = "relay/untrusted-photo.png")
+        native.rejectHistoryReadNumber = 1 // Newest-message scan fails; title index still verifies.
+        val titleOnly = opener().open(source)
+        assertEquals("Protected title", titleOnly.title)
+        assertNull(titleOnly.lastMessage)
+        assertNull(titleOnly.groupPhotoPath)
+
+        native.authenticatedRecordError = true // Title index refuses; newest message still opens.
+        val messageOnly = opener().open(source)
+        assertNull(messageOnly.title)
+        assertEquals(id, messageOnly.lastMessage?.id?.value)
+        assertNull(messageOnly.groupPhotoPath)
+    }
+
+    @Test
     fun failedCatchUpRetainsCompletedDirectMessageButNotServerPreview() = runTest {
         completed()
         assertEquals("Opened only locally second line",

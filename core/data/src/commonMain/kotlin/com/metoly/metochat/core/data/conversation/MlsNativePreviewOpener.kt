@@ -63,34 +63,41 @@ internal class MlsNativePreviewOpener(
             ensureOwner(userId)
         }
 
-        // A native history entry is verified and completed in the SQLCipher/MLS store, then its
-        // bound v2 content is checked by the exact decoder the chat timeline uses. Server list
-        // fields (including an old Room plaintext body) are never used to create this preview.
-        val (last, openedTitle, openedPhoto) = try {
-            // Native title index, inline photo and most recent message are independent. A
-            // page of suppressed events cannot erase an older authenticated group setting.
-            val recent = newestVisible(store, userId, conversation)?.let { original ->
+        // Each projection reopens native-authenticated history. A failed photo scan must not
+        // erase an independently authenticated title (or text); a bad title index must not erase
+        // an independently authenticated message. None can fall back to relay/Room plaintext.
+        val last = try {
+            newestVisible(store, userId, conversation)?.let { original ->
                 MlsMessageMutationProjection.apply(store, owner, userId, conversation.id.value,
                     listOf(original)).single()
             }
-            val title = if (conversation.kind == ConversationKind.Group) {
-                val indexed = store.indexedGroupTitle(userId, conversation.id.value)
-                if (indexed == null) null else {
-                    val title = (indexed.toVisibleMessage(conversation.id.value)?.content
-                        as? MessageContent.System)?.event
-                        ?.takeIf { it.kind == GroupMembershipEvent.Kind.TitleChanged }?.newTitle
-                    check(title != null) { "Invalid native group title index" }
-                    title
-                }
-            } else null
-            val photo = if (conversation.kind == ConversationKind.Group) newestPhoto(store, userId, conversation.id.value) else null
-            Triple(recent, title, photo)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             ensureOwner(userId)
-            return conversation.withoutUntrustedMlsMetadata()
+            null
         }
+        val openedTitle = if (conversation.kind == ConversationKind.Group) try {
+            val indexed = store.indexedGroupTitle(userId, conversation.id.value)
+            if (indexed == null) null else {
+                (indexed.toVisibleMessage(conversation.id.value)?.content as? MessageContent.System)
+                    ?.event?.takeIf { it.kind == GroupMembershipEvent.Kind.TitleChanged }?.newTitle
+                    ?: throw IllegalStateException("Invalid native group title index")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ensureOwner(userId)
+            null
+        } else null
+        val openedPhoto = if (conversation.kind == ConversationKind.Group) try {
+            newestPhoto(store, userId, conversation.id.value)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ensureOwner(userId)
+            null
+        } else null
         ensureOwner(userId)
         return conversation.withoutUntrustedMlsMetadata(last?.toPreview(userId), openedTitle, openedPhoto)
     }

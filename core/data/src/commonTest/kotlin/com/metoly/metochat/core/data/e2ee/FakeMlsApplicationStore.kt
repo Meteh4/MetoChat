@@ -45,6 +45,8 @@ internal class FakeMlsApplicationStore(
     var groupConversations: Set<String>? = null
     var localGroupError = false
     var authenticatedRecordError = false
+    var rejectHistoryReadNumber: Int? = null
+    private var historyReadCount = 0
     var failNextStage = false
     var loadError = false
     var prepareCalls = 0
@@ -147,6 +149,8 @@ internal class FakeMlsApplicationStore(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage> {
         check(hasLocalGroup(ownerId, conversationId) && limit in 1..100)
+        historyReadCount++
+        if (historyReadCount == rejectHistoryReadNumber) error("test native history read unavailable")
         return history.values.asSequence().filter { it.conversationId == conversationId && !it.isHidden }
             .filter { before == null || it.createdAt < before.createdAt ||
                 it.createdAt == before.createdAt && it.messageId < before.messageId }
