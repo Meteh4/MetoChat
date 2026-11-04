@@ -121,8 +121,14 @@ assert.equal((await inbox()).rows.length, 1, "the ORIGINAL Welcome is visible af
 assert.equal((await db.query("select count(*)::int as n from mls_initial_welcome_recipients where acknowledged_at is not null")).rows[0].n, 0,
   "the target has NOT joined; recovery cannot fabricate its native ACK");
 await as(alice, sessionA);
-await fails(db.query("select activate_mls_initial_conversation($1,$2,$3)",
-  [senderDevice, group, bootstrap]), "ML027");
+assert.equal((await db.query("select activate_mls_initial_conversation($1,$2,$3) as active",
+  [senderDevice, group, bootstrap])).rows[0].active, true,
+"the exact repaired Welcome can activate while the recipient is offline");
+assert.equal((await db.query("select count(*)::int as n from mls_initial_welcome_recipients where acknowledged_at is not null")).rows[0].n, 0,
+  "revision repair and sender activation must not invent a native join");
+await as(bob, sessionB);
+assert.equal((await inbox()).rows.length, 1, "the recipient can still join after sender activation");
+await as(alice, sessionA);
 
 // New independent legacy device changes rotate legacy groups, but never the repaired MLS group.
 await db.query("insert into conversations(id,kind,created_by,mls_from_creation) values($1,'group',$2,false)",

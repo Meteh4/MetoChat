@@ -102,6 +102,10 @@ internal sealed interface GroupDialogUi {
         val canLoadMoreFriends: Boolean,
         val friendLoadMoreStatus: LoadMoreStatus,
         val isCreating: Boolean,
+        /** The same reserved MLS group is being retried; name and membership are frozen. */
+        val isSetupPending: Boolean = false,
+        /** The group is sendable; only its selected photo has not received an exact MLS ACK. */
+        val isPhotoPending: Boolean = false,
         /** The normalized term [friends] are the matches of; blank lists everybody. */
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to search. */
@@ -211,6 +215,10 @@ internal sealed interface GroupsAction {
 
     @Serializable
     data object ConfirmCreate : GroupsAction
+
+    /** The title is confirmed; enter the group without pretending its photo was saved. */
+    @Serializable
+    data object OpenCreatedGroup : GroupsAction
 
     @Serializable
     data class ManageClicked(val groupId: String) : GroupsAction

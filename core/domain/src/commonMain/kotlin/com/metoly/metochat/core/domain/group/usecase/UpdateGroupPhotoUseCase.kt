@@ -11,4 +11,10 @@ import com.metoly.metochat.core.model.media.LocalFile
 public class UpdateGroupPhotoUseCase(private val repository: GroupRepository) {
     public suspend operator fun invoke(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> =
         repository.updateGroupPhoto(conversationId, photo)
+
+    /** The chosen photo belongs to an already-created group; never allocate another MLS event
+     * ID when an uncertain response is retried. */
+    public suspend fun retryCreationPhoto(
+        conversationId: ConversationId, photo: LocalFile, clientId: String,
+    ): EmptyResult<GroupError> = repository.updateGroupCreationPhoto(conversationId, photo, clientId)
 }

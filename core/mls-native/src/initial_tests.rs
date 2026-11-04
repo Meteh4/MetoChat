@@ -140,6 +140,27 @@ fn three_independent_encrypted_stores_reopen_the_same_signed_epoch_one_group() {
 }
 
 #[test]
+fn offline_recipient_joins_original_welcome_after_sender_seals_epoch_one_message() {
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    let client = [0x41; 16];
+    let content = bound_content(CONVERSATION, client, "sent while recipient was offline");
+    let sealed = fixture.alice.store.prepare_application(CONVERSATION, client, &content,
+        welcome.group_id, 1, REVISION).unwrap();
+    let relay_row = delivery(&sealed, &fixture.alice.member, [0x51; 16], 1);
+    assert!(!fixture.bob.store.has_initial_group(CONVERSATION).unwrap());
+    assert_eq!(fixture.accept(&fixture.bob, &welcome), Ok(JoinOutcome::Applied));
+    let reopened = fixture.bob.reopen();
+    let opened = reopened.complete_application(&relay_row).unwrap();
+    assert_eq!(opened.content, content);
+    assert_eq!(opened.sender_device_id, fixture.alice.member.device_id);
+    assert_eq!(reopened.application_cursor(CONVERSATION).unwrap(),
+        Some(ApplicationCursor { delivery_order: 1, message_id: relay_row.message_id }));
+    assert_eq!(fixture.accept(&fixture.tablet, &welcome), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.tablet.reopen().complete_application(&relay_row).unwrap().content, content);
+}
+
+#[test]
 fn bad_signed_package_reference_or_incomplete_pin_set_never_leaks_welcome() {
     let fixture = Fixture::new();
     let mut claimed = fixture.claimed();

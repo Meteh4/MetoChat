@@ -93,6 +93,7 @@ internal class OfflineFirstGroupRepository(
     private val nativePreviews: MlsNativePreviewOpener? = null,
     private val mlsMessages: MlsApplicationMessages? = null,
     private val namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
+    private val namedGroupResume: (suspend (String, String, List<String>) -> MlsNamedGroupOutcome)? = null,
     private val mlsLeave: MlsGroupSelfLeaveRemoteDataSource? = null,
     private val installationId: (() -> String)? = null,
 ) : GroupRepository {
@@ -311,16 +312,47 @@ internal class OfflineFirstGroupRepository(
         if (memberIds.isEmpty()) return AppResult.Failure(GroupError.MemberRequired)
         if (memberIds.size > 99) return AppResult.Failure(GroupError.TooManyMembers)
         val creator = namedGroupCreation ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
-        return when (val result = creator(normalized, memberIds.map { it.value })) {
+        return finishGroupCreation(creator(normalized, memberIds.map { it.value }), userId)
+    }
+
+    override suspend fun resumeGroupCreation(
+        conversationId: ConversationId, title: String, memberIds: List<UserId>,
+    ): AppResult<ConversationId, GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        if (normalizedMlsGroupTitle(title) != title) return AppResult.Failure(GroupError.InvalidTitle)
+        if (memberIds.isEmpty() || memberIds.size > 99) return AppResult.Failure(GroupError.MemberRequired)
+        val resume = namedGroupResume ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
+        return finishGroupCreation(resume(conversationId.value, title, memberIds.map { it.value }),
+            userId, expectedConversationId = conversationId.value)
+    }
+
+    private suspend fun finishGroupCreation(
+        result: MlsNamedGroupOutcome, userId: String, expectedConversationId: String? = null,
+    ): AppResult<ConversationId, GroupError> {
+        if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
+        val returnedId = when (result) {
+            is MlsNamedGroupOutcome.Ready -> result.conversationId
+            is MlsNamedGroupOutcome.WaitingForOtherDevices -> result.conversationId
+            is MlsNamedGroupOutcome.VerificationRequired -> result.conversationId
+            is MlsNamedGroupOutcome.ConfirmationUnknown -> result.conversationId
+            else -> null
+        }
+        if (expectedConversationId != null && returnedId != null && returnedId != expectedConversationId) {
+            return AppResult.Failure(GroupError.ConfirmationUnknown)
+        }
+        return when (result) {
             is MlsNamedGroupOutcome.Ready -> {
-                if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
                 refreshCachedGroup(result.conversationId, userId)
                 if (owner.userId.value == userId) AppResult.Success(ConversationId(result.conversationId))
                 else AppResult.Failure(GroupError.SessionExpired)
             }
-            is MlsNamedGroupOutcome.WaitingForOtherDevices -> AppResult.Failure(GroupError.AwaitingEncryption)
-            is MlsNamedGroupOutcome.VerificationRequired -> AppResult.Failure(GroupError.VerificationRequired)
-            is MlsNamedGroupOutcome.ConfirmationUnknown -> AppResult.Failure(GroupError.ConfirmationUnknown)
+            is MlsNamedGroupOutcome.WaitingForOtherDevices -> AppResult.Failure(GroupError.CreationPending(
+                ConversationId(result.conversationId), GroupError.AwaitingEncryption))
+            is MlsNamedGroupOutcome.VerificationRequired -> AppResult.Failure(GroupError.CreationPending(
+                ConversationId(result.conversationId), GroupError.VerificationRequired))
+            is MlsNamedGroupOutcome.ConfirmationUnknown -> AppResult.Failure(GroupError.CreationPending(
+                ConversationId(result.conversationId), GroupError.ConfirmationUnknown))
             MlsNamedGroupOutcome.PeerUnavailable -> AppResult.Failure(GroupError.MembersMustBeFriends)
             MlsNamedGroupOutcome.UntrustedDirectory -> AppResult.Failure(GroupError.VerificationRequired)
             MlsNamedGroupOutcome.PermissionDenied -> AppResult.Failure(GroupError.PermissionDenied)
@@ -389,12 +421,26 @@ internal class OfflineFirstGroupRepository(
     /** Inline group photos go into the same durable MLS outbox as text, never Storage. Verify the
      * complete roster and administrator role BEFORE opening the picker copy. The actual send
      * repeats both checks after normalization; the relay's frozen role bit decides the ACK. */
-    override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
+    override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> =
+        updateGroupPhotoAttempt(conversationId, photo, Uuid.random().toString(), retainOnFailure = false)
+
+    override suspend fun updateGroupCreationPhoto(
+        conversationId: ConversationId, photo: LocalFile, clientId: String,
+    ): EmptyResult<GroupError> {
+        if (!runCatching { Uuid.parse(clientId).toString() == clientId }.getOrDefault(false)) {
+            return AppResult.Failure(GroupError.InvalidPhoto)
+        }
+        return updateGroupPhotoAttempt(conversationId, photo, clientId, retainOnFailure = true)
+    }
+
+    private suspend fun updateGroupPhotoAttempt(
+        conversationId: ConversationId, photo: LocalFile, clientId: String, retainOnFailure: Boolean,
+    ): EmptyResult<GroupError> {
+        var confirmed = false
         try {
             val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
             mlsPhotoPermission(conversationId, userId)?.let { return AppResult.Failure(it) }
             val sender = mlsMessages ?: return AppResult.Failure(GroupError.EncryptionUnavailable)
-            val clientId = Uuid.random().toString()
             sender.preflightMediaUpload(conversationId.value, clientId)?.let {
                 return AppResult.Failure(it.toPhotoError())
             }
@@ -417,11 +463,15 @@ internal class OfflineFirstGroupRepository(
                 bytes.fill(0)
             } ?: return AppResult.Failure(GroupError.InvalidPhoto)
             if (owner.userId.value != userId) return AppResult.Failure(GroupError.SessionExpired)
-            return sendMlsPhoto(conversationId, png, userId, clientId)
+            val result = sendMlsPhoto(conversationId, png, userId, clientId)
+            confirmed = result is AppResult.Success
+            return result
         } finally {
-            // Only the picker-owned COPY may be deleted; a repository caller can also pass an
-            // arbitrary original path. Never erase that person's file on a failed/successful send.
-            withContext(NonCancellable) {
+            // Creation retries must retain the picker-owned copy until the SAME client ID is
+            // confirmed. A pending native wire is never replaced by a different photo/event.
+            // Other callers still consume the temporary copy even when their request fails.
+            // Never erase an arbitrary original selected file.
+            if (!retainOnFailure || confirmed) withContext(NonCancellable) {
                 suspendRunCatching {
                     val root = (FileKit.cacheDir / PICKED_GROUP_PHOTO_CACHE_DIRECTORY).path
                     if (isPickedGroupPhotoCopy(photo.uri, root)) files.delete(photo.uri)

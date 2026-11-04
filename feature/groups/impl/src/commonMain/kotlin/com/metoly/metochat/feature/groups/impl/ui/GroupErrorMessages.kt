@@ -24,6 +24,7 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_error_encryption
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_verification_required
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_confirmation_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_awaiting_encryption
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_creation_pending
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_leave_pending
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_recipient_packages_unavailable
 import com.metoly.metochat.core.model.friend.FriendError
@@ -41,6 +42,8 @@ internal fun GroupError.message(): StringResource = when (this) {
     GroupError.TooManyMembers -> Res.string.groups_error_too_many_members
     GroupError.SessionExpired -> Res.string.groups_error_session
     GroupError.Network -> Res.string.groups_error_network
+    is GroupError.CreationPending -> if (reason == GroupError.AwaitingEncryption)
+        Res.string.groups_error_creation_pending else reason.message()
     GroupError.AwaitingEncryption -> Res.string.groups_error_awaiting_encryption
     GroupError.LeavePending -> Res.string.groups_error_leave_pending
     GroupError.RecipientPackagesUnavailable -> Res.string.groups_error_recipient_packages_unavailable

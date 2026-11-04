@@ -11,4 +11,8 @@ import com.metoly.metochat.core.model.user.UserId
 public class CreateGroupUseCase(private val repository: GroupRepository) {
     public suspend operator fun invoke(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError> =
         repository.createGroup(title, memberIds)
+
+    public suspend fun resume(
+        conversationId: ConversationId, title: String, memberIds: List<UserId>,
+    ): AppResult<ConversationId, GroupError> = repository.resumeGroupCreation(conversationId, title, memberIds)
 }

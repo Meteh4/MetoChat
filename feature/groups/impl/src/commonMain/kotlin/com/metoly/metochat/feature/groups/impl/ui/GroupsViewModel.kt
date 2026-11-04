@@ -50,6 +50,7 @@ import com.metoly.metochat.core.ui.user.MetoUserSearch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
@@ -111,6 +112,8 @@ internal class GroupsViewModel(
     private val log = Logger.withTag("GroupsViewModel")
     private var leaveWatch: Job? = null
     private var leaveWatchedGroup: String? = null
+    private var creationRetry: Job? = null
+    private var createDraftVersion = 0L
 
     private val groupSearch = GroupSearchController(
         scope = viewModelScope,
@@ -247,6 +250,8 @@ internal class GroupsViewModel(
                 canLoadMoreFriends = canLoadMoreFriends,
                 friendLoadMoreStatus = friendLoadMoreStatus,
                 isCreating = active.isCreating,
+                isSetupPending = active.pendingId != null || active.photoPendingId != null,
+                isPhotoPending = active.photoPendingId != null,
                 friendQuery = search.query,
                 hasFriends = friendPage.items.isNotEmpty(),
                 selectedFriends = active.selectedFriends.values
@@ -335,16 +340,21 @@ internal class GroupsViewModel(
             GroupsAction.CreateClicked -> {
                 val previous = local.value.dialog as? GroupsLocalDialog.Create
                 if (previous?.isCreating == true) return
+                creationRetry?.cancel()
+                creationRetry = null
+                createDraftVersion++
                 previous?.photo?.let(::discardPhoto)
                 friendSearch.search("")
                 local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
             }
             GroupsAction.DismissDialog -> dismissDialog()
             is GroupsAction.CreateTitleChanged -> updateCreate {
-                copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
+                if (isCreating || pendingId != null) this
+                else copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
             }
             is GroupsAction.ToggleCreateFriend -> toggleCreateFriend(action.friendId)
             GroupsAction.ConfirmCreate -> create()
+            GroupsAction.OpenCreatedGroup -> openCreatedGroup()
             is GroupsAction.ManageClicked -> openManage(action.groupId)
             is GroupsAction.OpenSettingsPage -> openSettingsPage(action.page)
             GroupsAction.CloseSettingsPage -> closeSettingsPage()
@@ -381,34 +391,129 @@ internal class GroupsViewModel(
         }
     }
 
-    /**
-     * Creates the group and, if a photo was picked, uploads it to the new group before the chat
-     * opens; a photo that fails to upload is reported and the group is opened all the same — it
-     * can be set again from the group's settings.
-     */
-    private fun create() {
+    /** Keep one pending native conversation ID and picked photo across foreground retries. The
+     * name and member set stay frozen once the first native reservation is known; a completion
+     * on the global MLS worker cannot turn a retry into a second group. */
+    private fun create(automatic: Boolean = false) {
         val active = local.value.dialog as? GroupsLocalDialog.Create ?: return
+        if (active.isCreating) return
+        if (active.photoPendingId != null) {
+            retryCreationPhoto(active, automatic)
+            return
+        }
         val title = active.title.trim()
-        if (active.isCreating || title.isBlank() || active.selectedFriends.isEmpty()) return
+        if (title.isBlank() || active.selectedFriends.isEmpty()) return
+        val version = createDraftVersion
+        val members = active.selectedFriends.keys.map(::UserId)
         local.update { it.copy(dialog = active.copy(isCreating = true)) }
         viewModelScope.launch {
-            when (val result = createGroup(title, active.selectedFriends.keys.map(::UserId))) {
+            val result = if (active.pendingId == null) createGroup(title, members)
+                else createGroup.resume(active.pendingId, title, members)
+            if (version != createDraftVersion) return@launch
+            when (result) {
                 is AppResult.Success -> {
-                    // The group is there whatever happens to its photo: the chat opens either way,
-                    // and a photo that did not make it is reported over the chat, not in a sheet
-                    // that is closing.
-                    val photoResult = active.photo?.let { photo -> updateGroupPhoto(result.data, photo) }
-                    local.update { it.copy(dialog = null) }
-                    _effects.send(GroupsEffect.OpenChat(result.data.value))
-                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
+                    // The repository also rejects a cross-group resume; enforce the same bound
+                    // draft at the UI boundary before even reading its picked photo.
+                    if (active.pendingId != null && result.data != active.pendingId) {
+                        updateCreate { copy(isCreating = false) }
+                        if (!automatic) _effects.send(GroupsEffect.ShowGroupError(GroupError.ConfirmationUnknown))
+                        return@launch
+                    }
+                    // A picked copy is consumed only for THIS draft, AFTER the native title ACK.
+                    // A dismissed/replaced sheet must not open a different chat or reuse its photo.
+                    val latest = local.value.dialog as? GroupsLocalDialog.Create ?: return@launch
+                    if (latest.pendingId != active.pendingId) return@launch
+                    val photo = latest.photo
+                    if (photo != null) {
+                        val clientId = latest.photoClientId ?: Uuid.random().toString()
+                        updateCreate { copy(pendingId = null, photoPendingId = result.data,
+                            photoClientId = clientId) }
+                        val photoResult = updateGroupPhoto.retryCreationPhoto(result.data, photo, clientId)
+                        if (version != createDraftVersion) return@launch
+                        if (photoResult is AppResult.Failure) {
+                            creationPhotoFailed(result.data, photoResult.error, automatic)
+                            return@launch
+                        }
+                    }
+                    finishCreatedGroup(result.data, version)
                 }
                 is AppResult.Failure -> {
+                    val pending = result.error as? GroupError.CreationPending
+                    val mismatched = active.pendingId != null && pending != null &&
+                        active.pendingId != pending.conversationId
                     local.update { current ->
                         val dialog = current.dialog as? GroupsLocalDialog.Create
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isCreating = false))
+                        if (dialog == null) current else current.copy(dialog = dialog.copy(
+                            isCreating = false,
+                            pendingId = if (mismatched) active.pendingId else pending?.conversationId ?: active.pendingId,
+                        ))
                     }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
+                    if (pending != null && !mismatched) startCreationRetry()
+                    if (!automatic) _effects.send(GroupsEffect.ShowGroupError(
+                        if (mismatched) GroupError.ConfirmationUnknown else result.error))
                 }
+            }
+        }
+    }
+
+    /** Retry only the ORIGINAL photo ciphertext; this must never reenter group creation. */
+    private fun retryCreationPhoto(active: GroupsLocalDialog.Create, automatic: Boolean) {
+        val groupId = active.photoPendingId ?: return
+        val photo = active.photo ?: return
+        val clientId = active.photoClientId ?: return
+        val version = createDraftVersion
+        updateCreate { copy(isCreating = true) }
+        viewModelScope.launch {
+            val result = updateGroupPhoto.retryCreationPhoto(groupId, photo, clientId)
+            if (version != createDraftVersion) return@launch
+            when (result) {
+                is AppResult.Success -> finishCreatedGroup(groupId, version)
+                is AppResult.Failure -> creationPhotoFailed(groupId, result.error, automatic)
+            }
+        }
+    }
+
+    private suspend fun creationPhotoFailed(groupId: ConversationId, error: GroupError, automatic: Boolean) {
+        val draft = local.value.dialog as? GroupsLocalDialog.Create ?: return
+        if (draft.photoPendingId != groupId) return
+        updateCreate { copy(isCreating = false) }
+        if (error !in setOf(GroupError.InvalidPhoto, GroupError.PhotoTooLarge,
+                GroupError.PermissionDenied, GroupError.SessionExpired)) startCreationRetry()
+        else {
+            creationRetry?.cancel()
+            creationRetry = null
+        }
+        if (!automatic) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
+    }
+
+    private suspend fun finishCreatedGroup(groupId: ConversationId, version: Long) {
+        if (version != createDraftVersion || local.value.dialog !is GroupsLocalDialog.Create) return
+        creationRetry?.cancel()
+        creationRetry = null
+        local.update { current ->
+            if (current.dialog is GroupsLocalDialog.Create) current.copy(dialog = null) else current
+        }
+        _effects.send(GroupsEffect.OpenChat(groupId.value))
+    }
+
+    private fun openCreatedGroup() {
+        val draft = local.value.dialog as? GroupsLocalDialog.Create ?: return
+        val id = draft.photoPendingId ?: return
+        if (draft.isCreating) return
+        // Closing explicitly discards the temporary photo. An already committed native MLS
+        // outbox remains durable; opening the group is NOT evidence that its photo was saved.
+        dismissDialog()
+        _effects.trySend(GroupsEffect.OpenChat(id.value))
+    }
+
+    private fun startCreationRetry() {
+        if (creationRetry?.isActive == true) return
+        creationRetry = viewModelScope.launch {
+            while (isActive) {
+                delay(15.seconds)
+                val draft = local.value.dialog as? GroupsLocalDialog.Create ?: break
+                if (draft.pendingId == null && draft.photoPendingId == null) break
+                if (!draft.isCreating && !state.value.isOffline) create(automatic = true)
             }
         }
     }
@@ -453,10 +558,11 @@ internal class GroupsViewModel(
     /** A photo came back from the picker: for a group being created it waits; for an open one it is saved. */
     private fun photoSelected(file: LocalFile) {
         when (val dialog = local.value.dialog) {
-            is GroupsLocalDialog.Create -> if (dialog.isCreating) {
+            is GroupsLocalDialog.Create -> if (dialog.isCreating || dialog.photoPendingId != null) {
+                // An uncertain MLS photo event is bound to the original bytes and client ID.
                 discardPhoto(file)
             } else {
-                updateCreate { copy(photo = file) }
+                updateCreate { copy(photo = file, photoClientId = Uuid.random().toString()) }
                 dialog.photo?.let(::discardPhoto)
             }
             is GroupsLocalDialog.Manage -> savePhoto(file)
@@ -664,6 +770,7 @@ internal class GroupsViewModel(
 
     private fun toggleCreateFriend(friendId: String) {
         val createUi = state.value.dialog as? GroupDialogUi.Create ?: return
+        if (createUi.isCreating || createUi.isSetupPending) return
         val friend = createUi.friends.firstOrNull { it.id == friendId }
         updateCreate { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
@@ -730,7 +837,12 @@ internal class GroupsViewModel(
         // The next dialog starts from its own list, not from what the closed one searched for — but a
         // refusal to close (a running request) keeps everything, search included.
         if (dismissed != before) {
-            (before.dialog as? GroupsLocalDialog.Create)?.photo?.let(::discardPhoto)
+            if (before.dialog is GroupsLocalDialog.Create) {
+                createDraftVersion++
+                creationRetry?.cancel()
+                creationRetry = null
+                before.dialog.photo?.let(::discardPhoto)
+            }
             friendSearch.search("")
         }
     }

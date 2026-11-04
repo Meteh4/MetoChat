@@ -71,6 +71,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         groupRemote: GroupRemoteDataSource = NoGroupRemote(),
         mlsMessages: MlsApplicationMessages? = null,
         namedGroupCreation: (suspend (String, List<String>) -> MlsNamedGroupOutcome)? = null,
+        namedGroupResume: (suspend (String, String, List<String>) -> MlsNamedGroupOutcome)? = null,
         leave: MlsGroupSelfLeaveRemoteDataSource? = null,
     ) = OfflineFirstGroupRepository(
         remote = groupRemote, // All other legacy group RPCs throw in these tests.
@@ -86,6 +87,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         nativePreviews = nativePreviews,
         mlsMessages = mlsMessages,
         namedGroupCreation = namedGroupCreation,
+        namedGroupResume = namedGroupResume,
         mlsLeave = leave,
         installationId = { "test-device" },
     )
@@ -109,16 +111,48 @@ internal class OfflineFirstGroupCreationSecurityTest {
         })
         val friendId = "33333333-3333-3333-3333-333333333333"
         val members = listOf(UserId(friendId))
-        assertEquals(AppResult.Failure(GroupError.AwaitingEncryption), repo.createGroup(" Family ", members))
+        assertEquals(AppResult.Failure(GroupError.CreationPending(chatId, GroupError.AwaitingEncryption)),
+            repo.createGroup(" Family ", members))
         state = MlsNamedGroupOutcome.VerificationRequired(chatId.value)
-        assertEquals(AppResult.Failure(GroupError.VerificationRequired), repo.createGroup(" Family ", members))
+        assertEquals(AppResult.Failure(GroupError.CreationPending(chatId, GroupError.VerificationRequired)),
+            repo.createGroup(" Family ", members))
         state = MlsNamedGroupOutcome.ConfirmationUnknown(chatId.value)
-        assertEquals(AppResult.Failure(GroupError.ConfirmationUnknown), repo.createGroup(" Family ", members))
+        assertEquals(AppResult.Failure(GroupError.CreationPending(chatId, GroupError.ConfirmationUnknown)),
+            repo.createGroup(" Family ", members))
         assertEquals(emptyList(), cached.rows.value.values.toList())
         assertEquals(List(3) { "Family" to listOf(friendId) }, calls)
         state = MlsNamedGroupOutcome.Ready(chatId.value)
         assertEquals(AppResult.Success(chatId), repo.createGroup(" Family ", members))
         assertEquals(4, calls.size)
+    }
+
+    @Test
+    fun pendingDraftRetriesOnlyItsNativeIdAndRejectsACrossGroupResult() = runTest {
+        val members = listOf(UserId("33333333-3333-3333-3333-333333333333"))
+        var reservations = 0
+        val resumed = mutableListOf<Triple<String, String, List<String>>>()
+        var outcome: MlsNamedGroupOutcome = MlsNamedGroupOutcome.WaitingForOtherDevices(chatId.value)
+        val repo = repository(
+            namedGroupCreation = { _, _ ->
+                reservations++
+                MlsNamedGroupOutcome.WaitingForOtherDevices(chatId.value)
+            },
+            namedGroupResume = { id, title, requested ->
+                resumed += Triple(id, title, requested)
+                outcome
+            },
+        )
+        assertEquals(AppResult.Failure(GroupError.CreationPending(chatId, GroupError.AwaitingEncryption)),
+            repo.createGroup("Family", members))
+        assertEquals(AppResult.Failure(GroupError.CreationPending(chatId, GroupError.AwaitingEncryption)),
+            repo.resumeGroupCreation(chatId, "Family", members))
+        outcome = MlsNamedGroupOutcome.Ready("44444444-4444-4444-4444-444444444444")
+        assertEquals(AppResult.Failure(GroupError.ConfirmationUnknown),
+            repo.resumeGroupCreation(chatId, "Family", members))
+        outcome = MlsNamedGroupOutcome.Ready(chatId.value)
+        assertEquals(AppResult.Success(chatId), repo.resumeGroupCreation(chatId, "Family", members))
+        assertEquals(1, reservations, "a foreground title ACK must not create another group")
+        assertEquals(List(3) { Triple(chatId.value, "Family", members.map { it.value }) }, resumed)
     }
 
     @Test
@@ -130,8 +164,12 @@ internal class OfflineFirstGroupCreationSecurityTest {
         assertEquals(unavailable, repo.removeMember(chatId, UserId("peer")))
         assertEquals(unavailable, repo.updateMemberRole(chatId, UserId("peer"), ConversationRole.Admin))
         assertEquals(unavailable, repo.leaveGroup(chatId))
-        assertEquals(unavailable, repo.updateGroupPhoto(chatId,
-            LocalFile("picked/unsent.jpg", "unsent.jpg", 12, "image/jpeg")))
+        val picked = LocalFile("picked/unsent.jpg", "unsent.jpg", 12, "image/jpeg")
+        assertEquals(unavailable, repo.updateGroupPhoto(chatId, picked))
+        assertEquals(unavailable, repo.updateGroupCreationPhoto(chatId, picked,
+            "55555555-5555-5555-5555-555555555555"))
+        assertEquals(AppResult.Failure(GroupError.InvalidPhoto),
+            repo.updateGroupCreationPhoto(chatId, picked, "not-an-mls-client-id"))
     }
 
     @Test

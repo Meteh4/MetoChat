@@ -27,6 +27,7 @@ import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -35,9 +36,14 @@ import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_choose_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
+import com.metoly.metochat.feature.groups.impl.resources.groups_create_pending_subtitle
+import com.metoly.metochat.feature.groups.impl.resources.groups_create_photo_pending_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_photo_description
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_title
+import com.metoly.metochat.feature.groups.impl.resources.groups_retry_group
+import com.metoly.metochat.feature.groups.impl.resources.groups_retry_photo
+import com.metoly.metochat.feature.groups.impl.resources.groups_open_without_photo
 import com.metoly.metochat.feature.groups.impl.resources.groups_friends_empty
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_name
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_name_hint
@@ -104,6 +110,7 @@ private fun CreateGroupContent(
     val listState = rememberLazyListState()
     FriendQueryEffect(state = searchState, onAction = onAction)
     val canCreate = dialog.title.isNotBlank() && dialog.selectedFriendIds.isNotEmpty() && !dialog.isCreating
+    val selectionLocked = dialog.isCreating || dialog.isSetupPending
     val emptyText = stringResource(Res.string.groups_friends_empty)
 
     GroupFriendPickerEffects(
@@ -125,7 +132,11 @@ private fun CreateGroupContent(
             item(key = KEY_CREATE_HEADER, contentType = CONTENT_TYPE_HEADER) {
                 GroupSheetHeader(
                     title = stringResource(Res.string.groups_create_title),
-                    subtitle = stringResource(Res.string.groups_create_subtitle),
+                    subtitle = stringResource(when {
+                        dialog.isPhotoPending -> Res.string.groups_create_photo_pending_subtitle
+                        dialog.isSetupPending -> Res.string.groups_create_pending_subtitle
+                        else -> Res.string.groups_create_subtitle
+                    }),
                 )
             }
             item(key = KEY_CREATE_IDENTITY, contentType = CONTENT_TYPE_IDENTITY) {
@@ -144,12 +155,12 @@ private fun CreateGroupContent(
                         )
                         SelectedFriendsStrip(
                             friends = dialog.selectedFriends,
-                            enabled = !dialog.isCreating,
+                            enabled = !selectionLocked,
                             onRemove = { onAction(GroupsAction.ToggleCreateFriend(it)) },
                         )
                     }
                     if (dialog.hasFriends || dialog.isFriendsLoading) {
-                        FriendSearchField(state = searchState, enabled = !dialog.isCreating)
+                        FriendSearchField(state = searchState, enabled = !selectionLocked)
                     }
                 }
             }
@@ -157,7 +168,7 @@ private fun CreateGroupContent(
                 friends = dialog.friends,
                 selectedFriendIds = dialog.selectedFriendIds,
                 isLoading = dialog.isFriendsLoading,
-                enabled = !dialog.isCreating,
+                enabled = !selectionLocked,
                 query = dialog.friendQuery,
                 emptyText = emptyText,
                 canLoadMore = dialog.canLoadMoreFriends,
@@ -167,12 +178,24 @@ private fun CreateGroupContent(
             )
         }
         MetoPrimaryButton(
-            text = stringResource(Res.string.groups_create_group),
+            text = stringResource(when {
+                dialog.isPhotoPending -> Res.string.groups_retry_photo
+                dialog.isSetupPending -> Res.string.groups_retry_group
+                else -> Res.string.groups_create_group
+            }),
             onClick = { onAction(GroupsAction.ConfirmCreate) },
             enabled = canCreate,
             loading = dialog.isCreating,
-            modifier = Modifier.padding(bottom = MetoSpacing.lg),
+            modifier = if (dialog.isPhotoPending) Modifier else Modifier.padding(bottom = MetoSpacing.lg),
         )
+        if (dialog.isPhotoPending) {
+            MetoSecondaryButton(
+                text = stringResource(Res.string.groups_open_without_photo),
+                onClick = { onAction(GroupsAction.OpenCreatedGroup) },
+                enabled = !dialog.isCreating,
+                modifier = Modifier.padding(bottom = MetoSpacing.lg),
+            )
+        }
     }
 }
 
@@ -194,13 +217,13 @@ private fun CreateGroupIdentity(
         MetoEditableAvatar(
             onEditClick = onPickGroupPhoto,
             editContentDescription = stringResource(Res.string.groups_create_photo_description),
-            enabled = !dialog.isCreating,
+            enabled = !dialog.isCreating && !dialog.isPhotoPending,
         ) { avatarSize ->
             GroupPhotoAvatar(photoPath = null, size = avatarSize, localUri = dialog.photoUri)
         }
         GroupNameField(
             value = dialog.title,
-            enabled = !dialog.isCreating,
+            enabled = !dialog.isCreating && !dialog.isSetupPending,
             onValueChange = { onAction(GroupsAction.CreateTitleChanged(it)) },
             modifier = Modifier.fillMaxWidth(),
         )

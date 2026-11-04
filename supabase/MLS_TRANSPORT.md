@@ -1,7 +1,11 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
 Migrations through `20270110120000` are recorded on the linked DEVELOPMENT Supabase project;
-`20270111120000_mls_group_rejoin_exit_boundary.sql` is source-only and is NOT installed there.
+`20270111120000_mls_group_rejoin_exit_boundary.sql` and
+`20270112120000_mls_initial_sender_activation.sql` are source-only and are NOT installed there.
+The latter migration removes the initial sender's all-recipient-ACK requirement only after a
+complete immutable Welcome and fresh roster check; it does not weaken successor Commit gates.
+The isolated PostgreSQL suite (28 scripts) passed, but no current product/device test has run.
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group

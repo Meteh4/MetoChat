@@ -22,10 +22,11 @@ internal sealed interface MlsInitialActivationOutcome {
 }
 
 /**
- * Cut over the *initial* MLS group after recipients have joined on their own installations.
- * Neither publication nor an ack alone enables application sends. The server requires every
- * frozen recipient's receipt; only the native store can decide whether the sender still owns the
- * durable group and its first-observed device pins. Run again after reconnection/receipt changes:
+ * Cut over the *initial* MLS group after the owner-bound native group and complete immutable
+ * Welcome have been published. Recipients may join later; an ACK is recorded only after THEIR
+ * actual native join, never fabricated for sender activation. Publication alone is not enough:
+ * the server still requires the exact frozen recipient roster, and the native store must prove
+ * the sender owns the durable group and its first-observed device pins. Re-run after reconnect:
  * activation is idempotent, and an unknown RPC result is confirmed by reading the exact state.
  *
  * This initial activation does not handle later membership changes. The creation path invokes it

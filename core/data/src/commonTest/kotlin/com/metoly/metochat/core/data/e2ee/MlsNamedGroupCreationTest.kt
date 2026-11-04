@@ -4,7 +4,10 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import com.metoly.metochat.core.network.e2ee.MlsApplicationMessageDto
@@ -30,8 +33,8 @@ internal class MlsNamedGroupCreationTest {
     private val initial = FakeMlsNativeStore()
     private val application = FakeApplicationRemote()
     private val intents = FakeMlsBootstrapIntentStore()
-    private val native = FakeTitleSession(FakeMlsSessionStore(initial,
-        FakeMlsApplicationStore(fixture.alice, fixture.aliceDevice, fixture.groupId)), fixture.alice)
+    private val nativeApplication = FakeMlsApplicationStore(fixture.alice, fixture.aliceDevice, fixture.groupId)
+    private val native = FakeTitleSession(FakeMlsSessionStore(initial, nativeApplication), fixture.alice)
     private val creation = FakeBirth()
     private val identity = object : DeviceIdentity {
         override fun deviceInfo(): LocalDeviceInfo =
@@ -362,6 +365,60 @@ internal class MlsNamedGroupCreationTest {
         assertEquals(listOf(rejected.clientId), native.renewedFrom)
         assertEquals(1, native.completions)
         assertNull(native.intent)
+    }
+
+    @Test
+    fun uiRetryUsesTheSameReservedGroupAfterAnOfflinePeerComesOnline() = runTest {
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        val named = coordinator()
+        val pending = assertIs<MlsNamedGroupOutcome.WaitingForOtherDevices>(
+            named.create("Family", listOf(fixture.bob)))
+        assertEquals(MlsNamedGroupOutcome.Conflict,
+            named.resume(pending.conversationId, "Other name", listOf(fixture.bob)))
+        assertEquals(MlsNamedGroupOutcome.Conflict,
+            named.resume(pending.conversationId, "Family", listOf("55555555-5555-5555-5555-555555555555")))
+        assertEquals(MlsNamedGroupOutcome.WaitingForOtherDevices(pending.conversationId),
+            named.resume(pending.conversationId, "Family", listOf(fixture.bob)))
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        assertEquals(MlsNamedGroupOutcome.Ready(pending.conversationId),
+            named.resume(pending.conversationId, "Family", listOf(fixture.bob)))
+        assertEquals(1, native.reservations)
+        assertEquals(1, initial.prepareCalls)
+        assertNull(native.intent)
+        assertTrue(creation.requests.all { it.first == pending.conversationId })
+    }
+
+    @Test
+    fun uiRetryAfterForegroundTitleAckReopensNativeTitleAndActiveRoster() = runTest {
+        enableWhenActivated()
+        sendResult = MlsTextSendOutcome.Confirmed("55555555-5555-5555-5555-555555555555")
+        val named = coordinator()
+        val ready = assertIs<MlsNamedGroupOutcome.Ready>(named.create("Family", listOf(fixture.bob)))
+        val titleClientId = sent.single().clientId
+        assertNull(native.intent)
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(ready.conversationId),
+            named.resume(ready.conversationId, "Family", listOf(fixture.bob)),
+            "a cleared intent or relay state alone does not prove the encrypted title")
+        val content = SealedContent.encodeMls(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Family")),
+            SealedContent.Context(ready.conversationId, titleClientId))
+        nativeApplication.prepareContent(fixture.alice, ready.conversationId,
+            titleClientId, content, requireNotNull(application.current))
+        nativeApplication.acknowledge(titleClientId, "66666666-6666-4666-8666-666666666666",
+            Instant.parse("2026-11-04T10:00:00Z"), 1, senderWasGroupAdmin = true)
+        assertEquals(MlsNamedGroupOutcome.Ready(ready.conversationId),
+            named.resume(ready.conversationId, "Family", listOf(fixture.bob)))
+        assertEquals(MlsNamedGroupOutcome.Conflict,
+            named.resume(ready.conversationId, "Family", listOf("55555555-5555-5555-5555-555555555555")))
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(ready.conversationId),
+            named.resume(ready.conversationId, "Different", listOf(fixture.bob)))
+        application.current = requireNotNull(application.current).copy(transitionPending = true)
+        assertEquals(MlsNamedGroupOutcome.ConfirmationUnknown(ready.conversationId),
+            named.resume(ready.conversationId, "Family", listOf(fixture.bob)),
+            "a pending successor Commit must not authorize the picked photo")
+        assertEquals(1, native.reservations)
+        assertEquals(1, creation.requests.size)
     }
 
     @Test

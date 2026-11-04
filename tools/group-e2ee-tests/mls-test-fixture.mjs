@@ -201,6 +201,7 @@ create trigger conversation_participants_after_insert_notify
     ] : []),
     ...(withImmediateLeave ? ["20270110120000_mls_group_immediate_self_leave.sql"] : []),
     ...(withRejoinExitBoundary ? ["20270111120000_mls_group_rejoin_exit_boundary.sql"] : []),
+    ...(includeActivation ? ["20270112120000_mls_initial_sender_activation.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

@@ -479,6 +479,7 @@ public val dataModule: Module = module {
             nativePreviews = get(),
             mlsMessages = get<MlsApplicationRuntime>().messages,
             namedGroupCreation = get<MlsNamedGroupCreation>()::create,
+            namedGroupResume = get<MlsNamedGroupCreation>()::resume,
             mlsLeave = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>(),
             installationId = { identity.deviceInfo().deviceId },
         )

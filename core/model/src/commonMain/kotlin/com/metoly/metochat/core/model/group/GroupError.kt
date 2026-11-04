@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.model.group
 
+import com.metoly.metochat.core.model.conversation.ConversationId
 import kotlinx.serialization.Serializable
 
 /** Errors of group conversations. Infrastructure exceptions are mapped in `core:data`. */
@@ -41,6 +42,15 @@ public sealed interface GroupError {
 
     @Serializable
     public data object Network : GroupError
+
+    /** A native group title is reserved but not yet acknowledged. This exact ID belongs to the
+     * unfinished draft; it is NOT send permission. Retrying by title alone after the foreground
+     * worker completes could create a second group, so resume only this ID. */
+    @Serializable
+    public data class CreationPending(
+        val conversationId: ConversationId,
+        val reason: GroupError,
+    ) : GroupError
 
     /** The roster change is pending native Commit/Welcome receipts on other installations.
      * The server participant row may already exist; it is NOT an activated MLS epoch. */

@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.feature.groups.impl.ui
 
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.LocalFile
 import kotlinx.serialization.Serializable
 
@@ -17,6 +18,12 @@ internal sealed interface GroupsLocalDialog {
         val selectedFriends: Map<String, GroupFriendUi> = emptyMap(),
         val isCreating: Boolean = false,
         val photo: LocalFile? = null,
+        /** One client-bound native photo attempt; never rotate this ID after an uncertain send. */
+        val photoClientId: String? = null,
+        /** Same native draft on every retry; cleared only after its exact title ACK. */
+        val pendingId: ConversationId? = null,
+        /** Title confirmed, group ready; only the ORIGINAL selected photo still needs its ACK. */
+        val photoPendingId: ConversationId? = null,
     ) : GroupsLocalDialog
 
     @Serializable

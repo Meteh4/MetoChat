@@ -74,16 +74,16 @@ await db.query(
 );
 await fails(activate(device, wrongBootstrap), "ML025");
 await fails(activate(tablet), "ML002");
+// A missing frozen recipient row cannot be treated as an offline device. Roll back only
+// this fixture's tampering; the published original Welcome remains immutable.
+await db.exec("begin");
+await db.query("delete from mls_initial_welcome_recipients where conversation_id=$1 and device_id=$2",
+  [group, tablet]);
 await fails(activate(), "ML027");
+await db.exec("rollback");
 assert.equal((await db.query("select count(*)::int as n from mls_conversation_sessions")).rows[0].n, 0);
-
 await as(bob, bobSession);
 await fails(activate(recipient), "ML025");
-await db.query("select ack_mls_initial_welcome($1,$2,$3)", [group, bootstrap, recipient]);
-await as(alice, aliceSession);
-await fails(activate(), "ML027"); // All devices, including the sender's second installation.
-await as(alice, tabletSession);
-await db.query("select ack_mls_initial_welcome($1,$2,$3)", [group, bootstrap, tablet]);
 await as(alice, aliceSession);
 
 await db.query("update conversations set group_sender_key_version=2 where id=$1", [group]);
@@ -108,11 +108,29 @@ assert.equal(state.group_id, key(4));
 assert.equal(state.enabled, true);
 assert.equal(state.epoch, 1);
 assert.deepEqual((await db.query("select roster from mls_conversation_sessions where conversation_id=$1", [group])).rows[0].roster, roster);
+assert.equal((await db.query(
+  "select count(*)::int as n from mls_initial_welcome_recipients where acknowledged_at is not null"
+)).rows[0].n, 0, "activation must NOT forge either offline installation's native receipt");
 const sent = (await db.query(
   "select * from send_mls_application_message($1,$2,$3,$4,1,1,$5::jsonb,$6,1::smallint)",
   [device, group, messageId, key(4), JSON.stringify(roster), wire(10)],
 )).rows[0];
 assert.equal(sent.client_id, messageId);
+// An offline recipient can still fetch the ORIGINAL target-only Welcome and then the
+// already-sent opaque epoch-1 ciphertext. In production its native join precedes the ACK.
+await as(bob, bobSession);
+const bobWelcome = (await db.query("select * from get_mls_initial_welcome_inbox($1)", [recipient])).rows;
+assert.equal(bobWelcome.length, 1);
+assert.equal(bobWelcome[0].bootstrap_id, bootstrap);
+assert.equal(bobWelcome[0].acknowledged_at, null);
+assert.deepEqual((await db.query("select * from get_mls_application_messages_after($1)", [group])).rows.map((r) => r.id),
+  [sent.id]);
+await db.query("select ack_mls_initial_welcome($1,$2,$3)", [group, bootstrap, recipient]);
+assert.equal((await db.query("select * from get_mls_initial_welcome_inbox($1)", [recipient])).rows.length, 0);
+await as(alice, tabletSession);
+assert.equal((await db.query("select * from get_mls_initial_welcome_inbox($1)", [tablet])).rows.length, 1);
+await db.query("select ack_mls_initial_welcome($1,$2,$3)", [group, bootstrap, tablet]);
+await as(alice, aliceSession);
 // The receive feed is a serialization order, not the server display timestamp: a waiting
 // writer's now() can predate an earlier COMMITTED writer. Do not cursor by created_at or UUID.
 const after = (deliveryOrder = null, limit = 50) => db.query(
@@ -177,4 +195,4 @@ await db.query("update device_sessions set revoked_at=now() where auth_session_i
 await fails(activate(), "ML002");
 
 await db.close();
-console.log("MLS initial receipt-gated activation, roster drift and send cutover tests passed");
+console.log("MLS initial offline-peer activation, late Welcome join, complete roster and send cutover tests passed");

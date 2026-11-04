@@ -39,11 +39,27 @@ public interface GroupRepository {
     /** Creates a group with the signed-in user as an administrator and the selected friends as members. */
     public suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError>
 
+    /** Continue ONLY a group creation previously returned as [GroupError.CreationPending].
+     * The original native title, membership and exact conversation ID must still match;
+     * an absent or changed draft is never a reason to reserve a new group. */
+    public suspend fun resumeGroupCreation(
+        conversationId: ConversationId, title: String, memberIds: List<UserId>,
+    ): AppResult<ConversationId, GroupError> = AppResult.Failure(GroupError.EncryptionUnavailable)
+
     /** Renames a group. Only an administrator may do this. */
     public suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError>
 
-    /** Uploads and saves a group's photo, consuming the picked temporary copy. Only an administrator may do this. */
+    /** Saves a group's photo as an encrypted MLS event, consuming the picked temporary copy.
+     * Only an administrator may do this. */
     public suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError>
+
+    /** Retry the INITIAL picked photo using the SAME client ID and exact native outbox wire.
+     * Retain the picker-owned copy on failure so the create sheet can retry without silently
+     * discarding the user's selection. On success consume the copy; dismissing the sheet must
+     * explicitly discard it. Other group photo edits keep their existing cleanup behavior. */
+    public suspend fun updateGroupCreationPhoto(
+        conversationId: ConversationId, photo: LocalFile, clientId: String,
+    ): EmptyResult<GroupError> = AppResult.Failure(GroupError.EncryptionUnavailable)
 
     /** Removes a group's photo, deleting the stored file. Only an administrator may do this. */
     public suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError>

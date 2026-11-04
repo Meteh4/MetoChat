@@ -1237,6 +1237,23 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun uncertainPhotoTransportRetriesTheSameProtectedClientIdAndWire() = runTest {
+        remote.senderWasGroupAdmin = true
+        val service = service()
+        val png = photo()
+        remote.onSend = { error("response lost before confirmation") }
+        assertEquals(MlsTextSendOutcome.Failed(MessageError.Network),
+            service.sendGroupPhoto(conversation, png, alice, client))
+        assertEquals(1, native.prepareCalls)
+        val first = remote.sent.single()
+        remote.onSend = {}
+        assertIs<MlsTextSendOutcome.Confirmed>(service.sendGroupPhoto(conversation, png, alice, client))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(listOf(first, first), remote.sent, "never advance another MLS ratchet for this photo")
+        assertEquals(1, remote.rows.size)
+    }
+
+    @Test
     fun photoDemotionAtTheRelayDoesNotProduceAnAuthorizedAck() = runTest {
         val outcome = service().sendGroupPhoto(conversation, photo(), alice, client)
         assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), outcome)

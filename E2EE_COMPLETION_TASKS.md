@@ -226,12 +226,29 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
 - [ ] **T07 — Complete the initial Welcome transaction.** In the same native store, validate each
       claimed package/reference/roster, create and persist the epoch-1 group and immutable Welcome
       outbox, then support exact retry. Recipients decrypt/verify the Welcome and persist their
-      group *before* ACK; activation follows all real joins and a fresh membership check.
+      group *before* ACK; the sender can activate epoch 1 once the complete immutable Welcome
+      is published and its native group matches the fresh roster, even if a recipient is offline.
+      Later membership Commits still require their own real receipts and activation.
     - **Acceptance:** direct and group setup across multiple devices survives lost RPC replies,
       offline recipients, and process death without duplicate groups or false ACKs.
     - [x] **Code written:** SQL single-use Welcome/ACK/activation and KMP sender/recipient
       orchestration are mapped to the native ABI through `NativeMlsSessionAdapter` and the
       Android/iOS hosts in source. Live multi-device joins and server acceptance remain open.
+    - [x] **Code written (isolated SQL suite 28/28; current Kotlin/Rust tests NOT run):**
+      `20270112120000_mls_initial_sender_activation.sql` lets the sender activate after
+      publishing the exact, complete, epoch-1 Welcome without waiting for offline recipient
+      ACKs; no receipt is forged. The recipient can fetch the original Welcome and ordered
+      epoch-1 ciphertext later. A changed roster and a pending successor Commit still block
+      new sends. The native-reserved named-group UUID now flows back to the create sheet;
+      foreground/manual setup retries reuse ONLY that UUID, freeze the name/members and keep
+      the selected photo until the exact encrypted title ACK. If the title finished on the
+      background worker, recovery reopens the native title index and active Welcome instead of
+      trusting a missing intent. A photo that fails to receive an exact ACK remains selected
+      on the sheet and retries with its original client ID (and exact native wire if one was
+      prepared); a separate action opens the already-created chat without claiming photo success. Rust late-epoch-1-join and
+      Kotlin sender/repository/UI regressions are written but not compiled or run here. This
+      migration is NOT installed on the linked project; live devices, joins after a successor
+      epoch and crash recovery of an unprepared picked photo remain unverified. T07 remains open.
     - [x] **Code written:** `core/mls-native/src/initial.rs` prepares a real OpenMLS epoch-1 group
       and immutable Welcome in the owner-bound SQLCipher transaction, reopens exact retries and
       validates/decrypts each recipient's Welcome before a local receipt. Rust multi-device,
