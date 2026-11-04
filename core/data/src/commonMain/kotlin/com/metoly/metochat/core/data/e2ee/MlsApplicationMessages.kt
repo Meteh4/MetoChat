@@ -43,21 +43,29 @@ import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsWireRecipientDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochEventDto
 import com.metoly.metochat.core.network.e2ee.MlsPreparedEpochCommitDto
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -164,6 +172,15 @@ internal class MlsApplicationMessages(
     )
     private val log = Logger.withTag("MlsTimeline")
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
+    /** Best-effort local hint; the bounded failed-read retry covers a missed subscription. */
+    private val nativeJoins = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+
+    /** Only a native Welcome receiver calls this after a durable owner-bound group join.
+     * A hint can trigger a read, never grant MLS membership or make a relay row renderable. */
+    fun nativeGroupJoined(userId: String, conversationId: String) {
+        if (owner.userId.value == userId) nativeJoins.tryEmit(userId to conversationId)
+    }
+
     /** ID→chat routing from authenticated native star pages, not Room or a server star RPC. */
     private val starredIndex = MutableStateFlow<Map<String, String>>(emptyMap())
     private val locksGuard = Mutex()
@@ -968,6 +985,7 @@ internal class MlsApplicationMessages(
             return@channelFlow
         }
         val key = key(userId, conversationId.value)
+        val retryPending = MutableStateFlow(false)
         launch {
             windows.map { it[key] }.filterNotNull().distinctUntilChanged().collect { window ->
                 if (owner.userId.value == userId) send(AppResult.Success(
@@ -981,22 +999,41 @@ internal class MlsApplicationMessages(
             throw cancelled
         } catch (_: Exception) {
             log.w { "MLS timeline unavailable: local protected history could not be opened" }
+            retryPending.value = true
             send(AppResult.Failure(MessageError.DecryptionFailed))
         }
-        combine(changes.onStart { emit(Unit) }, isOnline) { _, online -> online }.collect { online ->
+        // A Commit broadcast can arrive BEFORE the target accepts its Welcome. Realtime does
+        // not emit again when the local native join finishes, and server activation may follow
+        // later. Retry only a failing *open* timeline while subscribed; a good chat does not
+        // poll the relay or reread its ratchet. Reconnect/sign-out still use the existing flow.
+        val recovery = flow {
+            while (currentCoroutineContext().isActive) {
+                delay(15.seconds)
+                if (retryPending.value) emit(Unit)
+            }
+        }
+        val joinedLocally = nativeJoins.filter { it == (userId to conversationId.value) }.map { Unit }
+        combine(
+            merge(changes.onStart { emit(Unit) }, joinedLocally, recovery),
+            isOnline,
+        ) { _, online -> online }.collect { online ->
             if (!online || owner.userId.value != userId) return@collect
             try {
                 lockFor(userId, conversationId.value).withLock {
                     synchronize(userId, conversationId.value)
                     refresh(userId, conversationId.value)
                 }
+                retryPending.value = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: MlsContentRejected) {
+                retryPending.value = true
                 send(AppResult.Failure(MessageError.DecryptionFailed))
             } catch (_: MlsServerOrderRejected) {
+                retryPending.value = true
                 send(AppResult.Failure(MessageError.DecryptionFailed))
             } catch (error: Exception) {
+                retryPending.value = true
                 val failure = error.toRemoteFailure()
                 log.w { "MLS timeline sync failed: ${when (failure) {
                     RemoteFailure.Network -> "relay transport"

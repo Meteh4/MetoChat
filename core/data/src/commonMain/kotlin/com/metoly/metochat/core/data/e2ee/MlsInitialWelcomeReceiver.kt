@@ -18,6 +18,7 @@ internal class MlsInitialWelcomeReceiver(
     private val remote: MlsInitialWelcomeRemoteDataSource,
     private val native: MlsNativeInitialGroupStore,
     private val owner: LocalDataOwner,
+    private val onNativeGroupJoined: (ownerId: String, conversationId: String) -> Unit = { _, _ -> },
 ) {
     suspend fun receive(conversationId: String, recipientDeviceId: String): MlsInitialJoinOutcome {
         val userId = owner.userId.value ?: return MlsInitialJoinOutcome.SessionChanged
@@ -102,6 +103,8 @@ internal class MlsInitialWelcomeReceiver(
         }
         if (owner.userId.value != userId) return MlsInitialJoinOutcome.SessionChanged
         if (!joined) return MlsInitialJoinOutcome.NativeRejected
+        // This is a local refresh hint, never authorization to show a server preview.
+        onNativeGroupJoined(userId, conversationId)
         val acknowledged = try {
             remote.acknowledge(envelope.conversationId, envelope.bootstrapId, recipientDeviceId)
         } catch (cancelled: CancellationException) {

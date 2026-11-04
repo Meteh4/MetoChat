@@ -31,6 +31,24 @@ internal class MlsInitialWelcomeReceiverTest {
     }
 
     @Test
+    fun localJoinHintRequiresNativeSuccessEvenIfItsServerReceiptIsPending() = runTest {
+        remote.fetched = bobWelcome
+        val joins = mutableListOf<Pair<String, String>>()
+        val receiverWithHint = MlsInitialWelcomeReceiver(remote, native, owner,
+            onNativeGroupJoined = { user, conversation -> joins += user to conversation })
+        native.joined = false
+        assertEquals(MlsInitialJoinOutcome.NativeRejected,
+            receiverWithHint.receive(fixture.conversation, fixture.bobDevice))
+        assertEquals(emptyList(), joins)
+
+        native.joined = true
+        remote.rejectAck = true
+        assertEquals(MlsInitialJoinOutcome.ReceiptPending(fixture.conversation),
+            receiverWithHint.receive(fixture.conversation, fixture.bobDevice))
+        assertEquals(listOf(fixture.bob to fixture.conversation), joins)
+    }
+
+    @Test
     fun lostReceiptNeverErasesNativeGroupAndIsRetriedExactly() = runTest {
         remote.fetched = bobWelcome
         remote.rejectAck = true

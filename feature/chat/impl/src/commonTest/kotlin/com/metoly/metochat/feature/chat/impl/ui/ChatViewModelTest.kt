@@ -376,6 +376,51 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aColdMlsFailureShowsAnErrorInsteadOfLoadingAndClearsOnlyOnSuccess() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.timeline.emit(AppResult.Failure(MessageError.DecryptionFailed))
+        val (viewModel, _) = createViewModel(forceProductRouting = true)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.isLoading)
+        assertEquals(MessageError.DecryptionFailed, viewModel.state.value.timelineError)
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.items.isEmpty())
+
+        // A later native-authenticated repository success, not a relay preview, opens the list.
+        messages.timeline.emit(timeline(message(1)))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.timelineError)
+        assertFalse(viewModel.state.value.isLoading)
+        assertEquals(1, viewModel.state.value.items.filterIsInstance<MessageItemUi>().size)
+    }
+
+    @Test
+    fun failedRefreshKeepsPreviouslyOpenedMessagesAndDeduplicatesRetryToasts() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        advanceUntilIdle()
+        val good = viewModel.state.value.items
+        assertTrue(good.isNotEmpty())
+
+        messages.timeline.emit(AppResult.Failure(MessageError.Network))
+        advanceUntilIdle()
+        assertEquals(good, viewModel.state.value.items)
+        assertEquals(MessageError.Network, viewModel.state.value.timelineError)
+        assertFalse(viewModel.state.value.isLoading)
+        messages.timeline.emit(AppResult.Failure(MessageError.Network))
+        advanceUntilIdle()
+        assertEquals(1, effects.count { it == ChatEffect.ShowMessageError(MessageError.Network) })
+
+        messages.timeline.emit(timeline(message(2), message(1)))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.timelineError)
+        assertEquals(2, viewModel.state.value.items.filterIsInstance<MessageItemUi>().size)
+    }
+
+    @Test
     fun comingBackAfterThePauseKeepsTheMessagesWithoutALoadingFlash() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel(collectState = false)
         val screen = backgroundScope.launch { viewModel.state.collect {} }

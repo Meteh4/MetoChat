@@ -128,6 +128,8 @@ internal data class ChatSecurityUi(
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
+ * @property timelineError the latest failed timeline read; never treat it as an empty chat or
+ *   keep the initial loading placeholder on screen indefinitely.
  * @property items newest first.
  * @property attachments picked files that go out with the next send.
  * @property mentionCandidates the other members of this group, for the composer's `@` picker
@@ -174,6 +176,7 @@ internal data class ChatUiState(
     val isPeerTyping: Boolean = false,
     val isUnavailable: Boolean = false,
     val isLoading: Boolean = true,
+    val timelineError: MessageError? = null,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,

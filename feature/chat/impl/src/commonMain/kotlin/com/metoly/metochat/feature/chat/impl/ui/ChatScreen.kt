@@ -90,6 +90,7 @@ import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -164,6 +165,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_waiting
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_empty_on_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
@@ -184,6 +187,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_imported
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
+import com.metoly.metochat.feature.chat.impl.resources.chat_timeline_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_unread_badge_overflow
 import io.github.vinceglb.filekit.FileKit
@@ -770,6 +774,15 @@ internal fun ChatScreen(
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
                             state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
+                            state.items.isEmpty() && state.timelineError != null -> CenteredMessage(
+                                stringResource(when {
+                                    state.timelineError == MessageError.Network -> Res.string.chat_error_network
+                                    state.timelineError == MessageError.SessionExpired -> Res.string.chat_error_session_expired
+                                    state.isNativeMls && state.timelineError == MessageError.DecryptionFailed ->
+                                        Res.string.chat_mls_device_waiting
+                                    else -> Res.string.chat_timeline_unavailable
+                                }),
+                            )
                             state.isLoading -> MessageListPlaceholder(
                                 topInset = topBarInset,
                                 bottomInset = composerInset,
@@ -801,7 +814,10 @@ internal fun ChatScreen(
                                     )
                                 }
                                 if (state.items.isEmpty() && !state.isPeerTyping) {
-                                    CenteredMessage(stringResource(Res.string.chat_empty))
+                                    CenteredMessage(stringResource(
+                                        if (state.isNativeMls) Res.string.chat_mls_empty_on_device
+                                        else Res.string.chat_empty,
+                                    ))
                                 }
                             }
                         }

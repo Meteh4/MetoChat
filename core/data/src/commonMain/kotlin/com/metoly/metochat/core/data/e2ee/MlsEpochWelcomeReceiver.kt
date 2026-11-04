@@ -17,6 +17,7 @@ internal class MlsEpochWelcomeReceiver(
     private val remote: MlsEpochCommitRemoteDataSource,
     private val native: MlsNativeEpochWelcomeStore,
     private val owner: LocalDataOwner,
+    private val onNativeGroupJoined: (ownerId: String, conversationId: String) -> Unit = { _, _ -> },
 ) {
     suspend fun synchronize(ownerId: String, recipientDeviceId: String): Boolean {
         if (owner.userId.value != ownerId || recipientDeviceId.isBlank()) return false
@@ -129,6 +130,9 @@ internal class MlsEpochWelcomeReceiver(
                     failedReceipts += receipt
                     continue
                 }
+                // Notify the open timeline only after native persisted the exact join/receipt.
+                // The timeline still verifies the live epoch and signed roster before reading.
+                onNativeGroupJoined(ownerId, row.conversationId)
                 val acked = try {
                     remote.acknowledgeWelcome(row.conversationId, row.commitId, recipientDeviceId)
                 } catch (cancelled: CancellationException) {

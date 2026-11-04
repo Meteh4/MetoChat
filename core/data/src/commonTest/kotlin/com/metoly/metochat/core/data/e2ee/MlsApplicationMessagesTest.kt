@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -123,6 +124,46 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun aMissingNativeWelcomeRetriesUntilTheLocalGroupJoinsWithoutAnotherServerSignal() = runTest {
+        native.localGroup = false
+        val results = watch(service())
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it == AppResult.Failure(MessageError.DecryptionFailed) },
+            "A fresh installation must not show relay ciphertext as a loaded timeline")
+
+        // The earlier Commit signal arrived before native accepted the successor Welcome.
+        // Neither a new message nor an app restart should be needed to refresh this chat.
+        native.localGroup = true
+        advanceTimeBy(14_999)
+        runCurrent()
+        assertTrue(results.none { it is AppResult.Success })
+        advanceTimeBy(1)
+        runCurrent()
+        val opened = assertIs<AppResult.Success<MessageTimeline>>(results.last())
+        assertTrue(opened.data.isLoaded)
+        assertTrue(opened.data.messages.isEmpty(), "Joining never fabricates pre-join history")
+    }
+
+    @Test
+    fun durableNativeJoinWakesOnlyTheOwningOpenChatWithoutWaitingForARetryTick() = runTest {
+        native.localGroup = false
+        val service = service()
+        val results = watch(service)
+        assertTrue(results.any { it is AppResult.Failure })
+        native.localGroup = true
+        service.nativeGroupJoined(bob, conversation)
+        service.nativeGroupJoined(alice, "44444444-4444-4444-4444-444444444444")
+        runCurrent()
+        assertTrue(results.none { it is AppResult.Success }, "Unrelated hints are never access grants")
+
+        service.nativeGroupJoined(alice, conversation)
+        runCurrent()
+        val opened = assertIs<AppResult.Success<MessageTimeline>>(results.last())
+        assertTrue(opened.data.isLoaded)
+        assertTrue(opened.data.messages.isEmpty())
+    }
 
     @Test
     fun visibleNativeMessageCarriesExactRelayOrderWithoutInventingOneForOldAck() {

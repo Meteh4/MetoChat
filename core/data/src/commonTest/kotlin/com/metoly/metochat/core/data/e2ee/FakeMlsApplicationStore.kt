@@ -175,7 +175,7 @@ internal class FakeMlsApplicationStore(
     override suspend fun history(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage> {
-        check(ownerId == userId)
+        check(hasLocalGroup(ownerId, conversationId) && limit in 1..100)
         return history.values.asSequence().filter { it.conversationId == conversationId && !it.isHidden }
             .filter { before == null || it.createdAt < before.createdAt ||
                 it.createdAt == before.createdAt && it.messageId < before.messageId }

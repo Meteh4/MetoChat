@@ -263,8 +263,15 @@ public val dataModule: Module = module {
         val activation = native?.let { store ->
             MlsInitialActivation(welcome = get(), application = get(), native = store, owner = get())
         }
+        // Both Welcome receivers wake the SAME native timeline after a durable local join.
+        // The hint cannot bypass that timeline's signed-roster/live-epoch checks.
+        val pendingMessages = native?.let { get<MlsApplicationRuntime>().messages }
+        val joinedLocally: (String, String) -> Unit = { userId, conversationId ->
+            pendingMessages?.nativeGroupJoined(userId, conversationId)
+        }
         val initialReceiver = native?.let { store ->
-            MlsInitialWelcomeReceiver(remote = get(), native = store, owner = get())
+            MlsInitialWelcomeReceiver(remote = get(), native = store, owner = get(),
+                onNativeGroupJoined = joinedLocally)
         }
         val provisioner = MlsConversationProvisioner(
             creation = get(),
@@ -284,7 +291,6 @@ public val dataModule: Module = module {
             // Share the exact per-chat receiver/lock with the open timeline. A closed chat can
             // ACK a durable native Commit; the author retries activation on every foreground
             // tick. New device-only Commits use the same protected outbox and membership guard.
-            val pendingMessages = get<MlsApplicationRuntime>().messages
             val autoDevices = pendingMessages?.let { messages ->
                 // Opening a chat from a notification/deep link can bypass a paginated list;
                 // the foreground worker must still reconcile its owner-bound local group.
@@ -324,6 +330,7 @@ public val dataModule: Module = module {
                 epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
                     ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
                         remote = get(), native = store, owner = get(),
+                        onNativeGroupJoined = joinedLocally,
                     ) },
             ).start(get(named(APPLICATION_SCOPE)))
         }

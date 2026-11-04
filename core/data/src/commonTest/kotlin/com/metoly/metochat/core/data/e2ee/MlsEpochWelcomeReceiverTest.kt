@@ -48,12 +48,15 @@ internal class MlsEpochWelcomeReceiverTest {
     @Test
     fun ackOccursOnlyAfterNativeJoinAndLostServerAckRetriesDurableReceipt() = runTest {
         remote.rows += row()
-        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        val joins = mutableListOf<Pair<String, String>>()
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner,
+            onNativeGroupJoined = { user, chat -> joins += user to chat })
         remote.failAck = true
         assertFalse(receiver.synchronize(bob, device))
         assertEquals(listOf(commit), native.stored)
         assertEquals(listOf(MlsRotationReceipt(conversation, commit)), native.pending)
         assertEquals(emptyList(), remote.acked)
+        assertEquals(listOf(bob to conversation), joins)
         remote.failAck = false
         assertTrue(receiver.synchronize(bob, device))
         assertEquals(listOf(commit), native.stored) // Never creates a second group.
@@ -61,6 +64,7 @@ internal class MlsEpochWelcomeReceiverTest {
         assertEquals(emptyList(), native.pending)
         assertTrue(receiver.synchronize(bob, device))
         assertEquals(listOf(commit), remote.acked) // Exact native replay does not re-ACK.
+        assertEquals(listOf(bob to conversation), joins) // No duplicate join hint on ACK retry.
     }
 
     @Test

@@ -417,11 +417,22 @@ internal class ChatViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationState.Loading)
 
+    // A failed MLS read must remain visible until an authenticated timeline succeeds. Toasts
+    // alone are transient and leave a cold installation on its loading placeholder forever.
+    private val timelineError = MutableStateFlow<MessageError?>(null)
     private val timeline: SharedFlow<MessageTimeline> = flow {
         useCases.observeMessages(conversationId).collect { result ->
             when (result) {
-                is AppResult.Success -> emit(result.data)
-                is AppResult.Failure -> _effects.send(ChatEffect.ShowMessageError(result.error))
+                is AppResult.Success -> {
+                    timelineError.value = null
+                    emit(result.data)
+                }
+                is AppResult.Failure -> {
+                    if (timelineError.value != result.error) {
+                        _effects.trySend(ChatEffect.ShowMessageError(result.error))
+                    }
+                    timelineError.value = result.error
+                }
             }
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
@@ -557,13 +568,15 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .onStart { emit(false) }
 
+    private val messageView = combine(messages, timelineError) { content, error -> content to error }
+
     val state: StateFlow<ChatUiState> = combine(
         conversation,
-        messages,
+        messageView,
         presenceHeader,
         isPeerTyping,
         screen,
-    ) { conversation, messages, (presenceStatus, onlineUsers), typing, screen ->
+    ) { conversation, (messages, timelineError), (presenceStatus, onlineUsers), typing, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
@@ -578,7 +591,9 @@ internal class ChatViewModel(
             peerPresenceStatus = presenceStatus,
             isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
-            isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
+            isLoading = !messages.isLoaded && empty && timelineError == null &&
+                conversation !is ConversationState.Unavailable,
+            timelineError = timelineError,
             items = messages.items,
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,

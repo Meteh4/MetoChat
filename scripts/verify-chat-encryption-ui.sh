@@ -35,13 +35,25 @@ class ChatEncryptionUiTest(unittest.TestCase):
 
     def test_lock_remains_conditional_on_chat_encryption(self):
         self.assertIn("isEncrypted = state.isEncrypted", screen)
-        self.assertIn("isVerified = state.security?.isVerified == true", screen)
+        self.assertIn("isNativeMls = state.isNativeMls", screen)
+        self.assertNotIn("isVerified = state.security?.isVerified == true", screen)
         self.assertRegex(
             top_bar,
             r"if\s*\(isEncrypted\)\s*\{[\s\S]*?painter\s*=\s*painterResource\(MetoIcons\.Lock\)",
         )
-        self.assertIn("Res.string.chat_e2ee_verified", top_bar)
-        self.assertIn("Res.string.chat_e2ee_unverified", top_bar)
+        self.assertIn("Res.string.chat_e2ee_encrypted", top_bar)
+        self.assertIn("if (isNativeMls && !isEncrypted)", top_bar)
+        self.assertIn("Res.string.chat_mls_session_not_ready", top_bar)
+        self.assertNotIn("Res.string.chat_e2ee_verified", top_bar)
+        self.assertNotIn("Res.string.chat_e2ee_unverified", top_bar)
+
+    def test_cold_timeline_error_precedes_the_loading_placeholder(self):
+        self.assertIn("state.items.isEmpty() && state.timelineError != null -> CenteredMessage", screen)
+        self.assertLess(
+            screen.index("state.items.isEmpty() && state.timelineError != null -> CenteredMessage"),
+            screen.index("state.isLoading -> MessageListPlaceholder"),
+        )
+        self.assertIn("Res.string.chat_mls_device_waiting", screen)
 
     def test_message_list_still_reserves_the_composer_height(self):
         self.assertIn("bottomInset = composerInset", screen)

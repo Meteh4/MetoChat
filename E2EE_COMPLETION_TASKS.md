@@ -719,6 +719,25 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       per-installation RPC and KMP tests are written; the SQL suite passed and the migrations are
       on the linked dev project, but Kotlin compilation, real device catch-up and T11 acceptance
       are still outstanding.
+    - [x] **Code written (2026-11-04; Kotlin tests NOT run):** a cold MLS timeline failure now
+      leaves the indefinite loading placeholder for a persistent error without drawing relay
+      ciphertext or labelling an unavailable group an empty chat. A previously opened local page
+      remains visible on transient read failure, repeated failures do not queue identical toasts,
+      and only a successful protected timeline clears the error. An active failed MLS read retries
+      every 15 seconds while subscribed; native initial/successor Welcome acceptance additionally
+      wakes its exact owner/chat immediately after a durable join. The existing foreground device
+      reconciler remains the only path to a signed add-device Commit. Regression tests were added
+      for missing native group, eventual join, owner/chat isolation and ACK retry; syntax/XML
+      checks passed, but no Java/Kotlin toolchain is installed here to compile or run them.
+      The linked development database shows two chats whose signed rosters include the old
+      desktop but not the newly enrolled iOS installation, despite complete directory rows and
+      available KeyPackages. Neither chat has an activated add-device Commit or successor Welcome.
+      This does NOT prove any old installation has run reconciliation after the iOS login, nor
+      that this device can open messages after joining. No migration or live data was changed.
+    - [ ] Validate a real old-device foreground reconciliation, successor Welcome/receipts,
+      activation and iOS post-join encrypted message read. A new device cannot decrypt pre-join
+      ciphertext without an explicitly designed, authenticated encrypted history transfer;
+      such a transfer is NOT implemented and must not be inferred from successful enrolment.
 - [ ] **T12 — Make every client content feature use the protected path.** Encrypt text,
       replies/quotes, edits, forwards, reactions, polls, locations, stickers, system/user-generated
       events, group titles/photos, and relevant metadata before transmission; preserve correct read
