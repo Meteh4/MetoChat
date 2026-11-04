@@ -10,7 +10,7 @@ import UIKit
 enum WidgetSnapshotStore {
 
     // Keep in sync with WidgetContract.APP_GROUP_ID / IosWidgetSnapshotSink (ADR 0049 §2).
-    static let appGroup = "group.com.metoly.metochat"
+    static let appGroup = "group.com.metoly.metochat.Metochat"
     private static let directory = "metochat_widgets"
     private static let snapshotFile = "snapshot.json"
     private static let avatarsDirectory = "avatars"

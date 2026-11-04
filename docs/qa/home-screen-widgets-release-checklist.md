@@ -15,7 +15,7 @@ release evidence. `scripts/verify-widgets.sh` is a toolchain-free structural che
 - [ ] `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64`
 - [ ] `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 16' build`
 - [ ] Archive the signed iOS app **including the `WidgetExtension.appex`** and confirm the App Group
-      entitlement (`group.com.metoly.metochat`) is present on both the app and the extension.
+      entitlement (`group.com.metoly.metochat.Metochat`) is present on both the app and the extension.
 - [ ] `bash scripts/verify-widgets.sh` passes.
 - [ ] `git diff --check` is clean.
 

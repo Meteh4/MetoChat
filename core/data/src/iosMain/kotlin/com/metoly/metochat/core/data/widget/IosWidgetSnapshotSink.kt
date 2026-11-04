@@ -13,7 +13,7 @@ import platform.Foundation.*
 
 /**
  * iOS side of the widget snapshot (ADR 0049 §2). The JSON snapshot and the Base64 avatar files are
- * written into the App Group container (`group.com.metoly.metochat`) that the app and the WidgetKit
+ * written into the App Group container (`group.com.metoly.metochat.Metochat`) that the app and the WidgetKit
  * extension share — the same container the Share Extension already uses.
  *
  * All writes use `NSString.writeToFile(..., atomically = true)`, so a widget never reads a
