@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -66,7 +67,7 @@ private fun MetoFilterChipPreviewContent() {
             Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                 val sectionColors = MetoFilterChipDefaults.colors(
                     selectedColor = MetoSettingColors.Storage,
-                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContentColor = lerp(MetoSettingColors.Storage, MaterialTheme.colorScheme.onSurface, 0.55f),
                 )
                 MetoFilterChip(selected = true, onClick = {}, colors = sectionColors, icon = MetoIcons.Storage) {
                     Text("Storage")

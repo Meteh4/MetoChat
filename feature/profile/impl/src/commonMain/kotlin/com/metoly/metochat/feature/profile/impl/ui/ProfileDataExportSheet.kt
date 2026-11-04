@@ -196,16 +196,22 @@ internal fun ProfileDataExportSheetContent(
                 title = stringResource(Res.string.profile_data_export_delivery_in_app_title),
                 icon = MetoIcons.Download,
                 tint = ProfileSectionColors.Account,
+                titleColor = if (inAppSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.Account)
+                    else MaterialTheme.colorScheme.onSurface,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_in_app_subtitle),
                 enabled = optionsEnabled,
                 selected = inAppSelected,
+                selectedColor = ProfileSectionColors.Account,
                 role = Role.RadioButton,
                 onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.IN_APP)) },
                 trailing = {
                     MetoRadioButton(
                         selected = inAppSelected,
                         onClick = null,
-                        colors = MetoRadioButtonDefaults.colors(selectedColor = ProfileSectionColors.Account),
+                        colors = MetoRadioButtonDefaults.colors(
+                            selectedColor = ProfileSectionColors.Account,
+                            dotColor = ProfileSectionColors.onAccent(ProfileSectionColors.Account),
+                        ),
                     )
                 },
             )
@@ -214,16 +220,22 @@ internal fun ProfileDataExportSheetContent(
                 title = stringResource(Res.string.profile_data_export_delivery_email_title),
                 icon = MetoIcons.Mail,
                 tint = ProfileSectionColors.Account,
+                titleColor = if (emailSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.Account)
+                    else MaterialTheme.colorScheme.onSurface,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_email_subtitle),
                 enabled = optionsEnabled,
                 selected = emailSelected,
+                selectedColor = ProfileSectionColors.Account,
                 role = Role.RadioButton,
                 onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.EMAIL)) },
                 trailing = {
                     MetoRadioButton(
                         selected = emailSelected,
                         onClick = null,
-                        colors = MetoRadioButtonDefaults.colors(selectedColor = ProfileSectionColors.Account),
+                        colors = MetoRadioButtonDefaults.colors(
+                            selectedColor = ProfileSectionColors.Account,
+                            dotColor = ProfileSectionColors.onAccent(ProfileSectionColors.Account),
+                        ),
                     )
                 },
             )
@@ -463,9 +475,10 @@ private fun DataExportJobStatusCard(
                         LinearProgressIndicator(
                             progress = { downloadProgress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
+                            color = ProfileSectionColors.Account,
                         )
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ProfileSectionColors.Account)
                     }
                 }
 

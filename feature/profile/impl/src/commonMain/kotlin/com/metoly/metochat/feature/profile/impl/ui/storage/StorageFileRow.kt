@@ -75,7 +75,10 @@ internal fun StorageFileRow(
             MetoCheckbox(
                 checked = isSelected,
                 onCheckedChange = { onToggle() },
-                colors = MetoCheckboxDefaults.colors(checkedColor = ProfileSectionColors.App),
+                colors = MetoCheckboxDefaults.colors(
+                    checkedColor = ProfileSectionColors.App,
+                    checkmarkColor = ProfileSectionColors.onAccent(ProfileSectionColors.App),
+                ),
             )
         } else {
             KindBadge(file.kind)
@@ -85,6 +88,7 @@ internal fun StorageFileRow(
             Text(
                 text = file.fileName,
                 style = MaterialTheme.typography.titleSmall,
+                color = if (isSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.App) else colors.onSurface,
                 maxLines = 1,
                 // Keeps the extension visible: "Midnight Jazz…Session.mp3".
                 overflow = TextOverflow.MiddleEllipsis,

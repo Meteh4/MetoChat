@@ -82,18 +82,23 @@ private const val GLOW_ANIMATION_MILLIS = 220
 private val DEFAULT_GLOW_RADIUS = 10.dp
 
 /**
- * Glow modifier shared by the Meto outlined text fields: primary (or error) neon that fades in
- * while the field is focused.
+ * Glow modifier shared by Meto outlined fields: use the section focus color when supplied,
+ * otherwise the theme primary. Error always takes precedence while focused.
  */
 @Composable
 internal fun rememberFieldGlowModifier(
     interactionSource: InteractionSource,
     shape: Shape,
     isError: Boolean,
+    focusedColor: Color? = null,
 ): Modifier {
     val strength = rememberFocusGlowStrength(interactionSource)
     val colors = MaterialTheme.colorScheme
-    val color = if (isError) colors.error else colors.primary
+    val color = fieldGlowColor(isError, focusedColor, colors.primary, colors.error)
     val topInset = outlinedLabelTopInset()
     return Modifier.neonGlow(shape = shape, color = color, strength = { strength.value }, topInset = topInset)
 }
+
+/** Error overrides a section's focus accent; untouched fields retain the theme primary. */
+internal fun fieldGlowColor(isError: Boolean, focusedColor: Color?, primary: Color, error: Color): Color =
+    if (isError) error else focusedColor ?: primary

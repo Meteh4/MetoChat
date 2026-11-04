@@ -166,6 +166,7 @@ private fun BlockedUserRow(
                     CircularProgressIndicator(
                         modifier = Modifier.size(ProgressSize),
                         strokeWidth = MetoSpacing.xxs,
+                        color = ProfileSectionColors.Security,
                     )
                 } else {
                     val description = stringResource(Res.string.profile_blocked_action_unblock_cd, user.name)
