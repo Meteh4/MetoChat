@@ -50,9 +50,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 
@@ -346,6 +349,73 @@ internal class OfflineFirstGroupCreationSecurityTest {
         ).data
         assertEquals("opened group line", page.items.single().lastMessage?.text)
         assertEquals("untrusted server title", cached.get(chatId.value)?.lastMessageText)
+    }
+
+    @Test
+    fun nativeWelcomeReopensTheGroupListWithoutARealtimeSignalOrPlaintextCache() = runTest {
+        network.isOnline.value = false
+        cached.store(chatId.value, activityMicros = 1_000, kind = "group")
+        routingRemote.protectedConversations += chatId.value
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+            .apply { localGroup = false }
+        val relay = FakeMlsApplicationRemote(userId, "test-group")
+        val cannotSend: suspend (String, String) -> Boolean = { _, _ -> false }
+        val messages = MlsApplicationMessages(
+            native = native, remote = relay,
+            delivery = MlsApplicationDelivery(native, relay, owner, cannotSend),
+            owner = owner, applicationScope = backgroundScope,
+            verifiedForSend = cannotSend, installationId = { "test-device" },
+        )
+        val repo = repository(native, nativeOpener(native), mlsMessages = messages)
+        val observed = mutableListOf<PagedList<ConversationPreview>>()
+        backgroundScope.launch {
+            repo.observeGroups().collect { if (it is AppResult.Success) observed += it.data }
+        }
+        runCurrent()
+        assertNull(observed.last().items.single().title)
+
+        // The authenticated title is staged only after a durable native join. Neither the
+        // server row nor Room emits a change; the ACK itself also sends no Realtime signal.
+        native.localGroup = true
+        addNativeTitle(native, chatId.value, 0, "Recipient's private group")
+        messages.nativeGroupJoined(userId, chatId.value)
+        runCurrent()
+        assertEquals("Recipient's private group", observed.last().items.single().title)
+        assertNull(cached.get(chatId.value)?.title)
+    }
+
+    @Test
+    fun nativeWelcomeFetchesAMissedGroupRowWithoutWaitingForAnotherMessage() = runTest {
+        val pages = GroupPages(emptyList())
+        val native = FakeMlsApplicationStore(userId, "test-device", "test-group")
+            .apply { localGroup = false }
+        val relay = FakeMlsApplicationRemote(userId, "test-group")
+        val cannotSend: suspend (String, String) -> Boolean = { _, _ -> false }
+        val messages = MlsApplicationMessages(
+            native = native, remote = relay,
+            delivery = MlsApplicationDelivery(native, relay, owner, cannotSend),
+            owner = owner, applicationScope = backgroundScope,
+            verifiedForSend = cannotSend, installationId = { "test-device" },
+        )
+        val repo = repository(native, nativeOpener(native), pages, mlsMessages = messages)
+        val observed = mutableListOf<PagedList<ConversationPreview>>()
+        backgroundScope.launch {
+            repo.observeGroups().collect { if (it is AppResult.Success) observed += it.data }
+        }
+        runCurrent()
+        assertEquals(1, pages.requests.size)
+        assertTrue(observed.last().items.isEmpty())
+
+        // The server created the group but its Realtime broadcast was missed. The native
+        // Welcome is durable: refresh server membership while opening only native metadata.
+        pages.rows = listOf(groupRow(0, "Forged server name"))
+        native.localGroup = true
+        addNativeTitle(native, groupId(0), 0, "Private joined name")
+        messages.nativeGroupJoined(userId, groupId(0))
+        runCurrent()
+        assertEquals(2, pages.requests.size)
+        assertEquals("Private joined name", observed.last().items.single().title)
+        assertNull(cached.get(groupId(0))?.title)
     }
 
     @Test
@@ -714,7 +784,7 @@ internal class OfflineFirstGroupCreationSecurityTest {
         conversationTitle = title,
     )
 
-    private class GroupPages(private val rows: List<ConversationPreviewDto>) : GroupRemoteDataSource by NoGroupRemote() {
+    private class GroupPages(var rows: List<ConversationPreviewDto>) : GroupRemoteDataSource by NoGroupRemote() {
         val requests = mutableListOf<ConversationCursorDto?>()
         var afterFetch: (() -> Unit)? = null
 

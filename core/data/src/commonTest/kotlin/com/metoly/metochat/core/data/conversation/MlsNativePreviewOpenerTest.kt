@@ -288,6 +288,37 @@ internal class MlsNativePreviewOpenerTest {
     }
 
     @Test
+    fun failedCatchUpRetainsOnlyPreviouslyAuthenticatedGroupTitleAndPreview() = runTest {
+        completed(MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Private local title",
+        )), senderWasGroupAdmin = true)
+        val textId = "77777777-7777-7777-7777-777777777777"
+        val textClient = "88888888-8888-8888-8888-888888888888"
+        val text = remote.row(textId, textClient, chat, peer,
+            createdAt = Instant.fromEpochSeconds(date.epochSeconds + 1), deliveryOrder = 2)
+        native.incomingContent[textId] = SealedContent.encodeMls(
+            MessageContent.Text("Completed protected message"), SealedContent.Context(chat, textClient))
+        native.stage(me, text)
+        native.complete(me, text)
+        val source = preview(ConversationKind.Group).copy(title = "Untrusted server title",
+            groupPhotoPath = "relay/untrusted.png")
+        val opened = opener(catchUp = { error("relay unavailable") }).open(source)
+        assertEquals("Private local title", opened.title)
+        assertEquals("Completed protected message", opened.lastMessage?.text)
+        assertNull(opened.groupPhotoPath)
+        assertNull(opened.groupPhotoInline)
+    }
+
+    @Test
+    fun failedCatchUpRetainsCompletedDirectMessageButNotServerPreview() = runTest {
+        completed()
+        assertEquals("Opened only locally second line",
+            opener(catchUp = { error("relay unavailable") }).open(preview()).lastMessage?.text)
+        native.hideForMe(me, chat, listOf(id))
+        assertNull(opener(catchUp = { error("relay unavailable") }).open(preview()).lastMessage)
+    }
+
+    @Test
     fun aNewWireIsCompletedByTheSharedReceiverBeforeTheInboxPreviewOpens() = runTest {
         val row = remote.row(id, client, chat, peer, createdAt = date)
         remote.rows += row

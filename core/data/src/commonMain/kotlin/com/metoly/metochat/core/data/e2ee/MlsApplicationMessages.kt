@@ -93,6 +93,15 @@ internal sealed interface MlsTextSendOutcome {
 
 private class MlsServerOrderRejected : Exception("MLS feed cursor moved backwards or repeated")
 
+/** Report only a known numeric FFI status. Native exception messages, JSON, IDs and wires can
+ * carry private data from a faulty bridge and must never be forwarded to device logs. */
+private val NATIVE_STATUS = Regex("^(?:iOS )?MLS native status ([0-9]{1,2})$")
+internal fun safeMlsNativeStatus(error: Throwable): String {
+    val code = NATIVE_STATUS.matchEntire(error.message.orEmpty())
+        ?.groupValues?.get(1)?.toIntOrNull()
+    return if (code != null && code in 1..12) "native status $code" else "unclassified native failure"
+}
+
 /** A native vault/relay refusal is not evidence that the device lost its network connection. */
 internal fun mlsTimelineError(failure: RemoteFailure): MessageError = when (failure) {
     RemoteFailure.Network -> MessageError.Network
@@ -183,14 +192,23 @@ internal class MlsApplicationMessages(
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
     /** AEAD-opened, read-only history; owner-scoped memory only, never the native ratchet. */
     private val recoveredViews = MutableStateFlow<Map<String, List<Message>>>(emptyMap())
-    /** Best-effort local hint; the bounded failed-read retry covers a missed subscription. */
-    private val nativeJoins = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    /** Retain only the newest hint so a Welcome racing a list subscription cannot leave its
+     * preview blank. Every listener still reopens the owner-bound native group; replayed hints
+     * grant no MLS membership, read authorization or send permission. */
+    private val nativeJoins = MutableSharedFlow<Pair<String, String>>(replay = 1, extraBufferCapacity = 8)
 
     /** Only a native Welcome receiver calls this after a durable owner-bound group join.
      * A hint can trigger a read, never grant MLS membership or make a relay row renderable. */
     fun nativeGroupJoined(userId: String, conversationId: String) {
         if (owner.userId.value == userId) nativeJoins.tryEmit(userId to conversationId)
     }
+
+    /** Reproject local list/header previews after a durable Welcome. The server's initial ACK
+     * emits no conversation-change signal; this hint is not MLS membership or a read permit.
+     * A cold subscription always opens the actual native store instead of trusting a replay. */
+    fun nativeJoinChanges(userId: String): Flow<String> = nativeJoins
+        .filter { (ownerId, _) -> ownerId == userId && owner.userId.value == userId }
+        .map { (_, conversationId) -> conversationId }
 
     /** ID→chat routing from authenticated native star pages, not Room or a server star RPC. */
     private val starredIndex = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -969,8 +987,8 @@ internal class MlsApplicationMessages(
             lockFor(userId, conversationId.value).withLock { refresh(userId, conversationId.value) }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            log.w { "MLS timeline unavailable: local protected history could not be opened" }
+        } catch (error: Exception) {
+            log.w { "MLS local history unavailable on open: ${safeMlsNativeStatus(error)}" }
             retryPending.value = true
             if (recoveredViews.value[key].isNullOrEmpty()) {
                 send(AppResult.Failure(MessageError.DecryptionFailed))
@@ -2454,7 +2472,14 @@ internal class MlsApplicationMessages(
     }
 
     private suspend fun synchronize(userId: String, conversationId: String) {
-        var cursor = native.receiveCursor(userId, conversationId)
+        var cursor = try {
+            native.receiveCursor(userId, conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            log.w { "MLS native receive cursor unavailable: ${safeMlsNativeStatus(error)}" }
+            throw MlsContentRejected()
+        }
         if (cursor != null && (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank())) {
             throw MlsServerOrderRejected()
         }
@@ -2528,18 +2553,30 @@ internal class MlsApplicationMessages(
                     native.stage(userId, row)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    log.w { "MLS native receive stage rejected: ${safeMlsNativeStatus(error)}" }
                     throw MlsContentRejected()
                 }
-                validate(staged, row, conversationId)
+                try {
+                    validate(staged, row, conversationId)
+                } catch (_: MlsContentRejected) {
+                    log.w { "MLS staged application context rejected" }
+                    throw MlsContentRejected()
+                }
                 val completed = try {
                     native.complete(userId, row)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    log.w { "MLS native receive completion rejected: ${safeMlsNativeStatus(error)}" }
                     throw MlsContentRejected()
                 }
-                validate(completed, row, conversationId)
+                try {
+                    validate(completed, row, conversationId)
+                } catch (_: MlsContentRejected) {
+                    log.w { "MLS completed application context rejected" }
+                    throw MlsContentRejected()
+                }
                 if (!staged.content.contentEquals(completed.content)) throw MlsContentRejected()
                 cursor = next
             }

@@ -128,6 +128,30 @@ internal class MlsApplicationMessagesTest {
     )
 
     @Test
+    fun nativeJoinPreviewHintsAreOwnerBoundAndSurviveASubscriptionRace() = runTest {
+        val messages = service()
+        val hints = mutableListOf<String>()
+        backgroundScope.launch { messages.nativeJoinChanges(alice).collect { hints += it } }
+        runCurrent()
+        messages.nativeGroupJoined(bob, conversation)
+        messages.nativeGroupJoined(alice, conversation)
+        runCurrent()
+        assertEquals(listOf(conversation), hints)
+        // Only a hint is replayed. Consumers still reopen native membership and history.
+        val late = mutableListOf<String>()
+        backgroundScope.launch { messages.nativeJoinChanges(alice).collect { late += it } }
+        runCurrent()
+        assertEquals(listOf(conversation), late)
+
+        owner.userId.value = bob
+        messages.nativeGroupJoined(alice, "other-conversation")
+        messages.nativeGroupJoined(bob, conversation)
+        runCurrent()
+        assertEquals(listOf(conversation), hints)
+        assertEquals(listOf(conversation), late)
+    }
+
+    @Test
     fun anOpenRecipientJoinsItsPublishedWelcomeWithoutWaitingForTheSenderOrForegroundTick() = runTest {
         val fixture = MlsWelcomeTestFixture
         val recipientOwner = FakeLocalDataOwner(fixture.bob)
@@ -362,6 +386,20 @@ internal class MlsApplicationMessagesTest {
         native.incomingContent[badId] = text("20000000-0000-4000-8000-000000000313", "forged private text")
         assertNull(service.authenticatedPushMessage(conversation, badId, alice, 2, true))
         assertNull(service.authenticatedPushMessage(conversation, badId, alice, 2, false))
+    }
+
+    @Test
+    fun nativeReceiveDiagnosticsNeverIncludeExceptionDetailsOrCiphertext() {
+        assertEquals("native status 6", safeMlsNativeStatus(
+            IllegalStateException("iOS MLS native status 6")))
+        assertEquals("native status 11", safeMlsNativeStatus(
+            IllegalStateException("MLS native status 11")))
+        assertEquals("unclassified native failure", safeMlsNativeStatus(
+            IllegalStateException("MLS native status 6: private message body")))
+        assertEquals("unclassified native failure", safeMlsNativeStatus(
+            IllegalStateException("Database failed: private message body")))
+        assertEquals("unclassified native failure", safeMlsNativeStatus(
+            IllegalStateException("MLS native status 99")))
     }
 
     @Test

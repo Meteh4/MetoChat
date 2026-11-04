@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsCreationOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -96,6 +98,7 @@ internal class OfflineFirstConversationRepository(
     private val mlsProvisioner: MlsConversationProvisioner? = null,
     private val nativePreviews: MlsNativePreviewOpener? = null,
     private val mlsReadCommitListener: MlsReadCommitListener? = null,
+    private val mlsMessages: MlsApplicationMessages? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -207,9 +210,15 @@ internal class OfflineFirstConversationRepository(
             if (userId == null) {
                 emptyFlow()
             } else {
+                // An accepted native Welcome changes local preview eligibility without
+                // changing the server's cached metadata or broadcasting a conversation row.
+                val joinSignals = mlsMessages?.nativeJoinChanges(userId) ?: emptyFlow()
+                val joined = joinSignals.onStart { emit("") }
                 pagers[userId]
                     .of(list)
-                    .observe(changes = inboxSignals(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .observe(changes = merge(inboxSignals(userId), joinSignals.map { Unit }),
+                        isOnline = network.isOnline, isFatal = ::isFatal)
+                    .combine(joined) { event, _ -> event }
                     .map { event ->
                         // Opening legacy sealed or protected native MLS history suspends. The
                         // pager writes only server-safe rows; plaintext is added to this result
@@ -367,10 +376,13 @@ internal class OfflineFirstConversationRepository(
     ): Flow<AppResult<ConversationPreview?, ConversationError>> = channelFlow {
         // The server said it does not exist (or the user left it).
         val missing = MutableStateFlow(false)
+        val joinSignals = mlsMessages?.nativeJoinChanges(userId)?.filter { it == id.value }
+            ?: emptyFlow()
         launch {
             network.isOnline.collectLatest { online ->
                 if (!online) return@collectLatest
-                remote.conversationChanges(userId, conversationId = id.value)
+                merge(remote.conversationChanges(userId, conversationId = id.value),
+                    joinSignals.map { Unit })
                     .keepListening(log, description = "conversation ${id.value}")
                     .onStart { emit(Unit) }
                     .collectLatest {
@@ -395,7 +407,8 @@ internal class OfflineFirstConversationRepository(
                     }
             }
         }
-        combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
+        val joined = joinSignals.onStart { emit(id.value) }
+        combine(conversations.observe(id.value), missing, joined) { row, isMissing, _ -> row to isMissing }
             .collect { (row, isMissing) ->
                 when {
                     row != null -> send(AppResult.Success(openPreview(row.toDomain())))

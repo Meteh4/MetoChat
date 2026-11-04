@@ -65,9 +65,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.cacheDir
@@ -140,12 +143,21 @@ internal class OfflineFirstGroupRepository(
             if (userId == null) {
                 emptyFlow()
             } else {
+                // The initial Welcome ACK does not broadcast a server list change. A native
+                // join must re-open the cached row's authenticated title even when offline or
+                // when the server metadata (correctly) still has no plaintext group name.
+                val joinSignals = mlsMessages?.nativeJoinChanges(userId) ?: emptyFlow()
+                val joined = joinSignals.onStart { emit("") }
                 pagers[userId]
                     .observe(
-                        changes = conversationsRemote.conversationChanges(userId),
+                        // An absent cached row still needs a membership-scoped server fetch;
+                        // a present row can re-open offline via the separate combine below.
+                        changes = merge(conversationsRemote.conversationChanges(userId),
+                            joinSignals.map { Unit }),
                         isOnline = network.isOnline,
                         isFatal = ::isFatal,
                     )
+                    .combine(joined) { event, _ -> event }
                     .map { event ->
                         when (event) {
                             is PagerEvent.Loaded -> AppResult.Success(PagedList(

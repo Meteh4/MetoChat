@@ -223,8 +223,9 @@ public val dataModule: Module = module {
     // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
     single { MlsRoutingGate(remote = get(), owner = get()) }
     // A recipient opening a chat and the foreground inbox use the SAME owner-bound Welcome
-    // receiver. A joined group only wakes the timeline; it never bypasses its native read or
-    // the live-roster send gate. Resolve the runtime lazily after a durable native join.
+    // receiver. A joined group wakes the timeline and reprojects list/header previews from
+    // native history; it never bypasses the native read or live-roster send gate. Resolve the
+    // runtime lazily after a durable native join.
     single {
         MlsInitialWelcomeReceiver(remote = get(), native = get<MlsNativeSessionStore>(), owner = get(),
             onNativeGroupJoined = { ownerId, conversationId ->
@@ -487,6 +488,7 @@ public val dataModule: Module = module {
             mlsProvisioner = get(),
             nativePreviews = get(),
             mlsReadCommitListener = getOrNull<MlsReadCommitListener>(),
+            mlsMessages = get<MlsApplicationRuntime>().messages,
         )
     }
     single<GroupRepository> {

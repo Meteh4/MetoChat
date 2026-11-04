@@ -8,6 +8,8 @@ import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
+import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
@@ -120,6 +122,7 @@ class OfflineFirstConversationRepositoryTest {
     private fun TestScope.repository(
         e2ee: E2eeKeyManager = e2eeManager(),
         nativePreviews: MlsNativePreviewOpener? = null,
+        mlsMessages: MlsApplicationMessages? = null,
         readCommits: MlsReadCommitListener? = null,
         remoteOverride: ConversationRemoteDataSource = remote,
     ): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
@@ -146,6 +149,7 @@ class OfflineFirstConversationRepositoryTest {
         applicationScope = backgroundScope,
         nativePreviews = nativePreviews,
         mlsReadCommitListener = readCommits,
+        mlsMessages = mlsMessages,
     )
 
     @Test
@@ -200,6 +204,57 @@ class OfflineFirstConversationRepositoryTest {
         assertEquals("native-message", list.items.single().lastMessage?.id?.value)
         assertEquals("untrusted Room body", conversations.get(CHAT)?.lastMessageText)
         assertEquals("old-id", conversations.get(CHAT)?.lastMessageId)
+    }
+
+    @Test
+    fun nativeWelcomeReopensDirectListAndHeaderWithoutRealtimeOrARoomMessage() = runTest {
+        isOnline.isOnline.value = false
+        readAuth.mlsMode = true
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 1)
+        val native = FakeMlsApplicationStore(USER_ID, "device", "test-group")
+            .apply { localGroup = false }
+        val relay = FakeMlsApplicationRemote(USER_ID, "test-group")
+        val cannotSend: suspend (String, String) -> Boolean = { _, _ -> false }
+        val mlsMessages = MlsApplicationMessages(
+            native = native, remote = relay,
+            delivery = MlsApplicationDelivery(native, relay, owner, cannotSend),
+            owner = owner, applicationScope = backgroundScope,
+            verifiedForSend = cannotSend, installationId = { "device" },
+        )
+        val routingRemote = FakeMlsRoutingRemoteDataSource().apply { protectedConversations += CHAT }
+        val opened = MlsNativePreviewOpener(native, owner,
+            SealedPreviewOpener(CryptoPlatform(), e2eeManager(), owner), isOnline,
+            MlsRoutingGate(routingRemote, owner))
+        val repo = repository(nativePreviews = opened, mlsMessages = mlsMessages)
+        val list = mutableListOf<PagedList<ConversationPreview>>()
+        val header = mutableListOf<ConversationPreview>()
+        backgroundScope.launch {
+            repo.observeConversations(ConversationList.Chats).collect { result ->
+                if (result is AppResult.Success) list += result.data
+            }
+        }
+        backgroundScope.launch {
+            repo.observeConversation(ConversationId(CHAT)).collect { result ->
+                if (result is AppResult.Success) result.data?.let(header::add)
+            }
+        }
+        runCurrent()
+        assertNull(list.last().items.single().lastMessage)
+        assertNull(header.last().lastMessage)
+
+        native.localGroup = true
+        val row = relay.row("native-message", "native-client", CHAT, "peer-$CHAT")
+        native.incomingContent[row.id] = SealedContent.encodeMls(
+            MessageContent.Text("opened after join"), SealedContent.Context(CHAT, row.clientId),
+        )
+        native.stage(USER_ID, row)
+        native.complete(USER_ID, row)
+        mlsMessages.nativeGroupJoined(USER_ID, CHAT)
+        runCurrent()
+        assertEquals("opened after join", list.last().items.single().lastMessage?.text)
+        assertEquals("opened after join", header.last().lastMessage?.text)
+        assertNull(conversations.get(CHAT)?.lastMessageText,
+            "The recipient's plaintext may not enter the Room list cache")
     }
 
     @Test

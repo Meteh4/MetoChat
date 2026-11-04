@@ -55,8 +55,10 @@ internal class MlsNativePreviewOpener(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                // A relay failure must not erase an ALREADY authenticated local title or
+                // preview. Reading below still reopens the protected native history; a locked
+                // or corrupt vault fails closed without showing server/Room metadata.
                 ensureOwner(userId)
-                return conversation.withoutUntrustedMlsMetadata()
             }
             ensureOwner(userId)
         }
