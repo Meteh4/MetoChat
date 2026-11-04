@@ -31,6 +31,11 @@ METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
 METO_ENTITLEMENTS_NO=Configuration/MetoChatShare.entitlements
 CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
 
+// Select the real MLS/SQLCipher static archive for the current Apple SDK. Only the main
+// application links it: ShareExtension and WidgetExtension do not use the native MLS ABI.
+METO_MLS_RUST_TARGET=aarch64-apple-ios
+METO_MLS_RUST_TARGET[sdk=iphonesimulator*]=aarch64-apple-ios-sim
+
 // The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
 // Xcode debug build talks to. TestFlight and App Store builds talk to the production gateway:
 // change that value to `production` before archiving, and set the function secret

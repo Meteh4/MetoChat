@@ -284,11 +284,11 @@ nor a real account/server has run.
 Use Xcode with iOS 18.2+ SDK, JDK, Gradle and the active rustup Rust 1.91+ toolchain. Run the
 following commands **one at a time in the same terminal**; the `cd` below is the checkout path
 from the reported Android build. Substitute it only if your checkout moved. Build the simulator
-and device archives BEFORE Gradle or Xcode tries to link `Shared`. The script uses the Apple SDK
-and deployment target without overriding cc's target flags: vendored OpenSSL already selects
-`iossimulator-arm64-xcrun` and rejects a second `-target` in CFLAGS. A failed archive build must
-be retried before running any dependent Gradle link task. Stop at the first failure; run the
-`all` signed test command only after `smoke` reports three passing native tests.
+and device archives BEFORE running the standalone Gradle iOS link/test tasks below. The script
+uses the Apple SDK and deployment target without overriding cc's target flags: vendored OpenSSL
+already selects `iossimulator-arm64-xcrun` and rejects a second `-target` in CFLAGS. A failed
+archive build must be retried before any dependent standalone Gradle link task. Stop at the first
+failure; run the `all` signed test command only after `smoke` reports three passing native tests.
 
 ```sh
 cd /Users/bordo/AndroidStudioProjects/MetoChat
@@ -304,12 +304,21 @@ rustup target add aarch64-apple-ios-sim
 ./scripts/run-ios-mls-signed-tests.sh all
 ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --stacktrace --no-daemon
 ./gradlew :shared:linkReleaseFrameworkIosArm64 --stacktrace --no-daemon
-xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The final `xcodebuild` command is **compile/link only**: `CODE_SIGNING_ALLOWED=NO` cannot
-validate runtime Keychain access. For real app execution use appropriate Xcode signing; the
-separate test-only ad-hoc signature below does not sign or modify the production app.
+For an **Xcode** build or signed Archive, the `iosApp` scheme now runs the native build itself:
+its `Compile Kotlin Framework` phase selects `device` for `iphoneos` or `simulator` for
+`iphonesimulator`, builds the matching Rust archive, then runs Gradle. It fails the build if
+Xcode/Rust/Python, the selected Rust target, SQLCipher isolation or Gradle fails. Xcode launched
+from Finder gets the normal Rust/Homebrew tool paths in this phase. The main application target
+links the matching `libmetochat_mls_native_namespaced.a` **at the final app link** in Debug and
+Release, plus Apple's Security framework; neither extension links the MLS library. Kotlin/Native
+`Shared` is a *static* framework, so framework linker settings alone must not be relied upon to
+supply the Rust C ABI to the final app executable. This fixes the `_metochat_mls_v1_*` and
+`_metochat_mls_v2_*` missing-symbol link path without hiding linker errors or weakening signing.
+Use your distribution signing profile when archiving; no physical iPhone is needed for an
+App Store Connect/TestFlight archive. The separate test-only ad-hoc signature below does not
+sign or modify the production app. A Mac Xcode build/Archive of this change remains to be run.
 
 The script builds an uncommitted target-specific `libmetochat_mls_native.a` and derives a
 `libmetochat_mls_native_namespaced.a` under `core/mls-native/target/<rust-target>/release`.

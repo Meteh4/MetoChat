@@ -674,6 +674,14 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       passed three Keychain/SQLCipher/reopen/fail-closed smoke cases and the full 501-test
       `core:data` suite on the user's Mac (2026-11-01). The device archive, `Shared` frameworks,
       Xcode product app and real server/cross-platform interoperability are NOT verified.
+    - [x] **Code written (iOS product-link integration; Mac Xcode build NOT run, 2026-11-04):**
+      Xcode's main app build phase now builds the Rust archive for the selected iOS device or arm64
+      simulator SDK before embedding the Kotlin framework and stops if that native build fails.
+      Only the Debug/Release app targets link the matching namespaced MLS archive at the final
+      executable link with Security; the share/widget extensions are not linked against MLS.
+      Four host-only build-phase/linkage regressions passed, as did all 19 local Python script
+      tests. These use stubs and structural checks, not an Apple linker, Rust compile, signed
+      app/Archive, TestFlight install, actual Keychain or end-to-end MLS product proof. T10 stays open.
     - [x] **Code written (Desktop; isolated macOS JVM smoke passed):** the actual JVM app now
       loads the same Rust SQLCipher ABI through a checked JNI shim, scopes its key to the OS
       credential store,
