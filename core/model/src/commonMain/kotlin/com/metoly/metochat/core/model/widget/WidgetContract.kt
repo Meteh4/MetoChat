@@ -23,7 +23,7 @@ public object WidgetContract {
     public const val AVATARS_DIR: String = "avatars"
 
     /** App Group read by the iOS widgets; must match the app and widget entitlements. */
-    public const val APP_GROUP_ID: String = "group.com.metoly.metochat"
+    public const val APP_GROUP_ID: String = "group.com.metoly.metochat.Metochat"
 
     /**
      * Android broadcast action that asks both Glance widgets to redraw. Sent by
