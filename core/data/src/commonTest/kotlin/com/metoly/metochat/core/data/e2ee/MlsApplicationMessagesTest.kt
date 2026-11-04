@@ -390,6 +390,8 @@ internal class MlsApplicationMessagesTest {
 
     @Test
     fun nativeReceiveDiagnosticsNeverIncludeExceptionDetailsOrCiphertext() {
+        assertEquals("native status 1", safeMlsNativeStatus(
+            IllegalStateException("iOS MLS native status 1")))
         assertEquals("native status 6", safeMlsNativeStatus(
             IllegalStateException("iOS MLS native status 6")))
         assertEquals("native status 11", safeMlsNativeStatus(

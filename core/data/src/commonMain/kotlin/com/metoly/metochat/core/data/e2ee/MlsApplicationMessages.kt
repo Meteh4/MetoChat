@@ -267,8 +267,8 @@ internal class MlsApplicationMessages(
             identity.localComparisonSnapshot(userId, conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            log.w { "MLS lock unavailable: local signed group could not be opened" }
+        } catch (error: Exception) {
+            log.w { "MLS lock unavailable: local signed group could not be opened: ${safeMlsNativeStatus(error)}" }
             return null
         }
         if (owner.userId.value != userId) return null
@@ -2367,7 +2367,8 @@ internal class MlsApplicationMessages(
             native.pending(userId)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS pending application listing failed: ${safeMlsNativeStatus(error)}" }
             failed = true
             emptyList()
         }
@@ -2390,7 +2391,8 @@ internal class MlsApplicationMessages(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                log.w { "MLS pending application delivery failed: ${safeMlsNativeStatus(error)}" }
                 failed = true
             }
         }
@@ -2400,7 +2402,8 @@ internal class MlsApplicationMessages(
             epochNative?.pendingRotations(userId).orEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS pending rotation listing failed: ${safeMlsNativeStatus(error)}" }
             failed = true
             emptyList()
         }
@@ -2411,7 +2414,8 @@ internal class MlsApplicationMessages(
                 rotateEpoch(attempt.prepared.conversationId, onlyPending = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                log.w { "MLS pending rotation delivery failed: ${safeMlsNativeStatus(error)}" }
                 failed = true
             }
         }
@@ -2421,7 +2425,8 @@ internal class MlsApplicationMessages(
             membershipNative?.pendingMemberships(userId).orEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS pending membership listing failed: ${safeMlsNativeStatus(error)}" }
             failed = true
             emptyList()
         }
@@ -2432,7 +2437,8 @@ internal class MlsApplicationMessages(
                 reconcileMembership(attempt.intent.conversationId, onlyPending = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                log.w { "MLS pending membership delivery failed: ${safeMlsNativeStatus(error)}" }
                 failed = true
             }
         }
@@ -2442,7 +2448,8 @@ internal class MlsApplicationMessages(
             epochNative?.unacknowledgedRotations(userId).orEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS rotation receipt listing failed: ${safeMlsNativeStatus(error)}" }
             failed = true
             emptyList()
         }
@@ -2450,7 +2457,8 @@ internal class MlsApplicationMessages(
             membershipNative?.unacknowledgedMemberships(userId).orEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS membership receipt listing failed: ${safeMlsNativeStatus(error)}" }
             failed = true
             emptyList()
         }
@@ -2463,7 +2471,8 @@ internal class MlsApplicationMessages(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                log.w { "MLS pending receipt replay failed: ${safeMlsNativeStatus(error)}" }
                 failed = true
             }
         }

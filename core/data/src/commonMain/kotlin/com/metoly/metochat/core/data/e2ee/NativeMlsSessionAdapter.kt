@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.instantOfEpochMicros
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -155,6 +156,7 @@ internal class NativeMlsSessionAdapter(
 ) : MlsNativeSessionStore, MlsNativeGroupTitleStore, MlsNativeEpochStore,
     MlsNativeEpochWelcomeStore, MlsNativeMembershipStore, MlsProtectedMediaIndex {
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = true }
+    private val log = Logger.withTag("MlsNativeBridge")
 
     override suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean =
         owner.userId.value == ownerId && bridge.signatureKey(ownerId, deviceId)
@@ -876,6 +878,14 @@ internal class NativeMlsSessionAdapter(
         }.toString().encodeToByteArray()
         val result = try {
             bridge.execute(ownerId, bytes)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // The private request/response can contain plaintext or wire bytes. Never log
+            // either, the exception or its stack; only this app-owned operation and a
+            // strictly classified numeric status identify the failing ABI boundary.
+            log.w { "MLS native $operation refused: ${safeMlsNativeStatus(error)}" }
+            throw error
         } finally {
             bytes.fill(0)
         }

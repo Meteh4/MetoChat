@@ -398,13 +398,27 @@ internal class MlsConversationProvisioner(
         if (!live.enabled || live.transitionPending || owner.userId.value != userId) return false
         return try {
             val local = store.localComparisonSnapshot(userId, conversationId)
-            local.ownDeviceId == deviceId && local.roster.map { it.userId }.toSet() == setOf(userId, friendId) &&
-                local.roster == live.roster &&
-                MlsDeviceRosterComparison.compare(userId, local, live) != null &&
-                store.hasLocalGroup(userId, conversationId) && owner.userId.value == userId
+            val refusal = when {
+                local.ownDeviceId != deviceId -> "installation changed"
+                local.roster.map { it.userId }.toSet() != setOf(userId, friendId) ->
+                    "signed peer set differs"
+                local.roster != live.roster -> "native roster differs from relay"
+                MlsDeviceRosterComparison.compare(userId, local, live) == null ->
+                    "native group or epoch differs from relay"
+                else -> null
+            }
+            if (refusal != null) {
+                log.w { "MLS direct setup: $refusal" }
+                return false
+            }
+            if (owner.userId.value != userId) return false
+            val joined = store.hasLocalGroup(userId, conversationId)
+            if (!joined) log.w { "MLS direct setup: native group missing from this installation" }
+            joined && owner.userId.value == userId
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS direct setup: native group read failed: ${safeMlsNativeStatus(error)}" }
             false
         }
     }
