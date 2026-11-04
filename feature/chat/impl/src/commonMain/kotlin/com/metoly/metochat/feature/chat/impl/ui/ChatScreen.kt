@@ -170,6 +170,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expire
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_waiting
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_empty_on_device
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_recovered_read_only
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
