@@ -163,6 +163,16 @@ targets for a chat bubble.
   `HERO_TRAVEL_MILLIS`), `core/navigation/…/HeroDestination.kt` + `Navigator.kt` (which step is a
   hand-over), `ChatEntryProviderInstaller.kt` (the chat and viewer entries), `bubble/ImageAlbum.kt`,
   `media/ZoomablePhoto.kt`, `media/MediaViewerScreen.kt`.
+- **Return correction (2026-11-04):** the opening transition above is unchanged. The viewer now
+  shares the photo's visible `Fit` rectangle rather than the fullscreen zoom viewport: on return
+  the incoming bubble's `Crop` image no longer briefly paints across the whole screen. The bubble
+  tile clips its shared-element overlay to the album's own *outer* rounded corners, including when
+  the album has multiple photos. A decoded bubble photo does not start a second resolve fade while
+  it is the returning shared target; ordinary thumbnail loading keeps its own fade. For both regular
+  and predictive back, the chat is drawn fully beneath the viewer from frame one and the viewer
+  fades away over the photo's 350 ms travel, instead of remaining opaque and dropping in a single
+  frame. Geometry, album shapes and graph transition specs have regression tests; device animation
+  has **not** been verified yet.
 
 ### P6 — A reaction should come from where it was given
 
