@@ -79,7 +79,6 @@ DEBT: dict[str, str] = {
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/ProfileDeleteAccountSheet.kt": "TextButton",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/ProfileScreen.kt": "Scaffold/TopAppBar",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/ProfileStickerBackupNotice.kt": "TextButton",
-    "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/blocked/BlockedUsersSheetParts.kt": "TextButton",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt": "Scaffold/TopAppBar",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/storage/StorageScreen.kt": "Scaffold/TopAppBar",
     "shared/src/commonMain/kotlin/com/metoly/metochat/navigation/ShareChooser.kt": "Button",

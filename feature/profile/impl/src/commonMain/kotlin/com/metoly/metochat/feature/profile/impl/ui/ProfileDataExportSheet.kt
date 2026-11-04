@@ -47,6 +47,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
+import com.metoly.metochat.core.designsystem.component.MetoRadioButtonDefaults
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
@@ -194,25 +195,37 @@ internal fun ProfileDataExportSheetContent(
             MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_in_app_title),
                 icon = MetoIcons.Download,
-                tint = MetoSettingColors.Profile,
+                tint = ProfileSectionColors.Account,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_in_app_subtitle),
                 enabled = optionsEnabled,
                 selected = inAppSelected,
                 role = Role.RadioButton,
                 onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.IN_APP)) },
-                trailing = { MetoRadioButton(selected = inAppSelected, onClick = null) },
+                trailing = {
+                    MetoRadioButton(
+                        selected = inAppSelected,
+                        onClick = null,
+                        colors = MetoRadioButtonDefaults.colors(selectedColor = ProfileSectionColors.Account),
+                    )
+                },
             )
             val emailSelected = sheet.deliveryMethod == DataExportDeliveryMethod.EMAIL
             MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_email_title),
                 icon = MetoIcons.Mail,
-                tint = MetoSettingColors.Profile,
+                tint = ProfileSectionColors.Account,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_email_subtitle),
                 enabled = optionsEnabled,
                 selected = emailSelected,
                 role = Role.RadioButton,
                 onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.EMAIL)) },
-                trailing = { MetoRadioButton(selected = emailSelected, onClick = null) },
+                trailing = {
+                    MetoRadioButton(
+                        selected = emailSelected,
+                        onClick = null,
+                        colors = MetoRadioButtonDefaults.colors(selectedColor = ProfileSectionColors.Account),
+                    )
+                },
             )
         }
 
@@ -253,7 +266,7 @@ private fun DataExportHero() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
         ) {
-            MetoIconDisc(icon = MetoIcons.Download, tint = MetoSettingColors.Profile, size = MetoSpacing.floatingActionButtonSize)
+            MetoIconDisc(icon = MetoIcons.Download, tint = ProfileSectionColors.Account, size = MetoSpacing.floatingActionButtonSize)
             ProfileSheetHeader(
                 title = stringResource(Res.string.profile_data_export_title),
                 subtitle = stringResource(Res.string.profile_data_export_hero_subtitle),
@@ -262,7 +275,7 @@ private fun DataExportHero() {
         }
         MetoGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            tint = MetoSettingColors.Profile.copy(alpha = 0.07f),
+            tint = ProfileSectionColors.Account.copy(alpha = 0.07f),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
@@ -280,7 +293,7 @@ private fun DataExportHero() {
                     Icon(
                         painter = painterResource(MetoIcons.Schedule),
                         contentDescription = null,
-                        tint = MetoSettingColors.Profile,
+                        tint = ProfileSectionColors.Account,
                         modifier = Modifier.size(MetoSpacing.lg),
                     )
                     Text(
@@ -306,7 +319,7 @@ private fun DataExportIncludedSection() {
             title = stringResource(Res.string.profile_data_export_included_section),
             supportingText = stringResource(Res.string.profile_data_export_included_summary),
             icon = MetoIcons.Description,
-            tint = MetoSettingColors.Profile,
+            tint = ProfileSectionColors.Account,
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics { stateDescription = expandedLabel },
             trailing = {
@@ -373,7 +386,7 @@ private fun DataExportJobStatusCard(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(MetoSpacing.xl),
                                 strokeWidth = 2.5.dp,
-                                color = MetoSettingColors.Profile,
+                                color = ProfileSectionColors.Account,
                             )
                         }
                         DataExportStatus.READY -> MetoIconDisc(
@@ -509,7 +522,7 @@ private fun IncludedDataRow(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            tint = MetoSettingColors.Profile,
+            tint = ProfileSectionColors.Account,
             modifier = Modifier.size(18.dp),
         )
         Text(

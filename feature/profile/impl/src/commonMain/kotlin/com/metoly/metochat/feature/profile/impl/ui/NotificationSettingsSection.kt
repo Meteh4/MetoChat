@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
+import com.metoly.metochat.core.designsystem.component.MetoGlassToggleDefaults
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -42,6 +43,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview_description
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -156,7 +158,13 @@ private fun PermissionRow(
                     },
                 ),
                 onClick = action,
-                icon = { Icon(painter = painterResource(MetoIcons.Notifications), contentDescription = null) },
+                icon = {
+                    Icon(
+                        painter = painterResource(MetoIcons.Notifications),
+                        contentDescription = null,
+                        tint = ProfileSectionColors.App,
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -182,7 +190,15 @@ private fun NotificationSwitchRow(
                 Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        MetoGlassToggle(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        MetoGlassToggle(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = MetoGlassToggleDefaults.colors(
+                coreColor = ProfileSectionColors.App,
+                glowColor = ProfileSectionColors.App,
+            ),
+        )
     }
 }
 

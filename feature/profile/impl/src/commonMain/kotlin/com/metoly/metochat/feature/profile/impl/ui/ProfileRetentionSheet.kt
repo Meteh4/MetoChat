@@ -19,7 +19,6 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.retention_hidden_description
@@ -63,19 +62,19 @@ internal fun ProfileRetentionSheetContent(modifier: Modifier = Modifier) {
             title = stringResource(Res.string.retention_tombstones_label),
             supportingText = stringResource(Res.string.retention_tombstones_description),
             icon = MetoIcons.Delete,
-            tint = MetoSettingColors.Storage,
+            tint = ProfileSectionColors.App,
         )
         MetoSettingTile(
             title = stringResource(Res.string.retention_hidden_label),
             supportingText = stringResource(Res.string.retention_hidden_description),
             icon = MetoIcons.VisibilityOff,
-            tint = MetoSettingColors.Storage,
+            tint = ProfileSectionColors.App,
         )
         MetoSettingTile(
             title = stringResource(Res.string.retention_storage_label),
             supportingText = stringResource(Res.string.retention_storage_description),
             icon = MetoIcons.Storage,
-            tint = MetoSettingColors.Storage,
+            tint = ProfileSectionColors.App,
         )
         Spacer(Modifier.height(MetoSpacing.lg))
     }
