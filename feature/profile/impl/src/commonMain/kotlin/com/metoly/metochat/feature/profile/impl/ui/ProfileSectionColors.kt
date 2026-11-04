@@ -12,12 +12,15 @@ import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 /**
  * The Profile tab colors are grouped by where a row opens, not by the row's icon. Keep the same
  * accent in the destination's tiles, selection controls and non-destructive status indicators.
- * Errors, destructive actions and data-series colors retain their separate meanings.
+ * Errors and destructive actions retain their meanings; Storage's breakdown uses blue shades.
  */
 internal object ProfileSectionColors {
     val Account: Color = MetoSettingColors.Profile
     val Security: Color = MetoSettingColors.Privacy
     val App: Color = MetoSettingColors.Storage
+
+    /** White on violet, dark ink on teal/blue: the selection mark stays visible in either theme. */
+    fun onAccent(accent: Color): Color = if (accent == Account) Color.White else DarkOnAccent
 
     /** Vivid disc colors need more contrast when used as small text on a neutral surface. */
     @Composable
@@ -29,4 +32,7 @@ internal object ProfileSectionColors {
 
     /** The light theme's teal on a 10% tinted pill is the limiting case for small text. */
     private const val TEXT_CONTRAST_MIX = 0.55f
+
+    /** Shared dark ink for selected blue and teal controls. */
+    private val DarkOnAccent = Color(0xFF1B1B21)
 }

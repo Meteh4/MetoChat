@@ -107,8 +107,11 @@ internal fun ProfilePresencePrivacySheetContent(
                     title = stringResource(option.labelResource()),
                     icon = option.iconResource(),
                     tint = ProfileSectionColors.Security,
+                    titleColor = if (isSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security)
+                        else MaterialTheme.colorScheme.onSurface,
                     supportingText = stringResource(option.descriptionResource()),
                     selected = isSelected,
+                    selectedColor = ProfileSectionColors.Security,
                     role = Role.RadioButton,
                     onClick = {
                         if (!isSelected) {
@@ -122,7 +125,7 @@ internal fun ProfilePresencePrivacySheetContent(
                             onClick = null,
                             colors = MetoRadioButtonDefaults.colors(
                                 selectedColor = ProfileSectionColors.Security,
-                                dotColor = MaterialTheme.colorScheme.onSurface,
+                                dotColor = ProfileSectionColors.onAccent(ProfileSectionColors.Security),
                             ),
                         )
                     },

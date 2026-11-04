@@ -50,14 +50,17 @@ import org.jetbrains.compose.resources.DrawableResource
  *
  * A tile can also be one choice of a list ([selected] not `null`): it then carries selection
  * semantics (a radio button or a checkbox, by [role]) instead of a button's. A chosen tile is
- * lit faintly in the brand color under its content, so the choice reads from across the room and
- * not only from the control at its end.
+ * lit faintly in [selectedColor] under its content, so the choice reads from across the room and
+ * not only from the control at its end. By default this is the brand color; a settings section can
+ * keep its own accent through the choice, without changing other tiles.
  *
  * @param titleColor The title's color: the theme's content color, or `error` for a destructive
  *   action (with [tint] in the same color, so the disc says it too).
  * @param leading What stands where the icon disc would, instead of it; `null` for the disc.
  * @param selected Whether this tile is the (or a) chosen one; `null` for a tile that is not a
  *   choice at all.
+ * @param selectedColor The faint light behind a selected choice; defaults to the theme primary,
+ *   so existing callers keep their appearance. Ignored when [selected] is `false` or `null`.
  * @param role What the tile is to accessibility services: [Role.Button] for an action,
  *   [Role.RadioButton] for one choice of many, [Role.Checkbox] for a choice that can be combined.
  */
@@ -74,6 +77,7 @@ public fun MetoSettingTile(
     trailing: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     selected: Boolean? = null,
+    selectedColor: Color = MaterialTheme.colorScheme.primary,
     role: Role = Role.Button,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -114,7 +118,7 @@ public fun MetoSettingTile(
                 .then(tileInteraction(onClick, selected, role, enabled, interactionSource))
                 // The chosen tile glows faintly under its content; read in draw only (R-MOT-4).
                 .drawBehind {
-                    if (selection > 0f) drawRect(colors.primary.copy(alpha = SELECTED_LIGHT_ALPHA * selection))
+                    if (selection > 0f) drawRect(selectedTileLight(selectedColor, selection))
                 }
                 .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
@@ -194,6 +198,10 @@ private const val PRESSED_SCALE = 0.97f
 
 /** The chosen tile's light: faint enough for the text, clear enough to find at a glance. */
 private const val SELECTED_LIGHT_ALPHA = 0.12f
+
+/** Pure tint mapping; only the chosen tile draws the light, using its section accent. */
+internal fun selectedTileLight(color: Color, progress: Float): Color =
+    color.copy(alpha = SELECTED_LIGHT_ALPHA * progress.coerceIn(0f, 1f))
 
 /** The theme's disabled content alpha. */
 private const val DISABLED_ALPHA = 0.38f

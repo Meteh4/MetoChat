@@ -8,7 +8,8 @@ import androidx.compose.ui.graphics.Color
  * Reusable accents for settings subjects — the disc of a `MetoSettingTile` — the way
  * [MetoAttachmentColors] colors the attachment menu. They stay vivid in both themes. When a page
  * groups several subjects under one accent (Account, Security and App on the Profile tab), each
- * destination keeps the color of its entry row. Status and data-chart colors remain independent.
+ * destination keeps the color of its entry row. Error/success colors keep their meaning, while a
+ * labeled data chart may distinguish its categories using shades of the section's own accent.
  */
 public object MetoSettingColors {
     /** An identity: who the user is (names, username), or what a group is called. */

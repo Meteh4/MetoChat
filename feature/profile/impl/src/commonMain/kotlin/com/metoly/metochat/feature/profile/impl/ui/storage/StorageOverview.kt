@@ -66,10 +66,10 @@ internal fun StorageOverview(total: String, fileCount: Int, breakdown: List<Stor
                     .background(colors.surfaceContainerHighest),
             ) {
                 if (totalBytes > 0) {
-                    // The chart distinguishes file kinds by color; controls and tiles keep the App blue.
+                    // Each proportion uses a different shade of App blue; the legend uses the same shade.
                     breakdown.filter { it.bytes > 0 }.forEach { category ->
                         Box(Modifier.weight(category.bytes.toFloat() / totalBytes.toFloat()).height(MetoSpacing.sm)
-                            .background(category.kind.storageColor()))
+                            .background(category.kind.storageColor(colors.onSurface)))
                     }
                 }
             }
@@ -88,7 +88,7 @@ internal fun StorageOverview(total: String, fileCount: Int, breakdown: List<Stor
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                                     Icon(painterResource(category.kind.storageIcon()), contentDescription = null,
                                         tint = ProfileSectionColors.App, modifier = Modifier.size(MetoSpacing.lg))
-                                    Box(Modifier.size(MetoSpacing.sm).background(category.kind.storageColor(), CircleShape))
+                                    Box(Modifier.size(MetoSpacing.sm).background(category.kind.storageColor(colors.onSurface), CircleShape))
                                     Text(stringResource(category.kind.storageLabel()), style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1)
                                 }
