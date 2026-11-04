@@ -35,6 +35,8 @@ globalThis.Deno = {
 globalThis.fetch = async (input, options) => {
   const url = new URL(input);
   if (url.hostname === "oauth2.googleapis.com") {
+    assert.equal(new URLSearchParams(options.body).get("grant_type"),
+      "urn:ietf:params:oauth:grant-type:jwt-bearer");
     return Response.json({ access_token: "fixture-access", expires_in: 3600 });
   }
   if (url.hostname === "fcm.googleapis.com") {

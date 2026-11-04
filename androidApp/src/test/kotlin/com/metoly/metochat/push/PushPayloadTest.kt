@@ -49,6 +49,10 @@ class PushPayloadTest {
         assertNull(safe.senderId)
         assertNull(safe.senderAvatarUrl)
         assertNull(safe.conversationTitle)
+        assertEquals("Private native group", safe.withLocalGroupTitle("Private native group").conversationTitle)
+        assertNull(safe.withLocalGroupTitle("Private native group")
+            .genericMls("MetoChat", "New message").conversationTitle,
+            "A later provider sanitization must strip even a previously opened local title")
         assertNull(safe.conversationPhotoPath)
         assertNull(safe.attachmentPath)
         assertNull(safe.stickerId)
@@ -84,6 +88,21 @@ class PushPayloadTest {
         )).forNotification("MetoChat", "New message", conversation, "Native text").preview)
         val legacy = PushPayload(mapOf("type" to "message", "preview" to "original"))
         assertSame(legacy, legacy.forNotification("MetoChat", "New message", null, "ignored"))
+    }
+
+    @Test
+    fun mlsGenericAndDeferredUpdateKeepTheSameTimestampWhenProviderOmittedIt() {
+        val raw = PushPayload(mapOf(
+            "protocol" to "mls", "type" to "message", "conversation_kind" to "group",
+            "recipient_id" to conversation, "conversation_id" to conversation,
+            "message_id" to message, "delivery_order" to "17",
+        ))
+        val quick = raw.genericMls("MetoChat", "New message")
+        val later = quick.forNotification("MetoChat", "New message", conversation, "Photo")
+        assertTrue(quick.sentAtMillis > 0)
+        assertEquals(quick.sentAtMillis, later.sentAtMillis)
+        assertTrue(later.isGroup)
+        assertEquals("Photo", later.preview)
     }
 
     @Test

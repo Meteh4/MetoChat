@@ -6,21 +6,26 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.MlsOpenedApplicationMessage
+import com.metoly.metochat.core.data.e2ee.MlsPollContent
 import com.metoly.metochat.core.data.e2ee.toMessage
+import com.metoly.metochat.core.data.e2ee.pushGroupTitleOrNull
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.DocumentAttachment
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.StickerArt
@@ -110,8 +115,9 @@ internal class NativeMlsPushPreviewTest {
         val video = VideoAttachment(source("mp4", 1), thumbnail = poster,
             sizeBytes = 71, mimeType = "video/mp4", thumbnailSizeBytes = 71)
         var native = opened(MessageContent.Image(photo))
-        val preview = NativeMlsPushPreview(owner, preferences(true), FakeNetworkMonitor(),
-            conversationPolicy = { MlsPushConversationPolicy(false, null) },
+        val preview = NativeMlsPushPreview(owner,
+            preferences(true, messagesEnabled = false, groupsEnabled = true), FakeNetworkMonitor(),
+            conversationPolicy = { MlsPushConversationPolicy(true, null) },
         ) { _, _, _, _, _ -> native }
 
         val openedPhoto = preview.open(chat, id, user, 7)
@@ -146,13 +152,87 @@ internal class NativeMlsPushPreviewTest {
         for ((content, kind) in otherKinds) {
             native = opened(content)
             assertEquals(MlsPushPreview.Preview.Media(kind,
+                caption = when (kind) {
+                    MlsPushPreview.MediaKind.Audio -> "song.mp3"
+                    MlsPushPreview.MediaKind.Document -> "report.pdf"
+                    else -> null
+                },
                 picture = if (kind == MlsPushPreview.MediaKind.Sticker) uploadedSticker else null),
                 preview.open(chat, id, user, 7))
         }
+        native = opened(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Location, "Samsun"),
+            preview.open(chat, id, user, 7))
+        native = opened(MessageContent.Location(GeoPoint(41.2867, 36.33)))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Location),
+            preview.open(chat, id, user, 7))
+        val poll = requireNotNull(MlsPollContent.fromDraft(
+            MessageDraft.Poll("Where next?", listOf("Samsun", "Istanbul"), multiple = false), clientId,
+        ))
+        native = opened(poll)
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Poll, "Where next?"),
+            preview.open(chat, id, user, 7))
         // A wrong recipient/order/owner or disabled preview still yields no media-kind hint.
         assertNull(preview.open(chat, id, user, 8))
         owner.userId.value = peer.value
         assertNull(preview.open(chat, id, user, 7))
+    }
+
+    @Test
+    fun onlyVisibleAdminAuthenticatedTitleEventsCanNameAPush() {
+        val clientId = "55555555-5555-5555-5555-555555555555"
+        fun opened(content: MessageContent, admin: Boolean, hidden: Boolean = false) =
+            MlsOpenedApplicationMessage(
+                messageId = id.value, clientId = clientId, conversationId = chat.value,
+                senderId = peer.value, senderDeviceId = "peer-installation", groupId = "signed-group",
+                epoch = 1, createdAt = Instant.parse("2026-12-08T12:00:00Z"),
+                content = SealedContent.encodeMls(content, SealedContent.Context(chat.value, clientId)),
+                deliveryOrder = 7, senderWasGroupAdmin = admin, isHidden = hidden,
+            )
+        val title = MessageContent.System(GroupMembershipEvent(
+            GroupMembershipEvent.Kind.TitleChanged, "", "", "Trusted native group",
+        ))
+        assertEquals("Trusted native group", opened(title, admin = true).pushGroupTitleOrNull(chat.value))
+        assertNull(opened(title, admin = false).pushGroupTitleOrNull(chat.value))
+        assertNull(opened(title, admin = true, hidden = true).pushGroupTitleOrNull(chat.value))
+        assertNull(opened(MessageContent.Text("Not a title"), admin = true)
+            .pushGroupTitleOrNull(chat.value))
+    }
+
+    @Test
+    fun groupTitleComesOnlyFromNativeMetadataAfterCurrentConsent() = runTest {
+        val owner = FakeLocalDataOwner(user.value)
+        var titleReads = 0
+        var nativeContent: MessageContent = MessageContent.Text("Private group message")
+        val preview = NativeMlsPushPreview(owner, preferences(true), FakeNetworkMonitor(),
+            conversationPolicy = { MlsPushConversationPolicy(isGroup = true, mutedUntil = null) },
+            authenticatedGroupTitle = { conversation, recipient ->
+                titleReads++
+                assertEquals(chat.value, conversation)
+                assertEquals(user.value, recipient)
+                "Private group name"
+            },
+        ) { _, _, _, _, _ -> row("").copy(content = nativeContent) }
+        val opened = preview.open(chat, id, user, 7)
+        assertEquals(MlsPushPreview.Preview.Text("Private group message", "Private group name"), opened)
+        assertFalse(opened.toString().contains("Private group"))
+        nativeContent = MessageContent.Sticker(StickerArt.Bundled("heart"))
+        assertEquals(MlsPushPreview.Preview.Media(MlsPushPreview.MediaKind.Sticker,
+            bundledStickerId = "heart", groupTitle = "Private group name"),
+            preview.open(chat, id, user, 7))
+        assertEquals(2, titleReads)
+        val noConsent = NativeMlsPushPreview(owner, preferences(false), FakeNetworkMonitor(),
+            conversationPolicy = { MlsPushConversationPolicy(true, null) },
+            authenticatedGroupTitle = { _, _ -> titleReads++; "Do not show" },
+        ) { _, _, _, _, _ -> row("Do not show") }
+        assertNull(noConsent.open(chat, id, user, 7))
+        assertEquals(2, titleReads)
+        val missingTitle = NativeMlsPushPreview(owner, preferences(true), FakeNetworkMonitor(),
+            conversationPolicy = { MlsPushConversationPolicy(true, null) },
+            authenticatedGroupTitle = { _, _ -> error("Locked native title index") },
+        ) { _, _, _, _, _ -> row("Visible authenticated message") }
+        assertEquals(MlsPushPreview.Preview.Text("Visible authenticated message"),
+            missingTitle.open(chat, id, user, 7))
     }
 
     @Test

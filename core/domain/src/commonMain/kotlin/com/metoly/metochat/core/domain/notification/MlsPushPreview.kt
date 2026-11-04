@@ -13,22 +13,31 @@ import kotlinx.serialization.Serializable
  * agree with owner-bound native history before text OR an attachment kind reaches a notification.
  * The Android poster maps kinds to its own string resources, not to server-supplied labels. */
 public interface MlsPushPreview {
-    @Serializable public enum class MediaKind { Photo, Photos, Video, Voice, Audio, Document, Sticker }
+    @Serializable public enum class MediaKind { Photo, Photos, Video, Voice, Audio, Document, Sticker, Location, Poll }
 
     @Serializable
     public sealed interface Preview {
-        @Serializable public data class Text(val value: String) : Preview
+        /** Authenticated native group title, not the relay's plaintext title or FCM hint.
+         * It is exposed to the OS only with current local preview consent. */
+        public val groupTitle: String?
+
+        @Serializable public data class Text(
+            val value: String, override val groupTitle: String? = null,
+        ) : Preview {
+            override fun toString(): String = "Text(opened locally)"
+        }
 
         /** Only an exact native-opened message can supply [picture]. Its key stays in memory;
          * the caption may be rendered only under the owner's current preview preference. Never
-         * put this object/key in a push, PendingIntent, OS extra, Room row or cache filename.
-         * Android may open and scale the picture locally on this installation. */
+         * put this object/key in a push, PendingIntent, Room row or cache filename. The OS
+         * notification may contain a locally opened caption/title/image when previews are on. */
         @Serializable
         public data class Media(
             val kind: MediaKind,
             val caption: String? = null,
             val picture: MediaSource.Remote? = null,
             val bundledStickerId: String? = null,
+            override val groupTitle: String? = null,
         ) : Preview {
             override fun toString(): String = "Media(kind=$kind, hasPicture=${picture != null}, " +
                 "hasSticker=${bundledStickerId != null})"

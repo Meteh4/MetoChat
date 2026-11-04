@@ -40,13 +40,14 @@ internal object AppNotifications {
         val line = opened?.notificationLine(context)
         // Provider fields are removed BEFORE a native caption or media-kind resource is used.
         // The source/key is passed only to the local image decoder, never to PushPayload extras.
-        val payload = received.forNotification(
+        val safe = received.forNotification(
             context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
             mlsOwnerId, line,
         )
+        val payload = opened?.groupTitle?.let(safe::withLocalGroupTitle) ?: safe
         return when (payload.type) {
             PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(
-                payload, mlsOwnerId, opened as? MlsPushPreview.Preview.Media,
+                payload, mlsOwnerId,
             )
             PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
             PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
@@ -54,19 +55,56 @@ internal object AppNotifications {
         }
     }
 
+    /** A native result from FCM's short post-alert pass or the worker updates ONLY a still-active
+     * exact MLS notification. No new alert or plaintext WorkManager data is ever constructed. */
+    suspend fun enrichPostedMls(
+        context: Context, received: PushPayload, ownerId: String,
+        opened: MlsPushPreview.Preview,
+    ): Boolean {
+        if (!received.isMls || received.type != PushPayload.TYPE_MESSAGE ||
+            received.mlsRecipientId != ownerId || received.conversationId == null ||
+            received.messageId == null || received.deliveryOrder == null ||
+            AndroidPushSession.currentOwnerIdOrNull() != ownerId
+        ) return false
+        val safe = received.forNotification(
+            context.getString(R.string.app_name), context.getString(R.string.notification_mls_generic),
+            ownerId, opened.notificationLine(context),
+        )
+        val payload = opened.groupTitle?.let { safe.withLocalGroupTitle(it) } ?: safe
+        return ConversationNotifications(context).enrichPostedMls(
+            payload, ownerId, opened as? MlsPushPreview.Preview.Media,
+        )
+    }
+
     /** Authenticated captions accompany their pictures; kind words are only a local fallback. */
     private fun MlsPushPreview.Preview.notificationLine(context: Context): String = when (this) {
         is MlsPushPreview.Preview.Text -> value
-        is MlsPushPreview.Preview.Media -> caption?.takeIf(String::isNotBlank)
-            ?: context.getString(when (kind) {
-                MlsPushPreview.MediaKind.Photo -> R.string.notification_mls_photo
-                MlsPushPreview.MediaKind.Photos -> R.string.notification_mls_photos
-                MlsPushPreview.MediaKind.Video -> R.string.notification_mls_video
-                MlsPushPreview.MediaKind.Voice -> R.string.notification_mls_voice
-                MlsPushPreview.MediaKind.Audio -> R.string.notification_mls_audio
-                MlsPushPreview.MediaKind.Document -> R.string.notification_mls_document
-                MlsPushPreview.MediaKind.Sticker -> R.string.notification_mls_sticker
-            })
+        is MlsPushPreview.Preview.Media -> {
+            val text = caption?.takeIf(String::isNotBlank)
+            when (kind) {
+                MlsPushPreview.MediaKind.Location -> text?.let {
+                    context.getString(R.string.notification_mls_location_label, it)
+                } ?: context.getString(R.string.notification_mls_location)
+                MlsPushPreview.MediaKind.Poll -> text?.let {
+                    context.getString(R.string.notification_mls_poll_question, it)
+                } ?: context.getString(R.string.notification_mls_poll)
+                MlsPushPreview.MediaKind.Audio -> text?.let {
+                    context.getString(R.string.notification_mls_audio_file, it)
+                } ?: context.getString(R.string.notification_mls_audio)
+                MlsPushPreview.MediaKind.Document -> text?.let {
+                    context.getString(R.string.notification_mls_document_file, it)
+                } ?: context.getString(R.string.notification_mls_document)
+                else -> text ?: context.getString(when (kind) {
+                    MlsPushPreview.MediaKind.Photo -> R.string.notification_mls_photo
+                    MlsPushPreview.MediaKind.Photos -> R.string.notification_mls_photos
+                    MlsPushPreview.MediaKind.Video -> R.string.notification_mls_video
+                    MlsPushPreview.MediaKind.Voice -> R.string.notification_mls_voice
+                    MlsPushPreview.MediaKind.Sticker -> R.string.notification_mls_sticker
+                    // Already handled above; these cannot reach the default resource route.
+                    else -> R.string.notification_mls_generic
+                })
+            }
+        }
     }
 
     /** A remote read/clear dismisses only a thread of the same protocol at or before its cursor. */

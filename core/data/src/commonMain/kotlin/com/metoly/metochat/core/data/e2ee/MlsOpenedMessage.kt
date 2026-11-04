@@ -24,6 +24,14 @@ internal class MlsUnauthorizedMetadata : Exception("MLS metadata author was not 
 internal fun MlsOpenedApplicationMessage.toVisibleMessage(expectedConversationId: String): Message? =
     try { toMessage(expectedConversationId) } catch (_: MlsUnauthorizedMetadata) { null }
 
+/** Only native owner-bound history that passes the ordinary MLS inner-context, admin and title
+ * validation may name a group in an OS push. The relay's plaintext title is never a fallback. */
+internal fun MlsOpenedApplicationMessage.pushGroupTitleOrNull(expectedConversationId: String): String? {
+    if (isHidden) return null
+    val event = (toVisibleMessage(expectedConversationId)?.content as? MessageContent.System)?.event
+    return event?.takeIf { it.kind == GroupMembershipEvent.Kind.TitleChanged }?.newTitle
+}
+
 /** Use the *same* inner-context and content validation for timeline, reads and list previews.
  * Native history contains only completed protected rows; the backend's sender/content claims alone
  * never authorize display. Do not feed this result into Room or a widget snapshot. */

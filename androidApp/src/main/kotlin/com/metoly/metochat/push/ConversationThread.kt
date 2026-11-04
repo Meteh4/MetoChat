@@ -33,7 +33,9 @@ internal class ConversationThread(
     fun toBundle(): Bundle = Bundle().apply {
         putString(EXTRA_CONVERSATION_ID, conversationId)
         putBoolean(EXTRA_IS_GROUP, isGroup)
-        putString(EXTRA_TITLE, title)
+        // MLS titles belong in the consented OS notification display, not in our own extras:
+        // an inline action / restored shortcut never needs to persist the private group name.
+        putString(EXTRA_TITLE, title.takeUnless { isMls })
         putString(EXTRA_DEEP_LINK, deepLink)
         putString(EXTRA_LAST_MESSAGE_ID, lastMessageId)
         putBoolean(EXTRA_IS_MENTION, isMention)
@@ -80,7 +82,7 @@ internal class ConversationThread(
             return ConversationThread(
                 conversationId = conversationId,
                 isGroup = extras.getBoolean(EXTRA_IS_GROUP),
-                title = extras.getString(EXTRA_TITLE),
+                title = extras.getString(EXTRA_TITLE).takeUnless { extras.getBoolean(EXTRA_IS_MLS) },
                 deepLink = extras.getString(EXTRA_DEEP_LINK) ?: "metochat://chat/$conversationId",
                 lastMessageId = extras.getString(EXTRA_LAST_MESSAGE_ID),
                 isMention = extras.getBoolean(EXTRA_IS_MENTION),

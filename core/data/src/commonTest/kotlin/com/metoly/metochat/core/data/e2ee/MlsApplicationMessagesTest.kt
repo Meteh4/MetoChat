@@ -157,6 +157,8 @@ internal class MlsApplicationMessagesTest {
             "An unopened push must not use a different or cached message")
         assertEquals("second private text", (assertNotNull(service.authenticatedPushMessage(
             conversation, secondId, alice, 2, true)).content as MessageContent.Text).body)
+        assertEquals(0, native.orderedHistoryReads,
+            "The latest authenticated push needs no full history projection")
         assertEquals(listOf(firstId, secondId), native.completed)
         assertNull(service.authenticatedPushMessage(conversation, firstId, alice, 1, false),
             "A delayed push for an older completed message keeps the generic wording")
@@ -196,6 +198,8 @@ internal class MlsApplicationMessagesTest {
         val opened = assertNotNull(service.authenticatedPushMessage(conversation, replyId, alice, 1, true))
         assertEquals(MessageContent.Text("Reply body"), opened.content)
         assertEquals(quoted, opened.replyTo)
+        assertTrue(native.orderedHistoryReads > 0,
+            "A later authenticated silent action still requires ordered history projection")
         assertNull(service.authenticatedPushMessage(conversation, actionId, alice, 2, false),
             "A silent action must never create a visible message notification")
 

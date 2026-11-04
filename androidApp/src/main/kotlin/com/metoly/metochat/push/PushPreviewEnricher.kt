@@ -9,6 +9,7 @@ import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.user.UserId
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,7 +65,9 @@ internal object PushPreviewEnricher {
 
     /** The caller first strips all provider-controlled MLS display fields with genericMls.
      * Only an exact native row and current owner/order may replace the generic line. */
-    suspend fun openMls(safe: PushPayload, recipientId: String): MlsPushPreview.Preview? {
+    suspend fun openMls(
+        safe: PushPayload, recipientId: String, resolveTimeout: Duration = MLS_RESOLVE_TIMEOUT,
+    ): MlsPushPreview.Preview? {
         return try {
             if (!safe.isMls || safe.type != PushPayload.TYPE_MESSAGE ||
                 safe.mlsRecipientId != recipientId
@@ -72,7 +75,7 @@ internal object PushPreviewEnricher {
             val chat = safe.conversationId ?: return null
             val message = safe.messageId ?: return null
             val order = safe.deliveryOrder ?: return null
-            withTimeoutOrNull(MLS_RESOLVE_TIMEOUT) {
+            withTimeoutOrNull(resolveTimeout) {
                 if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT) ||
                     AndroidPushSession.currentOwnerIdOrNull() != recipientId
                 ) return@withTimeoutOrNull null

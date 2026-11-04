@@ -39,6 +39,7 @@ import com.metoly.metochat.core.data.e2ee.MlsNamedGroupCreation
 import com.metoly.metochat.core.data.e2ee.MlsPendingEpochCommitReceiver
 import com.metoly.metochat.core.data.e2ee.MlsTextSendOutcome
 import com.metoly.metochat.core.data.e2ee.MlsTitleReadbackOutcome
+import com.metoly.metochat.core.data.e2ee.pushGroupTitleOrNull
 import com.metoly.metochat.core.data.e2ee.MlsProtectedMediaIndex
 import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.data.e2ee.MlsSendPolicy
@@ -153,6 +154,7 @@ import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSourc
 import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.notification.MlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
@@ -678,17 +680,22 @@ public val dataModule: Module = module {
     }
     single<MlsPushPreview> {
         val nativeMessages = get<MlsApplicationRuntime>().messages
-        val direct = get<ConversationRemoteDataSource>()
-        val groups = get<GroupRemoteDataSource>()
+        val nativeStore = getOrNull<MlsNativeSessionStore>()
+        val pushPolicy = get<MlsPushConversationPolicyRemoteDataSource>()
+        val owner = get<LocalDataOwner>()
         NativeMlsPushPreview(
-            owner = get(), preferences = get(), network = get(),
+            owner = owner, preferences = get(), network = get(),
             conversationPolicy = { chatId ->
-                val row = direct.fetchConversation(chatId) ?: groups.fetchGroup(chatId)
-                when (row?.conversationKind) {
-                    "direct" -> MlsPushConversationPolicy(false, row?.mutedUntil)
-                    "group" -> MlsPushConversationPolicy(true, row?.mutedUntil)
-                    else -> null
+                val userId = owner.userId.value
+                if (userId == null) null else {
+                    pushPolicy.fetch(chatId, userId)?.takeIf { owner.userId.value == userId }
+                        ?.let { MlsPushConversationPolicy(it.isGroup, it.mutedUntil) }
                 }
+            },
+            authenticatedGroupTitle = { chatId, userId ->
+                nativeStore?.indexedGroupTitle(userId, chatId)
+                    ?.pushGroupTitleOrNull(chatId)
+                    ?.takeIf { owner.userId.value == userId }
             },
             authenticatedMessage = { chatId, messageId, recipientId, order, allowSync ->
                 nativeMessages?.authenticatedPushMessage(chatId, messageId, recipientId,

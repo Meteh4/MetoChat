@@ -31,6 +31,7 @@ internal class NativeMlsPushPreview(
     private val preferences: NotificationRepository,
     private val network: NetworkMonitor,
     private val conversationPolicy: suspend (String) -> MlsPushConversationPolicy?,
+    private val authenticatedGroupTitle: suspend (String, String) -> String? = { _, _ -> null },
     private val authenticatedMessage: suspend (String, String, String, Long, Boolean) -> Message?,
 ) : MlsPushPreview {
     private val log = Logger.withTag("MlsPushPreview")
@@ -60,13 +61,23 @@ internal class NativeMlsPushPreview(
                 message.mlsDeliveryOrder != deliveryOrder || message.id != messageId ||
                 message.conversationId != conversationId || message.senderId.value == userId
             ) return null
-            val text = message.content.previewText().replace(WHITESPACE, " ").trim()
+            val content = message.content
+            // The chat-list's previewText intentionally has no poll question and no filename.
+            // Notifications can use these fields ONLY after opening this exact native MLS row.
+            val text = when (content) {
+                is MessageContent.Poll -> content.poll.question
+                is MessageContent.AudioFile -> content.caption?.takeIf(String::isNotBlank)
+                    ?: content.audio.fileName
+                is MessageContent.Document -> content.caption?.takeIf(String::isNotBlank)
+                    ?: content.document.fileName
+                else -> content.previewText()
+            }.replace(WHITESPACE, " ").trim()
             val limited = if (text.length <= MAX_PREVIEW_LENGTH) text
                 else text.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
             val caption = limited.takeIf(String::isNotBlank)
             // Only validated native v2 media references reach this point. A caption must not hide
             // its photo: the OS can show both, using the first image of an album or a video poster.
-            val preview = when (val content = message.content) {
+            val preview = when (content) {
                 is MessageContent.Image -> MlsPushPreview.Preview.Media(
                     MlsPushPreview.MediaKind.Photo, caption, content.image.source as? MediaSource.Remote,
                 )
@@ -88,10 +99,32 @@ internal class NativeMlsPushPreview(
                         MlsPushPreview.MediaKind.Sticker, bundledStickerId = art.id,
                     )
                 }
-                else -> caption?.let(MlsPushPreview.Preview::Text) ?: return null
+                is MessageContent.Location -> MlsPushPreview.Preview.Media(
+                    MlsPushPreview.MediaKind.Location, caption,
+                )
+                is MessageContent.Poll -> MlsPushPreview.Preview.Media(
+                    MlsPushPreview.MediaKind.Poll, caption,
+                )
+                else -> caption?.let { MlsPushPreview.Preview.Text(it) } ?: return null
             }
+            // A group title lives in a separately authenticated native MLS metadata row. A
+            // missing/locked title index must not turn a successfully opened message generic.
+            // Neither the server's plaintext title nor a provider-controlled name is used.
+            val groupTitle = if (policy.isGroup) try {
+                withTimeoutOrNull(TITLE_TIMEOUT) {
+                    authenticatedGroupTitle(conversationId.value, userId)
+                }?.takeIf { owner.userId.value == userId }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } else null
+            if (owner.userId.value != userId) return null
             log.i { "An MLS push was opened from authenticated local history." }
-            preview
+            when (preview) {
+                is MlsPushPreview.Preview.Text -> preview.copy(groupTitle = groupTitle)
+                is MlsPushPreview.Preview.Media -> preview.copy(groupTitle = groupTitle)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -102,8 +135,11 @@ internal class NativeMlsPushPreview(
     }
 
     private companion object {
-        val PREFERENCES_TIMEOUT = 1_500.milliseconds
-        val POLICY_TIMEOUT = 1_500.milliseconds
+        // A cold mobile connection may need more than 1.5 s for current remote consent/mute.
+        // FCM still caps its first attempt; WorkManager can retry without that deadline.
+        val PREFERENCES_TIMEOUT = 4_000.milliseconds
+        val POLICY_TIMEOUT = 4_000.milliseconds
+        val TITLE_TIMEOUT = 700.milliseconds
         const val MAX_PREVIEW_LENGTH = 140
         const val ELLIPSIS = "…"
         val WHITESPACE = Regex("\\s+")

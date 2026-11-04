@@ -61,7 +61,11 @@ internal class PushPayload(private val data: Map<String, String>) {
         mlsRecipientId?.let { safe["recipient_id"] = it }
         deliveryOrder?.let { safe["delivery_order"] = it.toString() }
         badge?.takeIf { it in 0..MAX_BADGE }?.let { safe["badge"] = it.toString() }
-        text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }?.let { safe["sent_at"] = it.toString() }
+        // If an older worker omitted sent_at, freeze a local timestamp here. The quick post and
+        // a later WorkManager re-post must identify the SAME message; two separate calls to
+        // System.currentTimeMillis() would fail the active-notification boundary check.
+        safe["sent_at"] = (text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }
+            ?: System.currentTimeMillis()).toString()
         return PushPayload(safe)
     }
 
@@ -110,6 +114,14 @@ internal class PushPayload(private val data: Map<String, String>) {
      * do not put it in a PendingIntent, shortcut label or cache filename.
      */
     fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
+
+    /** Called ONLY after [genericMls] removed provider fields and the native MLS title index
+     * authenticated this group's title under current preview consent. The title is for the OS
+     * notification on this device, never FCM, WorkManager or a quick-reply PendingIntent. */
+    fun withLocalGroupTitle(title: String): PushPayload =
+        if (isMls && isGroup && title.isNotBlank()) {
+            PushPayload(data + ("conversation_title" to title))
+        } else this
 
     /**
      * When the message was sent, in epoch milliseconds; now, when the function did not say — read

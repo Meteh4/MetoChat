@@ -908,8 +908,14 @@ internal class MlsApplicationMessages(
                     visible.content is MessageContent.PollVote || visible.content == MessageContent.Deleted ||
                     visible.content is MessageContent.Encrypted
                 ) return@withLock null
-                val projected = MlsMessageMutationProjection.apply(native, owner, recipientId,
-                    conversationId, listOf(visible)).single()
+                // The receive cursor is already the pushed row: there cannot be a later
+                // authenticated edit/retraction/vote to project. Avoid paging all native history
+                // on the common background-push path; FCM has only a short execution window.
+                // A later silent action still takes the full protected-history projection below.
+                val projected = if (latest?.deliveryOrder == deliveryOrder) visible else {
+                    MlsMessageMutationProjection.apply(native, owner, recipientId,
+                        conversationId, listOf(visible)).single()
+                }
                 if (owner.userId.value != recipientId || projected.content == MessageContent.Deleted) null
                 else projected
             }

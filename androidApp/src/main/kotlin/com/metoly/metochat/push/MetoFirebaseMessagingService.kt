@@ -9,8 +9,10 @@ import com.google.firebase.messaging.RemoteMessage
 import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
 import com.metoly.metochat.core.data.notification.AndroidPushTargets
+import com.metoly.metochat.core.domain.notification.MlsPushPreview
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Receives what the `send-push` Edge Function sends to this installation.
@@ -66,8 +68,11 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
         // an older MLS push without the marker is deliberately dropped, not assigned to this owner.
         val mlsOwnerId = if (payload.isMls) {
             payload.mlsRecipientId?.takeIf { recipient ->
-                runBlocking { AndroidPushSession.awaitOwner(3.seconds) } &&
-                    AndroidPushSession.currentOwnerIdOrNull() == recipient
+                // Wait briefly for cold restoration. A usable access token is required for a
+                // private preview, NOT for an owner-matching generic alert: an expired token
+                // must not erase the only notification while WorkManager can retry later.
+                runBlocking { AndroidPushSession.awaitOwner(3.seconds) }
+                AndroidPushSession.currentOwnerIdOrNull() == recipient
             }
         } else null
         if (payload.isMls && mlsOwnerId == null) {
@@ -99,7 +104,7 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
         // pictures are fetched with short timeouts); a coroutine that outlives it could be killed.
         // A sealed message is opened here, before the first post, so the quick post and the silent
         // rich re-post carry the same line (ADR 0050). A miss costs at most a few seconds.
-        val shown = runBlocking {
+        val (shown, deferred) = runBlocking {
             val safe = payload.genericMls(
                 getString(R.string.app_name), getString(R.string.notification_mls_generic),
             )
@@ -107,9 +112,27 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
                 PushPreviewEnricher.openMls(safe, mlsOwnerId)
             } else null
             val enriched = if (safe.isMls) safe else PushPreviewEnricher.enrich(payload)
-            AppNotifications.show(this@MetoFirebaseMessagingService, enriched, mlsOwnerId,
-                locallyOpenedMlsPreview = locallyOpened)
+            val posted = AppNotifications.show(this@MetoFirebaseMessagingService, enriched,
+                mlsOwnerId, locallyOpenedMlsPreview = locallyOpened)
+            // The first alert is already visible. Try an authenticated photo/sticker briefly
+            // while FCM still owns this thread; a slow network must never delay that first alert.
+            val image = locallyOpened as? MlsPushPreview.Preview.Media
+            val hasImage = image?.picture != null || image?.bundledStickerId != null
+            val pictured = if (posted && image != null && hasImage && mlsOwnerId != null) {
+                withTimeoutOrNull(2.seconds) {
+                    AppNotifications.enrichPostedMls(this@MetoFirebaseMessagingService,
+                        safe, mlsOwnerId, image)
+                } == true
+            } else false
+            // Never queue plaintext or a native media key. A durable ID-only follow-up can
+            // update this SAME active alert if native catch-up or image decoding took too long.
+            val retry = if (posted && safe.isMls && safe.type == PushPayload.TYPE_MESSAGE &&
+                (locallyOpened == null || hasImage && !pictured ||
+                    safe.isGroup && locallyOpened?.groupTitle == null)
+            ) safe else null
+            posted to retry
         }
+        deferred?.let { MlsPushEnrichmentWorker.enqueue(this, it) }
         if (shown) {
             log.i { "Showed the notification of a pushed $type." }
         } else {

@@ -26,6 +26,8 @@ dependencies {
     // Home-screen widgets: Jetpack Glance AppWidget (ADR 0049). Android-only, so it is declared on
     // the app shell rather than in commonMain.
     implementation(libs.androidx.glance.appwidget)
+    // FCM may stop the process before a cold MLS catch-up or encrypted thumbnail finishes.
+    implementation(libs.androidx.work.runtime.ktx)
     // Logging: the push service reports what FCM delivered, so a missing notification can be traced
     // with `adb logcat` (R-*: logging uses Kermit, never println).
     implementation(libs.kermit)

@@ -48,7 +48,9 @@ import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseMessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseTypingRemoteDataSource
 import com.metoly.metochat.core.network.message.TypingRemoteDataSource
+import com.metoly.metochat.core.network.notification.MlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.notification.NotificationRemoteDataSource
+import com.metoly.metochat.core.network.notification.SupabaseMlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.notification.SupabaseNotificationRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
@@ -108,6 +110,9 @@ public val networkModule: Module = module {
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
     singleOf(::SupabaseMediaRemoteDataSource) { bind<MediaRemoteDataSource>() }
     singleOf(::SupabaseNotificationRemoteDataSource) { bind<NotificationRemoteDataSource>() }
+    singleOf(::SupabaseMlsPushConversationPolicyRemoteDataSource) {
+        bind<MlsPushConversationPolicyRemoteDataSource>()
+    }
     singleOf(::SupabaseStickerLibraryBackupRemoteDataSource) { bind<StickerLibraryBackupRemoteDataSource>() }
     single<GeocodingRemoteDataSource> { NominatimGeocodingRemoteDataSource() }
 }

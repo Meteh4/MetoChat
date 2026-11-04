@@ -30,6 +30,12 @@
     <string name="notification_mls_voice">Voice message</string>
     <string name="notification_mls_audio">Audio</string>
     <string name="notification_mls_document">Document</string>
+    <string name="notification_mls_document_file">Document: %1$s</string>
+    <string name="notification_mls_audio_file">Audio: %1$s</string>
+    <string name="notification_mls_location">Location</string>
+    <string name="notification_mls_location_label">Location: %1$s</string>
+    <string name="notification_mls_poll">Poll</string>
+    <string name="notification_mls_poll_question">Poll: %1$s</string>
     <string name="notification_mls_sticker">Sticker</string>
     <plurals name="notification_summary_messages">
         <item quantity="one">%d new message</item>

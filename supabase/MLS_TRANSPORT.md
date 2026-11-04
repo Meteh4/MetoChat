@@ -75,10 +75,17 @@ not handle `mls_message`: six of six recent webhook responses were HTTP 200 with
 secret values and tokens were not inspected. The MLS-only `send-push` bundle was deployed as
 v15 with JWT verification disabled for the authenticated pg_net webhook. An identifier-free
 `mls_message` smoke call through the actual database dispatch returned HTTP 200 with
-`ignored: missing_ids`, proving the dev function now takes the MLS route without addressing any
-user or provider. The historical failed events were **not** replayed. This does not prove that
-FCM accepted a real send, Android displayed it, or APNs is configured/delivered; no iOS token or
-APNs secret is recorded on this dev project. When Android is foregrounded, the service
+`ignored: missing_ids`, proving the dev function then took the MLS route without addressing any
+user or provider. The historical failed events were **not** replayed. On 2026-11-04 the linked
+DEVELOPMENT `send-push` was updated to ACTIVE v18 with the pinned `scripts/bundle-send-push.sh`
+(esbuild 0.28.2, deploy-body SHA-256
+`015cd46290bdb47b12979bb21cb928f8a8fad0ff11168a8b3454535047bb9971`). Node source,
+raw and deployed-body bundle entry tests passed against fake FCM, and the live function readback
+shows the `mls_message` branch, FID targeting, correct OAuth grant type, and neutral `New message`
+alert; MLS plaintext/media keys are absent from provider data. No post-v18 trigger-path smoke or
+real FCM/APNs delivery was performed. This does not prove that FCM accepted a real send, Android
+displayed it, or APNs is configured/delivered; no iOS token or APNs secret is recorded on this
+dev project. When Android is foregrounded, the service
 intentionally suppresses OS push in favor of in-app announcements; an open conversation is
 also suppressed by the in-app notification center. The center now reads BOTH direct and group
 lists and opens each candidate with the chat lists' owner-bound native MLS preview opener; it
@@ -110,9 +117,18 @@ old/unknown cache files to be deleted without racing a current owner's pending t
 published old-format files survive only when referenced by that owner's active notification.
 The backup-excluded read-cursor preferences also remember the last notification owner so a
 cold FCM process can reconcile old unowned alerts before posting a new owner's MLS message;
-sign-out clears that marker. Text/audio/generic MLS alerts now stay at their first post instead
-of waiting for an unnecessary second one. Rich image posts also recheck the channel, owner and
-active message/order. First-release Android message/mention pushes without an explicit MLS
+sign-out clears that marker. Text/audio/generic MLS alerts do not wait for image decoding on
+their first post. AFTER that post, FCM can try an authenticated image for at most two seconds.
+If native catch-up is late, the protected group title is briefly unavailable, or the image
+cannot be opened promptly, a non-expedited, network-constrained WorkManager job may silently
+replace the line/title or add a photo/album/poster/sticker visual to the SAME active alert. Its durable row has owner/chat/message/order/kind/timestamps/badge only,
+expires after ten minutes, and rechecks current account, consent, policy, channel and order.
+Android 24–30 gets no second foreground-service notification. This update is best-effort, not
+a guarantee that a raster appears before the job expires. The group's title comes only from
+the native owner-bound TitleChanged index after current preview consent; a missing title leaves
+the authenticated message body, and neither title nor media key enters FCM, WorkManager data,
+our thread extras or a shortcut label. Rich posts also recheck the channel, owner and active
+message/order. First-release Android message/mention pushes without an explicit MLS
 protocol marker are dropped, not passed to the legacy provider-text/image notification path;
 social alerts and legacy read/clear cleanup remain separate. Neither FCM/APNs nor Storage
 receives the decrypted image or caption.
@@ -129,9 +145,10 @@ iOS APNs remains generic.
 Manual source/artifact check, without a CI/CD pipeline or real push providers:
 
 ```sh
-npm exec --yes --package=esbuild@0.25.12 -- esbuild supabase/functions/send-push/index.ts --bundle --platform=browser --format=esm --target=es2022 --minify --legal-comments=none --outfile=.arena/send-push.bundle.js
+scripts/bundle-send-push.sh
 node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
-SEND_PUSH_BUNDLE=.arena/send-push.bundle.js node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
+SEND_PUSH_BUNDLE=/tmp/send-push.mjs node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
+SEND_PUSH_BUNDLE=/tmp/send-push.deploy.mjs node --experimental-transform-types supabase/functions/send-push/mls_entry.test.mjs
 node --experimental-transform-types supabase/functions/send-push/provider_errors.test.mjs
 ```
 

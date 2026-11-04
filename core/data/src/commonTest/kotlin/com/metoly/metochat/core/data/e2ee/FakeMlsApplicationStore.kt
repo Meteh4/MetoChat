@@ -67,6 +67,8 @@ internal class FakeMlsApplicationStore(
     val authenticatedSenders = mutableMapOf<String, String>()
     val received = mutableListOf<String>()
     val completed = mutableListOf<String>()
+    var orderedHistoryReads = 0
+        private set
     var localGroup = true
     /** When set, model an installation with both native MLS and unrelated legacy chats. */
     var groupConversations: Set<String>? = null
@@ -201,6 +203,7 @@ internal class FakeMlsApplicationStore(
     ): List<MlsOpenedApplicationMessage> {
         check(hasLocalGroup(ownerId, conversationId) && limit in 1..100)
         check(hasCompleteDeliveryOrder(ownerId, conversationId))
+        orderedHistoryReads++
         return history.values.asSequence().filter { it.conversationId == conversationId && !it.isHidden }
             .filter { beforeOrder == null || checkNotNull(it.deliveryOrder) < beforeOrder }
             .sortedByDescending { checkNotNull(it.deliveryOrder) }

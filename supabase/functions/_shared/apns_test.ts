@@ -24,7 +24,7 @@ function decodeBase64Url(segment: string): Uint8Array<ArrayBuffer> {
 
 const notification: PushNotification = {
   title: "MetoChat",
-  body: "New encrypted message",
+  body: "New message",
   data: { conversation_id: "test-conversation" },
   collapseKey: "test-conversation",
   badge: 3,
