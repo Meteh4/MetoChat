@@ -133,6 +133,12 @@ JNIEXPORT jint JNICALL Java_com_metoly_metochat_core_data_e2ee_MlsNativeJni_abiV
     return (jint)metochat_mls_v2_abi_version();
 }
 
+JNIEXPORT jint JNICALL Java_com_metoly_metochat_core_data_e2ee_MlsNativeJni_operationSetVersion(
+    JNIEnv *env, jobject self) {
+    (void)env; (void)self;
+    return (jint)metochat_mls_v2_operation_set_version();
+}
+
 JNIEXPORT jlong JNICALL Java_com_metoly_metochat_core_data_e2ee_MlsNativeJni_create(
     JNIEnv *env, jobject self, jbyteArray path, jbyteArray owner,
     jbyteArray device, jbyteArray key) {

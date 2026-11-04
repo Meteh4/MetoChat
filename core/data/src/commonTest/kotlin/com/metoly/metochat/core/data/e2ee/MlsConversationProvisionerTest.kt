@@ -154,6 +154,39 @@ internal class MlsConversationProvisionerTest {
     }
 
     @Test
+    fun initiatorReopensAnActiveDirectAfterRestartWithoutRepublishingTheWelcome() = runTest {
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        welcome.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+            nativeGroupCanOpen()
+        }
+        assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
+            provisioner().createDirect(fixture.bob))
+        assertEquals(1, welcome.published.size)
+        assertEquals(1, welcome.activated.size)
+
+        // A fresh coordinator has no list/Room chat cache, but the same owner-bound native
+        // group and activated relay persist. Initial-Welcome RPCs need not remain available.
+        welcome.failPublish = true
+        welcome.confirmed = null
+        assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
+            provisioner().createDirect(fixture.bob))
+        assertEquals(1, welcome.published.size)
+        assertEquals(1, welcome.activated.size)
+        assertEquals(1, initial.prepareCalls)
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
+
+        // A matching relay flag alone never permits opening a different native group.
+        native.comparisonSnapshot = requireNotNull(native.comparisonSnapshot)
+            .copy(groupId = "different-native-group")
+        welcome.onPublish = {}
+        assertEquals(MlsCreationOutcome.RemoteUnavailable,
+            provisioner().createDirect(fixture.bob))
+        assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))
+    }
+
+    @Test
     fun enabledRelayNeverOpensAComposerWithoutTheInitiatorsNativeGroup() = runTest {
         welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
         welcome.onActivate = {

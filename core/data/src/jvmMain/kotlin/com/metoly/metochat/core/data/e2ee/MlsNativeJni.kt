@@ -97,10 +97,13 @@ internal object DesktopMlsNativeLoader {
 internal class MlsNativeJni {
     init {
         DesktopMlsNativeLoader.ensureLoaded()
-        check(abiVersion() == 2) { "Incompatible MLS native ABI" }
+        check(abiVersion() == 2 && operationSetVersion() == 1) {
+            "Incompatible MLS native operation set"
+        }
     }
 
     external fun abiVersion(): Int
+    external fun operationSetVersion(): Int
     external fun create(path: ByteArray, owner: ByteArray, device: ByteArray, key: ByteArray): Long
     external fun open(path: ByteArray, owner: ByteArray, device: ByteArray, key: ByteArray): Long
     external fun close(handle: Long)

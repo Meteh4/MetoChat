@@ -396,6 +396,12 @@ internal class MlsApplicationMessagesTest {
             IllegalStateException("iOS MLS native status 6")))
         assertEquals("native status 11", safeMlsNativeStatus(
             IllegalStateException("MLS native status 11")))
+        assertEquals("native operation set mismatch", safeMlsNativeStatus(
+            IllegalStateException("Incompatible iOS MLS native operation set")))
+        assertEquals("native operation set mismatch", safeMlsNativeStatus(
+            IllegalStateException("Incompatible MLS native operation set")))
+        assertEquals("unclassified native failure", safeMlsNativeStatus(
+            IllegalStateException("Incompatible MLS native operation set: private message body")))
         assertEquals("unclassified native failure", safeMlsNativeStatus(
             IllegalStateException("MLS native status 6: private message body")))
         assertEquals("unclassified native failure", safeMlsNativeStatus(

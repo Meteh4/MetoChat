@@ -871,7 +871,8 @@ fn a_changed_directory_revision_blocks_new_application_wire_but_preserves_exact_
 fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_content() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use crate::{ffi::MlsPublicBuffer, session_ffi::{metochat_mls_v2_execute,
-        metochat_mls_v2_free_private_buffer, metochat_mls_v2_abi_version}};
+        metochat_mls_v2_free_private_buffer, metochat_mls_v2_abi_version,
+        metochat_mls_v2_operation_set_version}};
     use serde_json::{json, Value};
     use std::ptr;
 
@@ -896,6 +897,7 @@ fn versioned_session_abi_exposes_only_exact_epoch_one_wire_and_authenticated_con
     }
 
     assert_eq!(metochat_mls_v2_abi_version(), 2);
+    assert_eq!(metochat_mls_v2_operation_set_version(), 1);
     let fixture = Fixture::new();
     let welcome = fixture.prepare().unwrap();
     fixture.accept(&fixture.bob, &welcome).unwrap();

@@ -97,6 +97,8 @@ private class MlsServerOrderRejected : Exception("MLS feed cursor moved backward
  * carry private data from a faulty bridge and must never be forwarded to device logs. */
 private val NATIVE_STATUS = Regex("^(?:iOS )?MLS native status ([0-9]{1,2})$")
 internal fun safeMlsNativeStatus(error: Throwable): String {
+    if (error.message == "Incompatible iOS MLS native operation set" ||
+        error.message == "Incompatible MLS native operation set") return "native operation set mismatch"
     val code = NATIVE_STATUS.matchEntire(error.message.orEmpty())
         ?.groupValues?.get(1)?.toIntOrNull()
     return if (code != null && code in 1..12) "native status $code" else "unclassified native failure"

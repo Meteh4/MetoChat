@@ -38,9 +38,15 @@ enum {
     METOCHAT_MLS_NO_GROUP = 12
 };
 
-/* ABI version only: neither number indicates the MLS wire/key profile version. */
+/* ABI versions describe exported function signatures, not the MLS wire/key profile or the
+ * JSON session operation set. The operation-set version is bumped whenever an operation or its
+ * request/response contract changes. Hosts MUST require the exact expected value before opening
+ * any owner-bound store. An older archive without this symbol must fail to link, not silently
+ * accept new Kotlin requests and report INVALID_INPUT for unknown operations. Version 1 covers
+ * the current operation set, including comparison_snapshot and hidden_history. */
 uint32_t metochat_mls_v1_abi_version(void);
 uint32_t metochat_mls_v2_abi_version(void);
+uint32_t metochat_mls_v2_operation_set_version(void);
 
 /* `path` is a 1..4096-byte UTF-8 app-private file path, `owner` is the authenticated
  * account's 16 raw UUID bytes, `device` is the current registered installation ID (8..128

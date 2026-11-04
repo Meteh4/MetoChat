@@ -16,6 +16,7 @@ import com.metoly.metochat.core.data.e2ee.ffi.metochat_mls_v1_unpublished_packag
 import com.metoly.metochat.core.data.e2ee.ffi.metochat_mls_v2_abi_version
 import com.metoly.metochat.core.data.e2ee.ffi.metochat_mls_v2_execute
 import com.metoly.metochat.core.data.e2ee.ffi.metochat_mls_v2_free_private_buffer
+import com.metoly.metochat.core.data.e2ee.ffi.metochat_mls_v2_operation_set_version
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.UByteVar
@@ -34,7 +35,10 @@ import platform.posix.memcpy
 internal class IosMlsNative {
     init {
         check(metochat_mls_v1_abi_version().toInt() == 1 &&
-            metochat_mls_v2_abi_version().toInt() == 2) { "Incompatible iOS MLS native ABI" }
+            metochat_mls_v2_abi_version().toInt() == 2 &&
+            metochat_mls_v2_operation_set_version().toInt() == 1) {
+            "Incompatible iOS MLS native operation set"
+        }
     }
 
     fun create(path: String, owner: ByteArray, device: String, key: ByteArray): COpaquePointer =

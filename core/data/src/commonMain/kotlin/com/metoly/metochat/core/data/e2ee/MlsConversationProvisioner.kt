@@ -230,7 +230,8 @@ internal class MlsConversationProvisioner(
             store.loadPrepared(userId, conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            log.w { "MLS direct setup: prepared Welcome read failed: ${safeMlsNativeStatus(error)}" }
             return MlsCreationOutcome.Unavailable
         }
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
@@ -240,6 +241,25 @@ internal class MlsConversationProvisioner(
                     return completeExistingBirth(userId, deviceId, friendId, conversationId, births)
                 null -> Unit
                 else -> return existing
+            }
+        } else {
+            // The initiator's durable Welcome outbox remains after activation. On a restart or
+            // after deleting a chat from the list, the already-active signed group may be opened
+            // without re-publishing its Welcome. Require the SAME native group, complete roster,
+            // epoch, owner and installation before clearing only the public retry IDs. If the
+            // relay is not active or the comparison fails, retain the exact prepared attempt.
+            val active = try {
+                state.state(conversationId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+            if (active?.enabled == true &&
+                matchesExisting(userId, deviceId, friendId, conversationId, store, active)) {
+                log.i { "MLS direct setup: existing initiator group matches the enabled relay" }
+                return completeExistingBirth(userId, deviceId, friendId, conversationId, births)
             }
         }
         return when (val started = bootstrap.start(conversationId, deviceId, setOf(friendId))) {
@@ -396,6 +416,7 @@ internal class MlsConversationProvisioner(
         store: MlsNativeSessionStore, live: MlsConversationStateDto,
     ): Boolean {
         if (!live.enabled || live.transitionPending || owner.userId.value != userId) return false
+        var nativeStage = "comparison snapshot"
         return try {
             val local = store.localComparisonSnapshot(userId, conversationId)
             val refusal = when {
@@ -412,13 +433,14 @@ internal class MlsConversationProvisioner(
                 return false
             }
             if (owner.userId.value != userId) return false
+            nativeStage = "native group open"
             val joined = store.hasLocalGroup(userId, conversationId)
             if (!joined) log.w { "MLS direct setup: native group missing from this installation" }
             joined && owner.userId.value == userId
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            log.w { "MLS direct setup: native group read failed: ${safeMlsNativeStatus(error)}" }
+            log.w { "MLS direct setup: $nativeStage failed: ${safeMlsNativeStatus(error)}" }
             false
         }
     }

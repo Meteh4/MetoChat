@@ -51,6 +51,16 @@ acceptance box is checked by this cleanup.
   signers without comparison receipts; the shared sender still matches the signed tree to the
   complete active relay roster/epoch on new sends and retries. Current edits have not been
   compiled or verified in product apps or across devices.
+- **2026-11-05 direct-chat incident (still open):** a read-only inspection found that the
+  currently enabled direct MLS group was initially published by iOS, with Android ACKing and
+  sending application wires. A participant's server-side clear boundary does not delete the
+  native MLS group, and a notification/count is not evidence of decryption. Source now checks
+  the native v2 operation-set version on all hosts, refuses to skip the iOS Release native build,
+  and lets an initiating device reopen its *exactly matching* active signed group without
+  republishing the old Welcome. Host-only operation/link tests pass; the new Kotlin/Rust/iOS
+  builds and actual installed app have not been tested here. An old embedded native archive is
+  one possible cause of status 1 and backup-status errors, **not** a proven explanation of the
+  unreadable chat. No T03/T04/direct-chat cross-device acceptance item is complete on this basis.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

@@ -62,7 +62,8 @@ class IOSMLSXcodeLinkingTest(unittest.TestCase):
         self.assertLess(target.index("/* Compile Kotlin Framework */"), target.index("/* Sources */"))
 
     def run_build_phase(self, platform: str, *, native_fails: bool = False,
-                        ide_skips: bool = False) -> tuple[subprocess.CompletedProcess[str], str]:
+                        ide_skips: bool = False, configuration: str = "Debug"
+                        ) -> tuple[subprocess.CompletedProcess[str], str]:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "iosApp").mkdir()
@@ -82,7 +83,8 @@ class IOSMLSXcodeLinkingTest(unittest.TestCase):
             result = subprocess.run(
                 ["sh", str(phase)], capture_output=True, text=True, check=False,
                 env={**os.environ, "SRCROOT": str(root / "iosApp"), "PLATFORM_NAME": platform,
-                     "STUB_EVENTS": str(events), "STUB_NATIVE_FAIL": str(int(native_fails)),
+                     "CONFIGURATION": configuration, "STUB_EVENTS": str(events),
+                     "STUB_NATIVE_FAIL": str(int(native_fails)),
                      "OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED": "YES" if ide_skips else "NO"},
             )
             return result, events.read_text() if events.exists() else ""
@@ -113,6 +115,15 @@ class IOSMLSXcodeLinkingTest(unittest.TestCase):
         result, events = self.run_build_phase("iphoneos", ide_skips=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, "")
+
+    def test_release_cannot_skip_native_or_kotlin_build(self) -> None:
+        result, events = self.run_build_phase("iphoneos", configuration="Release", ide_skips=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot skip native MLS or Kotlin framework build", result.stderr)
+        self.assertEqual(events, "")
+        result, events = self.run_build_phase("iphoneos", configuration="Release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(events, "rust:device\ngradle::shared:embedAndSignAppleFrameworkForXcode\n")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,11 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 #[unsafe(no_mangle)]
 pub extern "C" fn metochat_mls_v2_abi_version() -> u32 { 2 }
 
+// Bump together with the host checks when SessionOperation or its JSON contract changes.
+// ABI v2 alone cannot distinguish an old archive that rejects a newly added operation as INVALID.
+#[unsafe(no_mangle)]
+pub extern "C" fn metochat_mls_v2_operation_set_version() -> u32 { 1 }
+
 /// The v1 create/open/close/public enrollment functions remain ABI-compatible; this entrypoint
 /// adds typed session operations. Each request MUST carry the currently signed-in `owner_id`.
 /// An error resets `out` to {NULL,0} and never leaks a partial plaintext result.
