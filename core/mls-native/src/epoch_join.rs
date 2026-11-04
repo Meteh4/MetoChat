@@ -149,7 +149,7 @@ impl MlsDeviceStore {
             "select group_id from mls_group_binding where conversation_id=?1",
             params![row.conversation_id.as_slice()], |r| r.get(0),
         ).optional()?;
-        let prior = if let Some(saved_group) = bound {
+        let mut prior = if let Some(saved_group) = bound {
             if saved_group.as_slice() != row.group_id.as_slice() {
                 return Err(EpochJoinError::Conflict);
             }
