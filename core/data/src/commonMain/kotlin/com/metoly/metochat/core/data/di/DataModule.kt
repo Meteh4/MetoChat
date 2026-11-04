@@ -349,7 +349,9 @@ public val dataModule: Module = module {
                 epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
                     ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
                         remote = get(), native = store, owner = get(),
-                        onNativeGroupJoined = joinedLocally,
+                        onNativeGroupJoined = { ownerId, conversationId ->
+                            pendingMessages?.nativeGroupJoined(ownerId, conversationId)
+                        },
                     ) },
             ).start(get(named(APPLICATION_SCOPE)))
         }
