@@ -4,6 +4,8 @@ package com.metoly.metochat.core.network.e2ee
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -76,10 +78,30 @@ internal class SupabaseMlsHistoryBackupRemoteDataSource(
             put("p_message_ids", JsonArray(messageIds.map { JsonPrimitive(it) }))
         }).decodeList<MlsHistoryBackupRecordDto>()
 
-    override suspend fun delete(deviceId: String, conversationId: String, messageIds: List<String>): Int =
-        supabase.postgrest.rpc("delete_mls_history_backup_records", buildJsonObject {
-            put("p_device_id", deviceId)
-            put("p_conversation_id", conversationId)
-            put("p_message_ids", JsonArray(messageIds.map { JsonPrimitive(it) }))
-        }).decodeAs<Int>()
+    override suspend fun deletedIds(
+        deviceId: String, conversationId: String, messageIds: List<String>,
+    ): Set<String> = supabase.postgrest.rpc("get_mls_history_backup_deleted_for_ids", buildJsonObject {
+        put("p_device_id", deviceId)
+        put("p_conversation_id", conversationId)
+        put("p_message_ids", JsonArray(messageIds.map { JsonPrimitive(it) }))
+    }).decodeList<MlsHistoryBackupDeletedDto>().map { it.messageId }.toSet()
+
+    override suspend fun delete(
+        deviceId: String, conversationId: String, messageIds: List<String>,
+        previousId: String?, nextManifest: MlsHistoryBackupManifestDto?,
+    ): Int = supabase.postgrest.rpc("delete_mls_history_backup_records", buildJsonObject {
+        put("p_device_id", deviceId)
+        put("p_conversation_id", conversationId)
+        put("p_message_ids", JsonArray(messageIds.map { JsonPrimitive(it) }))
+        put("p_previous_manifest_id", previousId)
+        put("p_next_manifest_id", nextManifest?.manifestId)
+        put("p_next_record_count", nextManifest?.recordCount)
+        put("p_next_nonce", nextManifest?.nonce)
+        put("p_next_ciphertext", nextManifest?.ciphertext)
+    }).decodeAs<Int>()
 }
+
+@Serializable
+private data class MlsHistoryBackupDeletedDto(
+    @SerialName("message_id") val messageId: String,
+)

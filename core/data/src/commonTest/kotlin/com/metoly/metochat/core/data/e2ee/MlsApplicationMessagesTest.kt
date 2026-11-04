@@ -1586,7 +1586,7 @@ internal class MlsApplicationMessagesTest {
         )), "The entire selection must be authenticated before any local mask")
         assertEquals(listOf(hidden.id), assertIs<AppResult.Success<List<Message>>>(
             service.starred(null, 30)).data.map { it.id.value })
-        assertEquals(AppResult.Success(Unit), service.hideForMe(listOf(hidden.id)))
+        assertEquals(AppResult.Failure(MessageError.ArchiveErasurePending), service.hideForMe(listOf(hidden.id)))
         runCurrent()
         assertEquals(listOf(visible.id), seen.filterIsInstance<AppResult.Success<MessageTimeline>>()
             .last().data.messages.map { it.id.value })
@@ -1653,7 +1653,7 @@ internal class MlsApplicationMessagesTest {
         assertEquals(1, remote.sent.size)
 
         native.authenticatedRecordError = false
-        assertEquals(AppResult.Success(Unit), service.hideForMe(listOf(id)))
+        assertEquals(AppResult.Failure(MessageError.ArchiveErasurePending), service.hideForMe(listOf(id)))
         assertNull(service.authenticatedForwardSource(id, alice))
         assertEquals(MlsTextSendOutcome.Failed(MessageError.ActionNotAllowed), service.forwardInline(
             id, conversation, "66666666-6666-6666-6666-666666666666", alice,

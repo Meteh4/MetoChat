@@ -1092,7 +1092,8 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Text("only native"))
         runCurrent()
         val hidden = latest.messages.single().id
-        assertEquals(AppResult.Success(Unit), mls.hideForMe(listOf(hidden.value)))
+        assertEquals(AppResult.Failure(MessageError.ArchiveErasurePending),
+            mls.hideForMe(listOf(hidden.value)))
         assertNull(mls.loadedMessage(hidden.value))
 
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(hidden, targetId))

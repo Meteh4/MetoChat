@@ -18,6 +18,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -137,7 +138,7 @@ internal class MlsApplicationMessages(
     private val remote: MlsApplicationRemoteDataSource,
     private val delivery: MlsApplicationDelivery,
     private val owner: LocalDataOwner,
-    applicationScope: CoroutineScope,
+    private val applicationScope: CoroutineScope,
     private val verifiedForSend: suspend (ownerId: String, conversationId: String) -> Boolean,
     // Product DI also binds the SECOND relay read to a fresh signed native roster. Synthetic
     // coordinator fixtures without a native snapshot retain an explicit test-only callback.
@@ -166,10 +167,15 @@ internal class MlsApplicationMessages(
 ) {
     @Serializable
     private data class Window(
-        val items: List<Message>, val hasOlder: Boolean,
+        val items: List<Message>, val hasOlderNative: Boolean,
         /** Native cursor, not the last *visible* row: suppressed titles still occupy history. */
         val oldestNative: MlsHistoryCursor?,
-    )
+        /** The complete archive was authenticated before ANY of these read-only pages appeared. */
+        val recoveredCount: Int = 0,
+        val hasOlderRecovered: Boolean = false,
+    ) {
+        val hasOlder: Boolean get() = hasOlderNative || hasOlderRecovered
+    }
     private val log = Logger.withTag("MlsTimeline")
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
     /** AEAD-opened, read-only history; owner-scoped memory only, never the native ratchet. */
@@ -897,21 +903,26 @@ internal class MlsApplicationMessages(
         // a fresh installation can receive read-only older history while waiting for a Welcome.
         if (archive != null) launch {
             var reportedUnavailable = false
-            while (currentCoroutineContext().isActive && owner.userId.value == userId &&
-                recoveredViews.value[key].isNullOrEmpty()
-            ) {
+            while (currentCoroutineContext().isActive && owner.userId.value == userId) {
                 if (isOnline.value) try {
                     refreshRecoveredView(userId, conversationId.value)
+                    reportedUnavailable = false
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (_: MlsHistoryArchiveRejected) {
+                    // A second device may have invalidated the manifest after this chat opened.
+                    // Previously recovered plaintext is no longer an authorized visible page.
+                    clearRecoveredView(userId, conversationId.value)
+                } catch (_: MlsHistoryArchiveUnavailable) {
+                    clearRecoveredView(userId, conversationId.value)
                 } catch (_: Exception) {
                     if (!reportedUnavailable) {
                         log.w { "MLS history archive unavailable; no unverified history will be shown" }
                         reportedUnavailable = true
                     }
                 }
-                // A previous device may upload later, or iCloud Keychain may synchronize while
-                // this chat is still open. Never create a new key on the restoring installation.
+                // Poll even after a successful restore: another installation can erase a
+                // previously cached row. Do not require a QR/pairing step or trust relay text.
                 delay(45.seconds)
             }
         }
@@ -1058,10 +1069,30 @@ internal class MlsApplicationMessages(
         }
     }
 
-    /** One native conversation's already opened selection only. The native transaction checks
-     * EVERY completed ID/pin before masking any row, leaving read/replay history intact. A local
-     * hide never sends the IDs to the relay or a legacy delete RPC. */
-    suspend fun hideForMe(messageIds: List<String>): AppResult<Unit, MessageError> {
+    /** Read status from protected native flags and the CURRENT server, never a toast/cache.
+     * A locked vault or failed server read must not produce a false confirmation. */
+    suspend fun historyErasureStatus(conversationId: String, online: Boolean): HistoryErasureStatus {
+        val userId = owner.userId.value ?: return HistoryErasureStatus.Unavailable
+        val eraser = archive ?: return HistoryErasureStatus.Unavailable
+        return try {
+            val result = eraser.erasureStatus(conversationId, online)
+            if (owner.userId.value == userId) result else HistoryErasureStatus.Unavailable
+        } catch (cancelled: CancellationException) {
+            // The coordinator also uses cancellation to abort an account switch. Keep the
+            // status observer alive for the next account; propagate real coroutine cancellation.
+            if (!currentCoroutineContext().isActive) throw cancelled
+            HistoryErasureStatus.Unavailable
+        } catch (_: Exception) {
+            HistoryErasureStatus.Unavailable
+        }
+    }
+
+    /** One native conversation's already opened selection only. A successful return means the
+     * owner-only archive tombstone was read back; local hide alone returns ArchiveErasurePending. The
+     * protected local flag survives offline/restart so the foreground worker can retry it. */
+    suspend fun hideForMe(
+        messageIds: List<String>, remoteAvailable: Boolean = true,
+    ): AppResult<Unit, MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (messageIds.size !in 1..100 || messageIds.distinct().size != messageIds.size) {
             return AppResult.Failure(MessageError.ActionNotAllowed)
@@ -1069,7 +1100,7 @@ internal class MlsApplicationMessages(
         val conversationId = messageIds.map { loadedMessage(it, userId)?.conversationId?.value }
             .distinct().singleOrNull() ?: return AppResult.Failure(MessageError.ActionNotAllowed)
         val ids = messageIds.toSet()
-        return try {
+        val local: AppResult<Unit, MessageError> = try {
             lockFor(userId, conversationId).withLock {
                 if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
                 if (messageIds.any { loadedMessage(it, userId)?.conversationId?.value != conversationId }) {
@@ -1078,26 +1109,46 @@ internal class MlsApplicationMessages(
                 native.hideForMe(userId, conversationId, messageIds)
                 if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
                 val windowKey = key(userId, conversationId)
+                // Local masking takes effect immediately, even if the backup is unavailable.
+                recoveredViews.update { current ->
+                    val recovered = current[windowKey] ?: return@update current
+                    current + (windowKey to recovered.filterNot { it.id.value in ids })
+                }
                 windows.update { current ->
                     val window = current[windowKey] ?: return@update current
                     current + (windowKey to window.copy(items = window.items.filterNot { it.id.value in ids }))
                 }
                 starredIndex.update { current -> current - ids.map { "$userId/$it" }.toSet() }
-                // Fill the now-free window slots with older visible native history. If the vault
-                // locks just after the committed hide, keep the filtered UI and retry on next sync.
                 try {
                     refresh(userId, conversationId)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    // The local mask has already committed.
+                    // The protected local mask has already committed.
                 }
                 AppResult.Success(Unit)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            AppResult.Failure(MessageError.EncryptionFailed)
+            return AppResult.Failure(MessageError.EncryptionFailed)
+        }
+        if (local is AppResult.Failure) return local
+        val eraser = archive ?: return AppResult.Failure(MessageError.ArchiveErasurePending)
+        if (owner.userId.value != userId) return AppResult.Failure(MessageError.SessionExpired)
+        if (!remoteAvailable) return AppResult.Failure(MessageError.ArchiveErasurePending)
+        return try {
+            eraser.eraseHidden(conversationId, messageIds, expectedOwnerId = userId)
+            if (owner.userId.value == userId) AppResult.Success(Unit)
+            else AppResult.Failure(MessageError.SessionExpired)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A lost response, revoked session or unavailable key is not a confirmed deletion.
+            // The next foreground pass reads the durable native hide and retries the tombstone.
+            log.w { "MLS history archive erasure pending; local hide is already committed" }
+            if (owner.userId.value == userId) AppResult.Failure(MessageError.ArchiveErasurePending)
+            else AppResult.Failure(MessageError.SessionExpired)
         }
     }
 
@@ -1243,7 +1294,7 @@ internal class MlsApplicationMessages(
                 val window = windows.value[key]
                 if (window == null) {
                     refresh(userId, conversationId)
-                } else if (window.hasOlder) {
+                } else if (window.hasOlderNative) {
                     val oldest = window.oldestNative ?: throw MlsContentRejected()
                     // An authenticated but unauthorized title is not a visible chat row. Keep
                     // reading native pages until there are actual messages (or the end of the
@@ -1255,8 +1306,17 @@ internal class MlsApplicationMessages(
                         .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
                     val nativeItems = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
-                    val items = mergeRecovered(nativeItems, recoveredViews.value[key].orEmpty())
-                    windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
+                    val recovered = recoveredViews.value[key].orEmpty()
+                    val items = mergeRecovered(nativeItems, recovered.take(window.recoveredCount))
+                    windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative,
+                        window.recoveredCount, recovered.size > window.recoveredCount)) }
+                } else if (window.hasOlderRecovered) {
+                    val recovered = recoveredViews.value[key].orEmpty()
+                    val count = (window.recoveredCount + PAGE_SIZE).coerceAtMost(recovered.size)
+                    val items = mergeRecovered(window.items.filterNot { it.isRecoveredArchive },
+                        recovered.take(count))
+                    windows.update { it + (key to window.copy(items = items, recoveredCount = count,
+                        hasOlderRecovered = count < recovered.size)) }
                 }
                 AppResult.Success(Unit)
             }
@@ -2541,24 +2601,78 @@ internal class MlsApplicationMessages(
     /** Archive recovery is independent of group membership. It cannot supply a native signer,
      * mark a message read, or turn a pre-join ciphertext into an MLS application send. */
     private suspend fun refreshRecoveredView(userId: String, conversationId: String) {
-        val recovered = archive?.recover(conversationId) ?: return
-        if (recovered.isEmpty()) return
-        val view = MlsMessageMutationProjection.fromArchive(userId, conversationId, recovered)
+        val recovered = archive?.recover(conversationId)
+        if (recovered.isNullOrEmpty()) {
+            clearRecoveredView(userId, conversationId)
+            return
+        }
+        val projected = MlsMessageMutationProjection.fromArchive(userId, conversationId, recovered)
             .map { it.copy(isRecoveredArchive = true) }
-        // The window deliberately refuses an incomplete/truncated archive rather than silently
-        // showing a few messages as a complete WhatsApp-like restored chat.
-        if (view.size > MAX_WINDOW || owner.userId.value != userId) throw MlsHistoryArchiveRejected()
-        if (view.isEmpty()) return
+        // Never page the UNAUTHENTICATED relay: recover() has opened and checked every sealed
+        // record and the complete manifest before even the first visible page is selected.
+        if (owner.userId.value != userId) throw MlsHistoryArchiveRejected()
         lockFor(userId, conversationId).withLock {
             if (owner.userId.value != userId) return@withLock
+            // Serialize this exact native hide check with hideForMe. A hide committed while the
+            // remote archive was opening must not be overwritten by a stale projected view.
+            val view = locallyVisibleRecovered(userId, conversationId, projected)
             val key = key(userId, conversationId)
+            if (view.isEmpty()) {
+                recoveredViews.update { it - key }
+                windows.update { current ->
+                    val previous = current[key] ?: return@update current
+                    current + (key to previous.copy(
+                        items = previous.items.filterNot { it.isRecoveredArchive },
+                        recoveredCount = 0, hasOlderRecovered = false,
+                    ))
+                }
+                return@withLock
+            }
             recoveredViews.update { it + (key to view) }
             windows.update { current ->
                 val previous = current[key]
-                current + (key to if (previous == null) Window(view, false, null) else
-                    previous.copy(items = mergeRecovered(previous.items.filterNot { it.isRecoveredArchive }, view)))
+                val count = (previous?.recoveredCount?.coerceAtLeast(PAGE_SIZE) ?: PAGE_SIZE)
+                    .coerceAtMost(view.size)
+                val items = mergeRecovered(previous?.items.orEmpty().filterNot { it.isRecoveredArchive },
+                    view.take(count))
+                current + (key to Window(items, previous?.hasOlderNative ?: false,
+                    previous?.oldestNative, count, count < view.size))
             }
         }
+    }
+
+    private suspend fun clearRecoveredView(userId: String, conversationId: String) {
+        if (owner.userId.value != userId) return
+        lockFor(userId, conversationId).withLock {
+            if (owner.userId.value != userId) return@withLock
+            val key = key(userId, conversationId)
+            recoveredViews.update { it - key }
+            windows.update { current ->
+                val window = current[key] ?: return@update current
+                current + (key to window.copy(
+                    items = window.items.filterNot { it.isRecoveredArchive },
+                    recoveredCount = 0, hasOlderRecovered = false,
+                ))
+            }
+        }
+    }
+
+    /** A restored archive may predate a local hide. The signed-in native store knows that
+     * device's hidden rows, including after a restart. A native lookup failure stops this view;
+     * a missing local group has no old hide state and cannot replace a server-side tombstone.
+     * Fresh installations still need durable cross-device archive deletion. */
+    private suspend fun locallyVisibleRecovered(
+        userId: String, conversationId: String, recovered: List<Message>,
+    ): List<Message> {
+        if (!native.hasLocalGroup(userId, conversationId)) return recovered
+        val visible = ArrayList<Message>(recovered.size)
+        for (message in recovered) {
+            if (owner.userId.value != userId) throw CancellationException("MLS history owner changed")
+            val local = native.authenticatedRecord(userId, conversationId, message.id.value)
+            if (local?.isHidden != true) visible += message
+        }
+        if (owner.userId.value != userId) throw CancellationException("MLS history owner changed")
+        return visible
     }
 
     private fun mergeRecovered(nativeItems: List<Message>, recovered: List<Message>): List<Message> {
@@ -2570,7 +2684,8 @@ internal class MlsApplicationMessages(
     private suspend fun refresh(userId: String, conversationId: String) {
         val key = key(userId, conversationId)
         val previous = windows.value[key]
-        val limit = ((previous?.items?.size ?: 0) + PAGE_SIZE).coerceIn(PAGE_SIZE, MAX_WINDOW)
+        val limit = ((previous?.items?.count { !it.isRecoveredArchive } ?: 0) + PAGE_SIZE)
+            .coerceIn(PAGE_SIZE, MAX_WINDOW)
         val page = visibleHistoryPage(userId, conversationId, before = null, wanted = limit)
         if (owner.userId.value != userId) return
         // Reload the entire prior visible window plus one page. Never union an old in-memory
@@ -2580,8 +2695,11 @@ internal class MlsApplicationMessages(
             .take(MAX_WINDOW)
         val nativeItems = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
         if (owner.userId.value != userId) return
-        val items = mergeRecovered(nativeItems, recoveredViews.value[key].orEmpty())
-        windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
+        val recovered = recoveredViews.value[key].orEmpty()
+        val count = previous?.recoveredCount?.coerceAtMost(recovered.size) ?: 0
+        val items = mergeRecovered(nativeItems, recovered.take(count))
+        windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative,
+            count, count < recovered.size)) }
     }
 
     private fun validate(opened: MlsOpenedApplicationMessage, row: MlsApplicationMessageDto, conversationId: String) {

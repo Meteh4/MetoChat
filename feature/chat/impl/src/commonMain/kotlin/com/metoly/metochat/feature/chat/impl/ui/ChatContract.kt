@@ -15,6 +15,7 @@ import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
@@ -146,6 +147,8 @@ internal data class ChatUiState(
     val timelineError: MessageError? = null,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val hasRecoveredHistory: Boolean = false,
+    /** Based on this installation's protected hides and a fresh CURRENT-server read. */
+    val historyErasureStatus: HistoryErasureStatus = HistoryErasureStatus.NotApplicable,
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),

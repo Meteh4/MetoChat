@@ -54,6 +54,7 @@ import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -771,6 +772,10 @@ internal class OfflineFirstMessageRepository(
             ?: AppResult.Failure(LocalChatExportError.Unavailable)
     }
 
+    override suspend fun historyErasureStatus(conversationId: ConversationId): HistoryErasureStatus =
+        mlsMessages?.historyErasureStatus(conversationId.value, network.isOnline.value)
+            ?: HistoryErasureStatus.NotApplicable
+
     override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
         when (mlsMode(conversationId.value)) {
             MlsRoutingMode.MlsOnly -> true
@@ -1073,7 +1078,9 @@ internal class OfflineFirstMessageRepository(
             if (mlsMode(conversationId) != MlsRoutingMode.MlsOnly) {
                 return AppResult.Failure(MessageError.ActionNotAllowed)
             }
-            return native.hideForMe(ids)
+            // Offline still commits the protected local mask, but cannot claim the remote
+            // backup tombstone was confirmed. The native hide is retried on foreground/reconnect.
+            return native.hideForMe(ids, remoteAvailable = network.isOnline.value)
         }
         return runAction("Deleting messages for me") {
             // Preflight the entire legacy batch before the first network chunk. A stale Room row

@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_archive_erasure_pending
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_confirmation_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
@@ -36,6 +37,9 @@ class MessageErrorTextTest {
         assertEquals(Res.string.chat_error_session_expired, MessageError.SessionExpired.textResource())
         assertEquals(Res.string.chat_error_unknown, MessageError.Blocked.textResource())
         assertEquals(Res.string.chat_error_confirmation_unknown, MessageError.ConfirmationUnknown.textResource())
+        assertEquals(Res.string.chat_archive_erasure_pending, MessageError.ArchiveErasurePending.textResource())
+        assertNotEquals(MessageError.ArchiveErasurePending.textResource(),
+            MessageError.ConfirmationUnknown.textResource())
         assertNotEquals(MessageError.Blocked.textResource(), MessageError.Network.textResource())
     }
 }

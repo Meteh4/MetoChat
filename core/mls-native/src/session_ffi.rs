@@ -147,6 +147,8 @@ enum SessionOperation {
     Complete { row: WireDelivery },
     History { conversation_id: String, before_created_at_us: Option<i64>,
         before_message_id: Option<String>, limit: u32 },
+    HiddenHistory { conversation_id: String, before_created_at_us: Option<i64>,
+        before_message_id: Option<String>, limit: u32 },
     HasCompleteOrder { conversation_id: String },
     HistoryByOrder { conversation_id: String, before_order: Option<i64>, limit: u32 },
     SetStarred { conversation_id: String, message_id: String, starred: bool },
@@ -527,6 +529,16 @@ fn execute(store: &MlsDeviceStore, operation: SessionOperation) -> Result<Value,
                 _ => return Err(INVALID),
             };
             Ok(Value::Array(store.application_history(uuid(&conversation_id)?, before, limit)
+                .map_err(application_status)?.into_iter().map(opened_value).collect()))
+        }
+        SessionOperation::HiddenHistory { conversation_id, before_created_at_us,
+            before_message_id, limit } => {
+            let before = match (before_created_at_us, before_message_id) {
+                (None, None) => None,
+                (Some(time), Some(id)) => Some((time, uuid(&id)?)),
+                _ => return Err(INVALID),
+            };
+            Ok(Value::Array(store.hidden_applications(uuid(&conversation_id)?, before, limit)
                 .map_err(application_status)?.into_iter().map(opened_value).collect()))
         }
         SessionOperation::HasCompleteOrder { conversation_id } => Ok(json!(

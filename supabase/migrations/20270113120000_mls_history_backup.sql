@@ -25,7 +25,8 @@ create index mls_history_backup_records_page
 -- A local hide may arrive after the original backup. Do not let an old, still-readable
 -- installation resurrect that record when it next performs a full-history backfill.
 create table public.mls_history_backup_deleted (
-    owner_id uuid not null references public.mls_history_backup_sets(owner_id) on delete cascade,
+    -- A hide may precede the FIRST backup set. Keep its tombstone account-bound even then.
+    owner_id uuid not null references public.profiles(id) on delete cascade,
     conversation_id uuid not null,
     message_id uuid not null,
     primary key (owner_id, conversation_id, message_id)
@@ -39,11 +40,15 @@ create table public.mls_history_backup_manifests (
     owner_id uuid not null references public.mls_history_backup_sets(owner_id) on delete cascade,
     conversation_id uuid not null,
     manifest_id uuid not null,
-    record_count integer not null check (record_count between 1 and 3000),
+    -- An authenticated empty manifest commits deletion of the final archived record.
+    record_count integer not null check (record_count between 0 and 3000),
     nonce text not null check (nonce ~ '^[A-Za-z0-9_-]{16}$'),
     ciphertext text not null check (length(ciphertext) between 22 and 349548 and
         ciphertext ~ '^[A-Za-z0-9_-]+$'),
     created_at timestamptz not null default now(),
+    -- A device without this account's independent archive key may still erase a locally hidden
+    -- record. Until a key holder republishes the complete inventory, recovery MUST fail closed.
+    invalidated_at timestamptz,
     primary key (owner_id, conversation_id)
 );
 
@@ -115,6 +120,10 @@ begin
            where cp.conversation_id = p_conversation_id and cp.user_id = me) then
         raise exception 'invalid_mls_history_backup' using errcode = 'MB002';
     end if;
+    -- Serialize a first upload with a hide BEFORE any backup set exists. Without this lock,
+    -- an offline device could publish a record while another device creates its tombstone.
+    perform 1 from public.profiles p where p.id = me for update;
+    if not found then raise exception 'mls_backup_owner_missing' using errcode = 'MB001'; end if;
     -- First writer chooses one immutable random-key identifier. No RPC can replace it.
     insert into public.mls_history_backup_sets(owner_id, key_id) values (me, p_key_id)
     on conflict (owner_id) do nothing;
@@ -188,29 +197,102 @@ begin
 end;
 $$;
 
--- Only the device owner can remove an already archived, locally hidden/deleted message.
--- Local deletion must also be persisted independently for retries while offline.
-create function public.delete_mls_history_backup_records(
+-- Bounded tombstone readback: the owner can resume a hide after an uncertain reply and
+-- existing devices can skip records deleted by another installation. A server reply is not an
+-- independent anti-rollback checkpoint; the current AEAD manifest must still be authenticated.
+create function public.get_mls_history_backup_deleted_for_ids(
     p_device_id text, p_conversation_id uuid, p_message_ids uuid[]
 )
-returns integer language plpgsql security definer set search_path = '' as $$
+returns table(message_id uuid) language plpgsql security definer set search_path = '' as $$
 declare me uuid := public.require_mls_history_backup_device(p_device_id);
-declare removed integer;
+begin
+    if p_conversation_id is null or p_message_ids is null or
+       cardinality(p_message_ids) not between 1 and 100 or array_position(p_message_ids, null) is not null then
+        raise exception 'invalid_mls_history_backup_ids' using errcode = 'MB008';
+    end if;
+    return query select d.message_id from public.mls_history_backup_deleted d
+    where d.owner_id = me and d.conversation_id = p_conversation_id
+      and d.message_id = any(p_message_ids) order by d.message_id;
+end;
+$$;
+
+-- One transaction: consent-bound tombstone + ciphertext removal + an OPTIONAL fresh AEAD
+-- manifest. A key-holding client can CAS-publish a complete new inventory with no gap; a
+-- device without the independent archive key invalidates the old manifest instead. A valid
+-- old manifest is never left pointing at a deleted row. This RPC never knows the archive key.
+create function public.delete_mls_history_backup_records(
+    p_device_id text, p_conversation_id uuid, p_message_ids uuid[],
+    p_previous_manifest_id uuid, p_next_manifest_id uuid,
+    p_next_record_count integer, p_next_nonce text, p_next_ciphertext text
+)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+    me uuid := public.require_mls_history_backup_device(p_device_id);
+    current_manifest public.mls_history_backup_manifests%rowtype;
+    previous_count integer;
+    to_remove integer;
+    removed integer;
+    unique_count integer;
 begin
     if p_conversation_id is null or p_message_ids is null or
        cardinality(p_message_ids) not between 1 and 100 or array_position(p_message_ids, null) is not null then
         raise exception 'invalid_mls_history_backup_delete' using errcode = 'MB006';
     end if;
-    -- Lock against a simultaneous writer's SHARE lock before checking/inserting tombstones.
+    select count(distinct requested.id) into unique_count from unnest(p_message_ids) requested(id);
+    if unique_count <> cardinality(p_message_ids) then
+        raise exception 'invalid_mls_history_backup_delete' using errcode = 'MB006';
+    end if;
+    if p_next_manifest_id is null then
+        if p_next_record_count is not null or p_next_nonce is not null or p_next_ciphertext is not null then
+            raise exception 'invalid_mls_history_backup_manifest' using errcode = 'MB009';
+        end if;
+    elsif p_next_record_count is null or p_next_record_count not between 0 and 3000 or
+          p_next_nonce is null or p_next_nonce !~ '^[A-Za-z0-9_-]{16}$' or
+          p_next_ciphertext is null or length(p_next_ciphertext) not between 22 and 349548 or
+          p_next_ciphertext !~ '^[A-Za-z0-9_-]+$' then
+        raise exception 'invalid_mls_history_backup_manifest' using errcode = 'MB009';
+    end if;
+    -- The owner profile lock serializes a hide BEFORE the first set exists with first uploads.
+    perform 1 from public.profiles p where p.id = me for update;
+    if not found then raise exception 'mls_backup_owner_missing' using errcode = 'MB001'; end if;
     perform 1 from public.mls_history_backup_sets s where s.owner_id = me for update;
-    if not found then return 0; end if;
+    select * into current_manifest from public.mls_history_backup_manifests m
+    where m.owner_id = me and m.conversation_id = p_conversation_id for update;
+    if current_manifest.manifest_id is distinct from p_previous_manifest_id then
+        raise exception 'mls_history_backup_manifest_changed' using errcode = 'MB011';
+    end if;
+    select count(*) into previous_count from public.mls_history_backup_records r
+    where r.owner_id = me and r.conversation_id = p_conversation_id;
+    select count(*) into to_remove from public.mls_history_backup_records r
+    where r.owner_id = me and r.conversation_id = p_conversation_id
+      and r.message_id = any(p_message_ids);
+    if p_next_manifest_id is not null and (
+        current_manifest.manifest_id is null or to_remove = 0 or
+        p_next_manifest_id = current_manifest.manifest_id or
+        p_next_record_count <> previous_count - to_remove
+    ) then raise exception 'mls_history_backup_incomplete' using errcode = 'MB010'; end if;
     insert into public.mls_history_backup_deleted(owner_id, conversation_id, message_id)
-    select me, p_conversation_id, id from unnest(p_message_ids) id
+    select me, p_conversation_id, requested.id from unnest(p_message_ids) requested(id)
     on conflict do nothing;
     delete from public.mls_history_backup_records r
     where r.owner_id = me and r.conversation_id = p_conversation_id
       and r.message_id = any(p_message_ids);
     get diagnostics removed = row_count;
+    if removed <> to_remove then
+        raise exception 'mls_history_backup_incomplete' using errcode = 'MB010';
+    end if;
+    if current_manifest.manifest_id is not null and removed > 0 then
+        if p_next_manifest_id is null then
+            update public.mls_history_backup_manifests m set invalidated_at = now()
+            where m.owner_id = me and m.conversation_id = p_conversation_id;
+        else
+            update public.mls_history_backup_manifests m
+            set manifest_id = p_next_manifest_id, record_count = p_next_record_count,
+                nonce = p_next_nonce, ciphertext = p_next_ciphertext, created_at = now(),
+                invalidated_at = null
+            where m.owner_id = me and m.conversation_id = p_conversation_id;
+        end if;
+    end if;
     return removed;
 end;
 $$;
@@ -218,14 +300,15 @@ $$;
 -- The manifest commits an AEAD-authenticated inventory, not a public plaintext index. A
 -- caller must recheck every sealed row against it before rendering anything.
 create function public.get_mls_history_backup_manifest(p_device_id text, p_conversation_id uuid)
-returns table(manifest_id uuid, record_count integer, nonce text, ciphertext text)
+returns table(manifest_id uuid, record_count integer, nonce text, ciphertext text,
+    invalidated_at timestamptz)
 language plpgsql security definer set search_path = '' as $$
 declare me uuid := public.require_mls_history_backup_device(p_device_id);
 begin
     if p_conversation_id is null then
         raise exception 'invalid_mls_history_backup_manifest' using errcode = 'MB009';
     end if;
-    return query select m.manifest_id, m.record_count, m.nonce, m.ciphertext
+    return query select m.manifest_id, m.record_count, m.nonce, m.ciphertext, m.invalidated_at
     from public.mls_history_backup_manifests m
     where m.owner_id = me and m.conversation_id = p_conversation_id;
 end;
@@ -241,7 +324,7 @@ declare
     current_manifest public.mls_history_backup_manifests%rowtype;
 begin
     if p_conversation_id is null or p_manifest_id is null or
-       p_record_count is null or p_record_count not between 1 and 3000 or
+       p_record_count is null or p_record_count not between 0 and 3000 or
        p_nonce is null or p_nonce !~ '^[A-Za-z0-9_-]{16}$' or
        p_ciphertext is null or length(p_ciphertext) not between 22 and 349548 or
        p_ciphertext !~ '^[A-Za-z0-9_-]+$' or
@@ -271,14 +354,16 @@ begin
     elsif current_manifest.manifest_id is distinct from p_previous_manifest_id then
         raise exception 'mls_history_backup_manifest_changed' using errcode = 'MB011';
     elsif current_manifest.manifest_id = p_manifest_id then
-        if current_manifest.record_count != p_record_count or
+        if current_manifest.invalidated_at is not null or
+           current_manifest.record_count != p_record_count or
            current_manifest.nonce != p_nonce or current_manifest.ciphertext != p_ciphertext then
             raise exception 'mls_history_backup_manifest_conflict' using errcode = 'MB011';
         end if;
     else
         update public.mls_history_backup_manifests m
         set manifest_id = p_manifest_id, record_count = p_record_count,
-            nonce = p_nonce, ciphertext = p_ciphertext, created_at = now()
+            nonce = p_nonce, ciphertext = p_ciphertext, created_at = now(),
+            invalidated_at = null
         where m.owner_id = me and m.conversation_id = p_conversation_id;
     end if;
     return true;
@@ -294,8 +379,11 @@ revoke execute on function public.get_mls_history_backup_records(
 ) from public, anon;
 revoke execute on function public.get_mls_history_backup_records_for_ids(text, uuid, uuid[])
     from public, anon;
-revoke execute on function public.delete_mls_history_backup_records(text, uuid, uuid[])
+revoke execute on function public.get_mls_history_backup_deleted_for_ids(text, uuid, uuid[])
     from public, anon;
+revoke execute on function public.delete_mls_history_backup_records(
+    text, uuid, uuid[], uuid, uuid, integer, text, text
+) from public, anon;
 revoke execute on function public.get_mls_history_backup_manifest(text, uuid)
     from public, anon;
 revoke execute on function public.put_mls_history_backup_manifest(
@@ -310,8 +398,11 @@ grant execute on function public.get_mls_history_backup_records(
 ) to authenticated;
 grant execute on function public.get_mls_history_backup_records_for_ids(text, uuid, uuid[])
     to authenticated;
-grant execute on function public.delete_mls_history_backup_records(text, uuid, uuid[])
+grant execute on function public.get_mls_history_backup_deleted_for_ids(text, uuid, uuid[])
     to authenticated;
+grant execute on function public.delete_mls_history_backup_records(
+    text, uuid, uuid[], uuid, uuid, integer, text, text
+) to authenticated;
 grant execute on function public.get_mls_history_backup_manifest(text, uuid)
     to authenticated;
 grant execute on function public.put_mls_history_backup_manifest(

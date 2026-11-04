@@ -32,9 +32,9 @@ use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub(crate) const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
-// Only additive local migrations (v2…v13→v14). Relay delivery order is stored with
+// Only additive local migrations (v2…v14→v15). Relay delivery order is stored with
 // the exact native sender ACK; neither a timestamp nor a first-observed pin verifies a signer.
-const STORE_FORMAT: i64 = 14;
+const STORE_FORMAT: i64 = 15;
 const LOCAL_DELIVERY_ORDER_SCHEMA: &str = "
     alter table mls_send_outbox add column delivery_order integer
         check (delivery_order is null or delivery_order > 0);
@@ -235,6 +235,8 @@ const LOCAL_HIDE_SCHEMA: &str = "
         conversation_id blob not null check (length(conversation_id) = 16),
         created_at_us integer not null check (created_at_us > 0)
     );
+    create index mls_message_hide_page_idx on mls_message_hide(
+        conversation_id,created_at_us desc,message_id desc);
 ";
 const SCHEMA: &str = "
     create table device_identity (
@@ -359,6 +361,8 @@ const SCHEMA: &str = "
         conversation_id blob not null check (length(conversation_id) = 16),
         created_at_us integer not null check (created_at_us > 0)
     );
+    create index mls_message_hide_page_idx on mls_message_hide(
+        conversation_id,created_at_us desc,message_id desc);
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -496,7 +500,7 @@ impl MlsDeviceStore {
         let connection = Rc::new(keyed_connection(path, key)?);
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|_| StoreError::IncompleteIdentity)?;
-        if version != STORE_FORMAT && !matches!(version, 2..=13) {
+        if version != STORE_FORMAT && !matches!(version, 2..=14) {
             return Err(StoreError::IncompleteIdentity);
         }
         let saved: Option<(Vec<u8>, String, Vec<u8>)> = connection.query_row(
@@ -596,6 +600,9 @@ impl MlsDeviceStore {
             }
             if version < 13 { connection.execute_batch(LOCAL_DELIVERY_ORDER_SCHEMA)?; }
             if version < 14 { connection.execute_batch(LOCAL_REJOIN_SCHEMA)?; }
+            if version < 15 { connection.execute_batch("create index if not exists
+                mls_message_hide_page_idx on mls_message_hide(
+                conversation_id,created_at_us desc,message_id desc);")?; }
             connection.pragma_update(None, "user_version", STORE_FORMAT)?;
             tx.commit()?;
         }
@@ -973,6 +980,33 @@ mod tests {
         // The authenticated server count limits *available* packages. The local SQLCipher store
         // must not treat 100 previously published/possibly claimed packages as 100 pending RPCs.
         assert_eq!(store.generate_packages(1, 2_000_000, 1_000_000).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn v14_hidden_history_index_upgrade_keeps_the_existing_local_hide() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v14-hidden.db");
+        let store = MlsDeviceStore::create(&path, OWNER, DEVICE, &KEY).unwrap();
+        store.connection().execute(
+            "insert into mls_message_hide(message_id,conversation_id,created_at_us)
+             values(?1,?2,?3)",
+            params![[0x44u8; 16].as_slice(), [0x55u8; 16].as_slice(), 123_000i64],
+        ).unwrap();
+        store.connection().execute_batch(
+            "drop index mls_message_hide_page_idx; pragma user_version=14;"
+        ).unwrap();
+        drop(store);
+        let reopened = MlsDeviceStore::open(&path, OWNER, DEVICE, &KEY).unwrap();
+        assert_eq!(reopened.connection().pragma_query_value(None, "user_version",
+            |r| r.get::<_, i64>(0)).unwrap(), STORE_FORMAT);
+        assert_eq!(reopened.connection().query_row(
+            "select count(*) from mls_message_hide where conversation_id=?1",
+            params![[0x55u8; 16].as_slice()], |r| r.get::<_, i64>(0),
+        ).unwrap(), 1);
+        assert_eq!(reopened.connection().query_row(
+            "select count(*) from sqlite_master where type='index' and name='mls_message_hide_page_idx'",
+            [], |r| r.get::<_, i64>(0),
+        ).unwrap(), 1);
     }
 
     #[test]

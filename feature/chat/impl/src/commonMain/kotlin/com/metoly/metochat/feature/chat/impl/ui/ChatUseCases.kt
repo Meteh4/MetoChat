@@ -26,6 +26,7 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCas
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ExportLocalMlsTranscriptUseCase
+import com.metoly.metochat.core.domain.message.usecase.GetHistoryErasureStatusUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
@@ -85,6 +86,8 @@ internal class ChatUseCases(
     val sealed: IsSealedConversationUseCase? = null,
     /** Readable local MLS export is distinct from the server DSAR ZIP. */
     val exportLocalMlsTranscript: ExportLocalMlsTranscriptUseCase? = null,
+    /** Native locally hidden history versus the current server backup (not old snapshots). */
+    val getHistoryErasureStatus: GetHistoryErasureStatusUseCase? = null,
 )
 
 /**

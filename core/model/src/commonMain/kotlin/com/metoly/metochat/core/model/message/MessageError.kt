@@ -84,6 +84,12 @@ public sealed interface MessageError {
     @Serializable
     public data object VerificationRequired : MessageError
 
+    /** The native MLS hide committed locally, but account-backup erasure has not been confirmed.
+     * The protected hide flag survives restart so remote erasure can be retried; this is NOT a
+     * failed local delete or a send error. */
+    @Serializable
+    public data object ArchiveErasurePending : MessageError
+
     /**
      * A prior attempt might have succeeded but its ciphertext was lost, or the server returned a
      * row that does not match the attempted send. Never retry this client id.

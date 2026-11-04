@@ -24,6 +24,8 @@ public data class MlsHistoryBackupManifestDto(
     @SerialName("record_count") val recordCount: Int,
     val nonce: String,
     val ciphertext: String,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("invalidated_at") val invalidatedAt: Instant? = null,
 )
 
 /** Opaque, account-bound transport only. Never returns an MLS group or a native ratchet. */
@@ -56,6 +58,16 @@ public interface MlsHistoryBackupRemoteDataSource {
         deviceId: String, conversationId: String, messageIds: List<String>,
     ): List<MlsHistoryBackupRecordDto>
 
-    /** Removes backed-up history after the owner locally hides it; SQL retains a tombstone. */
-    public suspend fun delete(deviceId: String, conversationId: String, messageIds: List<String>): Int
+    /** Bounded owner-only tombstone readback for uncertain replies and manifest reconciliation. */
+    public suspend fun deletedIds(
+        deviceId: String, conversationId: String, messageIds: List<String>,
+    ): Set<String>
+
+    /** Atomically tombstones IDs and removes ciphertext; replaces the entire manifest if the
+     * client has the archive key, otherwise invalidates it (recovery fails closed). The previous
+     * manifest ID is a mandatory CAS input, including null before the first manifest. */
+    public suspend fun delete(
+        deviceId: String, conversationId: String, messageIds: List<String>,
+        previousId: String?, nextManifest: MlsHistoryBackupManifestDto? = null,
+    ): Int
 }

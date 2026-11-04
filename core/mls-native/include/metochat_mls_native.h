@@ -192,8 +192,8 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     enabled,group_id,epoch,membership_revision,roster[] (complete live signer roster).
  *     Native compares every untrusted roster row to its signed current tree inside the SAME
  *     SQLCipher ratchet transaction, BEFORE generating any application wire. The host MUST
- *     independently check the live server state and verify-before-send; a matching roster or
- *     `enabled` flag alone is NOT independent identity verification or send authorization.
+ *     check the live server state against the native signed tree before sending; a matching
+ *     roster or `enabled` flag alone is NOT independent identity verification or a send permit.
  *   prepared_for_content: conversation_id,client_id,content. load_content: client_id.
  *   pending: no other fields. acknowledge: client_id,message_id,created_at_us,
  *     sender_was_group_admin (server-captured boolean, NEVER an MLS identity receipt).
@@ -201,8 +201,11 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  *     replacing created_at ISO text with created_at_us (and retaining delivery_order and
  *     sender_was_group_admin). A changed role bit for the same wire is a replay conflict.
  *     Host MUST validate staged bound-v2 content and row identity before complete.
- *   history: conversation_id, before_created_at_us, before_message_id, limit (1..100);
- *     both `before` fields must either be present or null.
+ *   history / hidden_history: conversation_id, before_created_at_us, before_message_id,
+ *     limit (1..100); both `before` fields must either be present or null. `hidden_history`
+ *     reopens each SQLCipher hide-index row against completed MLS history/current pins and
+ *     returns only locally hidden rows for durable owner-only archive erasure retry; it does
+ *     NOT authorize untrusted server IDs or include a message in the visible chat timeline.
  *   indexed_group_title: conversation_id; returns the most recent visible, authorized title's
  *     exact reopened native history row, or null. SQLCipher v12 stores only opaque message IDs
  *     and timestamps in its index; the title itself stays inside authenticated MLS content.
@@ -222,7 +225,7 @@ int32_t metochat_mls_v1_free_buffer(uint8_t *data, size_t length);
  * {conversation_id,commit_id}. `apply_rotation` returns {applied:true,already_stored:boolean}.
  * `prepare_content` / `prepared_for_content` / `load_content` yield
  * {ownerId,prepared:MlsPreparedWireDto} or null; `pending` yields an array of these.
- * `stage`, `complete` and `history` yield object(s) with message_id, conversation_id,
+ * `stage`, `complete`, `history` and `hidden_history` yield object(s) with message_id, conversation_id,
  * client_id, sender_id, sender_device_id, group_id, epoch, created_at_us, Base64 content
  * and sender_was_group_admin from the owner-bound SQLCipher inbox/outbox snapshot.
  * `indexed_group_title` yields the same authenticated opened-row format or null; `cursor`

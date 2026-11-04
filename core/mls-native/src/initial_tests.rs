@@ -754,6 +754,23 @@ fn local_hide_is_atomic_preserves_authenticated_read_boundary_and_does_not_touch
     assert!(record.is_hidden);
     assert!(!record.is_starred);
     assert_eq!(record.content, bound_content(CONVERSATION, client, "hidden locally"));
+    assert!(fixture.bob.reopen().hidden_applications(CONVERSATION, None, 1).unwrap() ==
+        vec![record.clone()], "The authenticated local hide survives a restart");
+    assert!(fixture.bob.store.hidden_applications(CONVERSATION,
+        Some((record.created_at_us, message)), 1).unwrap().is_empty());
+    assert!(matches!(fixture.bob.store.hidden_applications(CONVERSATION, None, 0),
+        Err(ApplicationError::InvalidInput)));
+    // A forged/corrupt hide-index timestamp cannot be used as an erasure candidate.
+    fixture.bob.store.connection().execute(
+        "update mls_message_hide set created_at_us=?1 where message_id=?2",
+        params![record.created_at_us + 1, message.as_slice()],
+    ).unwrap();
+    assert!(matches!(fixture.bob.store.hidden_applications(CONVERSATION, None, 1),
+        Err(ApplicationError::CorruptState)));
+    fixture.bob.store.connection().execute(
+        "update mls_message_hide set created_at_us=?1 where message_id=?2",
+        params![record.created_at_us, message.as_slice()],
+    ).unwrap();
     assert_eq!(fixture.bob.reopen().application_cursor(CONVERSATION).unwrap(), cursor);
     assert_eq!(fixture.bob.store.hide_applications_for_me(CONVERSATION, &[message]), Ok(()));
     assert_eq!(fixture.bob.store.set_application_starred(CONVERSATION, message, true),

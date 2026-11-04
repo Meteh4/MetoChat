@@ -39,7 +39,8 @@ internal data class MlsOpenedApplicationMessage(
     val deliveryOrder: Long? = null,
     /** Personal SQLCipher-only state, never sent with the MLS application wire. */
     val isStarred: Boolean = false,
-    /** Hidden rows are ONLY returned by [MlsNativeApplicationStore.authenticatedRecord]. */
+    /** Hidden rows are returned only by the authenticated-record/hidden-history APIs,
+     * never the visible history or search pages. */
     val isHidden: Boolean = false,
     /** Server-frozen at insertion; the MLS credential still authenticates the sender separately. */
     val senderWasGroupAdmin: Boolean = false,
@@ -95,6 +96,12 @@ internal interface MlsNativeApplicationStore : MlsProtectedOutbox {
     /** Only COMPLETED and authenticated records, decrypted from owner-bound protected history;
      * no message plaintext or local MLS key may be copied into the Room message/outbox tables. */
     suspend fun history(
+        ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
+    ): List<MlsOpenedApplicationMessage>
+
+    /** Owner-bound, authenticated locally hidden completed rows. Descending (time, ID) keyset;
+     * used to retry archive tombstones after offline hides, never to display local history. */
+    suspend fun hiddenHistory(
         ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
     ): List<MlsOpenedApplicationMessage>
 

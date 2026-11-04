@@ -690,6 +690,29 @@ internal class NativeMlsSessionAdapter(
             } }
     }
 
+    override suspend fun hiddenHistory(
+        ownerId: String, conversationId: String, before: MlsHistoryCursor?, limit: Int,
+    ): List<MlsOpenedApplicationMessage> {
+        require(limit in 1..100)
+        val rows = request(ownerId, "hidden_history") {
+            put("conversation_id", conversationId)
+            put("before_created_at_us", before?.createdAt?.let { JsonPrimitive(it.toEpochMicros()) } ?: JsonNull)
+            put("before_message_id", before?.messageId?.let(::JsonPrimitive) ?: JsonNull)
+            put("limit", limit)
+        }
+        val opened = json.decodeFromJsonElement(ListSerializer(NativeOpened.serializer()), rows)
+            .map(NativeOpened::toApplication)
+        var previous = before
+        for (row in opened) {
+            val position = MlsHistoryCursor(row.createdAt, row.messageId)
+            require(row.conversationId == conversationId && row.isHidden &&
+                (previous == null || position.createdAt < previous.createdAt ||
+                    position.createdAt == previous.createdAt && position.messageId < previous.messageId))
+            previous = position
+        }
+        return opened
+    }
+
     override suspend fun hasCompleteDeliveryOrder(ownerId: String, conversationId: String): Boolean =
         request(ownerId, "has_complete_order") { put("conversation_id", conversationId) }
             .jsonPrimitive.boolean

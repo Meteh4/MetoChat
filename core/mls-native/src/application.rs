@@ -619,6 +619,38 @@ impl MlsDeviceStore {
         self.authenticated_history(conversation, before, None, limit, None, false, false)
     }
 
+    /// Durable, locally hidden messages for retrying owner-only archive erasure after a
+    /// network failure or restart. The protected hide index is a cursor only: EACH selected
+    /// row must still open against the current MLS pins and its exact completed history.
+    pub fn hidden_applications(
+        &self, conversation: [u8; 16], before: Option<(i64, [u8; 16])>, limit: u32,
+    ) -> Result<Vec<OpenedApplication>, ApplicationError> {
+        if conversation == [0; 16] || limit == 0 || limit > 100 ||
+            before.is_some_and(|(time, id)| time <= 0 || id == [0; 16])
+        { return Err(ApplicationError::InvalidInput); }
+        // Even an empty page must have a live, authenticated local group.
+        self.application_history(conversation, None, 1)?;
+        let (before_time, before_id) = before.map_or((None, None), |(time, id)|
+            (Some(time), Some(id.to_vec())));
+        let mut stmt = self.connection().prepare(
+            "select message_id,created_at_us from mls_message_hide
+             where conversation_id=?1 and (?2 is null or created_at_us<?2 or
+                 (created_at_us=?2 and message_id<?3))
+             order by created_at_us desc,message_id desc limit ?4")?;
+        let positions = stmt.query_map(params![conversation.as_slice(), before_time, before_id,
+            i64::from(limit)], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        positions.into_iter().map(|(id, time)| {
+            let id = fixed::<16>(&id)?;
+            let row = self.application_record(conversation, id)?
+                .ok_or(ApplicationError::CorruptState)?;
+            if !row.is_hidden || row.created_at_us != time {
+                return Err(ApplicationError::CorruptState);
+            }
+            Ok(row)
+        }).collect()
+    }
+
     /// A v12 sender ACK can lack order until its exact echo or readback. Keep historical
     /// timestamp projection for that conversation until EVERY visible completed row has a
     /// positive order; do not invent order from a timestamp or message UUID.

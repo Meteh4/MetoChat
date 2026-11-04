@@ -1295,9 +1295,11 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       preview, widget, local search and global stars no longer surface the hidden content. The
       repository accepts this path offline and rejects mixed native/legacy batches without any
       legacy delete RPC. Native/Kotlin/adapter/preview/widget regressions are written, not run on
-      equipped devices. A personal hide is per installation, not synchronized between devices;
-      visible retractions and authenticated edits/reactions are coded in T12, not yet validated
-      across independent live installations or a cryptographic erasure guarantee.
+      equipped devices. The native personal mask remains per installation; the separate
+      owner-only history-archive tombstone/recovery exclusion is described below. Another joined
+      device's native timeline does not automatically adopt this local mask. Visible retractions
+      and authenticated edits/reactions are coded in T12, not yet validated across independent
+      live installations or a cryptographic erasure guarantee.
     - [x] **Code written (isolated SQL suite passed; Kotlin/Apple/device NOT tested):** ADR 0059's
       additive owner/device-bound opaque MLS history archive RPCs, per-record AEAD, separate
       synchronisable Apple Keychain key, native completed-history backfill, automatic foreground
@@ -1308,6 +1310,19 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       manifest, retry and tombstone tests passed as part of `tools/group-e2ee-tests` `npm test` on
       2026-11-04. The linked dev migration has NOT been installed; no Kotlin compile, signed
       macOS/iOS Keychain transfer, account switch or reinstall proof exists.
+    - [x] **Code written (isolated SQL suite passed; Kotlin/Rust/device tests NOT run):**
+      archive deletion is now an owner/device-scoped tombstone plus ciphertext removal and
+      manifest CAS in ONE proposed SQL transaction. Native SQLCipher v15 indexes and reopens
+      hidden-history pages for offline/restart retries; the coordinator handles hides before the
+      first backup set, a final zero-row signed manifest, lost responses, concurrent backfill and
+      no-archive-key invalidation/repair. Restore rejects invalidated manifests and open chats
+      evict cached recovered rows after a later deletion. The chat now reads protected local hides
+      plus current-server tombstones/record absence on open/reconnect/after deletion; it shows
+      pending, current-server-confirmed or unavailable status. Local-only hide returns pending,
+      never remote success. New PGlite SQL cases passed; Kotlin fixtures (including status after
+      restart) and Rust tests were added but cannot run here. **Not installed on the connected
+      development backend.** No real device restore, cross-installation native-mask sync, full
+      media/account erasure or independent R04 anti-rollback proof exists.
     - [ ] **History recovery release gate:** test same-Apple-ID signed macOS→iOS and iOS→iOS
       backup/restore with a real account and previously readable old history; confirm macOS
       provisioning/capabilities, iCloud Keychain synchronization, Android/other-platform

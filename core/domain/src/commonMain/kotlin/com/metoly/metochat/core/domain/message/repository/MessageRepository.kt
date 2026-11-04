@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -145,6 +146,11 @@ public interface MessageRepository {
      * Legacy encrypted chats still search only their already-opened timeline. Fail closed on
      * an unknown route; this flag must never authorize a plaintext server query. */
     public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = false
+
+    /** This installation's locally hidden MLS messages versus the CURRENT server backup.
+     * A failed/unavailable read must not be interpreted as remote erasure. */
+    public suspend fun historyErasureStatus(conversationId: ConversationId): HistoryErasureStatus =
+        HistoryErasureStatus.NotApplicable
 
     /**
      * Explicit, local-only, readable export of THIS installation's completed MLS history.

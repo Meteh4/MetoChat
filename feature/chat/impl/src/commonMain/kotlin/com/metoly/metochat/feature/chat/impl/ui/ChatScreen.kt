@@ -90,6 +90,7 @@ import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
@@ -139,6 +140,9 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
 import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_confirmed
+import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_pending
+import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
@@ -367,6 +371,13 @@ internal fun ChatDestination(
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
+            }
+            is ChatEffect.ShowMessageError -> scope.launch {
+                val host = if (state.mediaEditor != null) mediaToastState else toastState
+                val kind = if (effect.error == MessageError.ArchiveErasurePending) {
+                    MetoToastKind.Info // Local hide succeeded; only backup erasure is pending.
+                } else MetoToastKind.Error
+                host.show(messageErrorText(effect.error), kind)
             }
             // Every other effect reports a failure.
             else -> scope.launch {
@@ -743,6 +754,25 @@ internal fun ChatScreen(
                     .imePadding(),
             ) {
                 OfflineBanner(isOffline = state.isOffline)
+                // Read again from native hidden history + server tombstones after reopening.
+                // Never turn a local mask or an offline cached answer into remote confirmation.
+                val erasureText = when (state.historyErasureStatus) {
+                    HistoryErasureStatus.NotApplicable -> null
+                    HistoryErasureStatus.Pending -> Res.string.chat_backup_erase_pending
+                    HistoryErasureStatus.ServerConfirmed -> Res.string.chat_backup_erase_confirmed
+                    HistoryErasureStatus.Unavailable -> Res.string.chat_backup_erase_unavailable
+                }
+                if (erasureText != null) {
+                    Text(
+                        text = stringResource(erasureText),
+                        modifier = Modifier.fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 if (state.hasRecoveredHistory) {
                     Text(
                         text = stringResource(Res.string.chat_mls_recovered_read_only),

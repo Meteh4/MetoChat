@@ -62,6 +62,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
@@ -397,5 +398,10 @@ private suspend fun MediaViewerEffect.message(): String = when (this) {
     is MediaViewerEffect.ShareFile, is MediaViewerEffect.SaveFileAs, MediaViewerEffect.ReplySent, MediaViewerEffect.Close -> ""
 }
 
-private fun MediaViewerEffect.toastKind(): MetoToastKind =
-    if (this == MediaViewerEffect.Saved) MetoToastKind.Success else MetoToastKind.Error
+private fun MediaViewerEffect.toastKind(): MetoToastKind = when (this) {
+    MediaViewerEffect.Saved -> MetoToastKind.Success
+    is MediaViewerEffect.ShowMessageError -> if (error == MessageError.ArchiveErasurePending) {
+        MetoToastKind.Info // The local mask succeeded; the backup update is still pending.
+    } else MetoToastKind.Error
+    else -> MetoToastKind.Error
+}

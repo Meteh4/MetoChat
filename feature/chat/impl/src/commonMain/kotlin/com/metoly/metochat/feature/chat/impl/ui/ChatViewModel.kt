@@ -29,6 +29,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.Message
@@ -270,6 +271,9 @@ internal class ChatViewModel(
     val effects: Flow<ChatEffect> = _effects.receiveAsFlow()
 
     private val isVisible = MutableStateFlow(false)
+    /** A read predating a new deletion request must never keep an old confirmed banner. */
+    private val erasureStatusRefresh = MutableStateFlow(0)
+    private val erasureDeleteInFlight = MutableStateFlow(0)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
@@ -358,6 +362,27 @@ internal class ChatViewModel(
     private val isPeerBlocked = MutableStateFlow(false)
     private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+    /** No optimistic confirmation: reload protected hides and server tombstones on opening,
+     * reconnect, each local hide, and while this screen remains visible. No plaintext cached. */
+    private val erasureStatus: StateFlow<Pair<Int, HistoryErasureStatus>> = combine(
+        isVisible, isOnline, erasureStatusRefresh,
+    ) { visible, online, revision -> Triple(visible, online, revision) }
+        .flatMapLatest { (visible, _, revision) ->
+            val lookup = useCases.getHistoryErasureStatus
+            if (!visible || lookup == null) flowOf(revision to HistoryErasureStatus.NotApplicable)
+            else flow {
+                while (true) {
+                    val status = try { lookup(conversationId) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { HistoryErasureStatus.Unavailable }
+                    emit(revision to status)
+                    delay(HISTORY_ERASURE_STATUS_REFRESH_MILLIS)
+                }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            0 to HistoryErasureStatus.NotApplicable)
     private val recentReactions: StateFlow<ImmutableList<String>> =
         (useCases.observeRecentReactions?.invoke() ?: flowOf(emptyList()))
             .map { list -> list.filter(MessageActionPolicy::isValidReactionEmoji).toImmutableList() }
@@ -548,7 +573,14 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .onStart { emit(false) }
 
-    private val messageView = combine(messages, timelineError) { content, error -> content to error }
+    private val messageView = combine(
+        messages, timelineError, erasureStatus, erasureStatusRefresh, erasureDeleteInFlight,
+    ) { content, error, read, requestedRevision, activeDeletes ->
+        val status = if ((activeDeletes > 0 || read.first < requestedRevision) &&
+            read.second == HistoryErasureStatus.ServerConfirmed
+        ) HistoryErasureStatus.Pending else read.second
+        Triple(content, error, status)
+    }
 
     val state: StateFlow<ChatUiState> = combine(
         conversation,
@@ -556,7 +588,7 @@ internal class ChatViewModel(
         presenceHeader,
         isPeerTyping,
         screen,
-    ) { conversation, (messages, timelineError), (presenceStatus, onlineUsers), typing, screen ->
+    ) { conversation, (messages, timelineError, erasureStatus), (presenceStatus, onlineUsers), typing, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
@@ -576,6 +608,10 @@ internal class ChatViewModel(
             timelineError = timelineError,
             items = messages.items,
             hasRecoveredHistory = messages.items.any { (it as? MessageItemUi)?.isRecoveredArchive == true },
+            historyErasureStatus = if (screen.isOffline && erasureStatus == HistoryErasureStatus.ServerConfirmed) {
+                HistoryErasureStatus.Pending // A prior online read is not a fresh offline check.
+            } else if (conversation is ConversationState.Loaded) erasureStatus
+            else HistoryErasureStatus.NotApplicable,
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
@@ -1751,13 +1787,22 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
         val messageId = MessageId(deletion.messageId)
+        val eraseForMe = !forEveryone || !deletion.canDeleteForEveryone
+        if (eraseForMe) erasureDeleteInFlight.update { it + 1 }
         viewModelScope.launch {
-            val result = if (forEveryone && deletion.canDeleteForEveryone) {
-                useCases.deleteMessageForEveryone(messageId)
-            } else {
-                useCases.deleteMessagesForMe(listOf(messageId))
+            try {
+                val result = if (!eraseForMe) {
+                    useCases.deleteMessageForEveryone(messageId)
+                } else {
+                    useCases.deleteMessagesForMe(listOf(messageId))
+                }
+                result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            } finally {
+                if (eraseForMe) {
+                    erasureStatusRefresh.update { it + 1 }
+                    erasureDeleteInFlight.update { (it - 1).coerceAtLeast(0) }
+                }
             }
-            result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
 
@@ -1789,10 +1834,14 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
 
+        if (stored.isNotEmpty()) erasureDeleteInFlight.update { it + 1 }
         viewModelScope.launch {
-            if (stored.isNotEmpty()) {
+            if (stored.isNotEmpty()) try {
                 useCases.deleteMessagesForMe(stored.map { it.id }.distinct())
                     .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            } finally {
+                erasureStatusRefresh.update { it + 1 }
+                erasureDeleteInFlight.update { (it - 1).coerceAtLeast(0) }
             }
             failedOutgoing.forEach { outgoing ->
                 useCases.discardMessage(conversationId, outgoing.clientId)
@@ -2219,6 +2268,7 @@ internal class ChatViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
+        const val HISTORY_ERASURE_STATUS_REFRESH_MILLIS = 45_000L
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
