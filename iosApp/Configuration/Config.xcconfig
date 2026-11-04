@@ -27,13 +27,17 @@ METO_NATIVE_APPLE_SIGN_IN=NO
 // By default the capabilities follow the sign-in flag above; set NO / YES to decide on their own —
 // YES is what enables iOS push notifications.
 METO_APPLE_CAPABILITIES=$(METO_NATIVE_APPLE_SIGN_IN)
+// Debug signs the APNs sandbox entitlement; the iosApp Release target selects the matching
+// production file via METO_ENTITLEMENTS_RELEASE_*. Both preserve the app's Keychain/App Group IDs.
 METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
 METO_ENTITLEMENTS_NO=Configuration/MetoChatShare.entitlements
+METO_ENTITLEMENTS_RELEASE_YES=Configuration/MetoChatProduction.entitlements
+METO_ENTITLEMENTS_RELEASE_NO=Configuration/MetoChatShare.entitlements
 CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
 
-// The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
-// Xcode debug build talks to. TestFlight and App Store builds talk to the production gateway:
-// change that value to `production` before archiving, and set the function secret
-// APNS_ENVIRONMENT to match (supabase/README.md §5.1).
+// Debug signs `aps-environment = development` (APNs sandbox). The iosApp Release target
+// signs `MetoChatProduction.entitlements` (APNs production) for TestFlight/App Store Connect.
+// Set the server's APNS_ENVIRONMENT to sandbox or production to match the signed build.
+// The same .p8 key can authenticate both gateways; tokens cannot cross between them.
 
 #include? "Local.xcconfig"
