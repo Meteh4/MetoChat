@@ -96,6 +96,7 @@ internal class MlsApplicationMessagesTest {
         groupLeaveRemote: MlsGroupSelfLeaveRemoteDataSource? = null,
         groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
         groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
+        initialReceiver: MlsInitialWelcomeReceiver? = null,
         remoteCodeOf: (Throwable) -> String? = { null },
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
@@ -109,6 +110,7 @@ internal class MlsApplicationMessagesTest {
         groupLeaveRemote = groupLeaveRemote,
         groupAdditionRemote = groupAdditionRemote,
         groupRoleRemote = groupRoleRemote,
+        initialReceiver = initialReceiver,
         remoteCodeOf = remoteCodeOf,
     )
 
@@ -124,6 +126,73 @@ internal class MlsApplicationMessagesTest {
     private fun text(id: String, body: String): ByteArray = SealedContent.encode(
         MessageContent.Text(body), SealedContent.Context(conversation, id),
     )
+
+    @Test
+    fun anOpenRecipientJoinsItsPublishedWelcomeWithoutWaitingForTheSenderOrForegroundTick() = runTest {
+        val fixture = MlsWelcomeTestFixture
+        val recipientOwner = FakeLocalDataOwner(fixture.bob)
+        val recipientStore = FakeMlsApplicationStore(fixture.bob, fixture.bobDevice, fixture.groupId)
+            .apply { localGroup = false }
+        val nativeJoin = FakeMlsNativeStore().apply { onAccept = { recipientStore.localGroup = true } }
+        val welcome = FakeMlsWelcomeRemote().apply {
+            val prepared = fixture.prepared()
+            fetched = fixture.received(prepared, prepared.recipients.last())
+        }
+        val relay = FakeMlsApplicationRemote(fixture.bob, fixture.groupId)
+        val cannotSend: suspend (String, String) -> Boolean = { _, _ -> false }
+        val messages = MlsApplicationMessages(
+            native = recipientStore, remote = relay,
+            delivery = MlsApplicationDelivery(recipientStore, relay, recipientOwner, cannotSend),
+            owner = recipientOwner, applicationScope = backgroundScope,
+            verifiedForSend = cannotSend, hasLocalVault = { true },
+            installationId = { fixture.bobDevice },
+            initialReceiver = MlsInitialWelcomeReceiver(welcome, nativeJoin, recipientOwner),
+        )
+        val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch {
+            messages.observe(ConversationId(fixture.conversation), MutableSharedFlow<Unit>(),
+                MutableStateFlow(true)).collect { results += it }
+        }
+        runCurrent()
+        assertEquals(1, nativeJoin.acceptCalls)
+        assertEquals(1, welcome.fetchCalls)
+        assertEquals(listOf(fixture.bobDevice), welcome.acknowledgements)
+        assertTrue(assertIs<AppResult.Success<MessageTimeline>>(results.last()).data.isLoaded)
+        assertTrue(results.none { it is AppResult.Failure }, "A native join precedes the first local read")
+    }
+
+    @Test
+    fun anUnprovisionedRecipientNeverFetchesOrAcknowledgesAnInvitationOnOpen() = runTest {
+        val fixture = MlsWelcomeTestFixture
+        val recipientOwner = FakeLocalDataOwner(fixture.bob)
+        val recipientStore = FakeMlsApplicationStore(fixture.bob, fixture.bobDevice, fixture.groupId)
+            .apply { localGroup = false }
+        val nativeJoin = FakeMlsNativeStore()
+        val welcome = FakeMlsWelcomeRemote().apply {
+            val prepared = fixture.prepared()
+            fetched = fixture.received(prepared, prepared.recipients.last())
+        }
+        val relay = FakeMlsApplicationRemote(fixture.bob, fixture.groupId)
+        val cannotSend: suspend (String, String) -> Boolean = { _, _ -> false }
+        val messages = MlsApplicationMessages(
+            native = recipientStore, remote = relay,
+            delivery = MlsApplicationDelivery(recipientStore, relay, recipientOwner, cannotSend),
+            owner = recipientOwner, applicationScope = backgroundScope,
+            verifiedForSend = cannotSend, hasLocalVault = { false },
+            installationId = { fixture.bobDevice },
+            initialReceiver = MlsInitialWelcomeReceiver(welcome, nativeJoin, recipientOwner),
+        )
+        val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+        backgroundScope.launch {
+            messages.observe(ConversationId(fixture.conversation), MutableSharedFlow<Unit>(),
+                MutableStateFlow(true)).collect { results += it }
+        }
+        runCurrent()
+        assertTrue(results.any { it == AppResult.Failure(MessageError.DecryptionFailed) })
+        assertEquals(0, nativeJoin.acceptCalls)
+        assertEquals(0, welcome.fetchCalls)
+        assertTrue(welcome.acknowledgements.isEmpty())
+    }
 
     @Test
     fun aMissingNativeWelcomeRetriesUntilTheLocalGroupJoinsWithoutAnotherServerSignal() = runTest {

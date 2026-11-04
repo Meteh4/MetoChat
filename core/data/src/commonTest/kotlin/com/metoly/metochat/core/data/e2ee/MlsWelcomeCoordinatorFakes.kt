@@ -238,6 +238,7 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
     var changedPackage = false
     var confirmed: MlsInitialWelcomeDto? = null
     var fetched: MlsReceivedWelcomeDto? = null
+    var fetchCalls = 0
     var inbox = emptyList<MlsReceivedWelcomeDto>()
     var acknowledgements = mutableListOf<String>()
     private val acknowledgedConversations = mutableSetOf<String>()
@@ -293,7 +294,8 @@ internal class FakeMlsWelcomeRemote : MlsInitialWelcomeRemoteDataSource {
         return row(prepared)
     }
     override suspend fun confirm(conversationId: String, bootstrapId: String): MlsInitialWelcomeDto? = confirmed
-    override suspend fun fetch(conversationId: String, recipientDeviceId: String): MlsReceivedWelcomeDto? = fetched
+    override suspend fun fetch(conversationId: String, recipientDeviceId: String): MlsReceivedWelcomeDto? =
+        fetched.also { fetchCalls++ }
     override suspend fun fetchInbox(
         recipientDeviceId: String, beforeCreatedAt: Instant?, beforeConversationId: String?, limit: Int,
     ): List<MlsReceivedWelcomeDto> = inbox.filter { row ->

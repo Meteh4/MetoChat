@@ -43,7 +43,7 @@
     <string name="chat_backup_erase_unavailable">Encrypted backup removal status could not be checked on this device.</string>
     <string name="chat_new_messages">New messages</string>
     <string name="chat_unavailable">This chat is not available.</string>
-    <string name="chat_mls_device_waiting">This encrypted chat cannot be opened on this device yet. If this is a new installation, an existing member’s device needs to reconnect to add it. We’ll retry automatically. Joining later does not unlock earlier messages without an encrypted history transfer.</string>
+    <string name="chat_mls_device_waiting">This encrypted chat could not be opened on this installation. We’ll retry its protected state automatically. Your contact does not need to be online to receive messages once their device keys are enrolled.</string>
     <string name="chat_timeline_unavailable">Messages could not be loaded on this device. Please try again later.</string>
     <string name="chat_composer_video_too_large">A video is too large to send. Open it to keep less, or remove it.</string>
     <string name="chat_error_network">Couldn't reach the server. Check your connection.</string>

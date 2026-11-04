@@ -499,6 +499,49 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun firstAuthenticatedEmptyTimelineRechecksAnInitiallyUnavailableNativeGroup() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        val (viewModel, _) = createViewModel(forceProductRouting = true)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isEncrypted)
+
+        // The first local read occurs after a stored Welcome joined. No earlier timeline error,
+        // new message, presence event or foreground transition is required to enable the UI.
+        messages.activeGroupEncryption = true
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.timelineError)
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertTrue(viewModel.sendFromComposer("Offline contact"))
+        assertEquals(listOf(MessageDraft.Text("Offline contact")), messages.sent)
+    }
+
+    @Test
+    fun anOpenEmptyMlsChatRechecksSendReadinessAfterItsNativeTimelineRecovers() = runTest(dispatcher) {
+        messages.mlsConversations += conversationId.value
+        messages.timeline.emit(AppResult.Failure(MessageError.DecryptionFailed))
+        val (viewModel, effects) = createViewModel(forceProductRouting = true)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isEncrypted)
+        assertFalse(viewModel.sendFromComposer("Not plaintext"))
+        assertTrue(messages.sent.isEmpty())
+
+        // The recipient accepts its stored Welcome while this screen stays open. The empty
+        // preview and presence never change; only authenticated native history recovers.
+        messages.activeGroupEncryption = true
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.timelineError)
+        assertTrue(viewModel.state.value.isNativeMls)
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertTrue(viewModel.sendFromComposer("Send after native join"))
+        assertEquals(listOf(MessageDraft.Text("Send after native join")), messages.sent)
+        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
+    }
+
+    @Test
     fun `returning to an empty MLS chat rechecks the native group and allows a code free send`() = runTest(dispatcher) {
         messages.mlsConversations += conversationId.value
         messages.requiresSealedSend = true

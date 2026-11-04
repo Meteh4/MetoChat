@@ -38,6 +38,15 @@ internal class MlsConversationProvisionerTest {
         )
     }
 
+    private fun nativeGroupCanOpen() {
+        val prepared = requireNotNull(initial.existing).prepared
+        localMessages.localGroup = true
+        native.comparisonSnapshot = MlsNativeComparisonSnapshot(
+            prepared.groupId, 1, prepared.membershipRevision, fixture.aliceDevice,
+            prepared.roster, List(prepared.roster.size) { false },
+        )
+    }
+
     private fun provisioner(
         store: MlsNativeSessionStore? = native,
         withCoordinators: Boolean = true,
@@ -86,6 +95,7 @@ internal class MlsConversationProvisionerTest {
         welcome.onActivate = {
             application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
                 requireNotNull(initial.existing).prepared.roster)
+            nativeGroupCanOpen()
         }
 
         assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
@@ -133,6 +143,7 @@ internal class MlsConversationProvisionerTest {
         welcome.onActivate = {
             application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
                 requireNotNull(initial.existing).prepared.roster)
+            nativeGroupCanOpen()
         }
         assertEquals(MlsCreationOutcome.Ready(fixture.conversation),
             provisioner().createDirect(fixture.bob))
@@ -140,6 +151,29 @@ internal class MlsConversationProvisionerTest {
         assertEquals(2, welcome.claims.size)
         assertEquals(1, initial.prepareCalls)
         assertEquals(null, intents.saved) // No redundant activation attempts on cold start.
+    }
+
+    @Test
+    fun enabledRelayNeverOpensAComposerWithoutTheInitiatorsNativeGroup() = runTest {
+        welcome.onPublish = { welcome.confirmed = welcome.row(requireNotNull(initial.existing).prepared) }
+        welcome.onActivate = {
+            application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
+                requireNotNull(initial.existing).prepared.roster)
+        }
+        val setup = provisioner()
+        assertEquals(MlsCreationOutcome.Unavailable, setup.createDirect(fixture.bob))
+        assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))
+        assertEquals(1, initial.prepareCalls)
+        assertEquals(emptyList(), welcome.acknowledgements,
+            "No recipient receipt is required to activate the sender")
+
+        // A temporarily unavailable local opener may later reopen the SAME native attempt;
+        // never claim another KeyPackage or fabricate a new Welcome to repair a lost vault.
+        nativeGroupCanOpen()
+        assertEquals(MlsCreationOutcome.Ready(fixture.conversation), setup.createDirect(fixture.bob))
+        assertEquals(1, initial.prepareCalls)
+        assertEquals(2, welcome.claims.size)
+        assertEquals(emptyList(), births.pending(fixture.alice, fixture.aliceDevice))
     }
 
     @Test
@@ -220,6 +254,7 @@ internal class MlsConversationProvisionerTest {
         welcome.onActivate = {
             application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
                 requireNotNull(initial.existing).prepared.roster)
+            nativeGroupCanOpen()
         }
         assertEquals(MlsDirectBirthReplay.Complete, provisioner().resumeAllPending())
         assertEquals(listOf(fixture.bob, fixture.bob), creation.requests)
@@ -243,6 +278,7 @@ internal class MlsConversationProvisionerTest {
         welcome.onActivate = {
             application.current = MlsConversationStateDto(true, fixture.groupId, 1, 4,
                 requireNotNull(initial.existing).prepared.roster)
+            nativeGroupCanOpen()
         }
         assertEquals(MlsDirectBirthReplay.Incomplete, provisioner().resumeAllPending())
         assertEquals(listOf(fixture.bob), births.pending(fixture.alice, fixture.aliceDevice))

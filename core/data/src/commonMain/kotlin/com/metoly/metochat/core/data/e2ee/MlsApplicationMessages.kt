@@ -161,6 +161,9 @@ internal class MlsApplicationMessages(
     private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
     private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
     private val archive: MlsHistoryArchiveCoordinator? = null,
+    /** The same authenticated Welcome receiver used by foreground catch-up. An open chat may
+     * accept its already-published invitation without waiting for a presence signal or next tick. */
+    private val initialReceiver: MlsInitialWelcomeReceiver? = null,
     private val remoteCodeOf: (Throwable) -> String? = {
         (it.toRemoteFailure() as? RemoteFailure.Domain)?.code
     },
@@ -886,6 +889,31 @@ internal class MlsApplicationMessages(
         return false
     }
 
+    /** Try the already-published initial Welcome on the installation that is opening the chat.
+     * A missing vault, absent invitation or invalid envelope is never permission to synthesize a
+     * group or ACK a device. The server authenticates this installation's session on fetch; the
+     * native receiver checks pins, target package and MLS tree before its durable join/receipt.
+     * A new installation not present at birth still needs a real signed Add Commit. */
+    private suspend fun joinPublishedInitialWelcome(userId: String, conversationId: String) {
+        val receiver = initialReceiver ?: return
+        val installed = installationId ?: return
+        val localVault = hasLocalVault ?: return
+        if (owner.userId.value != userId) return
+        try {
+            if (native.hasLocalGroup(userId, conversationId)) return
+            if (!localVault(userId) || owner.userId.value != userId) return
+            val deviceId = installed().takeIf { it.isNotBlank() } ?: return
+            if (owner.userId.value != userId) return
+            receiver.receive(conversationId, deviceId)
+            // A successful native join emits a separate local hint. The timeline still opens
+            // only by reading authenticated history from this same owner-bound native store.
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            log.w { "MLS initial Welcome could not be joined while opening this chat" }
+        }
+    }
+
     /** Read only from native protected history when offline. On reconnect or a realtime signal,
      * consume server wires in ascending order so one bad row cannot be skipped by the ratchet. */
     fun observe(
@@ -933,6 +961,10 @@ internal class MlsApplicationMessages(
                 ))
             }
         }
+        // A recipient can open the chat before the periodic foreground inbox pass. Fetch only
+        // this installation's stored Welcome and accept it through the normal native verifier;
+        // the author does not need to be online for this join or for an epoch-1 send.
+        if (isOnline.value) joinPublishedInitialWelcome(userId, conversationId.value)
         try {
             lockFor(userId, conversationId.value).withLock { refresh(userId, conversationId.value) }
         } catch (cancelled: CancellationException) {
@@ -962,6 +994,7 @@ internal class MlsApplicationMessages(
             if (!online || owner.userId.value != userId) return@collect
             try {
                 lockFor(userId, conversationId.value).withLock {
+                    if (retryPending.value) joinPublishedInitialWelcome(userId, conversationId.value)
                     synchronize(userId, conversationId.value)
                     refresh(userId, conversationId.value)
                 }

@@ -245,29 +245,44 @@ internal class MlsConversationProvisioner(
         return when (val started = bootstrap.start(conversationId, deviceId, setOf(friendId))) {
             is MlsInitialGroupOutcome.Published -> when (activate.activate(conversationId, deviceId)) {
                 is MlsInitialActivationOutcome.Enabled -> {
+                    if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+                    // A live enabled flag and a persisted Welcome are not enough to navigate
+                    // into a chat: the SAME native application store must still reopen the
+                    // signed tree against the exact active roster. An offline recipient's ACK
+                    // is deliberately NOT part of this check or of sender activation.
+                    val live = try {
+                        state.state(conversationId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        return remoteError(error, "post-activation send readiness")
+                    }
+                    if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+                    if (live == null || !matchesExisting(userId, deviceId, friendId,
+                            conversationId, store, live)) {
+                        log.w { "MLS direct setup: activated relay cannot open a matching native group" }
+                        return MlsCreationOutcome.Unavailable
+                    }
+                    val completed = try {
+                        intents.complete(userId, conversationId, deviceId, started.bootstrapId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
                     if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
+                    else if (!completed) MlsCreationOutcome.Unavailable
                     else {
-                        val completed = try {
-                            intents.complete(userId, conversationId, deviceId, started.bootstrapId)
+                        val cleared = try {
+                            births.complete(userId, deviceId, friendId)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
                             false
                         }
                         if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
-                        else if (!completed) MlsCreationOutcome.Unavailable
-                        else {
-                            val cleared = try {
-                                births.complete(userId, deviceId, friendId)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                false
-                            }
-                            if (owner.userId.value != userId) MlsCreationOutcome.SessionChanged
-                            else if (cleared) MlsCreationOutcome.Ready(conversationId)
-                            else MlsCreationOutcome.Unavailable
-                        }
+                        else if (cleared) MlsCreationOutcome.Ready(conversationId)
+                        else MlsCreationOutcome.Unavailable
                     }
                 }
                 MlsInitialActivationOutcome.SessionChanged -> MlsCreationOutcome.SessionChanged

@@ -123,10 +123,12 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -967,8 +969,16 @@ internal class ChatViewModel(
                 // the peer/last-message preview. On each foreground return recheck the native
                 // group against the live roster; the server's enabled bit alone never draws a
                 // lock. The initial emission also covers a screen not yet marked visible.
-                isVisible.filter { it }.map { Unit }.onStart { emit(Unit) },
-            ) { chat, _, _ -> chat }
+                merge(
+                    isVisible.filter { it }.map { Unit }.onStart { emit(Unit) },
+                    // A stored Welcome can join BEFORE the first native read succeeds, with no
+                    // error or preview change. Recheck once on the first authenticated timeline;
+                    // subsequent messages already change the preview. Failed opens also trigger
+                    // below when their timeline error clears after a real native join.
+                    timeline.take(1).map { Unit },
+                ),
+                timelineError,
+            ) { chat, _, _, _ -> chat }
                 .collect { (_, _, _) ->
                     // An unknown or legacy route is not a send-ready MLS session.
                     localState.update { it.copy(isEncrypted = false, isNativeMls = null) }

@@ -216,23 +216,34 @@ internal class MlsHistoryArchiveCoordinator(
      * confirmation from a UI cache, a deletion attempt or an unchanged/invalid manifest. */
     suspend fun erasureStatus(conversationId: String, online: Boolean): HistoryErasureStatus {
         val userId = owner.userId.value ?: return HistoryErasureStatus.Unavailable
-        val installed = deviceId()
         return backupLock.withLock {
-            requireOwner(userId, installed)
+            if (owner.userId.value != userId) return@withLock HistoryErasureStatus.Unavailable
             if (!native.hasLocalGroup(userId, conversationId)) {
-                return@withLock HistoryErasureStatus.NotApplicable
+                return@withLock if (owner.userId.value == userId) HistoryErasureStatus.NotApplicable
+                    else HistoryErasureStatus.Unavailable
             }
             var cursor: MlsHistoryCursor? = null
             var seen = 0
+            var installed: String? = null
             while (true) {
-                requireOwner(userId, installed)
+                if (owner.userId.value != userId) return@withLock HistoryErasureStatus.Unavailable
                 val page = native.hiddenHistory(userId, conversationId, cursor, PAGE_SIZE)
                 if (page.size > PAGE_SIZE || seen + page.size > MAX_RECORDS) {
                     return@withLock HistoryErasureStatus.Pending // Never truncate a confirmation.
                 }
-                if (page.isEmpty()) return@withLock if (seen == 0) {
-                    HistoryErasureStatus.NotApplicable
-                } else HistoryErasureStatus.ServerConfirmed
+                if (page.isEmpty()) {
+                    if (owner.userId.value != userId) return@withLock HistoryErasureStatus.Unavailable
+                    if (seen == 0) return@withLock HistoryErasureStatus.NotApplicable
+                    // Only a full final page can reach here with a prior deletion. Recheck
+                    // this installation before reporting that deletion as confirmed.
+                    requireOwner(userId, checkNotNull(installed))
+                    return@withLock HistoryErasureStatus.ServerConfirmed
+                }
+                // A new chat has no hidden native row to erase. Do not require an installation
+                // identifier or a backup RPC just to prove the absence of a deletion request.
+                // Once a hide exists, recheck the exact installation before every server read.
+                val device = installed ?: deviceId().also { installed = it }
+                requireOwner(userId, device)
                 if (!online) return@withLock HistoryErasureStatus.Pending
                 var previous = cursor
                 for (record in page) {
@@ -245,20 +256,23 @@ internal class MlsHistoryArchiveCoordinator(
                     previous = position
                 }
                 val ids = page.map { it.messageId }
-                val deleted = try { remote.deletedIds(installed, conversationId, ids) }
+                val deleted = try { remote.deletedIds(device, conversationId, ids) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { return@withLock HistoryErasureStatus.Pending }
-                requireOwner(userId, installed)
+                requireOwner(userId, device)
                 if (!ids.containsAll(deleted)) throw MlsHistoryArchiveRejected()
                 if (deleted.size != ids.size) return@withLock HistoryErasureStatus.Pending
-                val remaining = try { remote.forIds(installed, conversationId, ids) }
+                val remaining = try { remote.forIds(device, conversationId, ids) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { return@withLock HistoryErasureStatus.Pending }
-                requireOwner(userId, installed)
+                requireOwner(userId, device)
                 if (remaining.isNotEmpty()) return@withLock HistoryErasureStatus.Pending
                 seen += page.size
                 cursor = previous
-                if (page.size < PAGE_SIZE) return@withLock HistoryErasureStatus.ServerConfirmed
+                if (page.size < PAGE_SIZE) {
+                    requireOwner(userId, device)
+                    return@withLock HistoryErasureStatus.ServerConfirmed
+                }
                 yield()
             }
             @Suppress("UNREACHABLE_CODE")

@@ -472,6 +472,23 @@ internal class MlsHistoryArchiveCoordinatorTest {
     }
 
     @Test
+    fun emptyChatHasNoBackupErasureStatusEvenWithoutAnInstallationIdentifier(): Unit = runTest {
+        val owner = FakeLocalDataOwner(alice)
+        val source = FakeMlsApplicationStore(alice, senderDevice, groupId)
+        val relay = Remote()
+        val archive = MlsHistoryArchiveCoordinator(source, relay, KeyStore(), owner,
+            deviceId = { error("Installation identity unavailable") })
+        source.localGroup = false
+        assertEquals(HistoryErasureStatus.NotApplicable, archive.erasureStatus(chat, online = true))
+        source.localGroup = true
+        assertEquals(HistoryErasureStatus.NotApplicable, archive.erasureStatus(chat, online = true))
+        source.seedCompleted(completed(first, "to hide"))
+        source.hideForMe(alice, chat, listOf(first))
+        assertFailsWith<IllegalStateException> { archive.erasureStatus(chat, online = true) }
+        assertTrue(relay.tombstones.isEmpty(), "A missing device ID must not confirm a real erasure")
+    }
+
+    @Test
     fun erasureStatusNeedsAProtectedHideAndRejectsPartialServerReadback(): Unit = runTest {
         val owner = FakeLocalDataOwner(alice)
         val source = FakeMlsApplicationStore(alice, senderDevice, groupId)

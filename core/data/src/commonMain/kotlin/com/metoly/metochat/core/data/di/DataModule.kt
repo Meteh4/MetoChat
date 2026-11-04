@@ -222,6 +222,15 @@ public val dataModule: Module = module {
     }
     // MLS-from-birth must not be routed through the old sender even BEFORE the first Welcome.
     single { MlsRoutingGate(remote = get(), owner = get()) }
+    // A recipient opening a chat and the foreground inbox use the SAME owner-bound Welcome
+    // receiver. A joined group only wakes the timeline; it never bypasses its native read or
+    // the live-roster send gate. Resolve the runtime lazily after a durable native join.
+    single {
+        MlsInitialWelcomeReceiver(remote = get(), native = get<MlsNativeSessionStore>(), owner = get(),
+            onNativeGroupJoined = { ownerId, conversationId ->
+                get<MlsApplicationRuntime>().messages?.nativeGroupJoined(ownerId, conversationId)
+            })
+    }
     // The chosen group name is reserved in the SAME SQLCipher vault as initial Welcome and
     // application outbox. A missing native provider cannot call the born-MLS RPC or old group API.
     single {
@@ -265,16 +274,10 @@ public val dataModule: Module = module {
         val activation = native?.let { store ->
             MlsInitialActivation(welcome = get(), application = get(), native = store, owner = get())
         }
-        // Both Welcome receivers wake the SAME native timeline after a durable local join.
-        // The hint cannot bypass that timeline's signed-roster/live-epoch checks.
+        // The open timeline, explicit direct birth and foreground inbox accept through one
+        // owner-bound native Welcome receiver; no acknowledgement is invented on a failed join.
         val pendingMessages = native?.let { get<MlsApplicationRuntime>().messages }
-        val joinedLocally: (String, String) -> Unit = { userId, conversationId ->
-            pendingMessages?.nativeGroupJoined(userId, conversationId)
-        }
-        val initialReceiver = native?.let { store ->
-            MlsInitialWelcomeReceiver(remote = get(), native = store, owner = get(),
-                onNativeGroupJoined = joinedLocally)
-        }
+        val initialReceiver = native?.let { get<MlsInitialWelcomeReceiver>() }
         val provisioner = MlsConversationProvisioner(
             creation = get(),
             native = native,
@@ -626,6 +629,7 @@ public val dataModule: Module = module {
                 groupAdditionRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource>(),
                 groupRoleRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource>(),
                 archive = get<MlsHistoryArchiveCoordinator>(),
+                initialReceiver = get<MlsInitialWelcomeReceiver>(),
             )
         })
     }

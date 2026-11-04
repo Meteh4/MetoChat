@@ -43,9 +43,10 @@ acceptance box is checked by this cleanup.
   in source. The macOS arm64 native pair built and the isolated Desktop JVM smoke command
   succeeded on the user's Mac; installation packages, the product app and live flows remain
   unverified.
-  MLS migrations through `20270105120000` are installed on the linked development project.
-  The explicit direct-reopen function is installed there too, but `20270106120000` is not yet
-  recorded in server migration history. The new conversation path refuses unprovisioned creation
+  Read-only linked-project migration history on 2026-11-05 included the MLS migrations from
+  `20270101120000` through `20270114120000`, including direct reopen and initial sender
+  activation. No migration was applied as part of the current client fix. The new conversation
+  path refuses unprovisioned creation
   and never falls back to legacy messaging. The native adapter now accepts first-observed
   signers without comparison receipts; the shared sender still matches the signed tree to the
   complete active relay roster/epoch on new sends and retries. Current edits have not been
@@ -256,9 +257,21 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       trusting a missing intent. A photo that fails to receive an exact ACK remains selected
       on the sheet and retries with its original client ID (and exact native wire if one was
       prepared); a separate action opens the already-created chat without claiming photo success. Rust late-epoch-1-join and
-      Kotlin sender/repository/UI regressions are written but not compiled or run here. This
-      migration is NOT installed on the linked project; live devices, joins after a successor
-      epoch and crash recovery of an unprepared picked photo remain unverified. T07 remains open.
+      Kotlin sender/repository/UI regressions are written but not compiled or run here. A
+      read-only linked-project check found this migration installed on 2026-11-05; live devices,
+      joins after a successor epoch and crash recovery of an unprepared picked photo remain
+      unverified. T07 remains open.
+    - [x] **Code written (isolated SQL suite passed; new Kotlin tests NOT run):** an open
+      recipient chat now tries its already-published, device-bound initial Welcome through the
+      same native receiver as foreground catch-up, and retries it after a failed local open.
+      The sender's direct birth reports ready only after its native group reopens against the
+      exact enabled server roster; no recipient ACK or online presence is required. After a
+      failed empty-chat open recovers to an authenticated native timeline, the UI rechecks
+      MLS send readiness rather than retaining a stale blocked composer. An empty chat with no
+      hidden native history no longer requires a device ID to display backup erasure status;
+      real deletions still require the installation and server readback. Fake Kotlin tests for
+      these paths are written but not compiled or run; the sender's actual native store, iOS
+      product app and live offline-recipient send remain unverified. T07 remains open.
     - [x] **Code written:** `core/mls-native/src/initial.rs` prepares a real OpenMLS epoch-1 group
       and immutable Welcome in the owner-bound SQLCipher transaction, reopens exact retries and
       validates/decrypts each recipient's Welcome before a local receipt. Rust multi-device,
