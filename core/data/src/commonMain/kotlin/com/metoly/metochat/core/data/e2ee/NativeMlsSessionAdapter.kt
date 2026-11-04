@@ -93,19 +93,6 @@ private data class NativeOpened(
 }
 
 @Serializable
-private data class NativeDeviceVerification(
-    @kotlinx.serialization.SerialName("user_id") val userId: String,
-    @kotlinx.serialization.SerialName("device_id") val deviceId: String,
-    @kotlinx.serialization.SerialName("comparison_code") val comparisonCode: String,
-    @kotlinx.serialization.SerialName("independently_checked") val independentlyChecked: Boolean,
-    @kotlinx.serialization.SerialName("is_current_installation") val isCurrentInstallation: Boolean,
-) {
-    fun toCode(): MlsNativeIdentityCode = MlsNativeIdentityCode(
-        userId, deviceId, comparisonCode, independentlyChecked, isCurrentInstallation,
-    )
-}
-
-@Serializable
 private data class NativeComparisonSnapshot(
     @kotlinx.serialization.SerialName("group_id") val groupId: String,
     val epoch: Long,
@@ -250,28 +237,6 @@ internal class NativeMlsSessionAdapter(
         return completed
     }
 
-    override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
-        json.decodeFromJsonElement(NativeDeviceVerification.serializer(),
-            request(ownerId, "own_device_code") {}).toCode().also { code ->
-            require(code.userId == ownerId && code.isCurrentInstallation && !code.independentlyChecked)
-            validateCode(code)
-            ensureOwner(ownerId)
-        }
-
-    override suspend fun groupDeviceCodes(ownerId: String, conversationId: String): List<MlsNativeIdentityCode> {
-        check(canonical(conversationId))
-        val codes = json.decodeFromJsonElement(
-            ListSerializer(NativeDeviceVerification.serializer()),
-            request(ownerId, "group_device_codes") { put("conversation_id", conversationId) },
-        ).map(NativeDeviceVerification::toCode)
-        require(codes.size in 1..256 && codes.count { it.isCurrentInstallation } == 1 &&
-            codes.any { it.isCurrentInstallation && it.userId == ownerId } &&
-            codes.map { it.userId to it.deviceId }.distinct().size == codes.size)
-        codes.forEach(::validateCode)
-        ensureOwner(ownerId)
-        return codes
-    }
-
     override suspend fun localComparisonSnapshot(
         ownerId: String, conversationId: String,
     ): MlsNativeComparisonSnapshot {
@@ -309,59 +274,6 @@ internal class NativeMlsSessionAdapter(
         require(ownSigner.size == 32 && ownSigner.contentEquals(signedOwnKey))
         ensureOwner(ownerId)
         return snapshot
-    }
-
-    override suspend fun compareGroupDeviceCode(
-        ownerId: String, conversationId: String, userId: String, deviceId: String, code: String,
-    ): Boolean {
-        check(canonical(conversationId) && canonical(userId) && this.deviceId(deviceId) &&
-            code.length in 40..80 && code.all { it in '0'..'9' || it == ' ' })
-        val matched = request(ownerId, "compare_group_device_code") {
-            put("conversation_id", conversationId)
-            put("user_id", userId)
-            put("device_id", deviceId)
-            put("code", code)
-        }.jsonObject["matched"]?.jsonPrimitive?.content == "true"
-        ensureOwner(ownerId)
-        return matched
-    }
-
-    override suspend fun revokeGroupDeviceCode(
-        ownerId: String, conversationId: String, userId: String, deviceId: String,
-    ) {
-        check(canonical(conversationId) && canonical(userId) && this.deviceId(deviceId))
-        check(request(ownerId, "revoke_group_device_code") {
-            put("conversation_id", conversationId)
-            put("user_id", userId)
-            put("device_id", deviceId)
-        }.jsonPrimitive.content == "true")
-        ensureOwner(ownerId)
-    }
-
-    private fun validateCode(code: MlsNativeIdentityCode) {
-        val groups = code.comparisonCode.split(' ')
-        require(canonical(code.userId) && deviceId(code.deviceId) && groups.size == 8 &&
-            groups.all { group -> group.length == 5 && group.all { it in '0'..'9' } } &&
-            (!code.isCurrentInstallation || !code.independentlyChecked))
-    }
-
-    override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean {
-        if (owner.userId.value != ownerId || !canonical(conversationId)) return false
-        return try {
-            // The native store derives each receipt from an OUT-OF-BAND comparison of the
-            // signed tree's exact (user, installation, signer) code. First-observed pins, a
-            // directory claim, or a comparison of only one of several recipients never suffice.
-            val local = localComparisonSnapshot(ownerId, conversationId)
-            val own = local.roster.indexOfFirst { it.userId == ownerId && it.deviceId == local.ownDeviceId }
-            own >= 0 && local.checked.indices.all { it == own || local.checked[it] } &&
-                owner.userId.value == ownerId
-            // This is deliberately NOT a standalone send permit. MlsSendPolicy reconciles this
-            // fresh signed snapshot with the live relay tree/epoch, then delivery repeats it.
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
     }
 
     override suspend fun signatureKey(ownerId: String, deviceId: String): ByteArray? =

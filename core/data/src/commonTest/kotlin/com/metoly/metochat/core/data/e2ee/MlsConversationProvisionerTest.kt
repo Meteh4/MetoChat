@@ -161,7 +161,6 @@ internal class MlsConversationProvisionerTest {
         assertEquals(0, initial.prepareCalls)
         assertEquals(emptyList(), welcome.claims)
         assertEquals(emptyList(), welcome.acknowledgements)
-        assertEquals(false, native.isVerifiedForSend(fixture.alice, fixture.conversation))
     }
 
     @Test

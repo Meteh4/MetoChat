@@ -48,9 +48,6 @@ import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
@@ -780,96 +777,6 @@ internal class OfflineFirstMessageRepository(
             MlsRoutingMode.Legacy -> false
             MlsRoutingMode.Unavailable -> null
         }
-
-    override suspend fun mlsDeviceIdentities(conversationId: ConversationId): List<MlsDeviceIdentity>? {
-        if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) return null
-        return mlsMessages?.deviceCodes(conversationId.value)?.map { native ->
-            MlsDeviceIdentity(UserId(native.userId), native.deviceId, native.comparisonCode,
-                native.independentlyChecked, native.isCurrentInstallation)
-        }
-    }
-
-    override suspend fun compareMlsDeviceIdentity(
-        conversationId: ConversationId, userId: UserId, deviceId: String, code: String,
-    ): Boolean = mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
-        mlsMessages?.compareDeviceCode(conversationId.value, userId.value, deviceId, code) == true
-
-    override suspend fun revokeMlsDeviceIdentity(
-        conversationId: ConversationId, userId: UserId, deviceId: String,
-    ): Boolean = mlsMode(conversationId.value) == MlsRoutingMode.MlsOnly &&
-        mlsMessages?.revokeDeviceCode(conversationId.value, userId.value, deviceId) == true
-
-    override suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult {
-        val userId = owner.userId.value ?: return MlsDeviceSyncResult.SessionChanged
-        if (!network.isOnline.value) return MlsDeviceSyncResult.Offline
-        val coordinator = mlsMessages ?: return MlsDeviceSyncResult.Unavailable
-        return try {
-            if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) {
-                return MlsDeviceSyncResult.Unavailable
-            }
-            if (owner.userId.value != userId) return MlsDeviceSyncResult.SessionChanged
-            val outcome = coordinator.reconcileDevices(conversationId.value)
-            if (owner.userId.value != userId) MlsDeviceSyncResult.SessionChanged
-            else when (outcome) {
-                is MlsEpochRotationOutcome.Activated -> MlsDeviceSyncResult.Updated
-                MlsEpochRotationOutcome.AlreadyCurrent -> MlsDeviceSyncResult.UpToDate
-                MlsEpochRotationOutcome.AwaitingReceipts -> MlsDeviceSyncResult.AwaitingReceipts
-                MlsEpochRotationOutcome.RetryExactCommit -> MlsDeviceSyncResult.RetryExactCommit
-                MlsEpochRotationOutcome.Conflict -> MlsDeviceSyncResult.Conflict
-                MlsEpochRotationOutcome.RecipientPackagesUnavailable,
-                MlsEpochRotationOutcome.Unavailable -> MlsDeviceSyncResult.Unavailable
-                MlsEpochRotationOutcome.SessionChanged -> MlsDeviceSyncResult.SessionChanged
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            MlsDeviceSyncResult.Unavailable
-        }
-    }
-
-    override suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean {
-        val userId = owner.userId.value ?: return false
-        val coordinator = mlsMessages ?: return false
-        return try {
-            val pending = coordinator.hasPendingRotation(conversationId.value)
-            owner.userId.value == userId && pending
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    override suspend fun rotateMlsEpoch(
-        conversationId: ConversationId, retryOnly: Boolean,
-    ): MlsEpochUpdateResult {
-        val userId = owner.userId.value ?: return MlsEpochUpdateResult.SessionChanged
-        if (!network.isOnline.value) return MlsEpochUpdateResult.Offline
-        val coordinator = mlsMessages ?: return MlsEpochUpdateResult.Unavailable
-        return try {
-            if (mlsMode(conversationId.value) != MlsRoutingMode.MlsOnly) {
-                return MlsEpochUpdateResult.Unavailable
-            }
-            if (owner.userId.value != userId) return MlsEpochUpdateResult.SessionChanged
-            val outcome = if (retryOnly) coordinator.retryPendingRotation(conversationId.value)
-                else coordinator.rotateEpoch(conversationId.value)
-            if (owner.userId.value != userId) MlsEpochUpdateResult.SessionChanged
-            else when (outcome) {
-                is MlsEpochRotationOutcome.Activated -> MlsEpochUpdateResult.Activated
-                MlsEpochRotationOutcome.AwaitingReceipts -> MlsEpochUpdateResult.AwaitingReceipts
-                MlsEpochRotationOutcome.RetryExactCommit -> MlsEpochUpdateResult.RetryExactCommit
-                MlsEpochRotationOutcome.Conflict -> MlsEpochUpdateResult.Conflict
-                MlsEpochRotationOutcome.Unavailable,
-                MlsEpochRotationOutcome.RecipientPackagesUnavailable,
-                MlsEpochRotationOutcome.AlreadyCurrent -> MlsEpochUpdateResult.Unavailable
-                MlsEpochRotationOutcome.SessionChanged -> MlsEpochUpdateResult.SessionChanged
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            MlsEpochUpdateResult.Unavailable
-        }
-    }
 
     override suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
         mlsMessages?.readBoundary(conversationId.value, messageId.value) ?: MlsReadBoundary.Unavailable

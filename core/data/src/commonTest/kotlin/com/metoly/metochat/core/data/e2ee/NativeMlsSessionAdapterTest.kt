@@ -63,16 +63,6 @@ internal class NativeMlsSessionAdapterTest {
         val groupTitleIntents = mutableListOf<JsonElement>()
         var indexedTitle: JsonElement = JsonNull
         var titleAcknowledged = false
-        val checkedDevices = mutableSetOf<String>()
-        val bobCode = "54321 ".repeat(8).trim()
-        val tabletCode = "67890 ".repeat(8).trim()
-        private fun device(user: String, id: String, code: String, isCurrent: Boolean) = buildJsonObject {
-            put("user_id", user)
-            put("device_id", id)
-            put("comparison_code", code)
-            put("independently_checked", !isCurrent && id in checkedDevices)
-            put("is_current_installation", isCurrent)
-        }
         fun opened(): JsonElement = buildJsonObject {
             put("message_id", "55555555-5555-5555-5555-555555555555")
             put("conversation_id", "11111111-1111-1111-1111-111111111111")
@@ -111,12 +101,6 @@ internal class NativeMlsSessionAdapterTest {
                     put("matches_first_observed", true)
                     put("independently_verified", false)
                 }
-                "own_device_code" -> device(ownerId, "alice-phone-01", "12345 ".repeat(8).trim(), true)
-                "group_device_codes" -> buildJsonArray {
-                    add(device(ownerId, "alice-phone-01", "12345 ".repeat(8).trim(), true))
-                    add(device("44444444-4444-4444-4444-444444444444", "bob-phone-01", bobCode, false))
-                    add(device("44444444-4444-4444-4444-444444444444", "bob-tablet-02", tabletCode, false))
-                }
                 "local_comparison_snapshot" -> snapshotOverride ?: buildJsonObject {
                     val bob = "44444444-4444-4444-4444-444444444444"
                     fun entry(user: String, device: String, revision: Int, key: Byte) = buildJsonObject {
@@ -137,20 +121,9 @@ internal class NativeMlsSessionAdapterTest {
                     })
                     put("checked", buildJsonArray {
                         add(JsonPrimitive(false))
-                        add(JsonPrimitive("bob-phone-01" in checkedDevices))
-                        add(JsonPrimitive("bob-tablet-02" in checkedDevices))
+                        add(JsonPrimitive(false))
+                        add(JsonPrimitive(false))
                     })
-                }
-                "compare_group_device_code" -> buildJsonObject {
-                    val id = command.getValue("device_id").jsonPrimitive.content
-                    val expected = if (id == "bob-phone-01") bobCode else tabletCode
-                    val matched = command.getValue("code").jsonPrimitive.content.filter(Char::isDigit) ==
-                        expected.filter(Char::isDigit)
-                    if (matched) checkedDevices += id else checkedDevices -= id
-                    put("matched", matched)
-                }
-                "revoke_group_device_code" -> JsonPrimitive(true).also {
-                    checkedDevices -= command.getValue("device_id").jsonPrimitive.content
                 }
                 "has_group" -> JsonPrimitive(true)
                 "reserve_group_title" -> groupTitleIntents.firstOrNull { existing ->
@@ -352,44 +325,18 @@ internal class NativeMlsSessionAdapterTest {
     }
 
     @Test
-    fun independentMlsCodesAreOwnerBoundPerInstallationAndStillDoNotPermitSending() = runBlocking {
+    fun signedNativeSnapshotIsOwnerBoundAndIncludesEveryInstallation() = runBlocking {
         val bridge = Bridge()
         val adapter = NativeMlsSessionAdapter(bridge, owner)
-        val own = adapter.ownDeviceCode(alice)
-        assertEquals(alice, own.userId)
-        assertTrue(own.isCurrentInstallation)
-        assertFalse(own.independentlyChecked)
-        val first = adapter.groupDeviceCodes(alice, conversation)
-        assertEquals(3, first.size)
-        assertTrue(first.none { it.independentlyChecked })
         val snapshot = adapter.localComparisonSnapshot(alice, conversation)
         assertEquals(groupId, snapshot.groupId)
         assertEquals(1, snapshot.epoch)
         assertEquals(1, snapshot.membershipRevision)
         assertEquals(roster, snapshot.roster)
         assertEquals(listOf(false, false, false), snapshot.checked)
-        assertFalse(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01",
-            "12345 ".repeat(8).trim()))
-        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-phone-01", bridge.bobCode))
-        val after = adapter.groupDeviceCodes(alice, conversation)
-        assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
-        assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
-        assertFalse(adapter.isVerifiedForSend(alice, conversation),
-            "comparing one phone never approves its sibling tablet")
-        assertEquals(listOf(false, true, false), adapter.localComparisonSnapshot(alice, conversation).checked)
-        assertTrue(adapter.compareGroupDeviceCode(alice, conversation, bob, "bob-tablet-02", bridge.tabletCode))
-        assertEquals(listOf(false, true, true), adapter.localComparisonSnapshot(alice, conversation).checked)
-        assertTrue(adapter.isVerifiedForSend(alice, conversation),
-            "both independent native receipts satisfy the local gate, but not the live relay policy")
-        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-phone-01")
-        assertEquals(listOf(false, false, true), adapter.localComparisonSnapshot(alice, conversation).checked)
-        assertFalse(adapter.isVerifiedForSend(alice, conversation), "revocation must close the local gate")
-        adapter.revokeGroupDeviceCode(alice, conversation, bob, "bob-tablet-02")
-        assertTrue(adapter.groupDeviceCodes(alice, conversation).none { it.independentlyChecked })
         owner.userId.value = bob
         try {
-            assertFailsWith<IllegalStateException> { adapter.groupDeviceCodes(alice, conversation) }
-        assertFailsWith<IllegalStateException> { adapter.localComparisonSnapshot(alice, conversation) }
+            assertFailsWith<IllegalStateException> { adapter.localComparisonSnapshot(alice, conversation) }
         } finally {
             owner.userId.value = alice
         }
@@ -481,7 +428,6 @@ internal class NativeMlsSessionAdapterTest {
             add(members[2])
         })
         assertFailsWith<IllegalArgumentException> { adapter.localComparisonSnapshot(alice, conversation) }
-        assertFalse(adapter.isVerifiedForSend(alice, conversation))
     }
 
     @Test
@@ -491,7 +437,6 @@ internal class NativeMlsSessionAdapterTest {
         assertTrue(adapter.verifyDirectory(alice, conversation, "alice-phone-01", roster))
         assertEquals(listOf(alice, bob), bridge.observations.map { it.first })
         assertEquals(2, bridge.observations.single { it.first == bob }.second.size)
-        assertFalse(adapter.isVerifiedForSend(alice, conversation))
         assertEquals("verify_directory", bridge.requests.first().jsonObject["operation"]?.jsonPrimitive?.content)
     }
 
@@ -689,7 +634,6 @@ internal class NativeMlsSessionAdapterTest {
         assertTrue(adapter.unacknowledgedRotations(alice).isEmpty())
         adapter.markRotationAcknowledged(alice, MlsRotationReceipt(conversation, client))
         adapter.markRotationActivated(alice, MlsRotationReceipt(conversation, client))
-        assertFalse(adapter.isVerifiedForSend(alice, conversation))
     }
 
     @Test

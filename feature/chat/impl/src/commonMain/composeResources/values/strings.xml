@@ -36,7 +36,8 @@
     <string name="chat_message_retry">Try again</string>
     <string name="chat_message_delete">Delete</string>
     <string name="chat_empty">No messages yet. Say hello!</string>
-    <string name="chat_mls_empty_on_device">No messages available on this device yet. Messages sent before this installation joined need a separate encrypted history transfer.</string>
+    <string name="chat_mls_empty_on_device">No messages available on this device yet. Earlier MLS messages need an encrypted history backup made by an installation that could open them.</string>
+    <string name="chat_mls_recovered_read_only">Older messages opened from an encrypted backup are read-only here. Joining the live encrypted chat is separate.</string>
     <string name="chat_new_messages">New messages</string>
     <string name="chat_unavailable">This chat is not available.</string>
     <string name="chat_mls_device_waiting">This encrypted chat cannot be opened on this device yet. If this is a new installation, an existing member’s device needs to reconnect to add it. We’ll retry automatically. Joining later does not unlock earlier messages without an encrypted history transfer.</string>
@@ -649,12 +650,10 @@
     <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
     <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
-    <string name="chat_error_verification_required">Secure session is not ready on this device. Try again shortly. Nothing was sent.</string>
+    <string name="chat_error_verification_required">Secure session is unavailable or the saved key no longer matches. Nothing was sent.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_key_changed_during_send">The encryption keys changed while this message may have been sent. Check the chat before retrying.</string>
     <string name="chat_error_key_untrusted">The sender key does not match this chat\'s saved key, or the key is unavailable.</string>
     <string name="chat_e2ee_encrypted">Encrypted</string>
     <string name="chat_mls_session_not_ready">Secure session not ready on this device</string>
-    <string name="chat_mls_epoch_retry_button">Retry pending encryption update</string>
-    <string name="chat_e2ee_scan_unavailable">The camera is not available.</string>
 </resources>

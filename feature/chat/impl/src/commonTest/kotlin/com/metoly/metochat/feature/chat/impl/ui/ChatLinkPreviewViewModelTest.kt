@@ -27,7 +27,6 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneU
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -165,7 +164,6 @@ class ChatLinkPreviewViewModelTest {
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
                 decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
-                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(FakeTypingRepository()),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),
@@ -370,7 +368,7 @@ class ChatLinkPreviewViewModelTest {
             observeConversation = ObserveConversationUseCase(conversations), searchMessages = SearchMessagesUseCase(messages),
             decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
             security = com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase(
-                FakeChatDeviceKeys(encrypted = false), DeviceTrustUseCase(cryptoPlatform)),
+                FakeChatDeviceKeys(encrypted = false)),
             openingCache = ChatOpeningCache(currentUserId = { null }), mappingDispatcher = dispatcher,
             clock = object : Clock {
                 override fun now(): Instant = now

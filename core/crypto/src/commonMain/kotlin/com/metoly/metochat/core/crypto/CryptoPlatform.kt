@@ -8,7 +8,6 @@ import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
@@ -19,8 +18,7 @@ import kotlinx.serialization.serializer
  * The protocol is deliberately small enough to review in one sitting:
  *
  * 1. **Identity.** Every installation owns one P-256 key pair ([DeviceIdentity]). The public half
- *    is published to `device_keys`; the private half stays on the device and travels only inside
- *    the password-protected [KeyBackup].
+ *    is published to `device_keys`; the private half stays in the device-local [CryptoKeyStore].
  *
  * 2. **Sealing a message** — a *static-ephemeral* Diffie-Hellman, the same construction Signal's
  *    X3DH derives its initial shared secret from:
@@ -49,16 +47,16 @@ import kotlinx.serialization.serializer
  *    (both are derivable from my static key plus the public keys in the header) and the self-copy
  *    of every message I *sent* (it is sealed to `ECDH(my private, my public)`). There is no
  *    post-compromise healing: a later message is not protected by an earlier one having been
- *    compromised. This is why the identity key is excluded from platform backups and only ever
- *    leaves the device inside the password-sealed backup, and why no wording, here or in the UI,
- *    may describe the conversation as forward secret. ADR 0048 §2.1 records the trade-off and the
- *    alternative that was rejected.
+ *    compromised. The identity key is excluded from platform backups. Losing it means losing
+ *    access to legacy ciphertext; old password-backup rows cannot recover MLS history. No wording,
+ *    here or in the UI, may describe the conversation as forward secret. ADR 0048 §2.1 records the
+ *    trade-off and the alternative that was rejected.
  *
  * 5. **Authenticity depends on the caller's pin.** [decryptSession] refuses a peer message whose
  *    sender key is not pinned ([CryptoError.KeyUntrusted]), even when the allowed-key list is empty.
  *    The first key comes from the server directory (TOFU), however: pinning detects later changes,
- *    not a substitution at first contact. Until users compare the safety number independently, the
- *    encrypted chat is unverified and the server could have supplied the wrong first key.
+ *    not a substitution at first contact. The first legacy directory key is TOFU, not independently
+ *    authenticated; the retired comparison UI cannot upgrade that assurance for a new chat.
  *
  * The wire format of one [EncryptedMessage]:
  *
@@ -71,8 +69,8 @@ import kotlinx.serialization.serializer
  *
  * `selfCopy` is the same plaintext sealed under a key only this identity can derive
  * (`ECDH(my private, my public)`), so the sender can read its own message back from the stored row
- * and keep doing so after restoring the identity elsewhere. The recipient can open the message
- * without it.
+ * and keep doing so after restarting with the same locally stored identity. The recipient can
+ * open the message without it.
  *
  * The header is passed to AES-GCM as associated data, so a tampered header fails authentication.
  *
@@ -136,7 +134,7 @@ public class CryptoPlatform(
 
     /**
      * Forgets the identity held in memory and on the device — the account it belonged to is gone
-     * (sign-out, account switch) or its keys were restored from a backup.
+     * (sign-out, account switch).
      */
     public suspend fun forgetIdentity() {
         identityMutex.withLock {
@@ -146,30 +144,6 @@ public class CryptoPlatform(
             keyStore.delete(IDENTITY_KEY)
             keyStore.delete(TRUSTED_KEY)
         }
-    }
-
-    /** Generates a fresh P-256 key pair (Base64). Never stores it — see [ensureIdentity]. */
-    public fun generateIdentityKeyPair(): KeyPair {
-        val pair = CryptoPrimitives.generateKeyPair()
-        return KeyPair(
-            publicKey = Bytes.encode(pair.publicKey),
-            privateKey = Bytes.encode(pair.privateKey),
-        )
-    }
-
-    /**
-     * Generates a one-time or signed prekey for asynchronous session setup. The private half is
-     * kept by the device; the signed form is part of the exported key bundle today.
-     */
-    public fun generatePreKey(signed: Boolean): PreKey {
-        val pair = CryptoPrimitives.generateKeyPair()
-        val keyId = CryptoPrimitives.randomBytes(4).fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xFF) }
-        return PreKey(
-            keyId = keyId and Long.MAX_VALUE,
-            publicKey = Bytes.encode(pair.publicKey),
-            privateKey = Bytes.encode(pair.privateKey),
-            signed = signed,
-        )
     }
 
     /**
@@ -197,7 +171,7 @@ public class CryptoPlatform(
             val key = CryptoPrimitives.hkdf(ikm, salt = iv, info = MESSAGE_INFO, sizeBytes = KEY_SIZE)
             val payload = CryptoPrimitives.seal(key, iv, plaintext, header)
             // A copy only this identity can open, so the sender can read its own message from the
-            // stored row — including after a restore on another device (ADR 0048 §2.3).
+            // stored row after a restart with the same local identity (ADR 0048 §2.3).
             val selfCopy = CryptoPrimitives.seal(
                 key = selfKey(identity, iv),
                 iv = selfIv(identity, iv),
@@ -222,8 +196,8 @@ public class CryptoPlatform(
      * Opens [ciphertext], which [encryptSession] on the sender's device produced.
      *
      * [expectedSenderKeys] are the peer keys the conversation is pinned to (Base64). `null` opts
-     * out of peer authentication for non-chat uses (e.g. an independently checked device-link
-     * envelope); an empty list fails closed for peer messages while the pin cannot be fetched.
+     * out of peer authentication for non-chat envelopes with their own sender authentication;
+     * an empty list fails closed for peer messages while the pin cannot be fetched.
      * A different sender key is refused with [CryptoError.KeyUntrusted]. [expectedSelfCopy] binds
      * the authenticated header key to the row's locally resolved sender role: `true` requires this
      * device's key; `false` requires the peer's. Chat readers must set it so the server cannot
@@ -310,13 +284,14 @@ public class CryptoPlatform(
         else -> TrustDecision.Unknown
     }
 
-    /** Records (or clears) the user's verification of this peer and this safety number. */
+    /** Historical legacy trust-record writer; product UI no longer calls this. Never infer an
+     * independent comparison from a directory reply or use this to approve an MLS signer. */
     public suspend fun setDeviceTrusted(deviceFingerprint: DeviceFingerprint, trusted: Boolean) {
         if (deviceFingerprint.fingerprint.isBlank() || deviceFingerprint.userId.value.isBlank()) return
         identityMutex.withLock {
             val record = verificationRecord(deviceFingerprint)
             // Stop using a disproved key immediately, even when durable storage subsequently
-            // fails. Persistence failure is surfaced; the UI must ask the user to resolve it.
+            // fails. Persistence failure is surfaced; callers must never treat it as approval.
             if (!trusted) rejectedFingerprints = rejectedFingerprints + record
             val updated = if (trusted) trustedFingerprints + record else trustedFingerprints - record
             keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, updated.toList()))
@@ -332,14 +307,15 @@ public class CryptoPlatform(
         "$TRUST_RECORD_PREFIX${fingerprint.userId.value.length}:${fingerprint.userId.value}:${fingerprint.fingerprint}"
 
     /**
-     * The safety number of *this* device and [peerPublicKey]: SHA-256 over both raw keys, 32
-     * upper-case hex characters that the two people compare out of band (ADR 0048 §2.2).
+     * The legacy E2EE v1 safety number of this device and [peerPublicKey]: SHA-256 over both
+     * raw keys, 32 upper-case hex characters (ADR 0048 §2.2). The MLS product has no comparison UI.
      *
      * Both keys go into one digest, and in an order neither side chooses (the keys are sorted by
      * their hex, so the same pair always hashes the same way). A number that described only the
      * peer key would be *different on the two screens* — each side would read out the other's key —
      * and comparing them would prove nothing; with both keys, a server that put a key of its own in
-     * the middle makes the two numbers disagree, which is exactly what the comparison is for.
+     * the middle would produce different numbers. This historical calculation is not a current
+     * product comparison screen.
      *
      * `null` when this device has no identity yet or [peerPublicKey] is not a Base64 key.
      */
@@ -348,7 +324,7 @@ public class CryptoPlatform(
         val mine = Bytes.decodeOrNull(identity.publicKey) ?: return null
         val theirs = Bytes.decodeOrNull(peerPublicKey) ?: return null
         // Ordered by the key bytes, not by who is asking: both sides hash the same pair in the
-        // same order, so both display the same number.
+        // same order, so both derive the same number.
         val (first, second) = if (Bytes.hex(mine) <= Bytes.hex(theirs)) mine to theirs else theirs to mine
         val digest = CryptoPrimitives.sha256(
             Bytes.concat(Bytes.lengthPrefixed(first), Bytes.lengthPrefixed(second)),
@@ -359,124 +335,12 @@ public class CryptoPlatform(
     /**
      * The fingerprint of a Base64 device key: SHA-256 of the raw key, 32 upper-case hex
      * characters. Used as the key id in the message header and in the `sender_key_id` column, so
-     * the sender of a row can be named without the key itself; user-facing comparison uses
-     * [safetyNumberOf], which covers both sides.
+     * the sender of a legacy row can be named without the key itself. The separate legacy
+     * [safetyNumberOf] covers both sides but does not authenticate an MLS signer.
      */
     public fun fingerprintOf(publicKey: String): String {
         val raw = Bytes.decodeOrNull(publicKey) ?: publicKey.encodeToByteArray()
         return Bytes.hex(CryptoPrimitives.sha256(raw)).uppercase().take(SAFETY_NUMBER_LENGTH)
-    }
-
-    /**
-     * The secret half of this device — the identity key pair — as a JSON bundle.
-     *
-     * The bundle holds exactly what a restore needs, and nothing else: the protocol never asks for
-     * a prekey (a message is sealed against the peer's *identity* key with a fresh ephemeral key,
-     * see the class docs), so keeping an unused prekey in here would only widen the blob that has
-     * to be protected. This is the only place the private key leaves the device, and it does so
-     * encrypted — the caller seals the bundle under the user's backup password before it is stored.
-     */
-    public suspend fun exportKeyBundle(): String {
-        val identity = ensureIdentity()
-        val bundle = KeyBundle(
-            deviceId = identity.deviceId,
-            publicKey = identity.publicKey,
-            privateKey = identity.privateKey,
-            createdAt = identity.createdAt,
-        )
-        return json.encodeToString(KeyBundle.serializer(), bundle)
-    }
-
-    /** Generates a high-entropy one-time secret for a short-lived device-link QR request. */
-    public fun generateDeviceLinkToken(): String = Bytes.encode(CryptoPrimitives.randomBytes(32))
-
-    /**
-     * Replaces this installation's identity with the one in [bundle] — recovery after reinstall.
-     * Later messages sealed for the old key become readable again.
-     */
-    public suspend fun importKeyBundle(bundle: String): DeviceIdentity =
-        installKeyBundle(bundle, deviceId = null)
-
-    /**
-     * Links a fresh installation to the existing account identity while retaining a distinct
-     * installation id. The private key is shared across the user's linked installations, so each
-     * linked installation can open the account's full history. See ADR 0052.
-     */
-    public suspend fun importKeyBundleAsLinkedDevice(bundle: String): DeviceIdentity =
-        installKeyBundle(bundle, deviceId = randomDeviceId())
-
-    private suspend fun installKeyBundle(bundle: String, deviceId: String?): DeviceIdentity {
-        val decoded = try {
-            json.decodeFromString(KeyBundle.serializer(), bundle)
-        } catch (error: Exception) {
-            throw CryptoException(CryptoError.KeyNotFound)
-        }
-        val identity = DeviceIdentity(
-            deviceId = deviceId ?: decoded.deviceId,
-            publicKey = decoded.publicKey,
-            privateKey = decoded.privateKey,
-            keyId = fingerprintOf(decoded.publicKey),
-            createdAt = decoded.createdAt,
-        )
-        identityMutex.withLock {
-            keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), identity))
-            cachedIdentity = identity
-        }
-        return identity
-    }
-
-    /**
-     * Seals a key bundle under [backupPassword]: PBKDF2-SHA256 (600 000 rounds, random 16-byte
-     * salt) derives the AES-256-GCM key, and a random IV is prepended to the sealed bundle.
-     *
-     * The password is never stored, never sent and never logged: a wrong password simply fails to
-     * open the backup.
-     */
-    public suspend fun sealBackup(backupPassword: String, bundle: String): KeyBackup {
-        if (backupPassword.isBlank()) throw CryptoException(CryptoError.EncryptionFailed)
-        val salt = CryptoPrimitives.randomBytes(SALT_SIZE)
-        val iv = CryptoPrimitives.randomBytes(IV_SIZE)
-        val sealed = try {
-            val key = CryptoPrimitives.pbkdf2(
-                password = backupPassword.encodeToByteArray(),
-                salt = salt,
-                iterations = PBKDF2_ITERATIONS,
-                sizeBytes = KEY_SIZE,
-            )
-            CryptoPrimitives.seal(key, iv, bundle.encodeToByteArray(), BACKUP_INFO.encodeToByteArray())
-        } catch (error: Exception) {
-            throw CryptoException(CryptoError.EncryptionFailed)
-        }
-        return KeyBackup(
-            encryptedKeyBundle = Bytes.encode(Bytes.concat(iv, sealed)),
-            salt = Bytes.encode(salt),
-            createdAt = Clock.System.now().toString(),
-            version = BACKUP_VERSION,
-        )
-    }
-
-    /**
-     * Opens a backup created by [sealBackup]. Throws [CryptoException] with
-     * [CryptoError.DecryptionFailed] when the password is wrong or the backup is damaged.
-     */
-    public suspend fun openBackup(backupPassword: String, backup: KeyBackup): String {
-        val salt = Bytes.decodeOrNull(backup.salt) ?: throw CryptoException(CryptoError.DecryptionFailed)
-        val sealed = Bytes.decodeOrNull(backup.encryptedKeyBundle)
-            ?: throw CryptoException(CryptoError.DecryptionFailed)
-        if (sealed.size <= IV_SIZE) throw CryptoException(CryptoError.DecryptionFailed)
-        val iv = sealed.copyOfRange(0, IV_SIZE)
-        val payload = sealed.copyOfRange(IV_SIZE, sealed.size)
-        return try {
-            val key = CryptoPrimitives.pbkdf2(
-                password = backupPassword.encodeToByteArray(),
-                salt = salt,
-                iterations = PBKDF2_ITERATIONS,
-                sizeBytes = KEY_SIZE,
-            )
-            CryptoPrimitives.open(key, iv, payload, BACKUP_INFO.encodeToByteArray()).decodeToString()
-        } catch (error: Exception) {
-            throw CryptoException(CryptoError.DecryptionFailed)
-        }
     }
 
     /**
@@ -656,38 +520,14 @@ public class CryptoPlatform(
         }
     }
 
-    /**
-     * The stored form of the device identity (the backup payload).
-     *
-     * Every field is a `String`/`Int` on purpose: the payload is the one object that has to survive
-     * a restore *before* any of this module's own state exists, so it stays free of nested types
-     * whose serializers would have to resolve inside a private nested class. Unknown keys are
-     * ignored on decode, so bundles written by an older build (which also carried a prekey) still
-     * restore.
-     */
-    @Serializable
-    private data class KeyBundle(
-        val version: Int = BACKUP_VERSION,
-        val deviceId: String,
-        val publicKey: String,
-        val privateKey: String,
-        val createdAt: String,
-    )
-
     private companion object {
         const val IDENTITY_KEY = "e2ee_identity"
         const val TRUSTED_KEY = "e2ee_trusted_devices"
         const val TRUST_RECORD_PREFIX = "v2:"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"
-        const val BACKUP_INFO = "MetoChat E2EE v1 key backup"
         const val SELF_INFO = "MetoChat E2EE v1 self copy"
-        const val BACKUP_VERSION = 1
         const val IV_SIZE = 12
         const val KEY_SIZE = 32
-        const val SALT_SIZE = 16
-
-        /** OWASP 2023 recommendation for PBKDF2-HMAC-SHA256. */
-        const val PBKDF2_ITERATIONS = 600_000
 
         const val SAFETY_NUMBER_LENGTH = 32
 

@@ -12,9 +12,6 @@ import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceIdentity
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
@@ -142,63 +139,6 @@ class FakeMessageRepository : MessageRepository {
 
     override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
         if (conversationId.value in unavailableMlsConversations) null else conversationId.value in mlsConversations
-
-    var nativeIdentityCodes: List<MlsDeviceIdentity>? = null
-    val comparedMlsDevices = mutableListOf<Pair<UserId, String>>()
-    val revokedMlsDevices = mutableListOf<Pair<UserId, String>>()
-    override suspend fun mlsDeviceIdentities(conversationId: ConversationId): List<MlsDeviceIdentity>? =
-        if (isNativeMlsConversation(conversationId) == true) nativeIdentityCodes else null
-
-    override suspend fun compareMlsDeviceIdentity(
-        conversationId: ConversationId, userId: UserId, deviceId: String, code: String,
-    ): Boolean {
-        if (isNativeMlsConversation(conversationId) != true) return false
-        val current = nativeIdentityCodes?.firstOrNull { it.userId == userId && it.deviceId == deviceId }
-            ?.takeUnless(MlsDeviceIdentity::isCurrentInstallation) ?: return false
-        comparedMlsDevices += userId to deviceId
-        val matched = current.comparisonCode.filter(Char::isDigit) == code.filter(Char::isDigit)
-        nativeIdentityCodes = nativeIdentityCodes?.map {
-            if (it.userId == userId && it.deviceId == deviceId) it.copy(independentlyChecked = matched) else it
-        }
-        return matched
-    }
-
-    override suspend fun revokeMlsDeviceIdentity(
-        conversationId: ConversationId, userId: UserId, deviceId: String,
-    ): Boolean {
-        if (isNativeMlsConversation(conversationId) != true) return false
-        revokedMlsDevices += userId to deviceId
-        nativeIdentityCodes = nativeIdentityCodes?.map {
-            if (it.userId == userId && it.deviceId == deviceId) it.copy(independentlyChecked = false) else it
-        }
-        return true
-    }
-
-    var deviceSyncResult = MlsDeviceSyncResult.UpToDate
-    var deviceSyncGate: CompletableDeferred<Unit>? = null
-    val deviceSyncCalls = mutableListOf<ConversationId>()
-    override suspend fun syncMlsDevices(conversationId: ConversationId): MlsDeviceSyncResult {
-        deviceSyncCalls += conversationId
-        deviceSyncGate?.await()
-        return if (isNativeMlsConversation(conversationId) == true) deviceSyncResult
-            else MlsDeviceSyncResult.Unavailable
-    }
-
-    var epochUpdateResult = MlsEpochUpdateResult.Unavailable
-    var epochUpdateGate: CompletableDeferred<Unit>? = null
-    var pendingEpoch = false
-    val epochUpdateCalls = mutableListOf<ConversationId>()
-    val epochRetryOnlyCalls = mutableListOf<Boolean>()
-    override suspend fun hasPendingMlsEpoch(conversationId: ConversationId): Boolean =
-        pendingEpoch && isNativeMlsConversation(conversationId) == true
-    override suspend fun rotateMlsEpoch(conversationId: ConversationId,
-        retryOnly: Boolean): MlsEpochUpdateResult {
-        epochUpdateCalls += conversationId
-        epochRetryOnlyCalls += retryOnly
-        epochUpdateGate?.await()
-        return if (isNativeMlsConversation(conversationId) == true && (!retryOnly || pendingEpoch))
-            epochUpdateResult else MlsEpochUpdateResult.Unavailable
-    }
 
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend
     override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = fullLocalSearch

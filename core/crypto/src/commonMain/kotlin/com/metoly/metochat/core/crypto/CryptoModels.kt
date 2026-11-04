@@ -6,33 +6,12 @@ import com.metoly.metochat.core.model.user.UserId
 import kotlinx.serialization.Serializable
 
 /**
- * A device installation: identity key pair plus signed / one-time prekeys.
- * Public parts are transported via Supabase; private parts never leave the device.
- */
-@Serializable
-public data class KeyPair(
-    /** Base64-encoded public identity key. */
-    val publicKey: String,
-    /** Base64-encoded private identity key (device-local only). */
-    val privateKey: String,
-)
-
-@Serializable
-public data class PreKey(
-    val keyId: Long,
-    val publicKey: String,
-    val privateKey: String,
-    val signed: Boolean,
-)
-
-/**
  * This device's E2EE identity: the key pair every message of this device is sealed with, plus the
  * id it is published under (ADR 0048 §2.2).
  *
- * [privateKey] never leaves the device — it is stored through [CryptoKeyStore] and only ever
- * travels inside the password-protected [KeyBackup]. [publicKey] is published to `device_keys` so
- * peers can seal messages for this device, and [keyId] — its fingerprint — is what a message row
- * carries as `sender_key_id`.
+ * [privateKey] is stored in the device-local [CryptoKeyStore]; the current product does not export
+ * it. [publicKey] is published to `device_keys` for legacy E2EE v1 message delivery, and [keyId]
+ * is the fingerprint stored in the message row's `sender_key_id`.
  */
 @Serializable
 public data class DeviceIdentity(
@@ -62,10 +41,7 @@ public data class EncryptedMessage(
     val senderKeyId: String,
 )
 
-/**
- * Trust decision for a remote device. [Trusted] / [Untrusted] / [Unknown] map to
- * verification badges shown in the conversation header (per UX decision).
- */
+/** Legacy E2EE v1 peer-scoped trust state; not an MLS signer or product verification badge. */
 public sealed interface TrustDecision {
     public data object Trusted : TrustDecision
     public data object Untrusted : TrustDecision
@@ -76,7 +52,7 @@ public sealed interface TrustDecision {
 public data class DeviceFingerprint(
     val userId: UserId,
     val deviceId: String,
-    /** Short safety number / fingerprint string shown to users for manual verification. */
+    /** Legacy peer-scoped safety number; never authenticates an MLS signer. */
     val fingerprint: String,
 )
 

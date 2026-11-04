@@ -26,6 +26,30 @@ tasks.withType<JavaExec>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+// macOS codesign does not expand Xcode's $(AppIdentifierPrefix). Require an explicit,
+// team-matched entitlement for the same synchronized Keychain item as the signed iOS app.
+// No certificate, Apple credential or archive secret is placed in this repository.
+val macTeamId = providers.gradleProperty("meto.appleTeamId")
+    .orElse(providers.environmentVariable("METO_APPLE_TEAM_ID"))
+val macSigningIdentity = providers.gradleProperty("meto.mac.signingIdentity")
+    .orElse(providers.environmentVariable("METO_MAC_SIGNING_IDENTITY"))
+val macHistoryEntitlements = layout.buildDirectory.file("generated/mls-history/MetoChat.entitlements")
+val generateMacHistoryEntitlements = tasks.register("generateMacHistoryEntitlements") {
+    inputs.file(file("MlsHistory.entitlements.plist.in"))
+    inputs.property("appleTeamId", macTeamId.orElse(""))
+    outputs.file(macHistoryEntitlements)
+    doLast {
+        val team = macTeamId.orNull
+        check(team != null && team.matches(Regex("[A-Z0-9]{10}"))) {
+            "A ten-character Apple signing team ID is required for macOS MLS history sharing"
+        }
+        val output = macHistoryEntitlements.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(file("MlsHistory.entitlements.plist.in").readText()
+            .replace("@APPLE_TEAM_ID@", team))
+    }
+}
+
 // A distributable must never silently omit the SQLCipher/JNI pair and leave users with a
 // nonfunctional MLS-only chat. Build and audit the matching host artifacts manually first;
 // ordinary :desktopApp:run still starts but missing MLS binaries fail closed at runtime.
@@ -78,7 +102,12 @@ val verifyDesktopMlsNativePackaging = tasks.register("verifyDesktopMlsNativePack
 tasks.matching { task ->
     task.name == "createDistributable" || task.name == "createReleaseDistributable" ||
         (task.name.startsWith("package") && listOf("Dmg", "Msi", "Deb").any { task.name.endsWith(it) })
-}.configureEach { dependsOn(verifyDesktopMlsNativePackaging) }
+}.configureEach {
+    dependsOn(verifyDesktopMlsNativePackaging)
+    if (System.getProperty("os.name").lowercase().startsWith("mac")) {
+        dependsOn(generateMacHistoryEntitlements)
+    }
+}
 
 compose.desktop {
     application {
@@ -89,6 +118,14 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "com.metoly.metochat"
             packageVersion = "1.0.0"
+            macOS {
+                bundleID = "com.metoly.metochat"
+                entitlementsFile.set(macHistoryEntitlements)
+                signing {
+                    sign.set(true)
+                    identity.set(macSigningIdentity)
+                }
+            }
         }
     }
 }

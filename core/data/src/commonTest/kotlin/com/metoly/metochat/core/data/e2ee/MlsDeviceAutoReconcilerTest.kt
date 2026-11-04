@@ -294,6 +294,27 @@ internal class MlsDeviceAutoReconcilerTest {
     }
 
     @Test
+    fun schedulesEncryptedHistoryForLocalGroupsWithoutOpeningEachChat() = runTest {
+        val active = row(80).conversationId
+        val direct = row(1).conversationId
+        val noVault = row(2).conversationId
+        val archived = row(3, archived = true).conversationId
+        val group = row(4).copy(conversationKind = "group").conversationId
+        rows += listOf(row(1), row(2), row(3, archived = true))
+        groupRows += row(4).copy(conversationKind = "group")
+        val scheduled = mutableListOf<String>()
+        val reconciler = MlsDeviceAutoReconciler(owner, remote, groupRemote,
+            hasLocalGroup = { user, id -> user == alice && id != noVault },
+            reconcileDevices = { error("A device Commit must not suppress completed history backup") },
+            clock = clock, activeConversationId = { active },
+            backupHistory = { scheduled += it })
+        assertFalse(reconciler.synchronizeOnce(alice)) // Active and direct.
+        assertFalse(reconciler.synchronizeOnce(alice)) // Archived direct.
+        assertFalse(reconciler.synchronizeOnce(alice)) // Group.
+        assertEquals(listOf(active, direct, archived, group), scheduled)
+    }
+
+    @Test
     fun accountSwitchDuringNativeLookupNeverStartsACommitForTheOldOwner() = runTest {
         rows += row(1)
         val visited = mutableListOf<String>()

@@ -15,9 +15,4 @@ internal interface MlsNativeSessionStore : MlsNativeInitialGroupStore, MlsNative
      * and owner/device enrollment record are usable. A missing key, changed account or wrong
      * device MUST return false; the remote RPCs separately check live server revocation. */
     suspend fun isEnrolled(ownerId: String, deviceId: String): Boolean
-
-    /** Historical comparison-only introspection for old native fixtures; NOT part of the
-     * product send or cipher-readiness policy. No server reply may mark a signer verified.
-     * Missing independent receipts return false even when automatic MLS sending is allowed. */
-    suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean
 }

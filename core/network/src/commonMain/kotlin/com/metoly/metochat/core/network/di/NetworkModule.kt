@@ -8,13 +8,13 @@ import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSourc
 import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteDataSource
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.DeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsHistoryBackupRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseMlsHistoryBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
@@ -32,9 +32,7 @@ import com.metoly.metochat.core.network.e2ee.MlsRoutingRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsRoutingRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseMlsKeyPackageRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseGroupKeyRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseKeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.firebaseAndroidConfigFromBuildConfig
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
@@ -85,8 +83,6 @@ public val networkModule: Module = module {
     // E2EE directory, encrypted link relay and password backup (ADR 0048/0052).
     singleOf(::SupabaseDeviceKeyRemoteDataSource) { bind<DeviceKeyRemoteDataSource>() }
     singleOf(::SupabaseGroupKeyRemoteDataSource) { bind<GroupKeyRemoteDataSource>() }
-    singleOf(::SupabaseDeviceLinkRemoteDataSource) { bind<DeviceLinkRemoteDataSource>() }
-    singleOf(::SupabaseKeyBackupRemoteDataSource) { bind<KeyBackupRemoteDataSource>() }
     // MLS directory and opaque message relay are transport only. The shipping message repository
     // must not consume them before native trust, transactional ratchet/outbox and receive exist.
     singleOf(::SupabaseMlsKeyPackageRemoteDataSource) { bind<MlsKeyPackageRemoteDataSource>() }
@@ -98,6 +94,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseMlsGroupAdditionRemoteDataSource) { bind<MlsGroupAdditionRemoteDataSource>() }
     singleOf(::SupabaseMlsGroupRoleRemoteDataSource) { bind<MlsGroupRoleRemoteDataSource>() }
     singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
+    singleOf(::SupabaseMlsHistoryBackupRemoteDataSource) { bind<MlsHistoryBackupRemoteDataSource>() }
     singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }

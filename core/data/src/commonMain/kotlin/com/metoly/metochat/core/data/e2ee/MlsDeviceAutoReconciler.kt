@@ -41,6 +41,8 @@ internal class MlsDeviceAutoReconciler(
     private val completeDepartures: suspend (conversationId: String) -> MlsEpochRotationOutcome =
         { MlsEpochRotationOutcome.Unavailable },
     private val finishOwnLeave: suspend (conversationId: String) -> Boolean = { false },
+    /** Schedule, never await, a separate best-effort encrypted history backup. */
+    private val backupHistory: (conversationId: String) -> Unit = {},
 ) {
     private enum class Phase { Direct, ArchivedDirect, Groups }
 
@@ -108,6 +110,7 @@ internal class MlsDeviceAutoReconciler(
             try {
                 if (hasLocalGroup(ownerId, active)) {
                     if (owner.userId.value != ownerId) return@withLock false
+                    backupHistory(active)
                     val outcome = reconcileDevices(active)
                     processedActive = active
                     if (owner.userId.value != ownerId || outcome == MlsEpochRotationOutcome.SessionChanged) {
@@ -155,6 +158,7 @@ internal class MlsDeviceAutoReconciler(
             val outcome = try {
                 if (!hasLocalGroup(ownerId, row.conversationId)) continue
                 if (owner.userId.value != ownerId) return@withLock false
+                backupHistory(row.conversationId)
                 reconcileDevices(row.conversationId)
             } catch (cancelled: CancellationException) {
                 throw cancelled

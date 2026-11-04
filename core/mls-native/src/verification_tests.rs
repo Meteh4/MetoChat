@@ -134,7 +134,7 @@ fn checked_record_cannot_authorize_a_changed_signer_or_an_unjoined_conversation(
 }
 
 #[test]
-fn version_two_abi_exposes_only_owner_bound_codes_and_exact_local_comparisons() {
+fn version_two_abi_exposes_only_owner_bound_snapshots_and_rejects_manual_codes() {
     use crate::{ffi::MlsPublicBuffer, session_ffi::{metochat_mls_v2_execute,
         metochat_mls_v2_free_private_buffer}};
     use serde_json::{json, Value};
@@ -159,16 +159,9 @@ fn version_two_abi_exposes_only_owner_bound_codes_and_exact_local_comparisons() 
     let fixture = Fixture::new();
     fixture.prepare().unwrap();
     let chat = crate::format_uuid(CONVERSATION);
-    let user = crate::format_uuid(BOB);
-    let (_, own) = request(&fixture.alice.store, ALICE, json!({"operation":"own_device_code"}));
-    assert_eq!(own["is_current_installation"], json!(true));
-    assert_eq!(own["independently_checked"], json!(false));
-    assert_eq!(request(&fixture.alice.store, BOB, json!({"operation":"group_device_codes",
-        "conversation_id":&chat})).0, 4, "another account cannot query this native handle");
-    let (_, group) = request(&fixture.alice.store, ALICE, json!({"operation":"group_device_codes",
-        "conversation_id":&chat}));
-    assert_eq!(group.as_array().unwrap().len(), 3);
-    assert!(group.as_array().unwrap().iter().all(|device| device["independently_checked"] == false));
+    assert_eq!(request(&fixture.alice.store, BOB, json!({
+        "operation":"local_comparison_snapshot", "conversation_id":&chat,
+    })).0, 4, "another account cannot query this native handle");
     let (_, snapshot) = request(&fixture.alice.store, ALICE, json!({
         "operation":"local_comparison_snapshot", "conversation_id":&chat,
     }));
@@ -179,18 +172,15 @@ fn version_two_abi_exposes_only_owner_bound_codes_and_exact_local_comparisons() 
     assert_eq!(snapshot["roster"].as_array().unwrap().len(), 3);
     assert!(snapshot["roster"].as_array().unwrap().iter().all(|member|
         member["signature_key"].as_str().is_some_and(|key| !key.is_empty())));
-    let (_, actual) = request(&fixture.bob.store, BOB, json!({"operation":"own_device_code"}));
-    let (_, matched) = request(&fixture.alice.store, ALICE, json!({
-        "operation":"compare_group_device_code", "conversation_id":&chat,
-        "user_id":&user, "device_id":&fixture.bob.member.device_id,
-        "code":actual["comparison_code"],
-    }));
-    assert_eq!(matched, json!({"matched":true}));
-    let (_, after) = request(&fixture.alice.reopen(), ALICE, json!({
-        "operation":"group_device_codes", "conversation_id":&chat,
-    }));
-    assert_eq!(after.as_array().unwrap().iter()
-        .filter(|device| device["independently_checked"] == true).count(), 1);
+    for operation in ["own_device_code", "group_device_codes", "compare_group_device_code",
+        "revoke_group_device_code"] {
+        assert_eq!(request(&fixture.alice.store, ALICE, json!({"operation":operation})).0, 1,
+            "retired code operations must not be exposed through the product ABI");
+    }
+    // Existing local receipts remain readable by the signed snapshot, not writable via v2.
+    let old_code = fixture.bob.store.own_device_code().unwrap().comparison_code;
+    assert_eq!(fixture.alice.store.compare_group_device_code(CONVERSATION, BOB,
+        &fixture.bob.member.device_id, &old_code), Ok(true));
     let (_, after_snapshot) = request(&fixture.alice.reopen(), ALICE, json!({
         "operation":"local_comparison_snapshot", "conversation_id":&chat,
     }));

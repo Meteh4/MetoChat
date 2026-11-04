@@ -73,7 +73,6 @@ val chatFeatureModule: Module = module {
             retryMessage = get(),
             discardMessage = get(),
             decryptMessage = get(),
-            deviceTrust = get(),
             setTyping = get(),
             markConversationRead = get(),
             observeConnectivity = get(),
@@ -94,7 +93,6 @@ val chatFeatureModule: Module = module {
             unfurlLink = get(),
             observeRecentReactions = get(),
             security = get(),
-            verifySafetyNumber = get(),
             sealed = get(),
             exportLocalMlsTranscript = get(),
         )
@@ -112,7 +110,6 @@ val chatFeatureModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             openingCache = get(),
             chatIntents = get(),
-            qrCodeScanner = get(),
         )
     }
     viewModel { (conversationId: String) ->

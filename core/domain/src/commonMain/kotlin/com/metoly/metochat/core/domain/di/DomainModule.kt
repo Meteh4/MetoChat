@@ -75,19 +75,12 @@ import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversatio
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
-import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceLinkUseCase
-import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
-import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
-import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ExportLocalMlsTranscriptUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
@@ -253,14 +246,7 @@ public val domainModule: Module = module {
     // Spelled out: `factoryOf` resolves every constructor parameter, which would try to look up
     // the CoroutineDispatcher that has a default in common code.
     factory { DecryptMessageUseCase(crypto = get(), repository = get()) }
-    factoryOf(::DeviceTrustUseCase)
     factoryOf(::ConversationSecurityUseCase)
-    factoryOf(::BackupKeysUseCase)
-    factoryOf(::RestoreKeysUseCase)
-    factoryOf(::KeyBackupStatusUseCase)
-    factoryOf(::DeleteKeyBackupUseCase)
-    factoryOf(::DeviceLinkUseCase)
-    factoryOf(::VerifySafetyNumberUseCase)
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)

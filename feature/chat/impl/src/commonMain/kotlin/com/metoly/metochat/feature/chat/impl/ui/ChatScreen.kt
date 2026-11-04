@@ -152,7 +152,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning
 import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_export_write_failure
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -458,7 +457,7 @@ internal fun ChatScreen(
     requestMicrophone: () -> Unit,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
-    /** Returns false if validation, account ownership or the verification UI refused the queue. */
+    /** Returns false if validation, account ownership or encryption readiness refused the queue. */
     onComposerSend: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
@@ -599,10 +598,13 @@ internal fun ChatScreen(
         )
     }
     val selectedDeletableKeys = remember(selectedMessages) {
-        selectedMessages.filter { it.messageId != null || it.status == MessageStatusUi.Failed }.map { it.key }
+        selectedMessages.filter { !it.isRecoveredArchive &&
+            (it.messageId != null || it.status == MessageStatusUi.Failed) }.map { it.key }
     }
     val canDeleteSelected = selectedMessages.isNotEmpty() && selectedDeletableKeys.size == selectedMessages.size
-    val starCandidates = remember(selectedMessages) { selectedMessages.filter { it.messageId != null } }
+    val starCandidates = remember(selectedMessages) {
+        selectedMessages.filter { it.messageId != null && !it.isRecoveredArchive }
+    }
     val canStarSelected = selectedMessages.isNotEmpty() && starCandidates.size == selectedMessages.size
     val areAllSelectedStarred = canStarSelected && starCandidates.all { it.isStarred }
     val selectedCopyText = remember(selectedMessages) {
@@ -741,6 +743,17 @@ internal fun ChatScreen(
                     .imePadding(),
             ) {
                 OfflineBanner(isOffline = state.isOffline)
+                if (state.hasRecoveredHistory) {
+                    Text(
+                        text = stringResource(Res.string.chat_mls_recovered_read_only),
+                        modifier = Modifier.fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 // Where the chat is, when it is not in the chat list (ADR 0033): a new message does
                 // not bring an archived chat back, so the way out stays in sight.
                 ArchivedChatBanner(
@@ -1283,8 +1296,6 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
-    // The camera could not be used to read their code; typing it in still works.
-    ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,

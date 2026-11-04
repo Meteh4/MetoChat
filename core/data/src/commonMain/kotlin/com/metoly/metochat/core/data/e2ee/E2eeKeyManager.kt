@@ -22,10 +22,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -40,21 +36,18 @@ import kotlinx.coroutines.sync.withLock
  *   legacy plaintext conversation and keeps working exactly as before (dual-write migration).
  * - **New direct conversations are designated E2EE at creation.** Creation happens online, so the
  *   peer key is usually pinned right away; when that fails (offline, peer key not published yet)
- *   a `e2ee_pending:<conversationId>` marker stays behind. The user must obtain a safety number
- *   and compare it independently before sending; a failed send is never retried automatically
- *   after verification. A designated conversation never falls back to plaintext.
+ *   a `e2ee_pending:<conversationId>` marker stays behind. A designated conversation never
+ *   falls back to plaintext; legacy sends still require an existing exact trust receipt.
  *
  * A legacy conversation is never converted: [activate] refuses one that already has messages
  * unless the caller has proof it is encrypted (a received ciphertext, `allowWithHistory`), which
  * is what keeps existing plaintext history readable and consistent.
  *
- * **A pin can go stale.** A reinstall, a restore of a different key or an account switch on the
- * peer's side produces a new key pair while this chat still pins the old one — which used to leave
- * the conversation dead in both directions with no way out. [refreshPeerKey] asks the directory
- * whether the peer still publishes the pinned key and keeps a different one aside as a candidate;
- * nothing uses it until the user has compared the new safety number out of band and called
- * [acceptPeerKeyChange] (ADR 0048 §2.2). Once a pin exists, a changed directory key is never
- * accepted on the server's word alone; the *first* pin still uses TOFU and must be shown unverified.
+ * A reinstall can make a legacy peer pin stale. Before an encrypted legacy send,
+ * [matchesVerifiedDirectoryKey] checks the directory again and records a changed candidate, but
+ * never replaces the pin. Without the retired manual comparison UI this fails closed; old local
+ * ciphertext can still be opened with the original identity. MLS signer pins are independent.
+ * The first legacy pin used TOFU, not independent identity verification.
  */
 internal class E2eeKeyManager(
     private val crypto: CryptoPlatform,
@@ -80,10 +73,6 @@ internal class E2eeKeyManager(
     /** The public key last accepted by the directory, so it is not published again on every use. */
     private var publishedKey: String? = null
 
-    /** Guards [lastRefreshed]: when each conversation's pin was last compared with the directory. */
-    private val refreshGate = Mutex()
-    private val lastRefreshed = mutableMapOf<String, TimeMark>()
-
     init {
         // The identity must exist before the first message is sealed or opened, and the key must be
         // published before a peer can write back. Both are best effort: a failure is retried the
@@ -106,9 +95,8 @@ internal class E2eeKeyManager(
      * The state of [conversationId] (ADR 0048):
      *
      * - a pinned peer key means E2EE;
-     * - a designated (pending) conversation tries to pin now for verification. A send with no
-     *   independently verified pin fails visibly; it is never queued to leave automatically when
-     *   the directory becomes reachable or silently downgraded to plaintext;
+     * - a designated (pending) conversation tries to pin on first use. Without an existing
+     *   independent legacy receipt a send fails closed, never silently becoming plaintext;
      * - everything else is a legacy plaintext conversation.
      */
     suspend fun stateFor(conversationId: ConversationId): State {
@@ -131,8 +119,7 @@ internal class E2eeKeyManager(
     /**
      * Marks [conversationId] as E2EE until its peer key is pinned (a new direct conversation).
      *
-     * [peerId] is recorded too, so the safety number can be shown before the first send even when
-     * the chat list has not stored the conversation row yet.
+     * [peerId] binds the selected account before the chat list has stored the conversation row.
      */
     suspend fun designate(conversationId: ConversationId, peerId: String) {
         val user = owner.userId.value ?: throw IllegalStateException("No account owns this chat")
@@ -146,10 +133,9 @@ internal class E2eeKeyManager(
     }
 
     /**
-     * Pins the peer key of [conversationId] on first use (TOFU). The directory may supply a wrong
-     * first key, so the resulting chat is not identity-verified until its safety number is compared
-     * out of band. Returns `false` when pinning is not possible yet; network failures are visible
-     * to a verification request, while sending itself remains blocked until a comparison succeeds.
+     * Pins the peer key of [conversationId] on first use (TOFU). A directory result does not
+     * establish independent identity. Returns false if no key can be pinned; the legacy send
+     * guard still requires a separate, previously stored peer-scoped trust receipt.
      */
     suspend fun activate(conversationId: ConversationId, allowWithHistory: Boolean): Boolean {
         val userId = owner.userId.value ?: return false
@@ -163,8 +149,7 @@ internal class E2eeKeyManager(
             val conversation = conversationOf(conversationId.value)
             if (conversation != null && conversation.kind != DIRECT_KIND) return@withLock false
             // The selected peer is recorded before the conversation row arrives. A server row
-            // with a different account must not silently replace that choice, even when the new
-            // account already has a verified number in another chat.
+            // with a different account must not silently replace that choice.
             val storedDesignation = metadata.get(DESIGNATED_PREFIX + conversationId.value)?.takeIf { it.isNotBlank() }
             val inSession = sessionPeer(conversationId)
             if (storedDesignation != null && inSession != null && storedDesignation != inSession) return@withLock false
@@ -177,8 +162,8 @@ internal class E2eeKeyManager(
             if (!allowWithHistory && conversation?.lastMessageId != null) return@withLock false
 
             val peerKey = deviceKeys.fetchDeviceKey(peerId) ?: return@withLock false
-            // Keep the account next to its pin even before the conversation row has synced. A
-            // verification for a different account must never authorise a send from this chat.
+            // Bind the account next to its pin even before the conversation row has synced.
+            // A receipt for a different account must never authorize a send from this chat.
             metadata.put(MetadataEntity(PEER_ACCOUNT_PREFIX + conversationId.value, peerId))
             metadata.put(MetadataEntity(PEER_KEY_PREFIX + conversationId.value, peerKey))
             metadata.delete(DESIGNATED_PREFIX + conversationId.value)
@@ -188,12 +173,8 @@ internal class E2eeKeyManager(
     }
 
     /** The pinned peer device key (Base64) of [conversationId], or `null` when it is plaintext. */
-    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? =
+    internal suspend fun pinnedPeerKey(conversationId: ConversationId): String? =
         metadata.get(PEER_KEY_PREFIX + conversationId.value)
-
-    /** Fetches a new chat's first pin for out-of-band verification, never for automatic trust. */
-    override suspend fun peerKeyForVerification(conversationId: ConversationId): String? =
-        stateFor(conversationId).peerKey
 
     /**
      * The account/key pair must have been verified independently and must still be this chat's
@@ -212,9 +193,9 @@ internal class E2eeKeyManager(
     }
 
     /**
-     * A send requires a fresh directory answer, not the throttled display refresh. A change is
-     * saved as a pending candidate and blocks sending until independently compared. An unavailable
-     * key also fails closed; a network exception propagates to the caller's error/retry policy.
+     * A send requires a fresh directory answer. A changed key is recorded as a pending candidate
+     * and blocks legacy sending; it cannot be accepted through a server claim. An unavailable key
+     * also fails closed; a network exception propagates to the caller's error/retry policy.
      * This check is repeated at each RPC attempt (and before media uploads), since a pin verified
      * yesterday does not prove which key the peer currently advertises.
      */
@@ -255,71 +236,8 @@ internal class E2eeKeyManager(
      * The peer key the directory holds for [conversationId] when it differs from the pin, `null`
      * when the pin is still current (or the chat is not encrypted yet).
      */
-    override suspend fun pendingPeerKey(conversationId: ConversationId): String? =
+    internal suspend fun pendingPeerKey(conversationId: ConversationId): String? =
         metadata.get(CHANGED_PREFIX + conversationId.value)
-
-    /**
-     * Compares the pin of [conversationId] with what the directory holds, and keeps a different key
-     * aside as [pendingPeerKey]. Never replaces the pin.
-     *
-     * Throttled per conversation ([REFRESH_INTERVAL]): the chat asks on every emission of the
-     * timeline — every reaction, read cursor and send — and a directory round trip for each of
-     * those would be pure noise. A failure is silent: the caller either has a working key or a
-     * visibly sealed message, and the next visit asks again.
-     */
-    override suspend fun refreshPeerKey(conversationId: ConversationId): String? {
-        val pinned = pinnedPeerKey(conversationId) ?: return null
-        val key = conversationId.value
-        val shouldAsk = refreshGate.withLock {
-            val last = lastRefreshed[key]
-            if (last != null && last.elapsedNow() < REFRESH_INTERVAL) {
-                false
-            } else {
-                lastRefreshed[key] = TimeSource.Monotonic.markNow()
-                true
-            }
-        }
-        if (!shouldAsk) return pendingPeerKey(conversationId)
-
-        val userId = owner.userId.value ?: return null
-        return mutex.withLock {
-            // The pin may have been accepted or replaced while the directory was answering.
-            if (pinnedPeerKey(conversationId) != pinned) return@withLock pendingPeerKey(conversationId)
-            val peerId = peerIdOf(conversationId) ?: return@withLock pendingPeerKey(conversationId)
-            ensureReady(userId)
-            val published = suspendRunCatching { deviceKeys.fetchDeviceKey(peerId) }
-                .onFailure { error -> log.w(error) { "Asking the directory for the peer key of $key failed" } }
-                .getOrNull()
-                ?: return@withLock pendingPeerKey(conversationId)
-
-            if (published == pinned) {
-                // The pin is current after all: nothing stays behind to confuse the next screen.
-                metadata.delete(CHANGED_PREFIX + key)
-                null
-            } else {
-                metadata.put(MetadataEntity(CHANGED_PREFIX + key, published))
-                published
-            }
-        }
-    }
-
-    /**
-     * Pins [pendingPeerKey] of [conversationId] only if it is still [expectedPeerKey], the key whose
-     * safety number the user compared. A directory update while the dialog is open fails closed.
-     */
-    override suspend fun acceptPeerKeyChange(
-        conversationId: ConversationId,
-        expectedPeerKey: String,
-    ): String? = mutex.withLock {
-        val key = conversationId.value
-        val candidate = metadata.get(CHANGED_PREFIX + key) ?: return@withLock null
-        if (candidate != expectedPeerKey || candidate == metadata.get(PEER_KEY_PREFIX + key)) return@withLock null
-        metadata.put(MetadataEntity(PEER_KEY_PREFIX + key, candidate))
-        metadata.delete(CHANGED_PREFIX + key)
-        // The pin was compared by the user just now; do not spend a round trip on the next emission.
-        refreshGate.withLock { lastRefreshed[key] = TimeSource.Monotonic.markNow() }
-        candidate
-    }
 
     /** The locally recorded peer of a direct chat; conflicting account rows fail closed. */
     internal suspend fun peerIdOf(conversationId: ConversationId): String? {
@@ -337,26 +255,8 @@ internal class E2eeKeyManager(
         return fromPin ?: designated ?: fromRow
     }
 
-    override suspend fun peerAccountOf(conversationId: ConversationId): UserId? =
-        peerIdOf(conversationId)?.let(::UserId)
-
     /** Loads (or creates) and publishes this device's identity. Callers tolerate failures. */
     suspend fun prepare(userId: String): Unit = mutex.withLock { ensureReady(userId) }
-
-    /**
-     * Publishes this device's public key — automatically after a key restore, so the account
-     * advertises the restored key instead of the one of the installation it replaced.
-     */
-    override suspend fun publishDeviceKey() {
-        mutex.withLock {
-            val userId = owner.userId.value ?: return
-            val identity = prepareIdentity(userId)
-            // This explicit operation is used after key restore/linking: surface a failed publish so
-            // the caller does not report that a key change is complete before peers can find it.
-            deviceKeys.publishDeviceKey(identity.deviceId, identity.publicKey, identity.keyId)
-            publishedKey = identity.publicKey
-        }
-    }
 
     /** Must be called with [mutex] held. */
     private suspend fun ensureReady(userId: String) {
@@ -404,16 +304,8 @@ internal class E2eeKeyManager(
          */
         const val DESIGNATED_PREFIX: String = "e2ee_pending:"
 
-        /**
-         * Metadata key prefix of a peer key the directory holds that the conversation is **not**
-         * pinned to yet — a peer that reinstalled and published a new key. Its presence is what the
-         * chat reads as "the safety number changed"; the value becomes the pin only on an explicit
-         * accept.
-         */
+        /** Changed legacy directory key, stored for fail-closed sends only. Never replaces a pin. */
         const val CHANGED_PREFIX: String = "e2ee_peer_key_changed:"
-
-        /** How often one conversation asks the directory whether its pin is still current. */
-        private val REFRESH_INTERVAL: Duration = 30.seconds
 
         /** Which account the stored device key belongs to. */
         const val IDENTITY_OWNER_KEY: String = "e2ee_owner"

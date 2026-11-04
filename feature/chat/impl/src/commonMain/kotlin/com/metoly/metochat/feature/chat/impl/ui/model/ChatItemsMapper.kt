@@ -38,6 +38,7 @@ private class Entry(
     val isStarred: Boolean,
     val reactions: ImmutableList<ReactionUi>,
     val groupReceipt: GroupReceiptUi?,
+    val isRecoveredArchive: Boolean,
 )
 
 /** A disputed outbox attempt and the stored row with its client id need distinct UI keys. */
@@ -119,7 +120,7 @@ internal fun buildChatItems(
     }
     timeline.messages.forEach { message ->
         val isMine = message.senderId.value == viewer
-        val receipt = if (isMine && !message.isDeleted) {
+        val receipt = if (isMine && !message.isDeleted && !message.isRecoveredArchive) {
             if (message.isNativeMls) message.mlsDeliveryOrder?.let { groupReceiptForMls(it, readers) }
             else groupReceiptFor(message.sentAt, readers)
         } else null
@@ -140,6 +141,7 @@ internal fun buildChatItems(
             isMine = isMine,
             status = when {
                 !isMine -> null
+                message.isRecoveredArchive -> MessageStatusUi.Sent
                 // A group: seen once every member who was in it has read it (ADR 0046).
                 receipt != null -> when {
                     receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
@@ -161,6 +163,7 @@ internal fun buildChatItems(
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
             groupReceipt = receipt,
+            isRecoveredArchive = message.isRecoveredArchive,
         )
     }
 
@@ -198,6 +201,7 @@ internal fun buildChatItems(
                     isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                     isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
                     groupReceipt = entry.groupReceipt,
+                    isRecoveredArchive = entry.isRecoveredArchive,
                 )
             }
         }
@@ -227,6 +231,7 @@ private fun entry(
     reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
     groupReceipt: GroupReceiptUi?,
+    isRecoveredArchive: Boolean = false,
 ): Entry = Entry(
     key = key,
     clientId = clientId,
@@ -244,6 +249,7 @@ private fun entry(
     isStarred = isStarred,
     reactions = reactions,
     groupReceipt = groupReceipt,
+    isRecoveredArchive = isRecoveredArchive,
 )
 
 /**

@@ -79,6 +79,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
         -I"$ROOT/core/mls-native/include" \
         "$ROOT/core/mls-native/jni/metochat_mls_jni.c" \
         "$ROOT/core/mls-native/jni/metochat_mls_mac_keychain.c" \
+        "$ROOT/core/mls-native/jni/metochat_mls_mac_history_keychain.c" \
         -L"$OUTPUT" -lmetochat_mls_native -Wl,-rpath,@loader_path \
         -framework Security -framework CoreFoundation -o "$SHIM"
 else

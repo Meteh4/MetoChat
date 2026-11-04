@@ -153,6 +153,85 @@ internal object MlsMessageMutationProjection {
         }
     }
 
+    /**
+     * Apply the same account/time/order checks to a FULL, AEAD-authenticated archive snapshot.
+     * This is read-only rendering, never a native signer, send target or mutation authorization.
+     * The caller must have authenticated and bounded EVERY archive row before this method runs;
+     * a partial page could incorrectly resurrect a retracted or edited target.
+     */
+    fun fromArchive(
+        userId: String, conversationId: String, rows: List<MlsOpenedApplicationMessage>,
+    ): List<Message> {
+        if (rows.size > 10_000 || rows.map { it.messageId }.distinct().size != rows.size ||
+            rows.any { it.conversationId != conversationId || it.isHidden || it.isStarred }
+        ) throw MlsContentRejected()
+        val allOrdered = rows.all { it.deliveryOrder != null }
+        if (allOrdered && rows.map { it.deliveryOrder }.distinct().size != rows.size) {
+            throw MlsContentRejected()
+        }
+        val events = if (allOrdered) rows.sortedByDescending { it.deliveryOrder }
+            else rows.sortedWith(compareByDescending<MlsOpenedApplicationMessage> { it.createdAt }
+                .thenByDescending { it.messageId })
+        val opened = events.mapNotNull { row -> row.toVisibleMessage(conversationId)?.let { row to it } }
+        val base = opened.filterNot { (_, event) -> event.content is MessageContent.Reaction ||
+            event.content is MessageContent.Edit || event.content is MessageContent.Retraction ||
+                event.content is MessageContent.PollVote
+        }.map { it.second }
+        val targets = base.filter(MessageActionPolicy::canReact).associateBy { it.id.value }
+        val targetRecords = rows.associateBy { it.messageId }
+        val reactions = mutableMapOf<String, MutableMap<UserId, String?>>()
+        val edits = mutableMapOf<String, Message>()
+        val retractions = mutableMapOf<String, Message>()
+        val pollVotes = mutableMapOf<String, MutableMap<UserId, List<String>>>()
+        for ((row, event) in opened) {
+            val targetId = when (val content = event.content) {
+                is MessageContent.Reaction -> content.targetMessageId.value
+                is MessageContent.Edit -> content.targetMessageId.value
+                is MessageContent.Retraction -> content.targetMessageId.value
+                is MessageContent.PollVote -> content.targetMessageId.value
+                else -> continue
+            }
+            val target = targets[targetId] ?: continue
+            val targetRecord = targetRecords[targetId] ?: throw MlsContentRejected()
+            val followsTarget = if (allOrdered) {
+                (row.deliveryOrder ?: throw MlsContentRejected()) >
+                    (targetRecord.deliveryOrder ?: throw MlsContentRejected())
+            } else after(MlsHistoryCursor(row.createdAt, row.messageId),
+                MlsHistoryCursor(targetRecord.createdAt, targetRecord.messageId))
+            if (!followsTarget) continue
+            when (val content = event.content) {
+                is MessageContent.Reaction -> {
+                    val choices = reactions.getOrPut(targetId) { mutableMapOf() }
+                    if (!choices.containsKey(event.senderId)) choices[event.senderId] = content.emoji
+                }
+                is MessageContent.Edit -> {
+                    if (edits.containsKey(targetId) || event.senderId != target.senderId ||
+                        !MessageActionPolicy.canEdit(target, event.senderId, event.sentAt) ||
+                        target.sentAt - event.sentAt >= MessageActionPolicy.EDIT_WINDOW ||
+                        content.newText == null && target.content is MessageContent.Text
+                    ) continue
+                    edits[targetId] = event
+                }
+                is MessageContent.Retraction -> {
+                    if (retractions.containsKey(targetId) || event.senderId != target.senderId ||
+                        !MessageActionPolicy.canDeleteForEveryone(target, event.senderId, event.sentAt) ||
+                        target.sentAt - event.sentAt >= MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW
+                    ) continue
+                    retractions[targetId] = event
+                }
+                is MessageContent.PollVote -> {
+                    val poll = (target.content as? MessageContent.Poll)?.poll ?: continue
+                    if (MlsPollContent.canonicalChoices(poll, content.optionIds) != content.optionIds) continue
+                    val votes = pollVotes.getOrPut(targetId) { mutableMapOf() }
+                    if (!votes.containsKey(event.senderId)) votes[event.senderId] = content.optionIds
+                }
+                else -> Unit
+            }
+        }
+        return materialize(base, userId, reactions, edits, retractions, pollVotes)
+            .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
+    }
+
     private fun after(a: MlsHistoryCursor, b: MlsHistoryCursor): Boolean =
         a.createdAt > b.createdAt || a.createdAt == b.createdAt && a.messageId > b.messageId
 

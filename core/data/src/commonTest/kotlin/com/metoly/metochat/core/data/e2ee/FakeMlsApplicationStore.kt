@@ -18,49 +18,20 @@ internal class FakeMlsApplicationStore(
     private val deviceId: String,
     val groupId: String,
 ) : MlsNativeApplicationStore, MlsNativeIdentityStore {
-    var identityCodes: List<MlsNativeIdentityCode> = emptyList()
     var localSnapshot: MlsNativeComparisonSnapshot? = null
-    val comparedIdentities = mutableListOf<Pair<String, String>>()
-    val revokedIdentities = mutableListOf<Pair<String, String>>()
-    override suspend fun ownDeviceCode(ownerId: String): MlsNativeIdentityCode =
-        identityCodes.single { ownerId == userId && it.isCurrentInstallation }
-    override suspend fun groupDeviceCodes(ownerId: String, conversationId: String): List<MlsNativeIdentityCode> {
-        check(hasLocalGroup(ownerId, conversationId))
-        return identityCodes
-    }
     override suspend fun localComparisonSnapshot(ownerId: String, conversationId: String): MlsNativeComparisonSnapshot {
         check(hasLocalGroup(ownerId, conversationId))
         return checkNotNull(localSnapshot) { "Native comparison snapshot is unavailable" }
     }
-    override suspend fun compareGroupDeviceCode(ownerId: String, conversationId: String,
-        userId: String, deviceId: String, code: String): Boolean {
-        check(hasLocalGroup(ownerId, conversationId))
-        val current = identityCodes.single { it.userId == userId && it.deviceId == deviceId &&
-            !it.isCurrentInstallation }
-        comparedIdentities += userId to deviceId
-        val matched = current.comparisonCode.filter(Char::isDigit) == code.filter(Char::isDigit)
-        identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
-            it.copy(independentlyChecked = matched) else it }
-        localSnapshot = localSnapshot?.let { snapshot -> snapshot.copy(checked = snapshot.checked.mapIndexed { index, checked ->
-            if (snapshot.roster[index].userId == userId && snapshot.roster[index].deviceId == deviceId)
-                matched else checked
-        }) }
-        return matched
-    }
-    override suspend fun revokeGroupDeviceCode(ownerId: String, conversationId: String,
-        userId: String, deviceId: String) {
-        check(hasLocalGroup(ownerId, conversationId))
-        revokedIdentities += userId to deviceId
-        identityCodes = identityCodes.map { if (it.userId == userId && it.deviceId == deviceId)
-            it.copy(independentlyChecked = false) else it }
-        localSnapshot = localSnapshot?.let { snapshot -> snapshot.copy(checked = snapshot.checked.mapIndexed { index, checked ->
-            if (snapshot.roster[index].userId == userId && snapshot.roster[index].deviceId == deviceId)
-                false else checked
-        }) }
-    }
     private val prepared = mutableMapOf<String, MlsProtectedAttempt>()
     private val content = mutableMapOf<String, ByteArray>()
     private val history = mutableMapOf<String, MlsOpenedApplicationMessage>()
+    /** Test-only completed owner-bound history; no MLS authenticity is claimed by this fake. */
+    fun seedCompleted(record: MlsOpenedApplicationMessage) {
+        check(record.senderId == userId && record.senderDeviceId == deviceId &&
+            record.groupId == groupId && record.deliveryOrder != null && record.deliveryOrder > 0)
+        history[record.messageId] = record
+    }
     private val staged = mutableMapOf<String, MlsOpenedApplicationMessage>()
     private val cursors = mutableMapOf<String, MlsReceiveCursor>()
     val incomingContent = mutableMapOf<String, ByteArray>()

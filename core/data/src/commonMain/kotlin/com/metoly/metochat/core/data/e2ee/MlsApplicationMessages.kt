@@ -49,7 +49,6 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -160,6 +159,7 @@ internal class MlsApplicationMessages(
     private val groupLeaveRemote: MlsGroupSelfLeaveRemoteDataSource? = null,
     private val groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
     private val groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
+    private val archive: MlsHistoryArchiveCoordinator? = null,
     private val remoteCodeOf: (Throwable) -> String? = {
         (it.toRemoteFailure() as? RemoteFailure.Domain)?.code
     },
@@ -172,6 +172,8 @@ internal class MlsApplicationMessages(
     )
     private val log = Logger.withTag("MlsTimeline")
     private val windows = MutableStateFlow<Map<String, Window>>(emptyMap())
+    /** AEAD-opened, read-only history; owner-scoped memory only, never the native ratchet. */
+    private val recoveredViews = MutableStateFlow<Map<String, List<Message>>>(emptyMap())
     /** Best-effort local hint; the bounded failed-read retry covers a missed subscription. */
     private val nativeJoins = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
 
@@ -191,6 +193,9 @@ internal class MlsApplicationMessages(
             owner.userId.collect { userId ->
                 // Account switching must not retain decrypted content from the previous owner.
                 windows.update { current ->
+                    if (userId == null) emptyMap() else current.filterKeys { it.startsWith("$userId/") }
+                }
+                recoveredViews.update { current ->
                     if (userId == null) emptyMap() else current.filterKeys { it.startsWith("$userId/") }
                 }
                 starredIndex.update { current ->
@@ -262,104 +267,6 @@ internal class MlsApplicationMessages(
         return MlsDeviceRosterComparison.compare(userId, local, live).also { status ->
             if (status == null) log.w { "MLS lock unavailable: native group, epoch or roster differs from relay" }
         }
-    }
-
-    /** Historical diagnostic code enumeration requires a stable CURRENT group, not merely an
-     * old signed local tree. No product code/QR ceremony calls this path. A pending transition
-     * or roster drift hides diagnostics; a relay match is NOT independent identity proof. */
-    private suspend fun stableIdentityTree(
-        userId: String, conversationId: String, identity: MlsNativeIdentityStore,
-    ): MlsNativeComparisonSnapshot? {
-        if (conversationId.isBlank() || owner.userId.value != userId) return null
-        val local = identity.localComparisonSnapshot(userId, conversationId)
-        if (owner.userId.value != userId) return null
-        val live = remote.state(conversationId) ?: return null
-        if (owner.userId.value != userId ||
-            MlsDeviceRosterComparison.compare(userId, local, live) == null ||
-            // Native code enumeration and sender ratchets use the canonical signed order.
-            local.roster != live.roster) return null
-        return local
-    }
-
-    /** Native SQLCipher/MLS signer fingerprints, never a server directory's "verified" flag.
-     * Re-read the group after enumerating codes, so a pending remote transition or a native
-     * Commit started while the screen loads cannot leave a stale list on that screen. */
-    suspend fun deviceCodes(conversationId: String): List<MlsNativeIdentityCode>? {
-        val userId = owner.userId.value ?: return null
-        val identity = native as? MlsNativeIdentityStore ?: return null
-        val before = stableIdentityTree(userId, conversationId, identity) ?: return null
-        val result = identity.groupDeviceCodes(userId, conversationId)
-        val after = stableIdentityTree(userId, conversationId, identity) ?: return null
-        return result.takeIf { owner.userId.value == userId && before == after &&
-            it.size == after.roster.size && it.count(MlsNativeIdentityCode::isCurrentInstallation) == 1 &&
-            it.zip(after.roster).withIndex().all { (index, pair) ->
-                val (code, member) = pair
-                code.userId == member.userId && code.deviceId == member.deviceId &&
-                    code.isCurrentInstallation == (code.userId == userId &&
-                        code.deviceId == after.ownDeviceId) &&
-                    code.independentlyChecked == after.checked[index]
-            }
-        }
-    }
-
-    suspend fun ownDeviceCode(): MlsNativeIdentityCode? {
-        val userId = owner.userId.value ?: return null
-        val identity = native as? MlsNativeIdentityStore ?: return null
-        val result = identity.ownDeviceCode(userId)
-        return result.takeIf { owner.userId.value == userId }
-    }
-
-    suspend fun compareDeviceCode(conversationId: String, targetUser: String,
-        targetDevice: String, code: String): Boolean {
-        val userId = owner.userId.value ?: return false
-        val identity = native as? MlsNativeIdentityStore ?: return false
-        val before = stableIdentityTree(userId, conversationId, identity) ?: return false
-        val index = before.roster.indexOfFirst { it.userId == targetUser && it.deviceId == targetDevice }
-        if (index < 0 || targetUser == userId && targetDevice == before.ownDeviceId) return false
-        // The native transaction compares only the signed current signer and pins an EXACT
-        // entered code. The relay cannot authorize that approval or supply an expected code.
-        val matched = identity.compareGroupDeviceCode(userId, conversationId, targetUser, targetDevice, code)
-        if (!matched) return false
-        var confirmed = false
-        try {
-            if (owner.userId.value != userId) return false
-            val after = try {
-                stableIdentityTree(userId, conversationId, identity)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            if (after != null && before.groupId == after.groupId && before.epoch == after.epoch &&
-                before.membershipRevision == after.membershipRevision && before.ownDeviceId == after.ownDeviceId &&
-                before.roster == after.roster && after.checked[index] && owner.userId.value == userId
-            ) {
-                confirmed = true
-                return true
-            }
-            return false
-        } finally {
-            // A transition or cancellation after the native write is NOT a successful
-            // comparison. Withdraw this receipt even if the caller's coroutine was canceled.
-            // A pending native Commit may prevent access; it also revokes changed/removed
-            // signers on merge. No UI read can guarantee atomic relay freshness.
-            if (!confirmed && owner.userId.value == userId) withContext(NonCancellable) {
-                if (owner.userId.value == userId) {
-                    try {
-                        identity.revokeGroupDeviceCode(userId, conversationId, targetUser, targetDevice)
-                    } catch (_: Exception) {
-                        // A locked or transitioning native store cannot yield send permission.
-                    }
-                }
-            }
-        }
-    }
-
-    suspend fun revokeDeviceCode(conversationId: String, targetUser: String, targetDevice: String): Boolean {
-        val userId = owner.userId.value ?: return false
-        val identity = native as? MlsNativeIdentityStore ?: return false
-        identity.revokeGroupDeviceCode(userId, conversationId, targetUser, targetDevice)
-        return owner.userId.value == userId
     }
 
     /** No untrusted server field is displayed as message content. Keep the text-only entrypoint
@@ -986,6 +893,28 @@ internal class MlsApplicationMessages(
         }
         val key = key(userId, conversationId.value)
         val retryPending = MutableStateFlow(false)
+        // Remote restore is independent of the native ratchet. A local chat opens immediately;
+        // a fresh installation can receive read-only older history while waiting for a Welcome.
+        if (archive != null) launch {
+            var reportedUnavailable = false
+            while (currentCoroutineContext().isActive && owner.userId.value == userId &&
+                recoveredViews.value[key].isNullOrEmpty()
+            ) {
+                if (isOnline.value) try {
+                    refreshRecoveredView(userId, conversationId.value)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (!reportedUnavailable) {
+                        log.w { "MLS history archive unavailable; no unverified history will be shown" }
+                        reportedUnavailable = true
+                    }
+                }
+                // A previous device may upload later, or iCloud Keychain may synchronize while
+                // this chat is still open. Never create a new key on the restoring installation.
+                delay(45.seconds)
+            }
+        }
         launch {
             windows.map { it[key] }.filterNotNull().distinctUntilChanged().collect { window ->
                 if (owner.userId.value == userId) send(AppResult.Success(
@@ -1000,7 +929,9 @@ internal class MlsApplicationMessages(
         } catch (_: Exception) {
             log.w { "MLS timeline unavailable: local protected history could not be opened" }
             retryPending.value = true
-            send(AppResult.Failure(MessageError.DecryptionFailed))
+            if (recoveredViews.value[key].isNullOrEmpty()) {
+                send(AppResult.Failure(MessageError.DecryptionFailed))
+            }
         }
         // A Commit broadcast can arrive BEFORE the target accepts its Welcome. Realtime does
         // not emit again when the local native join finishes, and server activation may follow
@@ -1028,10 +959,10 @@ internal class MlsApplicationMessages(
                 throw cancelled
             } catch (_: MlsContentRejected) {
                 retryPending.value = true
-                send(AppResult.Failure(MessageError.DecryptionFailed))
+                if (recoveredViews.value[key].isNullOrEmpty()) send(AppResult.Failure(MessageError.DecryptionFailed))
             } catch (_: MlsServerOrderRejected) {
                 retryPending.value = true
-                send(AppResult.Failure(MessageError.DecryptionFailed))
+                if (recoveredViews.value[key].isNullOrEmpty()) send(AppResult.Failure(MessageError.DecryptionFailed))
             } catch (error: Exception) {
                 retryPending.value = true
                 val failure = error.toRemoteFailure()
@@ -1041,7 +972,9 @@ internal class MlsApplicationMessages(
                     is RemoteFailure.Domain -> "relay refusal"
                     RemoteFailure.Unknown -> "native or unclassified relay failure"
                 }}" }
-                send(AppResult.Failure(mlsTimelineError(failure)))
+                if (failure == RemoteFailure.SessionExpired || recoveredViews.value[key].isNullOrEmpty()) {
+                    send(AppResult.Failure(mlsTimelineError(failure)))
+                }
             }
         }
     }
@@ -1317,10 +1250,12 @@ internal class MlsApplicationMessages(
                     // vault); a page made solely of suppressed events must not strand the UI.
                     val page = visibleHistoryPage(userId, conversationId, oldest, PAGE_SIZE)
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
-                    val base = (window.items + page.items).distinctBy { it.id }
+                    val base = (window.items.filterNot { it.isRecoveredArchive } + page.items)
+                        .distinctBy { it.id }
                         .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
-                    val items = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
+                    val nativeItems = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
                     if (owner.userId.value != userId) return@withLock AppResult.Failure(MessageError.SessionExpired)
+                    val items = mergeRecovered(nativeItems, recoveredViews.value[key].orEmpty())
                     windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
                 }
                 AppResult.Success(Unit)
@@ -2603,6 +2538,35 @@ internal class MlsApplicationMessages(
         val items: List<Message>, val oldestNative: MlsHistoryCursor?, val hasOlder: Boolean,
     )
 
+    /** Archive recovery is independent of group membership. It cannot supply a native signer,
+     * mark a message read, or turn a pre-join ciphertext into an MLS application send. */
+    private suspend fun refreshRecoveredView(userId: String, conversationId: String) {
+        val recovered = archive?.recover(conversationId) ?: return
+        if (recovered.isEmpty()) return
+        val view = MlsMessageMutationProjection.fromArchive(userId, conversationId, recovered)
+            .map { it.copy(isRecoveredArchive = true) }
+        // The window deliberately refuses an incomplete/truncated archive rather than silently
+        // showing a few messages as a complete WhatsApp-like restored chat.
+        if (view.size > MAX_WINDOW || owner.userId.value != userId) throw MlsHistoryArchiveRejected()
+        if (view.isEmpty()) return
+        lockFor(userId, conversationId).withLock {
+            if (owner.userId.value != userId) return@withLock
+            val key = key(userId, conversationId)
+            recoveredViews.update { it + (key to view) }
+            windows.update { current ->
+                val previous = current[key]
+                current + (key to if (previous == null) Window(view, false, null) else
+                    previous.copy(items = mergeRecovered(previous.items.filterNot { it.isRecoveredArchive }, view)))
+            }
+        }
+    }
+
+    private fun mergeRecovered(nativeItems: List<Message>, recovered: List<Message>): List<Message> {
+        val nativeIds = nativeItems.map { it.id }.toSet()
+        return (nativeItems + recovered.filterNot { it.id in nativeIds })
+            .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
+    }
+
     private suspend fun refresh(userId: String, conversationId: String) {
         val key = key(userId, conversationId)
         val previous = windows.value[key]
@@ -2614,8 +2578,9 @@ internal class MlsApplicationMessages(
         val base = page.items.distinctBy { it.id }
             .sortedWith(compareByDescending<Message> { it.sentAt }.thenByDescending { it.id.value })
             .take(MAX_WINDOW)
-        val items = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
+        val nativeItems = MlsMessageMutationProjection.apply(native, owner, userId, conversationId, base)
         if (owner.userId.value != userId) return
+        val items = mergeRecovered(nativeItems, recoveredViews.value[key].orEmpty())
         windows.update { it + (key to Window(items, page.hasOlder, page.oldestNative)) }
     }
 

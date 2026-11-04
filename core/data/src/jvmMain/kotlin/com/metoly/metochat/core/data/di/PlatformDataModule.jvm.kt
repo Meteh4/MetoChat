@@ -9,6 +9,9 @@ import com.metoly.metochat.core.data.connectivity.JvmNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.DesktopMlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.DesktopMlsSessionBridge
+import com.metoly.metochat.core.data.e2ee.DesktopMlsHistoryArchiveKeyStore
+import com.metoly.metochat.core.data.e2ee.MlsHistoryArchiveKeyStore
+import com.metoly.metochat.core.data.e2ee.UnsupportedMlsHistoryArchiveKeyStore
 import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
@@ -83,6 +86,10 @@ internal actual val platformDataModule: Module = module {
     }
     single<NativeSessionEraser> { get<DesktopMlsSessionBridge>() }
     single<MlsNativeSessionStore> { NativeMlsSessionAdapter(bridge = get<DesktopMlsSessionBridge>(), owner = get()) }
+    single<MlsHistoryArchiveKeyStore> {
+        if (System.getProperty("os.name").startsWith("mac", ignoreCase = true))
+            DesktopMlsHistoryArchiveKeyStore() else UnsupportedMlsHistoryArchiveKeyStore
+    }
     single { MlsDeviceEnrollment(native = get<MlsNativeSessionStore>(), remote = get(), owner = get()) }
     single<MlsDeviceOnboarding> {
         DesktopMlsDeviceOnboarding(bridge = get(), enrollment = get(), owner = get())

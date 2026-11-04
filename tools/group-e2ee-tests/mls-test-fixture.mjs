@@ -8,6 +8,7 @@ export async function createMlsDb({
   withCommits = false, withGroupRemovals = false, withGroupAdditions = false,
   withGroupRoles = false, withPendingState = false, withNamedGroupBirth = false,
   withSelfLeave = false, withImmediateLeave = false, withRejoinExitBoundary = false,
+  withHistoryBackup = false,
 } = {}) {
   if ((withSelfLeave || withImmediateLeave || withRejoinExitBoundary) && !withGroupRoles) {
     throw new Error("self-leave requires group roles in fixture");
@@ -202,6 +203,7 @@ create trigger conversation_participants_after_insert_notify
     ...(withImmediateLeave ? ["20270110120000_mls_group_immediate_self_leave.sql"] : []),
     ...(withRejoinExitBoundary ? ["20270111120000_mls_group_rejoin_exit_boundary.sql"] : []),
     ...(includeActivation ? ["20270112120000_mls_initial_sender_activation.sql"] : []),
+    ...(withHistoryBackup ? ["20270113120000_mls_history_backup.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

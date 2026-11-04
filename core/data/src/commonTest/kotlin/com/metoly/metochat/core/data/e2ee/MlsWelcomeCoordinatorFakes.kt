@@ -190,7 +190,6 @@ internal class FakeMlsSessionStore(
     MlsNativeInitialGroupStore by initial,
     MlsNativeApplicationStore by application {
     var enrolled = true
-    var verified = false
     var comparisonSnapshot: MlsNativeComparisonSnapshot? = null
     var onEnrollment: () -> Unit = {}
     val draftRows = mutableMapOf<Pair<String, String>, ComposerDraft>()
@@ -212,9 +211,6 @@ internal class FakeMlsSessionStore(
         onEnrollment()
         return enrolled && ownerId == this.ownerId && deviceId == this.deviceId
     }
-    override suspend fun isVerifiedForSend(ownerId: String, conversationId: String): Boolean =
-        enrolled && verified && ownerId == this.ownerId && conversationId.isNotBlank()
-
     override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? {
         check(enrolled && ownerId == this.ownerId)
         return draftRows[ownerId to conversationId]

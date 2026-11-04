@@ -13,7 +13,6 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
-import com.metoly.metochat.core.data.e2ee.MlsNativeIdentityCode
 import com.metoly.metochat.core.data.e2ee.MlsNativeComparisonSnapshot
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationRemote
 import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
@@ -50,8 +49,6 @@ import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
-import com.metoly.metochat.core.domain.message.repository.MlsDeviceSyncResult
-import com.metoly.metochat.core.domain.message.repository.MlsEpochUpdateResult
 import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
 import com.metoly.metochat.core.domain.message.PollBallotContext
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -390,100 +387,38 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun `MLS device comparison uses the native owner tree only on the MLS route`() = runTest {
+    fun `MLS lock requires the current signed native roster and active relay`() = runTest {
         mlsRemote.protectedConversations += CONVERSATION
         val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val phoneCode = "54321 ".repeat(8).trim()
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply {
-            identityCodes = listOf(
-                MlsNativeIdentityCode(ME, "alice-phone-01", "12345 ".repeat(8).trim(), false, true),
-                MlsNativeIdentityCode(PEER, "bob-phone-01", phoneCode, false, false),
-                MlsNativeIdentityCode(PEER, "bob-tablet-02", "67890 ".repeat(8).trim(), false, false),
-            )
-        }
+        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId)
         val relay = FakeMlsApplicationRemote(ME, groupId)
         val roster = listOf(
             MlsWireRecipientDto(ME, 1, "alice-phone-01", "own-key",
                 "metochat:mls:v1:$ME:alice-phone-01"),
             MlsWireRecipientDto(PEER, 1, "bob-phone-01", "phone-key",
                 "metochat:mls:v1:$PEER:bob-phone-01"),
-            MlsWireRecipientDto(PEER, 1, "bob-tablet-02", "tablet-key",
-                "metochat:mls:v1:$PEER:bob-tablet-02"),
         )
         native.localSnapshot = MlsNativeComparisonSnapshot(groupId, 1, 1, "alice-phone-01", roster,
-            listOf(false, false, false))
+            listOf(false, false))
         relay.current = MlsConversationStateDto(true, groupId, 1, 1, roster)
         val mls = MlsApplicationMessages(
             native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
             owner, backgroundScope, verifiedForSend = { _, _ -> false },
         )
-        val mlsRepository = repository(mlsMessages = mls)
+        val repository = repository(mlsMessages = mls)
+        assertTrue(repository.hasActiveGroupEncryption(conversationId))
         relay.current = relay.current?.copy(transitionPending = true)
-        assertNull(mlsRepository.mlsDeviceIdentities(conversationId),
-            "a reserved membership change must not display codes from the old local tree")
-        assertFalse(mlsRepository.compareMlsDeviceIdentity(conversationId, UserId(PEER),
-            "bob-phone-01", phoneCode))
-        assertTrue(native.comparedIdentities.isEmpty(), "no native approval while the server is transitioning")
-        relay.current = relay.current?.copy(transitionPending = false)
-        assertEquals(3, mlsRepository.mlsDeviceIdentities(conversationId)?.size)
-        assertTrue(mlsRepository.compareMlsDeviceIdentity(conversationId, UserId(PEER),
-            "bob-phone-01", phoneCode))
-        val after = mlsRepository.mlsDeviceIdentities(conversationId)!!
-        assertTrue(after.single { it.deviceId == "bob-phone-01" }.independentlyChecked)
-        assertFalse(after.single { it.deviceId == "bob-tablet-02" }.independentlyChecked)
-        relay.current = relay.current?.copy(transitionPending = true)
-        assertTrue(mlsRepository.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"),
-            "withdrawing a local receipt must not require a stable server answer")
-        relay.current = relay.current?.copy(transitionPending = false)
-        assertTrue(mlsRepository.mlsDeviceIdentities(conversationId)!!.none { it.independentlyChecked })
-
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        relay.current = relay.current?.copy(transitionPending = false, roster = roster.dropLast(1))
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        relay.current = relay.current?.copy(roster = roster)
+        native.localSnapshot = native.localSnapshot?.copy(epoch = 2)
+        assertFalse(repository.hasActiveGroupEncryption(conversationId))
+        native.localSnapshot = native.localSnapshot?.copy(epoch = 1)
+        assertTrue(repository.hasActiveGroupEncryption(conversationId))
         mlsRemote.protectedConversations.clear()
         native.localGroup = false
-        val legacy = repository(mlsMessages = mls)
-        assertNull(legacy.mlsDeviceIdentities(conversationId))
-        assertFalse(legacy.compareMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01", phoneCode))
-        assertFalse(legacy.revokeMlsDeviceIdentity(conversationId, UserId(PEER), "bob-phone-01"))
-        assertEquals(1, native.comparedIdentities.size)
-        assertEquals(1, native.revokedIdentities.size)
-    }
-
-    @Test
-    fun `installation sync refuses offline legacy and unknown routing without calling the native coordinator`() = runTest {
-        val groupId = "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
-        val native = FakeMlsApplicationStore(ME, "alice-phone-01", groupId).apply { localGroup = false }
-        val relay = FakeMlsApplicationRemote(ME, groupId)
-        val mls = MlsApplicationMessages(
-            native, relay, MlsApplicationDelivery(native, relay, owner) { _, _ -> false },
-            owner, backgroundScope, verifiedForSend = { _, _ -> false },
-        )
-        val repository = repository(mlsMessages = mls)
-        network.isOnline.value = false
-        assertEquals(MlsDeviceSyncResult.Offline, repository.syncMlsDevices(conversationId))
-        assertEquals(MlsEpochUpdateResult.Offline, repository.rotateMlsEpoch(conversationId))
-        assertEquals(MlsEpochUpdateResult.Offline, repository.rotateMlsEpoch(conversationId, retryOnly = true))
-        assertFalse(repository.hasPendingMlsEpoch(conversationId))
-        assertTrue(mlsRemote.checked.isEmpty(), "offline actions never fetch the routing table")
-        network.isOnline.value = true
-        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
-            "a definitely legacy chat cannot run an MLS Commit")
-        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId),
-            "a legacy chat cannot authorize a native self-update")
-        mlsRemote.failure = IllegalStateException("unavailable routing")
-        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
-            "unknown routing must not be guessed as native MLS")
-        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId))
-        mlsRemote.failure = null
-        mlsRemote.protectedConversations += CONVERSATION
-        native.localGroup = true
-        assertEquals(MlsDeviceSyncResult.Unavailable, repository.syncMlsDevices(conversationId),
-            "MLS without the native membership and Commit transports stops closed")
-        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId),
-            "MLS without the native epoch and Commit transports stops closed")
-        assertEquals(MlsEpochUpdateResult.Unavailable, repository.rotateMlsEpoch(conversationId, retryOnly = true),
-            "the recovery button cannot stage a new Commit without an existing native intent")
-        assertFalse(repository.hasPendingMlsEpoch(conversationId))
-        assertTrue(relay.sent.isEmpty())
-        assertTrue(remote.sentRequests.isEmpty())
+        assertFalse(repository(mlsMessages = mls).hasActiveGroupEncryption(conversationId))
     }
 
     @Test
@@ -2639,8 +2574,8 @@ class OfflineFirstMessageRepositoryTest {
         gate.complete(Unit)
         remote.sendGate = null
 
-        val replacement = CryptoPlatform().also { it.ensureIdentity() }
-        cryptoPlatform.importKeyBundle(replacement.exportKeyBundle())
+        cryptoPlatform.forgetIdentity()
+        cryptoPlatform.ensureIdentity()
         pinPeer(peerKey) // The new pair is separately verified, but this client id belongs to the old one.
         val second = repository()
         observe(second)
@@ -2656,12 +2591,8 @@ class OfflineFirstMessageRepositoryTest {
      */
     @Test
     fun aPhotoInAnEncryptedChatIsUploadedAsCiphertextAndOpensWithTheSealedKey() = runTest {
-        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
         val peer = CryptoPlatform()
-        peer.importKeyBundle(
-            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
-                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
-        )
+        val peerKeyPair = peer.ensureIdentity()
         // A pinned peer key is what makes a conversation E2EE; no network is involved.
         pinPeer(peerKeyPair.publicKey)
 
@@ -2732,12 +2663,8 @@ class OfflineFirstMessageRepositoryTest {
      */
     @Test
     fun editingAnEncryptedMessageSendsANewCiphertextInsteadOfABody() = runTest {
-        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
         val peer = CryptoPlatform()
-        peer.importKeyBundle(
-            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
-                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
-        )
+        val peerKeyPair = peer.ensureIdentity()
         pinPeer(peerKeyPair.publicKey)
 
         val repository = repository()

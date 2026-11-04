@@ -61,6 +61,8 @@ internal data class MessageItemUi(
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
     val groupReceipt: GroupReceiptUi? = null,
+    /** This device has no native MLS proof for this history row; actions are read-only. */
+    val isRecoveredArchive: Boolean = false,
 ) : ChatItemUi
 
 /**

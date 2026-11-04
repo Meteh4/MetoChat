@@ -12,9 +12,10 @@
     Settings do follow the user, through the preferences below. The MLS installation ID now lives
     only in noBackupFilesDir: copying an ID without its Android Keystore key could reuse a pinned
     device ID with a different signing key. The SQLCipher DB and wrapped key live there too.
-    History does not need an Android backup: it comes back from the server as ciphertext, and the
-    password-sealed key backup is the only reviewed history recovery path. MLS push read cursors are
-    ephemeral, account-scoped routing metadata and must not follow a restored installation.
+    Excluding these secrets can make old encrypted history unreadable after reinstall. Server-side
+    ciphertext and login alone cannot restore its keys; Android currently has no automatic MLS
+    history recovery path (ADR 0059). MLS push read cursors are ephemeral routing metadata and
+    must not follow a restored installation.
 -->
 <full-backup-content>
     <exclude domain="database" path="." />

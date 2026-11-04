@@ -12,10 +12,8 @@ package com.metoly.metochat.core.data.common
  * `supabase/migrations/20261025120000_user_relationships.sql` (MC017), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
- * `supabase/migrations/20261111120000_e2ee_messaging.sql`,
- * `supabase/migrations/20261113120000_e2ee_key_exchange.sql`, and
- * `supabase/migrations/20261118120000_e2ee_device_link.sql` use their own `EE…` prefix
- * (`E2EE_*` below); `RemoteFailure` accepts both as domain refusals.
+ * E2EE RPCs use their own `EE…` prefix (`E2EE_*` below); `RemoteFailure` accepts
+ * both as domain refusals. Historical migrations retain codes for retired RPCs.
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -90,18 +88,6 @@ internal object RemoteErrorCodes {
 
     /** `publish_device_key` / `get_peer_device_key`: an unusable key or device id (EE009). */
     const val E2EE_INVALID_DEVICE_KEY: String = "EE009"
-
-    /** `save_key_backup`: an empty or oversized backup bundle (EE010). */
-    const val E2EE_INVALID_KEY_BACKUP: String = "EE010"
-
-    /** Device-link request is malformed or its one-time token does not match (EE011). */
-    const val E2EE_INVALID_DEVICE_LINK: String = "EE011"
-
-    /** Device-link request expired before it was approved/consumed (EE012). */
-    const val E2EE_DEVICE_LINK_EXPIRED: String = "EE012"
-
-    /** Device-link request has already been completed or consumed (EE013). */
-    const val E2EE_DEVICE_LINK_CONSUMED: String = "EE013"
 
     /** Group-key publication must refresh membership and regenerate keys (EG011). */
     const val GROUP_E2EE_STALE_EPOCH: String = "EG011"

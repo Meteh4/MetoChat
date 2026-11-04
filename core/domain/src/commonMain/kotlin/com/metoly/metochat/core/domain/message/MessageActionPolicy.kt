@@ -87,9 +87,9 @@ public object MessageActionPolicy {
         }
     }
 
-    public fun canReply(message: Message): Boolean = message.isActive
+    public fun canReply(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
 
-    public fun canReact(message: Message): Boolean = message.isActive
+    public fun canReact(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
 
     /**
      * Whether a stored message can be forwarded into another conversation.
@@ -103,14 +103,16 @@ public object MessageActionPolicy {
      * kind and, for media, reuses the stored bytes (Storage copy or same path + RLS) so the
      * target sees the same file without the sender re-uploading.
      */
-    public fun canForward(message: Message): Boolean = message.isActive
+    public fun canForward(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
 
     /** Text messages and media with a caption (which can be added, changed or removed). */
     public fun canEdit(message: Message, viewerId: UserId, now: Instant): Boolean =
-        message.senderId == viewerId && message.content.isEditable && now - message.sentAt < EDIT_WINDOW
+        !message.isRecoveredArchive && message.senderId == viewerId &&
+            message.content.isEditable && now - message.sentAt < EDIT_WINDOW
 
     public fun canDeleteForEveryone(message: Message, viewerId: UserId, now: Instant): Boolean =
-        message.senderId == viewerId && message.isActive && now - message.sentAt < DELETE_FOR_EVERYONE_WINDOW
+        !message.isRecoveredArchive && message.senderId == viewerId &&
+            message.isActive && now - message.sentAt < DELETE_FOR_EVERYONE_WINDOW
 
     /** The text that "copy" puts on the clipboard, `null` when the message has none. */
     public fun copyableText(message: Message): String? = copyableText(message.content)

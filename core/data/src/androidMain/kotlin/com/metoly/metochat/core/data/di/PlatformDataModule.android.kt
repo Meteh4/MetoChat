@@ -12,6 +12,8 @@ import com.metoly.metochat.core.data.e2ee.AndroidMlsDeviceOnboarding
 import com.metoly.metochat.core.data.e2ee.AndroidMlsSessionBridge
 import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsHistoryArchiveKeyStore
+import com.metoly.metochat.core.data.e2ee.UnsupportedMlsHistoryArchiveKeyStore
 import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
 import com.metoly.metochat.core.data.e2ee.NativeMlsSessionAdapter
 import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
@@ -94,6 +96,7 @@ internal actual val platformDataModule: Module = module {
     }
     single<NativeSessionEraser> { get<AndroidMlsSessionBridge>() }
     single<MlsNativeSessionStore> { NativeMlsSessionAdapter(bridge = get<AndroidMlsSessionBridge>(), owner = get()) }
+    single<MlsHistoryArchiveKeyStore> { UnsupportedMlsHistoryArchiveKeyStore }
     single { MlsDeviceEnrollment(native = get<MlsNativeSessionStore>(), remote = get(), owner = get()) }
     single<MlsDeviceOnboarding> {
         AndroidMlsDeviceOnboarding(bridge = get(), enrollment = get(), owner = get())

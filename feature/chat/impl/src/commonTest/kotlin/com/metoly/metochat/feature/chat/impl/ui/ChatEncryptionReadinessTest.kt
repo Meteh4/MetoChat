@@ -7,17 +7,15 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-internal class ChatVerificationPolicyTest {
+internal class ChatEncryptionReadinessTest {
     private val direct = ChatPeerUi(title = "Jane", handle = "@jane", avatarUrl = null)
     private val group = direct.copy(isGroup = true)
 
     @Test
-    fun directAndGroupComposerNeedOnlyAnActiveCipherNotAnyComparedDeviceCode() {
+    fun directAndGroupComposerNeedAnActiveCipher() {
         for (peer in listOf(direct, group)) {
-            val firstContact = ChatUiState(peer = peer, isNativeMls = true, isEncrypted = true,
-                security = ChatSecurityUi("old legacy code"))
-            assertFalse(firstContact.isEncryptionUnavailableForSend(),
-                "neither MLS nor legacy manual comparison is a UI send prerequisite")
+            val firstContact = ChatUiState(peer = peer, isNativeMls = true, isEncrypted = true)
+            assertFalse(firstContact.isEncryptionUnavailableForSend(), "active MLS is send-ready")
             assertTrue(firstContact.copy(isEncrypted = false).isEncryptionUnavailableForSend(),
                 "a server-only birth must not clear the draft before native MLS is active")
         }

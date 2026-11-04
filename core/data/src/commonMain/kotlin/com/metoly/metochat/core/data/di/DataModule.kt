@@ -23,6 +23,7 @@ import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.MlsApplicationDelivery
 import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
 import com.metoly.metochat.core.data.e2ee.MlsApplicationRuntime
+import com.metoly.metochat.core.data.e2ee.MlsHistoryArchiveCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
 import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
@@ -47,8 +48,6 @@ import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.RoomMlsBootstrapIntentStore
 import com.metoly.metochat.core.data.e2ee.RoomMlsDirectBirthIntentStore
-import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
-import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
@@ -123,9 +122,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
-import com.metoly.metochat.core.domain.message.repository.DeviceLinkRepository
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
-import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
@@ -153,13 +150,18 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.MlsHistoryBackupRemoteDataSource
+import com.metoly.metochat.core.data.e2ee.MlsHistoryArchiveKeyStore
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.notification.MlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.binds
@@ -296,12 +298,26 @@ public val dataModule: Module = module {
                 // the foreground worker must still reconcile its owner-bound local group.
                 val openChat = get<InAppNotificationCenter>().activeConversation
                 val identity = get<DeviceIdentity>()
+                val backup = get<MlsHistoryArchiveCoordinator>()
+                val backupScope = get<CoroutineScope>(named(APPLICATION_SCOPE))
+                val backupDispatcher = get<CoroutineDispatcher>(named(IO_DISPATCHER))
                 val leave = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>()
                 MlsDeviceAutoReconciler(
                     owner = get(), conversations = get(), groups = get(),
                     hasLocalGroup = native::hasLocalGroup,
                     reconcileDevices = messages::reconcileDevices, clock = get(),
                     activeConversationId = { openChat.value?.value },
+                    backupHistory = { conversationId ->
+                        backupScope.launch(backupDispatcher) {
+                            try { backup.backfill(conversationId) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) {
+                                co.touchlab.kermit.Logger.withTag("MlsHistoryBackup").w {
+                                    "Encrypted MLS history backup unavailable; a later foreground pass will retry"
+                                }
+                            }
+                        }
+                    },
                     nextLeave = { conversationId ->
                         leave.next(identity.deviceInfo().deviceId, conversationId)
                     },
@@ -377,8 +393,6 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     } binds arrayOf(E2eeDeviceKeys::class)
-    single<KeyBackupRepository> { SupabaseKeyBackupRepository(remote = get()) }
-    single<DeviceLinkRepository> { SupabaseDeviceLinkRepository(remote = get()) }
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
     single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get(), groupSession = get()) }
@@ -574,6 +588,16 @@ public val dataModule: Module = module {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
     single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    // An OS-synchronised HISTORY key is separate from this installation's native MLS/SQLCipher
+    // signer. No provider on Android/Windows/Linux may turn a local key into automatic recovery.
+    single {
+        val identity = get<DeviceIdentity>()
+        MlsHistoryArchiveCoordinator(
+            native = get<MlsNativeSessionStore>(), remote = get<MlsHistoryBackupRemoteDataSource>(),
+            keys = get<MlsHistoryArchiveKeyStore>(), owner = get(),
+            deviceId = { identity.deviceInfo().deviceId },
+        )
+    }
     // A single receiver/lock/cursor serves both the open chat and inbox preview catch-up. Never
     // create a second ratchet for list rows; a missing native vault remains unavailable.
     single {
@@ -601,6 +625,7 @@ public val dataModule: Module = module {
                 groupLeaveRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource>(),
                 groupAdditionRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource>(),
                 groupRoleRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource>(),
+                archive = get<MlsHistoryArchiveCoordinator>(),
             )
         })
     }

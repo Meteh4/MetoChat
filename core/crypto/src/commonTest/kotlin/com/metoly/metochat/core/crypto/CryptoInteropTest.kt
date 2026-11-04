@@ -11,6 +11,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 
 /**
  * The E2EE contract (ADR 0048 §4), run on Android, iOS and Desktop.
@@ -73,22 +74,6 @@ public class CryptoInteropTest {
     }
 
     @Test
-    public fun generateIdentityKeyPair_returnsAP256Pair() {
-        val platform = CryptoPlatform()
-        val pair = platform.generateIdentityKeyPair()
-        assertTrue(pair.publicKey.isNotBlank())
-        assertTrue(pair.privateKey.isNotBlank())
-        assertNotEquals(pair.publicKey, pair.privateKey)
-    }
-
-    @Test
-    public fun generatePreKey_returnsSignedOrUnsigned() {
-        val platform = CryptoPlatform()
-        assertEquals(true, platform.generatePreKey(signed = true).signed)
-        assertEquals(false, platform.generatePreKey(signed = false).signed)
-    }
-
-    @Test
     public fun encryptThenDecrypt_roundTripsBetweenTwoDevices() = runTest {
         val alice = device()
         val bob = device()
@@ -121,16 +106,14 @@ public class CryptoInteropTest {
     }
 
     @Test
-    public fun theSendersCopySurvivesARestoreOnAnotherDevice() = runTest {
-        val alice = device()
+    public fun theSendersCopySurvivesARestartWithTheSameLocalIdentity() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val alice = CryptoPlatform(store).also { it.ensureIdentity() }
         val bob = device()
         val sealed = alice.encryptSession(bob.identityOrNull()!!.publicKey, "still mine".encodeToByteArray())
 
-        // A reinstall: the identity comes back from the backup, the conversation's pin does not.
-        val restored = CryptoPlatform()
-        restored.importKeyBundle(alice.exportKeyBundle())
-
-        assertEquals("still mine", restored.decryptSession(sealed).decodeToString())
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        assertEquals("still mine", restarted.decryptSession(sealed).decodeToString())
     }
 
     @Test
@@ -244,70 +227,16 @@ public class CryptoInteropTest {
     }
 
     @Test
-    public fun backupRoundTripsOnlyWithTheRightPassword() = runTest {
-        val source = device()
-        val bundle = source.exportKeyBundle()
-        val backup = source.sealBackup("correct horse battery", bundle)
-
-        assertNotEquals(bundle, backup.encryptedKeyBundle)
-        assertEquals(bundle, source.openBackup("correct horse battery", backup))
-
-        val wrong = assertFailsWith<CryptoException> { source.openBackup("wrong password", backup) }
-        assertEquals(CryptoError.DecryptionFailed, wrong.error)
-    }
-
-    @Test
-    public fun restoreBringsBackTheIdentity() = runTest {
-        val original = device()
+    public fun restartKeepsTheIdentityAndOpensExistingLegacyHistory() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val original = CryptoPlatform(store).also { it.ensureIdentity() }
         val identity = original.identityOrNull()!!
-        val backup = original.sealBackup("backup-password", original.exportKeyBundle())
-
-        // A reinstall: a new device with no identity at all.
-        val reinstalled = CryptoPlatform()
-        val restored = reinstalled.importKeyBundle(reinstalled.openBackup("backup-password", backup))
-
-        assertEquals(identity.publicKey, restored.publicKey)
-        assertEquals(identity.keyId, restored.keyId)
-
-        // A message sealed before the restore still opens on the restored device.
         val peer = device()
         val sealed = peer.encryptSession(identity.publicKey, "history".encodeToByteArray())
-        assertEquals("history", reinstalled.decryptSession(sealed).decodeToString())
-    }
 
-    @Test
-    public fun linkedInstallationSharesAccountIdentityAndOpensExistingHistory() = runTest {
-        val phone = device()
-        val desktop = device()
-        val desktopBeforeLink = desktop.identityOrNull()!!
-        val phoneIdentity = phone.identityOrNull()!!
-
-        // The phone seals the exported identity to the Desktop's freshly generated public key.
-        val sealedBundle = phone.encryptSession(
-            desktopBeforeLink.publicKey,
-            phone.exportKeyBundle().encodeToByteArray(),
-        )
-        val openedBundle = desktop.decryptSession(sealedBundle).decodeToString()
-        val linkedIdentity = desktop.importKeyBundleAsLinkedDevice(openedBundle)
-
-        assertEquals(phoneIdentity.publicKey, linkedIdentity.publicKey)
-        assertEquals(phoneIdentity.privateKey, linkedIdentity.privateKey)
-        assertEquals(phoneIdentity.keyId, linkedIdentity.keyId)
-        assertNotEquals(desktopBeforeLink.deviceId, linkedIdentity.deviceId)
-        assertNotEquals(phoneIdentity.deviceId, linkedIdentity.deviceId)
-
-        // Existing account history addressed to the phone key now opens on the linked Desktop.
-        val friend = device()
-        val history = friend.encryptSession(phoneIdentity.publicKey, "old encrypted history".encodeToByteArray())
-        assertEquals(
-            "old encrypted history",
-            desktop.decryptSession(history, expectedSenderKeys = listOf(friend.identityOrNull()!!.publicKey))
-                .decodeToString(),
-        )
-
-        // Either installation can send under the shared account identity and the peer can open it.
-        val messageFromDesktop = desktop.encryptSession(friend.identityOrNull()!!.publicKey, "hello".encodeToByteArray())
-        assertEquals("hello", friend.decryptSession(messageFromDesktop).decodeToString())
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        assertEquals(identity, restarted.identityOrNull())
+        assertEquals("history", restarted.decryptSession(sealed).decodeToString())
     }
 
     @Test
@@ -422,13 +351,16 @@ public class CryptoInteropTest {
      */
     @Test
     public fun opensACiphertextFromAnIndependentImplementation() = runTest {
-        val device = CryptoPlatform()
-        device.importKeyBundle(
-            """{"version":1,"deviceId":"00000000-0000-4000-8000-000000000000",""" +
-                """"publicKey":"$VECTOR_RECEIVER_PUBLIC_KEY",""" +
-                """"privateKey":"$VECTOR_RECEIVER_PRIVATE_KEY",""" +
-                """"createdAt":"2026-10-26T00:00:00Z"}""",
+        val store = InMemoryCryptoKeyStore()
+        val identity = DeviceIdentity(
+            deviceId = "00000000-0000-4000-8000-000000000000",
+            publicKey = VECTOR_RECEIVER_PUBLIC_KEY,
+            privateKey = VECTOR_RECEIVER_PRIVATE_KEY,
+            keyId = CryptoPlatform().fingerprintOf(VECTOR_RECEIVER_PUBLIC_KEY),
+            createdAt = "2026-10-26T00:00:00Z",
         )
+        store.write("e2ee_identity", Json.encodeToString(DeviceIdentity.serializer(), identity))
+        val device = CryptoPlatform(store).also { it.ensureIdentity() }
 
         val opened = device.decryptSession(
             EncryptedMessage(

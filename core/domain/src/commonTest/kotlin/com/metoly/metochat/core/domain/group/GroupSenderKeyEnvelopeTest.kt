@@ -6,6 +6,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.GroupMessageSignature
 import com.metoly.metochat.core.crypto.GroupMessageCipher
 import com.metoly.metochat.core.crypto.GroupMessageSignatureContext
+import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -60,7 +61,8 @@ class GroupSenderKeyEnvelopeTest {
 
     @Test
     fun rejectsInvalidKeysAndContext() = runTest {
-        val alice = CryptoPlatform().also { it.ensureIdentity() }
+        val keyStore = InMemoryCryptoKeyStore()
+        val alice = CryptoPlatform(keyStore).also { it.ensureIdentity() }
         val codec = GroupSenderKeyEnvelopeCodec(alice)
         val context = GroupSenderKeyContext("group", 1, "alice", "alice")
         val ownKey = alice.identityOrNull()!!.publicKey
@@ -81,8 +83,9 @@ class GroupSenderKeyEnvelopeTest {
         assertEquals(signing.publicKey, opened.signingPublicKey)
         assertEquals(signing.privateKey, opened.signingPrivateKey)
         assertNull(GroupSenderKeyEnvelopeCodec(other).open(self, context, ownKey))
-        val linked = CryptoPlatform().also { it.importKeyBundleAsLinkedDevice(alice.exportKeyBundle()) }
-        val recovered = assertNotNull(GroupSenderKeyEnvelopeCodec(linked).open(self, context, ownKey))
+        // A restart with the same device-local identity can still read its own sealed envelope.
+        val restarted = CryptoPlatform(keyStore).also { it.ensureIdentity() }
+        val recovered = assertNotNull(GroupSenderKeyEnvelopeCodec(restarted).open(self, context, ownKey))
         assertEquals(signing.privateKey, recovered.signingPrivateKey)
         assertContentEquals(key, recovered.encryptionKey)
     }

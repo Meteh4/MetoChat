@@ -17,6 +17,16 @@ unavailable vault or failed upload stop safely without plaintext/legacy fallback
 delivery, membership changes and lifecycle must work on Android, iOS and Desktop. See ADR 0058;
 previous manual `verify_before_send`/optional-verification task descriptions are superseded.
 
+**Source cleanup (ADR 0060; not a completion claim):** Removed the unused QR device-link client,
+misleading Profile E2EE v1 password-backup UI/stack, unreachable Chat safety-number scan/
+comparison UI, orphaned Kotlin MLS code/manual sync APIs, native v2 manual-code commands and
+legacy manual re-pin use case. Legacy encrypted-message reading and peer-pin send checks remain; native signed MLS roster/epoch checks
+and automatic device reconciliation remain. Historical SQL rows, local native comparison receipts,
+export and migrations were not deleted. No active client path opens an old password backup or
+manually approves a changed legacy peer key; reinstall access to old E2EE v1 ciphertext may be lost.
+The experimental MLS history archive has not been compiled or device-restored. No T01–T20
+acceptance box is checked by this cleanup.
+
 ## Known starting point — do not confuse scaffolding with completion
 
 - The repository contains MLS SQL/RPC transport, KMP coordination/interfaces, isolated PGlite/Deno
@@ -1288,6 +1298,24 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       equipped devices. A personal hide is per installation, not synchronized between devices;
       visible retractions and authenticated edits/reactions are coded in T12, not yet validated
       across independent live installations or a cryptographic erasure guarantee.
+    - [x] **Code written (isolated SQL suite passed; Kotlin/Apple/device NOT tested):** ADR 0059's
+      additive owner/device-bound opaque MLS history archive RPCs, per-record AEAD, separate
+      synchronisable Apple Keychain key, native completed-history backfill, automatic foreground
+      sweep for local direct/archived/group chats, AEAD-authenticated complete-inventory
+      manifest with atomic CAS publication, and read-only recovered conversation window are
+      implemented in source. UI marks recovered rows and blocks their native write actions;
+      no MLS ratchet or signer is imported from the archive. SQL role, owner, revocation, page,
+      manifest, retry and tombstone tests passed as part of `tools/group-e2ee-tests` `npm test` on
+      2026-11-04. The linked dev migration has NOT been installed; no Kotlin compile, signed
+      macOS/iOS Keychain transfer, account switch or reinstall proof exists.
+    - [ ] **History recovery release gate:** test same-Apple-ID signed macOS→iOS and iOS→iOS
+      backup/restore with a real account and previously readable old history; confirm macOS
+      provisioning/capabilities, iCloud Keychain synchronization, Android/other-platform
+      recovery strategy, safe local-hide/tombstone and retention/account-erasure policy,
+      media availability, complete archive/anti-rollback checkpoint and conflict handling.
+      A server withholding a retraction can currently resurrect old text in an archived-only
+      view; do NOT represent this as a complete or device-validated restore. Existing ciphertext
+      without a successful backup is not recoverable by login alone.
 - [ ] **T17 — Finish generic notification/read delivery.** Verify join/read/clear cursors,
       mute/preferences, and no preview/inline reply downgrade for MLS on Android, iOS, and Desktop.
       Complete **F01** with signed real-device APNs delivery and negative/privacy tests; existing

@@ -22,6 +22,8 @@ import kotlinx.serialization.Transient
  * @property isNativeMls marks a native-history message so a missing delivery order cannot fall
  *   back to legacy timestamp receipts. UI-only; not serialized into Room or SavedState.
  * @property mlsDeliveryOrder exact relay position of a committed native message, if known.
+ * @property isRecoveredArchive opened from a separately authenticated history backup, NOT from
+ *   this installation's MLS ratchet; read-only and never eligible for native message actions.
  */
 @Serializable
 public data class Message(
@@ -41,6 +43,7 @@ public data class Message(
     val linkPreview: LinkPreview? = null,
     @Transient val isNativeMls: Boolean = false,
     @Transient val mlsDeliveryOrder: Long? = null,
+    @Transient val isRecoveredArchive: Boolean = false,
 )
 
 /** `true` when the message was deleted for everyone and only a placeholder remains. */
