@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedElements
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
@@ -36,6 +38,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.ui.component.BubbleCornerRadius
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
@@ -49,6 +52,17 @@ private const val MIN_SINGLE_RATIO = 0.75f
 private const val MAX_SINGLE_RATIO = 1.9f
 private const val MAX_TILES = 4
 private const val MORE_SCRIM_ALPHA = 0.5f
+
+// The outer corners belong to the album, not each interior edge. During a shared-element pop the
+// tile leaves its parent clip, so its overlay must carry exactly the corners it had in the album.
+private val WholeTileShape = RoundedCornerShape(BubbleCornerRadius)
+private val TopTileShape = RoundedCornerShape(topStart = BubbleCornerRadius, topEnd = BubbleCornerRadius)
+private val StartTileShape = RoundedCornerShape(topStart = BubbleCornerRadius, bottomStart = BubbleCornerRadius)
+private val EndTileShape = RoundedCornerShape(topEnd = BubbleCornerRadius, bottomEnd = BubbleCornerRadius)
+private val TopStartTileShape = RoundedCornerShape(topStart = BubbleCornerRadius)
+private val TopEndTileShape = RoundedCornerShape(topEnd = BubbleCornerRadius)
+private val BottomStartTileShape = RoundedCornerShape(bottomStart = BubbleCornerRadius)
+private val BottomEndTileShape = RoundedCornerShape(bottomEnd = BubbleCornerRadius)
 
 /**
  * Photos of a message, [MediaBubbleWidth] wide: one photo in its own shape (within limits), two
@@ -92,6 +106,7 @@ internal fun ImageAlbum(
                     onDownload = { automatic -> onDownload(images[0], automatic) },
                     modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
+                    clipShape = albumTileShape(images.size, 0),
                 )
             }
             2 -> AlbumRow(
@@ -115,6 +130,7 @@ internal fun ImageAlbum(
                     onDownload = { automatic -> onDownload(images[0], automatic) },
                     modifier = Modifier.fillMaxWidth().height(TallCell),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
+                    clipShape = albumTileShape(images.size, 0),
                 )
                 AlbumRow(
                     images = images,
@@ -163,6 +179,23 @@ internal fun ImageAlbum(
  */
 private fun sharedKey(prefix: String?, index: Int): Any? = prefix?.let { "$it:$index" }
 
+/** Match the album's outer corners on the moving tile; never round an internal grid edge. */
+internal fun albumTileShape(count: Int, index: Int): RoundedCornerShape = when (count) {
+    1 -> WholeTileShape
+    2 -> if (index == 0) StartTileShape else EndTileShape
+    3 -> when (index) {
+        0 -> TopTileShape
+        1 -> BottomStartTileShape
+        else -> BottomEndTileShape
+    }
+    else -> when (index) {
+        0 -> TopStartTileShape
+        1 -> TopEndTileShape
+        2 -> BottomStartTileShape
+        else -> BottomEndTileShape
+    }
+}
+
 @Composable
 private fun AlbumRow(
     images: ImmutableList<ImageUi>,
@@ -189,6 +222,7 @@ private fun AlbumRow(
                     onDownload = { automatic -> onDownload(image, automatic) },
                     modifier = Modifier.fillMaxSize(),
                     sharedKey = sharedKey(sharedKeyPrefix, index),
+                    clipShape = albumTileShape(images.size, index),
                 )
                 if (index == indices.last && hiddenCount > 0) {
                     Box(
@@ -217,7 +251,12 @@ private fun AlbumRow(
  * Reduce motion keeps the fade — it is an alpha effect at rest, not movement (R-MOT-8).
  */
 @Composable
-private fun ResolvingPhoto(model: MediaSource, contentDescription: String, modifier: Modifier = Modifier) {
+private fun ResolvingPhoto(
+    model: MediaSource,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    revealImmediatelyDuringShare: Boolean = false,
+) {
     val painter = rememberAsyncImagePainter(model)
     val state by painter.state.collectAsStateWithLifecycle()
     val decoded = state is AsyncImagePainter.State.Success
@@ -235,7 +274,9 @@ private fun ResolvingPhoto(model: MediaSource, contentDescription: String, modif
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         // Read in the layer phase: the photo is not recomposed on every frame of its own fade.
-        modifier = modifier.graphicsLayer { alpha = appear.value },
+        // A returning shared element must not fade its already-decoded pixels in *again* while
+        // shrinking: the viewer's copy is hidden as soon as the target bubble begins drawing.
+        modifier = modifier.graphicsLayer { alpha = if (revealImmediatelyDuringShare && decoded) 1f else appear.value },
     )
 }
 
@@ -254,6 +295,7 @@ private fun AlbumTile(
     onDownload: (isAutomatic: Boolean) -> Unit,
     modifier: Modifier,
     sharedKey: Any? = null,
+    clipShape: RoundedCornerShape,
 ) {
     val download = downloads.stateOf(image.source)
     val localPath = (download as? MediaDownloadUi.Downloaded)?.localPath
@@ -269,11 +311,14 @@ private fun AlbumTile(
         else -> image.source
     }
 
+    val revealImmediatelyDuringShare = sharedKey != null &&
+        LocalMetoSharedElements.current?.transition?.isTransitionActive == true
+
     PictureWithGlassControl(
         hasControl = model == null,
         // The shared element goes on first, so the bounds it hands over are the tile's own.
         modifier = modifier
-            .metoSharedElement(sharedKey)
+            .metoSharedElement(sharedKey, clipShape = clipShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             // A photo that is not here yet has its download button to answer, not the viewer.
             .clickable(enabled = enabled && model != null, onClick = onClick),
@@ -283,6 +328,7 @@ private fun AlbumTile(
                     model = model,
                     contentDescription = stringResource(Res.string.chat_media_photo),
                     modifier = Modifier.fillMaxSize(),
+                    revealImmediatelyDuringShare = revealImmediatelyDuringShare,
                 )
             }
         },

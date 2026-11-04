@@ -3,20 +3,21 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.platform.LocalDensity
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -56,7 +57,6 @@ internal fun ZoomablePhoto(
         mutableStateOf(if (photo.width != null && photo.height != null) Size(photo.width.toFloat(), photo.height.toFloat()) else null)
     }
     val zoomState = rememberMediaZoom(photoSize, quarterTurns)
-    var viewport by remember { mutableStateOf(Size.Zero) }
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -68,20 +68,22 @@ internal fun ZoomablePhoto(
         // Sharp when zoomed in, yet bounded: a photo still being sent may be a large original.
         ImageRequest.Builder(context).data(photo.source).size(MessageLimits.MAX_IMAGE_DIMENSION).build()
     }
-    Box(
-        modifier = modifier
-            .metoSharedElement(sharedKey)
-            .fillMaxSize()
-            .onSizeChanged { viewport = it.toSize() }
-            .zoomable(state = zoomState, onClick = { onTap() }),
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().zoomable(state = zoomState, onClick = { onTap() })) {
+        val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val fitted = fittedPhotoSize(viewport, photoSize)
+        val density = LocalDensity.current
         AsyncImage(
             model = request,
             contentDescription = stringResource(Res.string.chat_media_photo),
             contentScale = ContentScale.Fit,
             onSuccess = { success -> if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() } },
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.Center)
+                .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
+                // Share the *visible photo*, not its full-screen (often letterboxed) zoom viewport.
+                // On return the bubble's Crop then starts at the photo's own aspect ratio rather
+                // than briefly painting a fullscreen crop before the bounds shrink.
+                .metoSharedElement(sharedKey)
                 .graphicsLayer {
                     rotationZ = rotation
                     val scale = sidewaysScale(viewport, photoSize, rotation)
@@ -92,7 +94,21 @@ internal fun ZoomablePhoto(
     }
 }
 
-private fun Size.isUsable(): Boolean = this != Size.Unspecified && width > 0f && height > 0f
+/** The visible Fit rectangle inside a viewer viewport, used as the shared element's resting bounds. */
+internal fun fittedPhotoSize(viewport: Size, content: Size?): Size {
+    if (!viewport.width.isFinite() || !viewport.height.isFinite() || viewport.width <= 0f || viewport.height <= 0f) {
+        return Size.Zero
+    }
+    if (content == null || !content.isUsable()) {
+        // Unknown dimensions must not make the first frame a full-screen shared rectangle.
+        val edge = min(viewport.width, viewport.height)
+        return Size(edge, edge)
+    }
+    val scale = min(viewport.width / content.width, viewport.height / content.height)
+    return Size(content.width * scale, content.height * scale)
+}
+
+private fun Size.isUsable(): Boolean = width.isFinite() && height.isFinite() && width > 0f && height > 0f
 
 /**
  * The extra scale that keeps content of [content] size fitting the [viewport] while it is rotated
