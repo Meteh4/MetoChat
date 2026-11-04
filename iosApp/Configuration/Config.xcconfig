@@ -31,6 +31,11 @@ METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
 METO_ENTITLEMENTS_NO=Configuration/MetoChatShare.entitlements
 CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
 
+// A simulator build needs no Apple Development provisioning profile or registered iPhone.
+// Disable signing only for the simulator SDK (app, share extension and widget extension).
+// Physical-device builds and distribution archives remain signed normally.
+CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]=NO
+
 // The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
 // Xcode debug build talks to. TestFlight and App Store builds talk to the production gateway:
 // change that value to `production` before archiving, and set the function secret
