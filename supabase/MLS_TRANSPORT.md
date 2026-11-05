@@ -1,22 +1,26 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
-Read-only migration history on 2026-11-05 records MLS migrations through
-`20270114120000` on the linked DEVELOPMENT Supabase project. The NEW
-`20270115120000_mls_late_epoch_delivery.sql`,
-`20270116120000_mls_offline_rotation_activation.sql` and
-`20270117120000_mls_membership_liveness.sql` are source-only and **NOT installed there**.
-Older per-entry deployment notes below describe their original snapshots, not the current
-migration history. `20270112120000_mls_initial_sender_activation.sql` removes the initial
-sender's all-recipient-ACK requirement only after a complete immutable Welcome and fresh
-roster check; it does not weaken successor Commit gates. The isolated PostgreSQL suite
-passes, but no current product/device test has run. On an operator's authenticated machine,
-`python3 tools/deploy-mls-recovery-migrations.py --check` inspects the OFFICIAL Supabase CLI
-remote plan; `--apply` runs `supabase db push` only when its exact pending list is the expected
-suffix of these three files on project `wflcfgmqwymgqnuuxwqc`. It explicitly skips Vault, roles
-and seeds, refuses another project/migration, and rechecks after push. The guard's offline
-unit tests passed; **neither CLI nor a live migration was run in this sandbox**. Installing
-schema is necessary for offline ACK liveness but cannot publish a missing signed Commit,
-recover old keys or prove that native send/decrypt works.
+On 2026-11-05, an initial read-only check found migrations through `20270114120000`.
+**A subsequent read-only check, after the operator reported that the guarded CLI command
+refused, found `20270115`, `20270116` and `20270117` recorded in order** on the linked
+DEVELOPMENT project `wflcfgmqwymgqnuuxwqc`. The version names and stored SQL prefixes
+agree with the three repository files (not a full byte-for-byte comparison); the
+target-activation and epoch-activation RPCs exist. The
+migration ledger contains no installation timestamp, so this does **not** establish who applied
+them or whether the failed wrapper invocation reached an apply phase. Do **not** rerun the push
+or repair the ledger. The read-only check found **zero pending epoch Commits** for two
+participant-bearing enabled MLS sessions; schema does not publish a missing signed Add/Welcome.
+
+`20270112120000_mls_initial_sender_activation.sql` removes the initial sender's
+all-recipient-ACK requirement only after a complete immutable Welcome and fresh roster check;
+it does not weaken successor Commit gates. The isolated PGlite suite passes, but no live
+PostgreSQL concurrency or product/device test has run. The optional
+`tools/deploy-mls-recovery-migrations.py` guard
+requires Supabase CLI 3.0.0+, checks the explicit remote project and exact migration suffix,
+skips Vault/roles/seeds, and classifies CLI errors without echoing raw output. Its offline tests
+passed; the CLI is unavailable in this sandbox, and this agent performed no migration writes.
+**The guarded push is not needed now that these versions are recorded.** This remains schema
+evidence, not native send/decrypt, old-key recovery or zero-signer independent rejoin.
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
@@ -344,7 +348,7 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   the exact server mutation permits a non-admin ONLY for that requester and atomically promotes
   the last administrator's successor. The request or SQL participant deletion is still
   **pending** until all retained devices ACK under that original migration's gate and the MLS
-  epoch activates; the later source-only `20270117` migration narrows this to the author's own
+  epoch activates; the installed `20270117` migration narrows this to the author's own
   Commit ACK (plus every target Welcome ACK, if any). Status reads require
   the requesting device session, but do not themselves request an exit. A two-person group may
   rekey to one signed leaf; empty groups are forbidden and initial group birth remains >=2.
@@ -403,7 +407,7 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   trigger preservation and clear-on-rejoin. Native OpenMLS/SQLCipher history, rollback and ABI,
   and KMP tests were written but could not be compiled or run in this sandbox. An absent RPC
   fails closed for same-installation rejoin; it is not an invitation to bypass the proof.
-- `20270115120000_mls_late_epoch_delivery.sql` (**source-only, not applied on linked dev**):
+- `20270115120000_mls_late_epoch_delivery.sql` (**recorded on linked dev; device acceptance OPEN**):
   the exact signed-in retained installation can discover activated, unacknowledged Commit hints
   and fetch the historic Commit from its ordered feed. A new installation can read only its own
   targeted encrypted Welcome after same-membership rotations, never after a changed membership,
@@ -413,7 +417,7 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   direct/group and session/changed-membership regressions; Kotlin tests were added but NOT run
   here. This delivery migration alone does not change the successor all-ACK activation guard
   or enable independent offline rejoin; no placeholder SQL wire proves native encryption.
-- `20270116120000_mls_offline_rotation_activation.sql` (**source-only, not applied on linked dev**):
+- `20270116120000_mls_offline_rotation_activation.sql` (**recorded on linked dev; device acceptance OPEN**):
   for a strict same-roster, unchanged-revision Commit with NO Welcome, only the author's exact
   server ACK is required before activation (the honest client must first persist it natively);
   every retained recipient row and the current live
@@ -428,7 +432,7 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   A late initial Welcome/two-rotation native OpenMLS replay/decrypt/ACK-retry regression was written
   but NOT run here (Cargo unavailable). SQL cannot establish OpenMLS verification, live PostgreSQL
   concurrency or real-device E2EE.
-- `20270117120000_mls_membership_liveness.sql` (**source-only, not applied on linked dev**):
+- `20270117120000_mls_membership_liveness.sql` (**recorded on linked dev; device acceptance OPEN**):
   after the author has native-merged/ACKed its exact Commit and **all new Welcome targets** have
   native-joined/ACKed, an unchanged retained device's absent ACK no longer prevents activation.
   It is never forged: the signed ordered event feed and installed-device pending inbox retain

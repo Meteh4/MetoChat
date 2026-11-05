@@ -85,7 +85,7 @@ acceptance box is checked by this cleanup.
   Commit/resync and encrypted recovery-key backup remain **open**.
   No T03–T07 or recovery acceptance box is checked on the basis of this SQL/UX slice.
 - **2026-11-05 late successor delivery slice (ADR 0061; code written, acceptance OPEN):**
-  source-only `20270115120000_mls_late_epoch_delivery.sql` retains per-installation
+  `20270115120000_mls_late_epoch_delivery.sql` (now recorded on dev) retains per-installation
   activated-Commit routing and the exact targeted Welcome across same-membership rotations.
   A changed membership, exited/revoked device or invalid signed-in session cannot fetch an old
   Welcome. The closed-chat Kotlin worker stops replay at the exact native Commit cursor and
@@ -93,19 +93,19 @@ acceptance box is checked by this cleanup.
   server's claimed epoch or a later application cursor. The **full isolated PGlite `npm test`
   suite passed** with direct/group and negative-session cases; placeholder SQL wires cannot
   prove OpenMLS joins, decrypts or ACK durability. The new Kotlin tests were written but
-  **NOT compiled/run** (no JDK); native and physical-device tests were not run. The new
-  migration was **not** applied to the linked dev database. It alone did not change activation;
+  **NOT compiled/run** (no JDK); native and physical-device tests were not run. At the original test snapshot this migration was not applied; a later read-only inspection
+  records its version on dev. It alone did not change activation;
   at that stage all changed-membership ACKs remained mandatory (see later `20270117`). This does not
   bridge a changed-membership gap or recover old messages. No recovery acceptance box is checked.
 - **2026-11-05 unchanged-roster rotation liveness slice (ADR 0061; code written, acceptance OPEN):**
-  source-only `20270116120000_mls_offline_rotation_activation.sql` accepts a same-roster,
+  `20270116120000_mls_offline_rotation_activation.sql` (now recorded on dev) accepts a same-roster,
   same-revision Commit with no Welcome after the sender's own exact receipt, complete original
   recipient rows, live roster and unchanged epoch; it never synthesizes an offline recipient ACK.
   A retained direct/group member can use the previously added inbox and signed ordered feed to
   catch up later, including after two rotations while its initial Welcome remains pending.
   At this migration revision, changed-membership additions/removals still require **all**
   retained Commit ACKs and every new installation's targeted Welcome ACK; the later `20270117`
-  source migration narrows only that retained-member wait. The existing KMP rotation sender already tries
+  migration narrows only that retained-member wait. The existing KMP rotation sender already tries
   activation after its own native Commit replay and ACK; this change adds no client shortcut.
   The **full isolated PGlite `npm test` suite passed**, including counterfeited/missing receipt
   rows, targeted Welcome substitution, delayed direct/group routing and the unchanged addition
@@ -116,10 +116,11 @@ acceptance box is checked by this cleanup.
   persisted Commit ACKs and epoch-1/2/3 decrypt was written but **NOT run** (Cargo unavailable).
   SQL does not validate OpenMLS signatures, native replay or device decrypt; Kotlin/Rust builds,
   physical-device acceptance and live PostgreSQL concurrency were **not** run here.
-  The migration was **not** applied to the linked dev project. It cannot rejoin a wiped device
+  It was not installed at the original test snapshot; later read-only inspection records its
+  version on dev. It cannot rejoin a wiped device
   without an extant signer or restore pre-loss messages; no recovery box is checked.
 - **2026-11-05 changed-membership async activation slice (ADR 0061; code written, acceptance OPEN):**
-  source-only `20270117120000_mls_membership_liveness.sql` requires the **original author's**
+  `20270117120000_mls_membership_liveness.sql` (now recorded on dev) requires the **original author's**
   exact server Commit ACK and **every new target's** exact Welcome ACK before activation, but
   does not wait for offline retained-device ACKs. It keeps every original recipient row, live
   roster/epoch validation and native-success-first client ACK ordering. A joined target can
@@ -138,7 +139,8 @@ acceptance box is checked by this cleanup.
   isolated PGlite test suite passed; its base64 wires are NOT OpenMLS proof. New Kotlin
   target-activation, old-client recovery, owner-switch and malformed-page regressions were
   written; **NOT compiled/run** (no JDK). Rust/native/device decrypt and live PostgreSQL
-  concurrency were **NOT** run. None of `20270115`–`20270117` were installed on linked dev.
+  concurrency were **NOT** run. A later read-only inspection records all three versions on
+  linked dev, but does not exercise their RPCs under real concurrency or device cryptography.
   A retained signer still must publish an authorized device-change Commit at least once;
   without cached current signed GroupInfo or a previously created native-state backup, this
   is NOT independent zero-signer rejoin. Pre-loss messages are not restored; no recovery
@@ -162,9 +164,12 @@ acceptance box is checked by this cleanup.
   touched. There is no stored signed GroupInfo for an independent External Commit. A retained
   signer must publish an Add/Welcome for the existing groups (not necessarily while the new
   device is online). Foreground now scans a completed device list again after 30 seconds,
-  not two minutes; a fake Kotlin regression was written, **not compiled/run**. The local
-  Supabase-CLI deployment guard allows only the exact three pending recovery migrations and
-  its five offline Python tests pass; it has **not** applied them on dev. PGlite `npm test`
+  not two minutes; a fake Kotlin regression was written, **not compiled/run**. The local Supabase-CLI deployment guard permits only the exact recovery migration suffix.
+  The operator reported a generic CLI refusal; a subsequent read-only inspection found all
+  three versions recorded and both activation RPCs installed. The ledger has no installation
+  timestamp, so neither the writer nor the failed invocation's stage is known; the agent made
+  no database writes and **the CLI must not be rerun or the ledger repaired**. The guard now
+  reports safe stage/version diagnostics; its eight offline Python tests pass. PGlite `npm test`
   passed again, but cannot prove native send/decrypt. No completion box changes.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
@@ -591,7 +596,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       rosters, signer devices, epoch and member revision. Pending transitions block new application
       wires and MLS uploads; in this original migration activation atomically advances one
       epoch only after every retained device (including the author) and new target has
-      acknowledged; later source-only `20270117` removes only the offline retained ACK wait.
+      acknowledged; the later dev-recorded `20270117` removes only the offline retained ACK wait.
       Removed installations lose
       application-feed, Welcome and private media access; joins/rejoins record the Commit order.
       The old application-only receive RPC is disabled after publication even with a cursor

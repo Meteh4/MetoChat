@@ -62,8 +62,8 @@ class RecoveryMigrationGuardTest(unittest.TestCase):
         pending = module.MIGRATIONS[1:]
         cli = [self.plan(pending), self.plan(pending, dryRun=False), self.plan()]
         with patch.object(module.shutil, "which", return_value="supabase"), patch.object(
-            module, "cli_push", side_effect=cli,
-        ) as invoke:
+            module, "ensure_supported_cli",
+        ), patch.object(module, "cli_push", side_effect=cli) as invoke:
             with patch("sys.argv", [str(SCRIPT), "--apply"]):
                 self.assertEqual(0, module.main())
         self.assertEqual([True, False, True],
@@ -71,12 +71,44 @@ class RecoveryMigrationGuardTest(unittest.TestCase):
 
     def test_unexpected_migration_never_reaches_apply(self):
         with patch.object(module.shutil, "which", return_value="supabase"), patch.object(
-            module, "cli_push", return_value=self.plan(["20270118120000_extra.sql"]),
-        ) as invoke:
+            module, "ensure_supported_cli",
+        ), patch.object(module, "cli_push", return_value=self.plan(["20270118120000_extra.sql"])) as invoke:
             with patch("sys.argv", [str(SCRIPT), "--apply"]):
                 with self.assertRaises(module.Refused):
                     module.main()
         self.assertEqual(1, invoke.call_count)
+
+    def test_old_cli_fails_before_any_remote_call(self):
+        version = type("Result", (), {"returncode": 0, "stdout": "2.67.1"})()
+        with patch.object(module.shutil, "which", return_value="supabase"), patch.object(
+            module.subprocess, "run", return_value=version,
+        ) as invoke:
+            with patch("sys.argv", [str(SCRIPT), "--apply"]):
+                with self.assertRaisesRegex(module.Refused, "CLI 2.67.1"):
+                    module.main()
+        self.assertEqual(["supabase", "--version"], invoke.call_args.args[0])
+        self.assertEqual(1, invoke.call_count)
+
+    def test_v3_cli_version_accepted(self):
+        version = type("Result", (), {"returncode": 0, "stdout": "supabase 3.0.0"})()
+        with patch.object(module.subprocess, "run", return_value=version):
+            module.ensure_supported_cli()
+
+    def test_cli_failure_reports_safe_stage_without_leaking_secrets(self):
+        completed = type("Result", (), {
+            "returncode": 1, "stdout": "",
+            "stderr": "unknown flag: --skip-vault for postgresql://user:SECRET@database.example",
+        })()
+        with patch.object(module.subprocess, "run", return_value=completed):
+            with self.assertRaises(module.Refused) as caught:
+                module.cli_push(dry_run=True)
+            self.assertIn("preflight", str(caught.exception))
+            self.assertIn("No writes", str(caught.exception))
+            self.assertNotIn("SECRET", str(caught.exception))
+            with self.assertRaises(module.Refused) as caught:
+                module.cli_push(dry_run=False, stage="apply")
+            self.assertIn("apply may have succeeded", str(caught.exception))
+            self.assertNotIn("SECRET", str(caught.exception))
 
 
 if __name__ == "__main__":
