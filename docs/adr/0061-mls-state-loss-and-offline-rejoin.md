@@ -3,6 +3,12 @@
 - **Status:** Proposed. The first product path is in source; offline rejoin and device acceptance are open.
 - **Date:** 2026-11-05
 - **Scope:** Live MLS membership after an installation loses its local state; **not** old-message history (ADR 0059).
+- **Later deployment note (read-only, 2026-11-05):** The `20270115`–`20270117`
+  migration versions are now recorded on the linked development project and the activation
+  function is present. References below to "source-only" or "not installed" describe the
+  earlier snapshot when this ADR was drafted; neither the later records nor isolated SQL tests
+  establish device-level acceptance. No migration or database change is authorized here. The
+  proposed execution gates are in [the MLS device-independence plan](../../MLS_DEVICE_INDEPENDENCE_PLAN.md).
 
 ## State loss is not authentication
 

@@ -5,6 +5,11 @@ direct and group chats, independent installations, all user-generated content, a
 offline use. This is the path to the agreed WhatsApp-like **experience**, not WhatsApp protocol
 compatibility.
 
+**Proposed execution plan:** [MLS device-independence delivery plan](MLS_DEVICE_INDEPENDENCE_PLAN.md)
+separates the current retained-signer/async-Welcome path, independent future-epoch rejoin, and
+the separately gated future recovery-key history restore. It authorizes no database changes or
+reset and checks no completion box; all source, security-review and real-device gates remain open.
+
 **Definition of done:** A newly installed user can start a direct or group chat and send
 end-to-end encrypted content **without scanning or comparing any QR/code, confirming a
 “verified” state, or manually matching devices**. Device setup and changed-roster processing
