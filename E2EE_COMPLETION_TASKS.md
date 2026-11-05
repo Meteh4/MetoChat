@@ -81,6 +81,24 @@ acceptance box is checked by this cleanup.
   (no Rust toolchain). The dev database, claims, native intents and keys were not reset.
   Native iOS/Android builds and real two-device send/decrypt/ACK verification remain open;
   no T03–T07 or recovery acceptance item is checked by this source change.
+- **2026-11-05 repeated iOS `load_initial` status 7 (source fix; acceptance OPEN):**
+  Native v2 status 7 means an untrusted roster (`IncompleteRoster` or `MissingPin`), not an
+  Android-version result. The direct-chat coordinator previously loaded its durable initial
+  Welcome *before* checking whether the idempotently returned chat already had an enabled,
+  locally signed and matching current MLS group. An epoch-1 Welcome remains in the initiator's
+  outbox after activation; a later device-only Commit can advance pins while that old Welcome
+  correctly refuses a new bootstrap retry. Now an owner-bound native group is checked against
+  the **current** complete signed roster/epoch and live relay first. With a local group, a
+  pending relay Commit returns setup-pending without declaring the chat ready or clearing intents;
+  disabled initial-Welcome sessions still retry only the exact original wire. Read-only dev
+  inspection found one published successor Commit each for direct and group: both still have
+  epoch-1 two-member relay sessions, proposed three-member epoch-2 rosters, an author ACK,
+  and **no new-target Welcome ACK**. An offline retained ACK is also absent but is not an
+  activation requirement under the installed membership-liveness function. These server
+  receipts do not prove the local pins, the installed Android binary, a native join or E2EE
+  decryption. Four synthetic Kotlin regressions were added but **not compiled or run here**;
+  no database rows, native outboxes, claims or keys were altered. Native/product builds and
+  two-device acceptance remain open; no T03–T07 completion box changes.
 - **2026-11-05 Android JNI crash (packaging fix in source; device still open):** the installed
   Android APK calls the newly added `operationSetVersion()` JNI method, but its packaged old
   `libmetochat_mls_jni.so` does not export it. The iOS Rust archive cannot update an Android

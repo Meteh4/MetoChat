@@ -223,9 +223,43 @@ internal class MlsConversationProvisioner(
         }
         if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
         if (!canonical(conversationId)) return MlsCreationOutcome.Unavailable
+        // A committed initial Welcome stays in the native outbox after activation. Later
+        // membership Commits can advance its epoch and account-wide pins, so loading that old
+        // Welcome as a *retry* may correctly refuse it. First reopen an already-enabled chat
+        // against the CURRENT signed tree and relay, without touching its original outbox.
+        // During a pending Commit neither the old nor the proposed epoch is sendable; do not
+        // retry an initial Welcome or clear any intent before the transition is confirmed.
+        val localGroup = try {
+            store.hasLocalGroup(userId, conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+        if (localGroup) {
+            val live = try {
+                state.state(conversationId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // An uncertain relay read cannot authorize reopening; retain exact retries.
+            }
+            if (owner.userId.value != userId) return MlsCreationOutcome.SessionChanged
+            if (live?.enabled == true) {
+                if (live.transitionPending) {
+                    log.i { "MLS direct setup: existing group has a pending relay Commit" }
+                    return MlsCreationOutcome.WaitingForOtherDevices(conversationId)
+                }
+                if (matchesExisting(userId, deviceId, friendId, conversationId, store, live)) {
+                    log.i { "MLS direct setup: existing signed group matches the enabled relay" }
+                    return completeExistingBirth(userId, deviceId, friendId, conversationId, births)
+                }
+            }
+        }
         // The direct-birth RPC is idempotent across BOTH people. If the peer has already
         // published a Welcome, never consume another KeyPackage or build a competing group.
-        // Own committed native attempts take precedence: only their exact wire may be retried.
+        // Otherwise, a persisted native attempt may retry only its exact prepared wire.
         val prepared = try {
             store.loadPrepared(userId, conversationId)
         } catch (cancelled: CancellationException) {

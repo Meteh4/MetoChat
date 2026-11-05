@@ -143,6 +143,7 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
         }
     var verifyCalls = 0
     var loadCalls = 0
+    var loadFailure: Exception? = null
     var prepareCalls = 0
     var acceptCalls = 0
     var onAccept: () -> Unit = {}
@@ -172,6 +173,7 @@ internal class FakeMlsNativeStore : MlsNativeInitialGroupStore {
     }
     override suspend fun loadPrepared(ownerId: String, conversationId: String): MlsProtectedWelcome? {
         loadCalls++
+        loadFailure?.let { throw it }
         return preparedByConversation[conversationId]
     }
     override suspend fun acceptInitial(ownerId: String, recipientDeviceId: String, welcome: MlsReceivedWelcomeDto): Boolean {
