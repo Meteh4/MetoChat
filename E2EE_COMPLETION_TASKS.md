@@ -145,9 +145,10 @@ acceptance box is checked by this cleanup.
   acceptance box can be checked yet.
 - **2026-11-05 open-chat successor wakeup (source only; acceptance OPEN):** an already
   published targeted successor Welcome now starts the same native-first foreground receiver
-  as soon as an online, owner-bound chat opens with a missing local group and an existing
-  native vault. The foreground/open-chat scans share one mutex; no second KeyPackage can be
-  consumed by two Kotlin receivers. An unprovisioned or locked vault cannot use this path.
+  as soon as an online, owner-bound chat opens or a still-open chat reconnects with a missing
+  local group and an existing native vault. The foreground/open-chat scans share one mutex;
+  two Kotlin receivers cannot consume the same KeyPackage. An unprovisioned or locked vault
+  cannot use this path.
   Kotlin orchestration/concurrency tests were written but **NOT compiled/run** (no JDK).
   The isolated SQL test suite passed; it does not exercise these Kotlin changes. No signer
   can be conjured from a wiped device: a retained member must already have published the

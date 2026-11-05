@@ -937,6 +937,26 @@ internal class MlsApplicationMessages(
         }
     }
 
+    /** A StateFlow subscription starts once for an already-online chat, then on each reconnect.
+     * Never treat account login or an unprovisioned vault as permission to create an MLS group. */
+    private suspend fun joinPublishedSuccessorWelcome(userId: String, conversationId: String) {
+        val receiver = epochWelcomeReceiver ?: return
+        val installed = installationId ?: return
+        val localVault = hasLocalVault ?: return
+        if (owner.userId.value != userId) return
+        try {
+            if (native.hasLocalGroup(userId, conversationId) || !localVault(userId) ||
+                owner.userId.value != userId) return
+            val deviceId = installed().takeIf { it.isNotBlank() } ?: return
+            if (owner.userId.value != userId) return
+            receiver.synchronize(userId, deviceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The foreground inbox retries an unavailable RPC or invalid Welcome; no fallback.
+        }
+    }
+
     /** Read only from native protected history when offline. On reconnect or a realtime signal,
      * consume server wires in ascending order so one bad row cannot be skipped by the ratchet. */
     fun observe(
@@ -988,20 +1008,6 @@ internal class MlsApplicationMessages(
         // this installation's stored Welcome and accept it through the normal native verifier;
         // the author does not need to be online for this join or for an epoch-1 send.
         if (isOnline.value) joinPublishedInitialWelcome(userId, conversationId.value)
-        // An installed successor Welcome is not an initial Welcome: a newly enrolled device
-        // was absent from this chat's birth. Kick the SAME foreground native verifier once on
-        // open, without blocking already recovered read-only history or scanning from Room.
-        // Only a genuinely missing group on an existing owner-bound vault may enter this path.
-        val successorDevice = if (isOnline.value && epochWelcomeReceiver != null) try {
-            val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
-            device?.takeIf { owner.userId.value == userId &&
-                !native.hasLocalGroup(userId, conversationId.value) && hasLocalVault?.invoke(userId) == true &&
-                owner.userId.value == userId }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null // A torn/locked vault never authorizes a replacement signer or a fake ACK.
-        } else null
         try {
             lockFor(userId, conversationId.value).withLock { refresh(userId, conversationId.value) }
         } catch (cancelled: CancellationException) {
@@ -1013,16 +1019,14 @@ internal class MlsApplicationMessages(
                 send(AppResult.Failure(MessageError.DecryptionFailed))
             }
         }
-        if (successorDevice != null) launch {
-            try {
-                if (isOnline.value && owner.userId.value == userId) {
-                    epochWelcomeReceiver?.synchronize(userId, successorDevice)
+        // A successor Add/Welcome is not this chat's initial Welcome: this new device was
+        // absent at birth. Scan from the same native-first foreground receiver on open AND
+        // reconnect, without blocking read-only recovered history or treating Room as MLS proof.
+        if (epochWelcomeReceiver != null) launch {
+            isOnline.filter { it }.collect {
+                if (owner.userId.value == userId) {
+                    joinPublishedSuccessorWelcome(userId, conversationId.value)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The foreground inbox retries the exact native receipt and Welcome; do not
-                // turn an unavailable peer, remote RPC or invalid wire into plaintext history.
             }
         }
         // A Commit broadcast can arrive BEFORE the target accepts its Welcome. Realtime does

@@ -29,6 +29,7 @@ import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.e2ee.MlsAckedTargetActivationHintDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitEventDto
@@ -267,7 +268,8 @@ internal class MlsApplicationMessagesTest {
                 return if (acks == 0) listOf(successor) else emptyList()
             }
             override suspend fun acknowledgedTargetActivationInbox(recipientDeviceId: String,
-                beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int) = emptyList<com.metoly.metochat.core.network.e2ee.MlsAckedTargetActivationHintDto>()
+                beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int) =
+                emptyList<MlsAckedTargetActivationHintDto>()
             override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
                 recipientDeviceId: String): Boolean {
                 check(conversationId == conversation && commitId == client && recipientDeviceId == device &&
@@ -297,6 +299,42 @@ internal class MlsApplicationMessagesTest {
         assertTrue(assertIs<AppResult.Success<MessageTimeline>>(results.last()).data.isLoaded)
         assertTrue(results.last() !is AppResult.Failure,
             "Opening a joinable chat must not wait for the 15-second foreground poll")
+    }
+
+    @Test
+    fun anOfflineOpenChecksItsSuccessorInboxAsSoonAsTheConnectionReturns() = runTest {
+        native.localGroup = false
+        online.value = false
+        val feed = object : FakeMlsEpochEventRemote(emptyList()) {
+            var inboxCalls = 0
+            override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+                beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
+                check(recipientDeviceId == device)
+                inboxCalls++
+                return emptyList()
+            }
+            override suspend fun acknowledgedTargetActivationInbox(recipientDeviceId: String,
+                beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int) =
+                emptyList<MlsAckedTargetActivationHintDto>()
+        }
+        val cannotJoin = object : MlsNativeEpochWelcomeStore {
+            override suspend fun acceptEpochWelcome(ownerId: String, recipientDeviceId: String,
+                welcome: MlsEpochWelcomeDto): Boolean = error("no signed Welcome was delivered")
+            override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> = emptyList()
+            override suspend fun markEpochWelcomeAcknowledged(ownerId: String, receipt: MlsRotationReceipt) =
+                error("no signed Welcome was delivered")
+        }
+        val messages = service(hasLocalVault = { true }, epochRemote = feed,
+            epochWelcomeReceiver = MlsEpochWelcomeReceiver(feed, cannotJoin, owner))
+        val results = watch(messages)
+        assertEquals(0, feed.inboxCalls)
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it is AppResult.Failure })
+        online.value = true
+        runCurrent()
+        assertEquals(1, feed.inboxCalls, "the reconnect does not wait for the foreground tick")
+        assertFalse(native.localGroup)
+        assertTrue(results.last() is AppResult.Failure, "no Welcome means no fabricated group")
     }
 
     @Test
