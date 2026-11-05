@@ -206,7 +206,11 @@ internal class E2eeKeyManager(
         if (owner.userId.value == null || pinnedPeerKey(conversationId) != key ||
             pendingPeerKey(conversationId) != null
         ) return false
-        val peerId = peerIdOf(conversationId)?.takeIf { it.isNotBlank() && it != owner.userId.value } ?: return false
+        // A server-provided conversation row cannot replace a missing/corrupt local account
+        // binding. The first directory key is TOFU only for the account selected at pin time.
+        val pinnedAccount = metadata.get(PEER_ACCOUNT_PREFIX + conversationId.value)
+            ?.takeIf { it.isNotBlank() && it != owner.userId.value } ?: return false
+        val peerId = peerIdOf(conversationId)?.takeIf { it == pinnedAccount } ?: return false
         val number = crypto.safetyNumberOf(key) ?: return false
         val fingerprint = DeviceFingerprint(UserId(peerId), deviceId = "", fingerprint = number)
         return crypto.trustDevice(fingerprint) != TrustDecision.Untrusted
@@ -337,8 +341,13 @@ internal class E2eeKeyManager(
         return fromPin ?: designated ?: fromRow
     }
 
-    override suspend fun peerAccountOf(conversationId: ConversationId): UserId? =
-        peerIdOf(conversationId)?.let(::UserId)
+    override suspend fun peerAccountOf(conversationId: ConversationId): UserId? {
+        val selected = peerIdOf(conversationId) ?: return null
+        if (pinnedPeerKey(conversationId) != null &&
+            metadata.get(PEER_ACCOUNT_PREFIX + conversationId.value) != selected
+        ) return null
+        return UserId(selected)
+    }
 
     /** Loads (or creates) and publishes this device's identity. Callers tolerate failures. */
     suspend fun prepare(userId: String): Unit = mutex.withLock { ensureReady(userId) }

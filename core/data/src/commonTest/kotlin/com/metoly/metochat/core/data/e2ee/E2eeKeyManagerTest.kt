@@ -286,6 +286,22 @@ class E2eeKeyManagerTest {
     }
 
     @Test
+    fun aMissingPinnedAccountCannotUseTheServerRowAsFirstContactAuthorization() = runTest {
+        val manager = manager()
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertEquals(UserId(PEER), manager.peerAccountOf(ConversationId(CHAT)))
+        assertTrue(manager.canSendToPinnedKey(ConversationId(CHAT), peerKey))
+
+        metadata.delete(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CHAT)
+        assertNull(manager.peerAccountOf(ConversationId(CHAT)))
+        assertFalse(manager.canSendToPinnedKey(ConversationId(CHAT), peerKey))
+        assertFalse(manager.matchesPinnedDirectoryKey(ConversationId(CHAT), peerKey))
+    }
+
+    @Test
     fun conflictingConversationAccountDoesNotInheritThePinsVerification() = runTest {
         val manager = manager()
         val peerKey = CryptoPlatform().ensureIdentity().publicKey
