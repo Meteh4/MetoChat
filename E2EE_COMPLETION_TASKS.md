@@ -61,6 +61,15 @@ acceptance box is checked by this cleanup.
   builds and actual installed app have not been tested here. An old embedded native archive is
   one possible cause of status 1 and backup-status errors, **not** a proven explanation of the
   unreadable chat. No T03/T04/direct-chat cross-device acceptance item is complete on this basis.
+- **2026-11-05 Android JNI crash (packaging fix in source; device still open):** the installed
+  Android APK calls the newly added `operationSetVersion()` JNI method, but its packaged old
+  `libmetochat_mls_jni.so` does not export it. The iOS Rust archive cannot update an Android
+  APK: rebuild the Android Rust/JNI pair for the installed ABI, then build and install an updated
+  APK **without uninstalling or wiping the existing native vault**. Source now converts a
+  missing native method into a fail-closed encryption-unavailable error instead of an uncaught
+  `UnsatisfiedLinkError`; Android app pre-build and the Android packaging script reject missing
+  ELF exports. Synthetic host ELF/NDK checks passed; Android Gradle/device execution and actual
+  message opening have not been verified by these changes. No completion box changes.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

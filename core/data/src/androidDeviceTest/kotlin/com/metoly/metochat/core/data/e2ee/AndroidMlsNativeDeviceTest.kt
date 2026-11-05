@@ -42,6 +42,23 @@ internal class AndroidMlsNativeDeviceTest {
         return TestInstallation(owner, device, vault, AndroidMlsSessionBridge(context, { device }, vault))
     }
 
+    @Test
+    fun missingJniOperationFailsClosedWithoutCrashingOrLeakingLinkerDetails() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            requireAndroidMlsNativeLibrary {
+                throw UnsatisfiedLinkError("No implementation found: private APK path")
+            }
+        }
+        assertEquals("Incompatible MLS native operation set", failure.message)
+        assertNull(failure.cause)
+        // An ABI mismatch is also a refusal; never retry an older native entrypoint.
+        val incompatible = assertThrows(IllegalStateException::class.java) {
+            requireAndroidMlsNativeLibrary { check(false) { "Incompatible MLS native operation set" } }
+        }
+        assertEquals("Incompatible MLS native operation set", incompatible.message)
+        assertEquals(1, MlsNativeJni().operationSetVersion())
+    }
+
     // JUnit 4 requires void test methods; runBlocking must not infer a return value from the last expression.
     @Test
     fun keystoreSqlcipherIdentityPackagesAndDraftSurviveRestart(): Unit = runBlocking {

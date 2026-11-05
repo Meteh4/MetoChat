@@ -6,8 +6,26 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [[ -z "$NDK" ]]; then
+    # Android Studio writes sdk.dir for the same checkout Gradle builds. Permit a one-command
+    # Mac/Linux rebuild without guessing the user's NDK version or changing installed app data.
+    SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+    if [[ -z "$SDK" && -f "$ROOT/local.properties" ]]; then
+        SDK="$(sed -n 's/^sdk\.dir=//p' "$ROOT/local.properties" | tail -n 1)"
+    fi
+    if [[ -z "$SDK" ]]; then
+        if [[ "$(uname -s)" == Darwin ]]; then
+            SDK="$HOME/Library/Android/sdk"
+        else
+            SDK="$HOME/Android/Sdk"
+        fi
+    fi
+    for candidate in "$SDK"/ndk/*; do
+        if [[ -d "$candidate/toolchains/llvm/prebuilt" ]]; then NDK="$candidate"; fi
+    done
+fi
 if [[ -z "$NDK" || ! -d "$NDK/toolchains/llvm/prebuilt" ]]; then
-    echo "Set ANDROID_NDK_HOME to an installed Android NDK directory." >&2
+    echo "Install the Android NDK or set ANDROID_NDK_HOME to its directory." >&2
     exit 1
 fi
 command -v rustup >/dev/null || { echo "rustup and an installed Android Rust target are required." >&2; exit 1; }
@@ -88,5 +106,6 @@ mkdir -p "$OUTPUT"
     -L"$(dirname "$LIB")" -lmetochat_mls_native \
     -o "$OUTPUT/libmetochat_mls_jni.so"
 cp "$LIB" "$OUTPUT/libmetochat_mls_native.so"
+python3 "$ROOT/scripts/verify-android-mls-native.py" --abi "$ABI"
 echo "Packaged MLS engine and JNI shim for $ABI in $OUTPUT (generated .so files are gitignored)."
 echo "Inspect native dependencies, run cargo tests, then run the Android device smoke test."

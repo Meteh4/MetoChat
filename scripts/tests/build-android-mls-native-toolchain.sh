@@ -80,6 +80,16 @@ if [[ ! -e "$STUB_LOG" ]]; then
 fi
 grep -q '^rustup cargo and NDK tools: ' "$STUB_LOG"
 
+# Android Studio's installed NDK is discovered without a separate environment variable.
+mkdir -p "$TEMP/sdk/ndk"
+ln -s "$TEMP/ndk" "$TEMP/sdk/ndk/27.0.0"
+if ANDROID_NDK_HOME= ANDROID_NDK_ROOT= ANDROID_SDK_ROOT="$TEMP/sdk" \
+    bash "$ROOT/scripts/build-android-mls-native.sh" arm64-v8a > "$TEMP/stdout" 2> "$TEMP/stderr"; then
+    echo 'Fake Cargo must stop the SDK-discovered build too.' >&2
+    exit 1
+fi
+grep -q '^rustup cargo and NDK tools: ' "$STUB_LOG"
+
 rm "$TEMP/ndk/toolchains/llvm/prebuilt/$STUB_NDK_HOST/bin/llvm-ranlib" "$STUB_LOG"
 if bash "$ROOT/scripts/build-android-mls-native.sh" arm64-v8a > "$TEMP/stdout" 2> "$TEMP/stderr"; then
     echo 'Build should fail without the NDK ranlib.' >&2
