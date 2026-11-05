@@ -214,7 +214,7 @@ internal class SealedPreviewOpener(
 }
 
 /** How many files [this] content carries — what a plaintext row would have as attachment rows. */
-internal fun MessageContent.previewAttachmentCount(): Int = when (this) {
+private fun MessageContent.previewAttachmentCount(): Int = when (this) {
     is MessageContent.Image,
     is MessageContent.Video,
     is MessageContent.Audio,
@@ -232,14 +232,14 @@ internal fun MessageContent.previewAttachmentCount(): Int = when (this) {
 }
 
 /** The file name the list shows for [this] content, when it has one. */
-internal fun MessageContent.previewFileName(): String? = when (this) {
+private fun MessageContent.previewFileName(): String? = when (this) {
     is MessageContent.Document -> document.fileName
     is MessageContent.AudioFile -> audio.fileName
     else -> null
 }
 
 /** The length the list shows for [this] content, when it has one. */
-internal fun MessageContent.previewDuration(): Long? = when (this) {
+private fun MessageContent.previewDuration(): Long? = when (this) {
     is MessageContent.Audio -> audio.durationMillis
     is MessageContent.Video -> video.durationMillis
     else -> null

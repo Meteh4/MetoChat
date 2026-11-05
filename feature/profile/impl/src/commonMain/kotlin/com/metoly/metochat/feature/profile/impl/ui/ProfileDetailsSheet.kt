@@ -97,7 +97,6 @@ internal fun ProfileDetailsSheet(
     val canSave = hasChanges && !sheet.isSaving && sheet.usernameAvailability != UsernameAvailabilityUi.Taken
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val accountFieldFocus = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Account)
     val save = {
         keyboard?.hide()
         onAction(
@@ -131,8 +130,6 @@ internal fun ProfileDetailsSheet(
                 state = firstNameState,
                 label = stringResource(Res.string.profile_field_first_name),
                 enabled = !sheet.isSaving,
-                focusedColor = ProfileSectionColors.Account,
-                focusedContentColor = accountFieldFocus,
                 errorText = sheet.firstNameError?.let { stringResource(it.firstNameMessage()) },
                 leadingIcon = MetoIcons.Person,
                 contentType = ContentType.PersonFirstName,
@@ -144,8 +141,6 @@ internal fun ProfileDetailsSheet(
                 state = lastNameState,
                 label = stringResource(Res.string.profile_field_last_name),
                 enabled = !sheet.isSaving,
-                focusedColor = ProfileSectionColors.Account,
-                focusedContentColor = accountFieldFocus,
                 errorText = sheet.lastNameError?.let { stringResource(it.lastNameMessage()) },
                 supportingText = stringResource(Res.string.profile_field_last_name_hint),
                 leadingIcon = MetoIcons.Person,
@@ -158,8 +153,6 @@ internal fun ProfileDetailsSheet(
                 state = usernameState,
                 label = stringResource(Res.string.profile_field_username),
                 enabled = !sheet.isSaving,
-                focusedColor = ProfileSectionColors.Account,
-                focusedContentColor = accountFieldFocus,
                 errorText = sheet.usernameError?.let { stringResource(it.usernameMessage()) },
                 supportingText = sheet.usernameAvailability.supportingText(),
                 leadingIcon = MetoIcons.AlternateEmail,
@@ -200,12 +193,11 @@ private fun UsernameAvailabilityBadge(availability: UsernameAvailabilityUi) {
         UsernameAvailabilityUi.Checking -> CircularProgressIndicator(
             modifier = Modifier.size(MetoSpacing.lg),
             strokeWidth = MetoSpacing.xxs,
-            color = ProfileSectionColors.Account,
         )
         UsernameAvailabilityUi.Available -> Icon(
             painter = painterResource(MetoIcons.Check),
             contentDescription = stringResource(Res.string.profile_username_available),
-            tint = ProfileSectionColors.Account,
+            tint = MaterialTheme.colorScheme.primary,
         )
         UsernameAvailabilityUi.Taken -> Icon(
             painter = painterResource(MetoIcons.Close),

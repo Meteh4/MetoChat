@@ -9,7 +9,6 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.media.MediaFileKind
-import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageContent
@@ -101,14 +100,7 @@ internal fun MessageContent.toBodyUi(
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
     is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi(sentAt, timeZone))
     is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
-    is MessageContent.System -> if (event.kind == GroupMembershipEvent.Kind.PhotoChanged) {
-        // ChatUiState/MessageBodyUi are serializable (e.g. SavedState). The PNG remains only in
-        // native history and the in-memory avatar; the event row needs merely set vs removed.
-        MessageBodyUi.System(event.copy(newPhoto = null), photoWasSet = event.newPhoto != null)
-    } else MessageBodyUi.System(event)
-    // This sealed event is projected onto its target before it reaches the timeline.
-    is MessageContent.Reaction, is MessageContent.Edit,
-    is MessageContent.Retraction, is MessageContent.PollVote -> MessageBodyUi.Unsupported
+    is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
     // Still encrypted: this device has not opened it (yet), so there is nothing to render — but

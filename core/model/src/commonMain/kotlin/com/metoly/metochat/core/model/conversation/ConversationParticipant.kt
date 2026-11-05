@@ -14,10 +14,6 @@ import kotlinx.serialization.Serializable
  *   been read by them. `null` when they have not opened the chat yet (ADR 0046).
  * @property joinedAt when the participant was added. A message sent before it was not theirs to
  *   read, so it is not counted as unseen by them (ADR 0046); `null` when the server did not say.
- * @property mlsReadDeliveryOrder confirmed relay read cursor, or `null` if the MLS cursor RPC
- *   was unavailable. Zero means this member has not read a native message yet.
- * @property mlsJoinDeliveryOrder last delivery before this member joined. Native messages at or
- *   before this order were not theirs to read; `null` means the server did not provide it.
  */
 @Serializable
 public data class ConversationParticipant(
@@ -27,8 +23,6 @@ public data class ConversationParticipant(
     val lastReadAt: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val joinedAt: Instant? = null,
-    val mlsReadDeliveryOrder: Long? = null,
-    val mlsJoinDeliveryOrder: Long? = null,
 )
 
 /** Group roles. Administrators can manage the group and its members. */

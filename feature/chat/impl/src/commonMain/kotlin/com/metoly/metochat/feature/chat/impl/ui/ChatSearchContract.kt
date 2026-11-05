@@ -62,15 +62,15 @@ internal data class ChatSearchResultUi(
  * @property query the term the results belong to; it follows the box after the typing pause
  *   (R-PERF-10).
  * @property results the matches returned for [query], newest first (server for plaintext chats,
- *   native protected history for MLS, opened timeline for other encrypted chats).
+ *   the opened timeline for encrypted chats).
  * @property isLocal the search runs on this device because the chat is end-to-end encrypted; the
  *   query is not sent to the server (ADR 0054).
- * @property localHistoryLimited non-MLS encrypted search covers only the opened chat window;
- *   MLS can scan older native-authenticated pages locally without loading them into the timeline.
+ * @property localHistoryLimited a local search only covers the messages already loaded in the
+ *   chat; older history must be loaded there before it can be searched.
  * @property isSearching a page of results is on its way.
  * @property isLoaded a page arrived (or its request failed): until then the results are not known
  *   and the bar shows a spinner instead of "no results".
- * @property hasMore more results may exist on the server or in the next protected MLS scan window.
+ * @property hasMore more matches are waiting (the next server page, when the search is remote).
  * @property loadMoreStatus the "next page of results" state: a spinner or a retry under the list.
  * @property failure why the last page failed, `null` when it did not.
  */

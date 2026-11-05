@@ -87,9 +87,9 @@ public object MessageActionPolicy {
         }
     }
 
-    public fun canReply(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
+    public fun canReply(message: Message): Boolean = message.isActive
 
-    public fun canReact(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
+    public fun canReact(message: Message): Boolean = message.isActive
 
     /**
      * Whether a stored message can be forwarded into another conversation.
@@ -103,16 +103,14 @@ public object MessageActionPolicy {
      * kind and, for media, reuses the stored bytes (Storage copy or same path + RLS) so the
      * target sees the same file without the sender re-uploading.
      */
-    public fun canForward(message: Message): Boolean = !message.isRecoveredArchive && message.isActive
+    public fun canForward(message: Message): Boolean = message.isActive
 
     /** Text messages and media with a caption (which can be added, changed or removed). */
     public fun canEdit(message: Message, viewerId: UserId, now: Instant): Boolean =
-        !message.isRecoveredArchive && message.senderId == viewerId &&
-            message.content.isEditable && now - message.sentAt < EDIT_WINDOW
+        message.senderId == viewerId && message.content.isEditable && now - message.sentAt < EDIT_WINDOW
 
     public fun canDeleteForEveryone(message: Message, viewerId: UserId, now: Instant): Boolean =
-        !message.isRecoveredArchive && message.senderId == viewerId &&
-            message.isActive && now - message.sentAt < DELETE_FOR_EVERYONE_WINDOW
+        message.senderId == viewerId && message.isActive && now - message.sentAt < DELETE_FOR_EVERYONE_WINDOW
 
     /** The text that "copy" puts on the clipboard, `null` when the message has none. */
     public fun copyableText(message: Message): String? = copyableText(message.content)
@@ -127,7 +125,6 @@ public object MessageActionPolicy {
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
         is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
-        is MessageContent.Reaction, is MessageContent.Edit, is MessageContent.Retraction, is MessageContent.PollVote,
         MessageContent.Unsupported, MessageContent.Deleted,
         -> null
         // An undecrypted row has no text this device can read (ADR 0048).
@@ -138,10 +135,7 @@ public object MessageActionPolicy {
     public fun editableText(message: Message): String = copyableText(message).orEmpty()
 
     private val Message.isActive: Boolean
-        get() = content != MessageContent.Deleted && content != MessageContent.Unsupported &&
-            content !is MessageContent.System && content !is MessageContent.Reaction &&
-            content !is MessageContent.Edit && content !is MessageContent.Retraction &&
-            content !is MessageContent.PollVote
+        get() = content != MessageContent.Deleted && content != MessageContent.Unsupported && content !is MessageContent.System
 
     private val MessageContent.isEditable: Boolean
         get() = when (this) {
@@ -149,8 +143,8 @@ public object MessageActionPolicy {
             is MessageContent.Video, is MessageContent.AudioFile, is MessageContent.Document,
             -> true
             is MessageContent.Audio, is MessageContent.Location, is MessageContent.Sticker, is MessageContent.Poll,
-            is MessageContent.System, is MessageContent.Reaction, is MessageContent.Edit,
-            is MessageContent.Retraction, is MessageContent.PollVote, MessageContent.Unsupported, MessageContent.Deleted, is MessageContent.Encrypted,
+            is MessageContent.System, MessageContent.Unsupported, MessageContent.Deleted,
+            is MessageContent.Encrypted,
             -> false
         }
 }

@@ -22,13 +22,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_left
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_left_you
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_removed_you
-import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_title_changed
-import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_photo_changed
-import com.metoly.metochat.feature.chat.impl.resources.chat_group_event_photo_removed
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import org.jetbrains.compose.resources.stringResource
 
-/** A legacy membership event or opened MLS title event, separate from interactive bubbles. */
+/** A server-persisted membership event, centered and separate from interactive message bubbles. */
 @Composable
 internal fun GroupEventRow(event: GroupEventItemUi, modifier: Modifier = Modifier) {
     val text = when (event.event.kind) {
@@ -47,13 +44,6 @@ internal fun GroupEventRow(event: GroupEventItemUi, modifier: Modifier = Modifie
         } else {
             stringResource(Res.string.chat_group_event_left, event.event.memberName)
         }
-        GroupMembershipEvent.Kind.TitleChanged ->
-            stringResource(Res.string.chat_group_event_title_changed, event.event.newTitle.orEmpty())
-        GroupMembershipEvent.Kind.PhotoChanged ->
-            stringResource(
-                if (event.photoWasSet) Res.string.chat_group_event_photo_changed
-                else Res.string.chat_group_event_photo_removed,
-            )
     }
 
     Column(

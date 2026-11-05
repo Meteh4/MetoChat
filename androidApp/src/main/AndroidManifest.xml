@@ -43,10 +43,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!--
-        The legacy E2EE identity key lives in the Room database and decrypted media in the files
-        directory; neither may leave via an unprotected platform backup. This also means reinstall
-        and login alone cannot recover encrypted history (ADR 0059). See res/xml/backup_rules.xml
-        (Android 11 and older) and data_extraction_rules.xml (Android 12+ and device transfer).
+        ADR 0048 §2.5: the E2EE identity key lives in the Room database and the decrypted media in
+        the files directory, so neither may leave the device through a platform backup — the
+        password-sealed key backup is the only way history is meant to be recoverable. See
+        res/xml/backup_rules.xml (Android 11 and older) and data_extraction_rules.xml (Android 12+,
+        including device-to-device transfer).
     -->
     <application
         android:name=".MetoChatApplication"

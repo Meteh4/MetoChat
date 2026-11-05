@@ -12,10 +12,8 @@
     <string name="conversations_filter_unread">Unread</string>
     <string name="conversations_filter_muted">Muted</string>
     <string name="conversations_filter_archived">Archive</string>
-    <string name="conversations_empty_headline">A good chat starts here</string>
-    <string name="conversations_empty_body">Pick a friend and say hello. Your chats will be here when you return.</string>
-    <string name="conversations_empty_offline_title">No chats saved on this device</string>
-    <string name="conversations_empty_offline_body">Reconnect to check for conversations.</string>
+    <string name="conversations_empty">No chats yet</string>
+    <string name="conversations_empty_body">Start a chat with a friend, or add a friend by their nickname first.</string>
     <string name="conversations_empty_search">No chats found</string>
     <string name="conversations_empty_search_body">Try another name or message, or clear the search and filters.</string>
     <string name="conversations_empty_search_clear">Clear search and filters</string>

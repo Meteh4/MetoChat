@@ -62,6 +62,7 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -90,11 +91,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_inactive
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_loading
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_lost_installation_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_lost_installation_body
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_lost_installation_confirm_body
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_in_at
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_in_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_name_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_no_others
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_not_updated
@@ -118,7 +114,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overvi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_hint
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_count
 import com.metoly.metochat.feature.profile.impl.resources.storage_back
-import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -139,7 +134,6 @@ private const val DISABLED_CONTENT_ALPHA = 0.38f
 @Composable
 internal fun DevicesDestination(
     onBack: () -> Unit,
-    lostInstallationMode: Boolean = false,
     viewModel: DevicesViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -186,13 +180,12 @@ internal fun DevicesDestination(
         toastState = toastState,
         onAction = viewModel::onAction,
         onBack = onBack,
-        lostInstallationMode = lostInstallationMode,
     )
 }
 
 /**
- * The signed-in devices: this one first, then the others with activity and exact sign-out.
- * The normal profile screen also offers bulk sign-out; lost-installation review never does.
+ * The signed-in devices: this one first, then the others with how recently each was seen and its
+ * own Sign out action, then the one-tap way to end all of them at once.
  */
 @Composable
 internal fun DevicesContent(
@@ -201,7 +194,6 @@ internal fun DevicesContent(
     onAction: (DevicesAction) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    lostInstallationMode: Boolean = false,
 ) {
     val backdrop = rememberMetoBackdropState()
     var topBarHeight by remember { mutableIntStateOf(0) }
@@ -218,8 +210,7 @@ internal fun DevicesContent(
                 state.devices.isEmpty() && state.loadError != null ->
                     UnloadedDevices(state = state, onAction = onAction, modifier = contentModifier)
                 state.devices.isEmpty() -> NoDevices(modifier = contentModifier)
-                else -> DevicesList(state = state, onAction = onAction, topInset = topInset,
-                    modifier = contentModifier, lostInstallationMode = lostInstallationMode)
+                else -> DevicesList(state = state, onAction = onAction, topInset = topInset, modifier = contentModifier)
             }
             CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
                 DevicesTopBar(
@@ -236,7 +227,7 @@ internal fun DevicesContent(
             }
         }
     }
-    DevicesConfirmation(state = state, onAction = onAction, lostInstallationMode = lostInstallationMode)
+    DevicesConfirmation(state = state, onAction = onAction)
 }
 
 @Composable
@@ -267,7 +258,6 @@ private fun NoDevices(modifier: Modifier = Modifier) {
             icon = MetoIcons.Devices,
             title = stringResource(Res.string.profile_devices_empty_title),
             body = stringResource(Res.string.profile_devices_empty_body),
-            tint = ProfileSectionColors.Security,
         )
     }
 }
@@ -305,7 +295,6 @@ private fun DevicesList(
     onAction: (DevicesAction) -> Unit,
     topInset: Dp,
     modifier: Modifier = Modifier,
-    lostInstallationMode: Boolean = false,
 ) {
     LazyColumn(
         modifier = modifier,
@@ -321,20 +310,6 @@ private fun DevicesList(
             // Dismissed, but the list is still the old answer: a quiet marker, not silence.
             item(key = "stale-notice", contentType = "notice") {
                 NotUpToDate(state = state, onAction = onAction)
-            }
-        }
-        if (lostInstallationMode) {
-            item(key = "lost-installation", contentType = "notice") {
-                MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(MetoSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
-                        Text(stringResource(Res.string.profile_devices_lost_installation_title),
-                            style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(Res.string.profile_devices_lost_installation_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
             }
         }
         item(key = "overview", contentType = "overview") {
@@ -368,15 +343,13 @@ private fun DevicesList(
             ) { device ->
                 DeviceTile(
                     device = device,
-                    // A recovery decision must never use a stale or unrefreshed list.
-                    isBusy = state.isBusy || (lostInstallationMode && !state.canOfferRecoveryRevocation()),
+                    isBusy = state.isBusy,
                     isRevoking = state.revokingDeviceId == device.id,
                     onAction = onAction,
-                    showSessionStart = lostInstallationMode,
                 )
             }
         }
-        if (!lostInstallationMode) item(key = "sign-out-others", contentType = "action") {
+        item(key = "sign-out-others", contentType = "action") {
             val canSignOutOthers = state.otherDevices.isNotEmpty() && !state.isBusy
             MetoSecondaryButton(
                 text = stringResource(Res.string.profile_devices_sign_out_others),
@@ -402,7 +375,7 @@ private fun DevicesList(
 /** A summary of the returned session list, including sessions marked inactive. */
 @Composable
 private fun DevicesOverview(count: Int) {
-    val tint = ProfileSectionColors.Security
+    val tint = MetoSettingColors.Sessions
     MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = tint.copy(alpha = 0.07f)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
@@ -515,10 +488,9 @@ private fun DeviceTile(
     isBusy: Boolean,
     onAction: (DevicesAction) -> Unit,
     isRevoking: Boolean = false,
-    showSessionStart: Boolean = false,
 ) {
     val displayName = device.displayName()
-    val tint = ProfileSectionColors.Security
+    val tint = MetoSettingColors.Sessions
     MetoGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         tint = tint.copy(alpha = if (device.isCurrent) 0.08f else 0.035f),
@@ -540,11 +512,6 @@ private fun DeviceTile(
                     Text(displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(device.supportingLine(), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (showSessionStart && device.signedInAt != null) {
-                        Text(stringResource(Res.string.profile_devices_signed_in_at, device.signedInAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
                 if (device.isCurrent) CurrentDeviceBadge()
             }
@@ -592,13 +559,13 @@ private fun CurrentDeviceBadge() {
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(ProfileSectionColors.Security.copy(alpha = BADGE_FILL_ALPHA))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = BADGE_FILL_ALPHA))
             .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
     ) {
         Text(
             text = stringResource(Res.string.profile_devices_current_badge),
             style = MaterialTheme.typography.labelSmall,
-            color = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security),
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -648,8 +615,7 @@ private fun DevicePlatform.labelResource(): StringResource = when (this) {
 }
 
 @Composable
-private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction) -> Unit,
-    lostInstallationMode: Boolean) {
+private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
     when (val confirmation = state.confirmation) {
         null -> Unit
         is DeviceRevocationConfirmation.One -> {
@@ -660,18 +626,12 @@ private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction)
                     Res.string.profile_devices_confirm_one_title,
                     device.displayName(),
                 ),
-                body = if (lostInstallationMode) {
-                    stringResource(Res.string.profile_devices_lost_installation_confirm_body,
-                        device.signedInAt ?: stringResource(Res.string.profile_devices_signed_in_unknown))
-                } else {
-                    stringResource(Res.string.profile_devices_confirm_one_body)
-                },
+                body = stringResource(Res.string.profile_devices_confirm_one_body),
                 icon = MetoIcons.Logout,
                 tint = MaterialTheme.colorScheme.error,
                 confirm = MetoDialogAction(
                     text = stringResource(Res.string.profile_devices_confirm_action),
                     onClick = { onAction(DevicesAction.ConfirmationAccepted) },
-                    enabled = !lostInstallationMode || state.canConfirmRecoveryRevocation(device),
                     isDestructive = true,
                 ),
                 dismiss = MetoDialogAction(

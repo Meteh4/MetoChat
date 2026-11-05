@@ -62,11 +62,6 @@ internal data class ConversationsUiState(
      */
     val isFiltering: Boolean
         get() = (filter != ConversationListFilter.All && !isArchiveSelected) || query.isNotBlank()
-
-    /** Only a known-empty, online All list can welcome someone to their first conversation. */
-    val isWelcomeEmpty: Boolean
-        get() = !isLoading && isListLoaded && conversations.isEmpty() &&
-            !isFiltering && !isArchiveSelected && !isOffline && !isSearchFailed
 }
 
 /** A chat waiting for the user to confirm its deletion; [title] names the peer in the dialog. */
@@ -77,10 +72,6 @@ internal data class ConversationDeletionUi(val conversationId: String, val title
 /** User actions of the Chats tab. */
 @Serializable
 internal sealed interface ConversationsAction {
-
-    /** Re-subscribe to the first page when this tab resumes, even if a Realtime signal was missed. */
-    @Serializable
-    data object Resumed : ConversationsAction
 
     /** The list was scrolled near its end. */
     @Serializable

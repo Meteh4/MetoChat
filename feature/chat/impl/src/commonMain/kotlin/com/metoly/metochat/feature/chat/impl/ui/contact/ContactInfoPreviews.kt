@@ -105,12 +105,7 @@ private fun ContactInfoSharedMediaPreview() {
                         ContactMediaThumbUi("photo-two", 0, null, isVideo = false),
                     ),
                 ),
-                groupsInCommon = persistentListOf(CommonGroupUi(
-                    conversationId = "group",
-                    title = "Weekend plans",
-                    photoPath = null,
-                    memberCount = 5,
-                )),
+                groupsInCommon = persistentListOf(CommonGroupUi("group", "Weekend plans", null, 5)),
             ),
             toastState = MetoToastState(),
             onAction = {},

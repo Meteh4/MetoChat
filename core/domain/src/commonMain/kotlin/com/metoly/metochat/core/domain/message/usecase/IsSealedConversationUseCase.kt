@@ -10,25 +10,13 @@ import com.metoly.metochat.core.model.conversation.ConversationId
  * server has switched on (ADR 0057).
  *
  * The send path decides this for itself; the screens ask because a chat that seals its messages
- * must not hand anything to the server — the composer does not unfurl its links there and search
- * stays on this device. This policy is NOT proof of active encryption: a pending MLS-only chat or
- * an unavailable mode answer also returns true. The header uses [hasActiveGroupEncryption] for
- * a locally established legacy sealed group or a locally opened AND server-activated native MLS
- * cipher. Neither lock status independently verifies a person's identity or enables sending.
- * The server-side guard independently refuses plaintext writes.
+ * must not hand anything to the server — the composer does not unfurl its links there, search runs
+ * on this device, and the header may show the lock. A repository that cannot answer says "no",
+ * and the server-side guard still refuses a plaintext row in an encrypted group, so a wrong answer
+ * costs a refused action, never a silent downgrade.
  */
 public class IsSealedConversationUseCase(private val repository: MessageRepository) {
 
     public suspend operator fun invoke(conversationId: ConversationId): Boolean =
         repository.requiresSealedSend(conversationId)
-
-    /** A lock icon needs a locally opened, active cipher, not just a fail-closed send requirement. */
-    public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean =
-        repository.hasActiveGroupEncryption(conversationId)
-
-    /** True means MLS-only, false means the explicit legacy route, and null means unknown.
-     * Legacy safety numbers belong to a different protocol and must never verify an MLS chat. */
-    public suspend fun nativeMlsRoute(conversationId: ConversationId): Boolean? =
-        repository.isNativeMlsConversation(conversationId)
-
 }

@@ -9,7 +9,6 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /**
  * A direct-chat peer or group header, as shown in the top bar.
@@ -32,7 +31,6 @@ internal data class ChatPeerUi(
     val memberCount: Int = 0,
     val onlineMemberCount: Int = 0,
     val groupPhotoPath: String? = null,
-    @Transient val groupPhotoInline: String? = null,
     val userId: String? = null,
     val groupId: String? = null,
 )
@@ -73,7 +71,6 @@ internal fun ConversationPreview.toChatHeaderUi(
             participant.profile.id != viewerId && participant.profile.id in onlineUserIds
         },
         groupPhotoPath = groupPhotoPath,
-        groupPhotoInline = groupPhotoInline,
         groupId = id.value,
     )
 }

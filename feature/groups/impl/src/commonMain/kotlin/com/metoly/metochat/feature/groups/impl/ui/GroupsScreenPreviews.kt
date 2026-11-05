@@ -145,30 +145,6 @@ private fun GroupsDarkPreview() {
     GroupsPreview(darkTheme = true)
 }
 
-@Preview(name = "Groups welcome — light")
-@Composable
-private fun GroupsEmptyLightPreview() {
-    GroupsPreview(darkTheme = false, empty = true)
-}
-
-@Preview(name = "Groups welcome — dark")
-@Composable
-private fun GroupsEmptyDarkPreview() {
-    GroupsPreview(darkTheme = true, empty = true)
-}
-
-@Preview(name = "Groups welcome — compact", widthDp = 320, heightDp = 568)
-@Composable
-private fun GroupsEmptyCompactPreview() {
-    GroupsPreview(darkTheme = false, empty = true)
-}
-
-@Preview(name = "Groups without local data — offline")
-@Composable
-private fun GroupsOfflineEmptyPreview() {
-    GroupsPreview(darkTheme = false, empty = true, isOffline = true)
-}
-
 @Preview
 @Composable
 private fun CreateGroupLightPreview() {
@@ -194,16 +170,11 @@ private fun ManageGroupDarkPreview() {
 }
 
 @Composable
-private fun GroupsPreview(darkTheme: Boolean, dialog: GroupDialogUi? = null, empty: Boolean = false, isOffline: Boolean = false) {
+private fun GroupsPreview(darkTheme: Boolean, dialog: GroupDialogUi? = null) {
     MetoChatTheme(darkTheme = darkTheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             GroupsScreen(
-                state = GroupsUiState(
-                    isLoading = false,
-                    groups = if (empty) persistentListOf() else PreviewGroups,
-                    isOffline = isOffline,
-                    dialog = dialog,
-                ),
+                state = GroupsUiState(isLoading = false, groups = PreviewGroups, dialog = dialog),
                 toastState = MetoToastState(),
                 onOpenChat = {},
                 onAction = {},

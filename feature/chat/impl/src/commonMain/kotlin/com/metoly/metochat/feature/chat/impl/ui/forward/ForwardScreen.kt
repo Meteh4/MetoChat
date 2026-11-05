@@ -338,10 +338,10 @@ private fun ForwardTargetRow(
         enabled = enabled,
         leading = {
             MetoAvatar(
-                imageUrl = target.photoInline ?: target.avatarUrl,
+                imageUrl = target.avatarUrl,
                 contentDescription = null,
                 size = MetoSpacing.touchTarget,
-                imageSource = target.photoPath?.takeIf { target.photoInline == null }?.let(MediaSource::Remote),
+                imageSource = target.photoPath?.let(MediaSource::Remote),
                 groupId = target.conversationId.takeIf { target.isGroup },
                 placeholderPainter = if (target.isGroup) painterResource(MetoIcons.Groups) else null,
             )

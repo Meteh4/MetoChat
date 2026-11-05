@@ -19,7 +19,6 @@ internal fun ConversationPreview.toGroupRowUi(currentUserId: UserId?, now: Insta
         memberCount = participants.size,
         unreadCount = unreadCount,
         photoPath = groupPhotoPath,
-        photoInline = groupPhotoInline,
         lastMessage = lastMessage,
         senderName = sender?.let { it.displayName?.takeIf(String::isNotBlank) ?: "@${it.username}" },
         senderAvatarUrl = sender?.avatarUrl,

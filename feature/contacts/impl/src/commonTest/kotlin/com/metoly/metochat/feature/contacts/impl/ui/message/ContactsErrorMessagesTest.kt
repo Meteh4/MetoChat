@@ -9,8 +9,6 @@ import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_networ
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_session_expired
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_unknown
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_not_friends
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_encryption_unavailable
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_encryption_pending
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -35,10 +33,6 @@ class ContactsErrorMessagesTest {
         assertEquals(Res.string.contacts_error_session_expired, FriendError.SessionExpired.message())
         assertEquals(Res.string.contacts_error_network, ConversationError.Network.message())
         assertEquals(Res.string.create_chat_error_not_friends, ConversationError.NotFriends.message())
-        assertEquals(Res.string.create_chat_error_encryption_unavailable,
-            ConversationError.EncryptionUnavailable.message())
-        assertEquals(Res.string.create_chat_error_encryption_pending,
-            ConversationError.EncryptionSetupPending.message())
         assertNotEquals(FriendError.Blocked.message(), FriendError.Network.message())
     }
 }

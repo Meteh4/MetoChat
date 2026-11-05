@@ -25,7 +25,7 @@ import kotlinx.serialization.Serializable
  * @property bio the short text the user wrote about themselves; `null` or blank when none.
  * @property isAvatarUpdating a photo is being uploaded or removed; the avatar's edit button shows
  *   a progress ring and the photo stays as it was until the server confirmed the change.
- * @property sheet the open profile overlay (glass sheet or full-screen photo), `null` when none (ADR 0017).
+ * @property sheet the glass sheet open over the screen, `null` when none (ADR 0017).
  * @property isSignOutConfirmationVisible logging out is confirmed first: it is easy to hit and
  * costs a new sign-in (and the offline cache) to undo.
  * @property pendingStickerBackupChanges sticker-library changes this device has not backed up yet
@@ -76,18 +76,13 @@ internal data class ProfileDevicesUi(
     val signedInDeviceCount: Int? = null,
 )
 
-/** The profile screen's transient overlays; only one sheet or photo viewer is open at a time. */
+/** The glass bottom sheets of the profile screen; one is open at a time. */
 @Serializable
 internal sealed interface ProfileSheet {
 
     /** Choose a new profile photo or remove the current one. */
     @Serializable
     data object Photo : ProfileSheet
-
-    /** Only display the photo if its signed-in owner and current URL still match after restore. */
-    @Immutable
-    @Serializable
-    data class PhotoPreview(val ownerId: String, val url: String) : ProfileSheet
 
     /**
      * First name, last name and username. The text lives in the sheet's fields; the view model
@@ -229,10 +224,6 @@ internal sealed interface ProfileAction {
     /** The pencil on the avatar: opens the photo sheet, or the picker right away when there is no photo. */
     @Serializable
     data object EditPhotoClicked : ProfileAction
-
-    /** The existing photo (not the pencil) opens a full-screen, zoomable preview. */
-    @Serializable
-    data object OpenPhotoPreviewClicked : ProfileAction
 
     @Serializable
     data object ChoosePhotoClicked : ProfileAction
@@ -496,7 +487,6 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
         downloadProgress = null,
     )
     ProfileSheet.Photo,
-    is ProfileSheet.PhotoPreview,
     ProfileSheet.Notifications,
     ProfileSheet.Theme,
     ProfileSheet.PresencePrivacy,

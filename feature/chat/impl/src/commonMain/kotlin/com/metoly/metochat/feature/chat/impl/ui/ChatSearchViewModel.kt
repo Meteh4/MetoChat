@@ -45,7 +45,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -87,7 +86,7 @@ internal class ChatSearchViewModel(
     val state: StateFlow<ChatSearchUi> = combine(search, messages, preview) { search, messages, preview ->
         val current = if (search.isLocal && search.isLoaded && messages.failure != null) {
             search.copy(status = LoadMoreStatus.Failed, failure = messages.failure)
-        } else if (search.isLocal && !search.fullLocalHistory && search.isLoaded && search.status == LoadMoreStatus.Idle) {
+        } else if (search.isLocal && search.isLoaded && search.status == LoadMoreStatus.Idle) {
             search.copy(results = LocalMessageSearch.search(messages.searchableMessages, search.query).toImmutableList())
         } else search
         searchUi(current, preview, messages.viewerId, messages.canLoadOlder)
@@ -95,9 +94,8 @@ internal class ChatSearchViewModel(
 
     init {
         viewModelScope.launch {
-            val fullLocal = searchMessages.supportsFullLocalSearch(conversationId)
-            val local = fullLocal || security.isEndToEnd(conversationId) || searchMessages.isLocalOnly(conversationId)
-            search.update { it.copy(isLocal = local || it.isLocal, fullLocalHistory = fullLocal || it.fullLocalHistory) }
+            val local = security.isEndToEnd(conversationId) || searchMessages.isLocalOnly(conversationId)
+            search.update { it.copy(isLocal = local || it.isLocal) }
         }
     }
 
@@ -107,8 +105,7 @@ internal class ChatSearchViewModel(
                 val term = MessageSearchText.normalizeQuery(action.query)
                 if (term == search.value.query) return
                 searchJob?.cancel()
-                search.value = SearchState(isLocal = search.value.isLocal,
-                    fullLocalHistory = search.value.fullLocalHistory, query = term)
+                search.value = SearchState(isLocal = search.value.isLocal, query = term)
                 if (term.isNotEmpty()) loadPage(null)
             }
             ChatSearchAction.LoadMore -> if (search.value.hasMore && search.value.status == LoadMoreStatus.Idle) loadPage(search.value.cursor)
@@ -124,15 +121,11 @@ internal class ChatSearchViewModel(
             val endToEnd = security.isEndToEnd(conversationId)
             // A warm plaintext snapshot cannot prove the current timeline has no ciphertext.
             val snapshot = messages.first { it.failure != null || (it.isLoaded && (endToEnd || it.isFresh)) }
-            // MLS has protected history beyond the visible timeline; other encrypted chats still
-            // search ONLY opened messages. Neither case may use the plaintext server search RPC.
-            val fullLocal = searchMessages.supportsFullLocalSearch(conversationId)
-            val local = endToEnd || snapshot.isEncrypted || fullLocal || searchMessages.isLocalOnly(conversationId)
-            search.update { it.copy(isLocal = local, fullLocalHistory = fullLocal) }
+            // A group whose messages are sealed has no searchable text on the server either.
+            val local = endToEnd || snapshot.isEncrypted || searchMessages.isLocalOnly(conversationId)
+            search.update { it.copy(isLocal = local) }
             val result: AppResult<SearchPage<Message, MessageCursor>, MessageError> = if (snapshot.failure != null) {
                 AppResult.Failure(snapshot.failure)
-            } else if (fullLocal) {
-                nextFullLocalMatch(query, after)
             } else if (local) {
                 withContext(mappingDispatcher) {
                     AppResult.Success(SearchPage<Message, MessageCursor>(items = LocalMessageSearch.search(snapshot.searchableMessages, query)))
@@ -148,35 +141,6 @@ internal class ChatSearchViewModel(
                     is AppResult.Failure -> current.copy(isLoaded = true, status = LoadMoreStatus.Failed, failure = result.error)
                 }
             }
-        }
-    }
-
-    /** Native MLS searches scan a bounded number of authenticated rows per request. A sparse
-     * query can return an empty scan window with an older cursor: there is no result row for the
-     * user to scroll past to request another page. Continue locally until a real match or EOF,
-     * yielding between scans so changing/closing the query cancels the work. Never retry a
-     * cursor that did not move backwards, or let a route change turn a private term into a
-     * legacy server search. */
-    private suspend fun nextFullLocalMatch(
-        query: String, after: MessageCursor?,
-    ): AppResult<SearchPage<Message, MessageCursor>, MessageError> {
-        var cursor = after
-        while (true) {
-            if (!searchMessages.supportsFullLocalSearch(conversationId)) {
-                return AppResult.Failure(MessageError.ActionNotAllowed)
-            }
-            val result = searchMessages(conversationId, query, cursor)
-            coroutineContext.ensureActive()
-            if (result !is AppResult.Success) return result
-            val page = result.data
-            val next = page.nextCursor
-            if (page.hasMore && (next == null || cursor != null &&
-                (next.sentAt > cursor.sentAt || next.sentAt == cursor.sentAt &&
-                    next.messageId.value >= cursor.messageId.value)
-            )) return AppResult.Failure(MessageError.DecryptionFailed)
-            if (page.items.isNotEmpty() || !page.hasMore) return result
-            cursor = next
-            yield()
         }
     }
 
@@ -200,7 +164,7 @@ internal class ChatSearchViewModel(
         }
         return ChatSearchUi(
             isLocal = search.isLocal,
-            localHistoryLimited = search.isLocal && !search.fullLocalHistory && localHistoryLimited,
+            localHistoryLimited = search.isLocal && localHistoryLimited,
             query = search.query,
             results = search.results.map { message ->
                 message.toSearchResultUi(
@@ -274,10 +238,8 @@ internal class ChatSearchViewModel(
 }
 
 internal data class SearchState(
-    /** Encrypted chats never send a search term to the legacy plaintext server RPC. */
+    /** Encrypted chats search the opened timeline on this device; plaintext chats ask the server. */
     val isLocal: Boolean = false,
-    /** MLS uses protected native history, not just the currently opened chat window. */
-    val fullLocalHistory: Boolean = false,
     val query: String = "",
     val results: ImmutableList<Message> = persistentListOf(),
     val cursor: MessageCursor? = null,

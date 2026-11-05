@@ -9,7 +9,7 @@ internal actual fun discardNativeShare(id: String, files: List<LocalFile>, delet
     // Only IDs created by our native extension can name files in the shared container.
     if (id.any { !it.isLetterOrDigit() && it != '-' }) return
     val manager = NSFileManager.defaultManager
-    val container = manager.containerURLForSecurityApplicationGroupIdentifier("group.com.metoly.metochat.Metochat") ?: return
+    val container = manager.containerURLForSecurityApplicationGroupIdentifier("group.com.metoly.metochat") ?: return
     val receipt = container.URLByAppendingPathComponent("pending-$id.json") ?: return
     manager.removeItemAtURL(receipt, error = null)
     if (deleteFiles) {

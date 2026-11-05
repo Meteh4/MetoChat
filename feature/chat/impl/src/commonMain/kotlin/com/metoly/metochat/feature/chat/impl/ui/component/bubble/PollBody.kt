@@ -57,10 +57,9 @@ private const val POLL_BADGE_FILL_ALPHA = 0.09f
 
 /**
  * A compact poll card with clear selection, vote counts and results. A tap toggles an answer, or
- * replaces it for a single-choice poll. Legacy chats may show an optimistic choice; MLS
- * counts/selection come only from completed native history after the protected ACK. While a vote
- * is in flight, disable further taps rather than compose a new multiple-choice ballot from stale
- * selected marks; the chosen marks turn into a ring after a moment.
+ * replaces it for a single-choice poll, and shows at once: the view model stores the choice
+ * before the server confirms it (R-MOT-1 animates the counts and bars from the old state). While
+ * the confirmation is on its way ([isVoting]) the chosen marks turn into a ring after a moment.
  * Polls that have not been sent cannot be voted on yet; [interactive] is false while the
  * surrounding message list is selecting messages.
  */
@@ -79,7 +78,7 @@ internal fun PollBody(
     val totalVotes = poll.options.sumOf { it.votes }
     val leadingVotes = poll.options.maxOfOrNull { it.votes } ?: 0
     val hasVoted = poll.options.any { it.selected }
-    val enabled = message.messageId != null && interactive && poll.votesAvailable && !isVoting
+    val enabled = message.messageId != null && interactive && poll.votesAvailable
 
     Column(
         modifier = Modifier.width(PollWidth).padding(horizontal = MetoSpacing.xxs, vertical = MetoSpacing.xxs),

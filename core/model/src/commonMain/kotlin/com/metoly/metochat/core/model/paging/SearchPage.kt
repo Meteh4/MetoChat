@@ -7,15 +7,13 @@ import kotlinx.serialization.Serializable
 /**
  * One page of a search over a paginated list (PROJECT_RULES §8.4, R-PAGE-8).
  *
- * Legacy message search may ask the server. MLS message search scans authenticated native history;
- * conversation/group search scans unfiltered membership pages online or previously synced rows
- * offline, then filters opened content locally. Neither sends a potentially protected query to the
- * server. Results carry a list-order cursor; offline results cover only the local membership cache.
+ * Searching asks the server, because the device holds only the pages it has shown; the answer is a
+ * page of the matches in the list's own order, with the cursor the next page continues from.
  *
  * @property items the matches of the query, in the list's order.
  * @property nextCursor where the next page of the same query starts; `null` when there is nothing
  *   more to ask for.
- * @property hasMore more results may exist on the server or in the next local scan window.
+ * @property hasMore more matches are waiting on the server.
  */
 @Serializable
 public data class SearchPage<T, C>(

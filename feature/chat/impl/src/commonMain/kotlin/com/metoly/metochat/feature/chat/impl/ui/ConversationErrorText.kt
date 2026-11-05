@@ -20,7 +20,6 @@ import org.jetbrains.compose.resources.StringResource
 internal fun ConversationError.chatErrorResource(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.chat_error_session_expired
     ConversationError.Network -> Res.string.chat_error_network
-    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
-    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending ->
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.chat_error_unknown
 }

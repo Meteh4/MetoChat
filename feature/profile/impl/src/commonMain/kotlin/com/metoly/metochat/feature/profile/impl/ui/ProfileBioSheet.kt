@@ -93,8 +93,6 @@ internal fun ProfileBioSheet(
                 state = bioState,
                 label = stringResource(Res.string.profile_field_bio),
                 enabled = !sheet.isSaving,
-                focusedColor = ProfileSectionColors.Account,
-                focusedContentColor = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Account),
                 errorText = sheet.error?.let { stringResource(bioErrorMessage()) },
                 supportingText = stringResource(Res.string.profile_bio_counter, bioState.text.length, BioValidator.MAX_LENGTH),
                 leadingIcon = MetoIcons.Notes,

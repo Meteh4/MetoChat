@@ -15,7 +15,6 @@ import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
-import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
@@ -95,11 +94,39 @@ internal data class StickerEditorUi(
 internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
 /**
+ * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
+ *
+ * @property safetyNumber the number of this device and the peer's device; both people see the same
+ *   one, which is what makes reading it out to each other mean something.
+ * @property isVerified the user compared the numbers and the peer's device is no longer merely
+ *   trusted on first use.
+ * @property isDialogVisible the comparison dialog is open.
+ * @property isMismatch what the user entered was not this chat's number.
+ * @property isKeyChangeMismatch the new number did not match, or the candidate changed again.
+ * @property canScanSafetyNumber this platform can read the other phone's code with the camera, so
+ *   the dialog offers to scan instead of asking for thirty-two characters typed by hand.
+ * @property changedSafetyNumber the number of a key the directory now publishes for the peer, when
+ *   it is not the pinned one: a reinstall, restore or directory substitution may have occurred.
+ *   The pin stays in place until the user compares the new number independently. `null` when current.
+ * @property isKeyChangeDialogVisible the "safety number changed" dialog is open.
+ */
+@Immutable
+@Serializable
+internal data class ChatSecurityUi(
+    val safetyNumber: String,
+    val isVerified: Boolean = false,
+    val isDialogVisible: Boolean = false,
+    val isMismatch: Boolean = false,
+    val isKeyChangeMismatch: Boolean = false,
+    val changedSafetyNumber: String? = null,
+    val isKeyChangeDialogVisible: Boolean = false,
+    val canScanSafetyNumber: Boolean = false,
+)
+
+/**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
- * @property timelineError the latest failed timeline read; never treat it as an empty chat or
- *   keep the initial loading placeholder on screen indefinitely.
  * @property items newest first.
  * @property attachments picked files that go out with the next send.
  * @property mentionCandidates the other members of this group, for the composer's `@` picker
@@ -131,9 +158,11 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` when there is nothing to jump to.
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
- * @property isEncrypted the chat has an active local cipher: no link unfurl or server-side
- *   content search. MLS searches protected native history; legacy encrypted search uses the
- *   locally opened timeline (ADR 0058).
+ * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
+ *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
+ * @property isEncrypted the chat is end-to-end encrypted: no link unfurl and no server-side
+ *   search; its message search runs on the opened timeline on this device (ADR 0048 §2.6,
+ *   ADR 0054).
  */
 @Immutable
 @Serializable
@@ -144,11 +173,7 @@ internal data class ChatUiState(
     val isPeerTyping: Boolean = false,
     val isUnavailable: Boolean = false,
     val isLoading: Boolean = true,
-    val timelineError: MessageError? = null,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
-    val hasRecoveredHistory: Boolean = false,
-    /** Based on this installation's protected hides and a fresh CURRENT-server read. */
-    val historyErasureStatus: HistoryErasureStatus = HistoryErasureStatus.NotApplicable,
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
@@ -185,21 +210,9 @@ internal data class ChatUiState(
     val mediaEditor: MediaEditorUi? = null,
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
-    /** A live native MLS cipher, not an independent identity-authentication badge. */
-    val isNativeMls: Boolean = false,
+    val security: ChatSecurityUi? = null,
     val isEncrypted: Boolean = false,
-
 )
-
-/** Keep the draft if the cipher is not ready; never ask for QR or a verified status.
- * This is only a composer hint. The MLS repository still checks the signed native tree and
- * live relay state at send time, including after a pending epoch/device transition. */
-internal fun ChatUiState.isEncryptionUnavailableForSend(): Boolean = !isEncrypted
-
-/** A review invitation, NOT a diagnosis that another installation is lost. Offline, loading,
- * unknown routing and an available local cipher cannot imply a missing MLS membership. */
-internal fun ChatUiState.shouldOfferLostDeviceReview(): Boolean =
-    isNativeMls && !isEncrypted && !isUnavailable && !isOffline && !isLoading && peer != null
 
 @Serializable
 internal sealed interface ChatAction {
@@ -452,6 +465,41 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMuteDialog : ChatAction
 
+    /** Shows this chat's safety number, for comparing it with the peer (ADR 0048 §2.2). */
+    @Serializable
+    data object OpenSecurityDialog : ChatAction
+
+    @Serializable
+    data object DismissSecurityDialog : ChatAction
+
+    data object ReportSafetyNumberMismatch : ChatAction
+
+    /** The number the user read off the peer's screen; trusted when it matches. */
+    @Serializable
+    data class VerifySafetyNumber(val entered: String) : ChatAction
+
+    /** The peer's number and the exact candidate number displayed when comparison began. */
+    @Serializable
+    data class AcceptPeerKeyChange(val entered: String, val shownSafetyNumber: String) : ChatAction
+
+    /** Leaves the pin as it is: the chat stays sealed until the change is accepted. */
+    @Serializable
+    data object DismissPeerKeyChange : ChatAction
+
+    /**
+     * Opens the native camera sheet to read the other phone's safety number instead of typing it.
+     * The labels are resolved from Compose Resources before they cross into a native sheet.
+     */
+    @Serializable
+    data class ScanSafetyNumber(
+        val accentArgb: Long,
+        val title: String,
+        val subtitle: String,
+        val cancelLabel: String,
+        /** The candidate displayed when scanning started; `null` for the current pin. */
+        val changedKeyNumber: String? = null,
+    ) : ChatAction
+
     /** Silences notifications of this chat for [duration]. */
     @Serializable
     data class MuteConversation(val duration: MuteDuration) : ChatAction
@@ -521,9 +569,16 @@ internal sealed interface ChatEffect {
     @Serializable
     data object ShowDecryptionError : ChatEffect
 
-    /** E2EE: the sender's key does not match the stored pin or is unavailable. */
+    /** E2EE: the sender's device key is not yet trusted. */
     @Serializable
     data class KeyUntrusted(val messageId: String, val deviceId: String) : ChatEffect
+
+    /**
+     * E2EE: the camera could not be used to read the peer's safety number — no permission, no
+     * camera, or no scanner on this platform. The comparison can still be typed.
+     */
+    @Serializable
+    data object SafetyNumberScanUnavailable : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

@@ -30,8 +30,6 @@ import kotlinx.serialization.Serializable
  *   cannot re-encrypt the same client id with a different random nonce or ratchet step.
  * @property sealedGroupIntent set durably before any group media upload. Once this attempt chose
  *   encryption, a restart or server-side rollout change must not reinterpret it as plaintext.
- * @property requireMls a reply queued from an MLS notification must never be reinterpreted as
- *   legacy even if the route changes while the owner is offline or the outbox is resumed.
  */
 @Serializable
 internal data class Delivery(
@@ -45,5 +43,4 @@ internal data class Delivery(
     val encryptedSenderKeyId: String? = null,
     val sealedContent: MessageContent.Encrypted? = null,
     val sealedGroupIntent: Boolean = false,
-    val requireMls: Boolean = false,
 )

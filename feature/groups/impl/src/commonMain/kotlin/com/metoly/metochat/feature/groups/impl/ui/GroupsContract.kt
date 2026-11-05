@@ -18,7 +18,6 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 @Immutable
@@ -30,21 +29,10 @@ internal data class GroupsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val dialog: GroupDialogUi? = null,
-    /** Keep an unfinished exit visible until an authenticated status confirms server revocation.
-     * A retained peer's later MLS rekey does not gate completion of this account's exit. */
-    val pendingLeave: Boolean = false,
     val isSearchOpen: Boolean = false,
     val query: String = "",
     val isSearchFailed: Boolean = false,
-) {
-    /** A loaded main list with no rows, not a loading, failed search, or narrowed result. */
-    val isEmptyMainList: Boolean
-        get() = !isLoading && groups.isEmpty() && query.isBlank() && !isSearchFailed
-
-    /** An offline cache miss is not evidence that the account has no groups. */
-    val isWelcomeEmpty: Boolean
-        get() = isEmptyMainList && !isOffline
-}
+)
 
 @Immutable
 @Serializable
@@ -54,8 +42,6 @@ internal data class GroupRowUi(
     val memberCount: Int,
     val unreadCount: Int,
     val photoPath: String? = null,
-    /** Authenticated inline MLS image; never persist this UI-only data URI. */
-    @Transient val photoInline: String? = null,
     val lastMessage: LastMessagePreview? = null,
     val senderName: String? = null,
     val senderAvatarUrl: String? = null,
@@ -102,10 +88,6 @@ internal sealed interface GroupDialogUi {
         val canLoadMoreFriends: Boolean,
         val friendLoadMoreStatus: LoadMoreStatus,
         val isCreating: Boolean,
-        /** The same reserved MLS group is being retried; name and membership are frozen. */
-        val isSetupPending: Boolean = false,
-        /** The group is sendable; only its selected photo has not received an exact MLS ACK. */
-        val isPhotoPending: Boolean = false,
         /** The normalized term [friends] are the matches of; blank lists everybody. */
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to search. */
@@ -128,8 +110,6 @@ internal sealed interface GroupDialogUi {
         val members: ImmutableList<GroupMemberUi>,
         val adminCount: Int,
         val photoPath: String? = null,
-        /** Authenticated inline MLS image, excluded from serialized UI state. */
-        @Transient val photoInline: String? = null,
         val canManage: Boolean,
         val currentUserId: String?,
         val page: GroupSettingsPage = GroupSettingsPage.Overview,
@@ -146,7 +126,6 @@ internal sealed interface GroupDialogUi {
         val pendingRemoval: GroupMemberUi? = null,
         val isLeaveConfirmationVisible: Boolean = false,
         val isLeaving: Boolean = false,
-        val leavePending: Boolean = false,
         /** The normalized term [friends] are the matches of; blank lists everybody. */
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to add. */
@@ -215,10 +194,6 @@ internal sealed interface GroupsAction {
 
     @Serializable
     data object ConfirmCreate : GroupsAction
-
-    /** The title is confirmed; enter the group without pretending its photo was saved. */
-    @Serializable
-    data object OpenCreatedGroup : GroupsAction
 
     @Serializable
     data class ManageClicked(val groupId: String) : GroupsAction
@@ -311,10 +286,6 @@ internal sealed interface GroupsEffect {
     /** The signed-in user left the group: whatever showed it is left too. */
     @Serializable
     data class LeftGroup(val conversationId: String) : GroupsEffect
-
-    /** The request was persisted, but this account has NOT left the MLS group. */
-    @Serializable
-    data object LeaveRequested : GroupsEffect
 
     @Serializable
     data class ShowGroupError(val error: GroupError) : GroupsEffect

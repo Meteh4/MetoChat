@@ -26,14 +26,6 @@ public sealed interface ConversationError {
     @Serializable
     public data object Network : ConversationError
 
-    /** A new chat cannot use the legacy E2EE transport or an unprepared native MLS device. */
-    @Serializable
-    public data object EncryptionUnavailable : ConversationError
-
-    /** The native initial Welcome is published but the other devices have not all joined yet. */
-    @Serializable
-    public data object EncryptionSetupPending : ConversationError
-
     @Serializable
     public data object Unknown : ConversationError
 }

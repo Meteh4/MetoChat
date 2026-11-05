@@ -209,17 +209,6 @@ internal class KeysetPager<T, K>(
         }
     }
 
-    /** An authoritative server mutation removed these rows. Drain any already-running page
-     * fetch BEFORE deleting locally, so its stale response cannot resurrect a departed group.
-     * A future genuine server rejoin may still be fetched normally. */
-    suspend fun removeConfirmed(ids: List<String>, stillOwned: () -> Boolean = { true }) {
-        if (ids.isEmpty()) return
-        fetchMutex.withLock {
-            // An account switch can finish while we drain an old owner's in-flight fetch.
-            if (stillOwned()) transactions.write { if (stillOwned()) local.delete(ids) }
-        }
-    }
-
     /** Stores [items] (e.g. the user's own sent message) without changing the paging state. */
     suspend fun insert(items: List<T>) {
         if (items.isNotEmpty()) local.upsert(items)

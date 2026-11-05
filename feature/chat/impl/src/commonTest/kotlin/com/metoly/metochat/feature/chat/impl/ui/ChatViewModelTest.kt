@@ -29,9 +29,9 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneU
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
-import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
@@ -46,11 +46,14 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
+import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
@@ -74,7 +77,6 @@ import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.LocalFile
-import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaQuality
@@ -85,7 +87,6 @@ import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ComposerDraft
-import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -95,7 +96,6 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
-import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
@@ -132,7 +132,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.AfterTest
@@ -141,6 +140,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -269,11 +269,11 @@ class ChatViewModelTest {
         compressor: VideoCompressor = NoVideoCompressor,
         openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
         encrypted: Boolean = false,
-        forceProductRouting: Boolean = false,
         deviceKeys: FakeChatDeviceKeys = FakeChatDeviceKeys(),
+        qrCodeScanner: QrCodeScanner = NoQrCodeScanner,
     ): Pair<ChatViewModel, List<ChatEffect>> {
         val security = if (encrypted) {
-            ConversationSecurityUseCase(deviceKeys)
+            ConversationSecurityUseCase(deviceKeys, DeviceTrustUseCase(cryptoPlatform))
         } else {
             null
         }
@@ -290,6 +290,7 @@ class ChatViewModelTest {
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
                 decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(typing),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),
@@ -342,71 +343,23 @@ class ChatViewModelTest {
                 unfurlLink = UnfurlLinkUseCase(messages),
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
                 security = security,
-                // Historical plaintext fixtures omit the product route; MLS tests opt in.
-                sealed = if (forceProductRouting || messages.requiresSealedSend || messages.activeGroupEncryption ||
-                    conversationId.value in messages.mlsConversations ||
-                    conversationId.value in messages.unavailableMlsConversations
-                ) IsSealedConversationUseCase(messages) else null,
+                verifySafetyNumber = if (encrypted) VerifySafetyNumberUseCase(cryptoPlatform) else null,
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
             },
-            downloads = MediaDownloads(currentUserId = { "me" }),
+            downloads = MediaDownloads(),
             applicationScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
             openingCache = openingCache,
+            qrCodeScanner = qrCodeScanner,
         )
         val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
         val effects = mutableListOf<ChatEffect>()
         if (collectState) backgroundScope.launch(collectorDispatcher) { viewModel.state.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.effects.collect { effects += it } }
         return viewModel to effects
-    }
-
-    @Test
-    fun aColdMlsFailureShowsAnErrorInsteadOfLoadingAndClearsOnlyOnSuccess() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.timeline.emit(AppResult.Failure(MessageError.DecryptionFailed))
-        val (viewModel, _) = createViewModel(forceProductRouting = true)
-        conversations.conversation.value = AppResult.Success(preview())
-        advanceUntilIdle()
-
-        assertFalse(viewModel.state.value.isLoading)
-        assertEquals(MessageError.DecryptionFailed, viewModel.state.value.timelineError)
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.items.isEmpty())
-
-        // A later native-authenticated repository success, not a relay preview, opens the list.
-        messages.timeline.emit(timeline(message(1)))
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.timelineError)
-        assertFalse(viewModel.state.value.isLoading)
-        assertEquals(1, viewModel.state.value.items.filterIsInstance<MessageItemUi>().size)
-    }
-
-    @Test
-    fun failedRefreshKeepsPreviouslyOpenedMessagesAndDeduplicatesRetryToasts() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline(message(1)))
-        advanceUntilIdle()
-        val good = viewModel.state.value.items
-        assertTrue(good.isNotEmpty())
-
-        messages.timeline.emit(AppResult.Failure(MessageError.Network))
-        advanceUntilIdle()
-        assertEquals(good, viewModel.state.value.items)
-        assertEquals(MessageError.Network, viewModel.state.value.timelineError)
-        assertFalse(viewModel.state.value.isLoading)
-        messages.timeline.emit(AppResult.Failure(MessageError.Network))
-        advanceUntilIdle()
-        assertEquals(1, effects.count { it == ChatEffect.ShowMessageError(MessageError.Network) })
-
-        messages.timeline.emit(timeline(message(2), message(1)))
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.timelineError)
-        assertEquals(2, viewModel.state.value.items.filterIsInstance<MessageItemUi>().size)
     }
 
     @Test
@@ -448,240 +401,6 @@ class ChatViewModelTest {
 
         assertFalse(reopened.state.value.isLoading)
         assertEquals(expected, reopened.state.value.items)
-    }
-
-    @Test
-    fun directNativeSeenReactsToPeerReadAndRevokedCursorWithoutLegacyTimeFallback() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
-        val futureLegacy = preview().copy(peerLastReadAt = Instant.parse("2030-01-01T00:00:00Z"))
-        conversations.conversation.value = AppResult.Success(futureLegacy)
-        messages.timeline.emit(timeline(message(1, sender = "me").copy(
-            isNativeMls = true, mlsDeliveryOrder = 20,
-        )))
-        advanceUntilIdle()
-        fun status(): MessageStatusUi? = viewModel.state.value.items
-            .filterIsInstance<MessageItemUi>().single().status
-        assertEquals(MessageStatusUi.Sent, status())
-
-        conversations.conversation.value = AppResult.Success(futureLegacy.copy(
-            peerMlsReadDeliveryOrder = 20, peerMlsJoinDeliveryOrder = 0,
-        ))
-        advanceUntilIdle()
-        assertEquals(MessageStatusUi.Seen, status(), "Room preview updates the live bubble")
-
-        conversations.conversation.value = AppResult.Success(futureLegacy)
-        advanceUntilIdle()
-        assertEquals(MessageStatusUi.Sent, status(), "A missing or revoked cursor cannot reuse a cached Seen")
-    }
-
-    @Test
-    fun `MLS-required pending chat blocks server-side work without claiming an encryption lock`() = runTest(dispatcher) {
-        messages.requiresSealedSend = true
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        assertTrue(IsSealedConversationUseCase(messages)(conversationId))
-        assertFalse(viewModel.state.value.isEncrypted)
-    }
-
-    @Test
-    fun `an active group cipher may show the lock only after establishment`() = runTest(dispatcher) {
-        messages.requiresSealedSend = true
-        messages.activeGroupEncryption = true
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        assertTrue(viewModel.state.value.isEncrypted)
-    }
-
-    @Test
-    fun firstAuthenticatedEmptyTimelineRechecksAnInitiallyUnavailableNativeGroup() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        val (viewModel, _) = createViewModel(forceProductRouting = true)
-        conversations.conversation.value = AppResult.Success(preview())
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isEncrypted)
-
-        // The first local read occurs after a stored Welcome joined. No earlier timeline error,
-        // new message, presence event or foreground transition is required to enable the UI.
-        messages.activeGroupEncryption = true
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.timelineError)
-        assertTrue(viewModel.state.value.isEncrypted)
-        assertTrue(viewModel.sendFromComposer("Offline contact"))
-        assertEquals(listOf(MessageDraft.Text("Offline contact")), messages.sent)
-    }
-
-    @Test
-    fun anOpenEmptyMlsChatRechecksSendReadinessAfterItsNativeTimelineRecovers() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.timeline.emit(AppResult.Failure(MessageError.DecryptionFailed))
-        val (viewModel, effects) = createViewModel(forceProductRouting = true)
-        conversations.conversation.value = AppResult.Success(preview())
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isEncrypted)
-        assertFalse(viewModel.sendFromComposer("Not plaintext"))
-        assertTrue(messages.sent.isEmpty())
-
-        // The recipient accepts its stored Welcome while this screen stays open. The empty
-        // preview and presence never change; only authenticated native history recovers.
-        messages.activeGroupEncryption = true
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.timelineError)
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted)
-        assertTrue(viewModel.sendFromComposer("Send after native join"))
-        assertEquals(listOf(MessageDraft.Text("Send after native join")), messages.sent)
-        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `returning to an empty MLS chat rechecks the native group and allows a code free send`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.requiresSealedSend = true
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.VisibilityChanged(true))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.isEncrypted,
-            "an enabled server chat without a matching local group must not show a lock")
-
-        // Background Welcome/activation does not alter this empty conversation's preview.
-        viewModel.onAction(ChatAction.VisibilityChanged(false))
-        runCurrent()
-        messages.activeGroupEncryption = true
-        viewModel.onAction(ChatAction.VisibilityChanged(true))
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted,
-            "foreground must re-read the native state, not retain the first failed lookup")
-        viewModel.onAction(ChatAction.SendMessage("Code free MLS send"))
-        advanceUntilIdle()
-        assertEquals(listOf(MessageDraft.Text("Code free MLS send")), messages.sent)
-        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `MLS direct chat ignores a legacy safety number and sends without an identity dialog`() = runTest(dispatcher) {
-        cryptoPlatform.ensureIdentity()
-        val legacyKey = CryptoPlatform().ensureIdentity().publicKey
-        val legacyNumber = cryptoPlatform.safetyNumberOf(legacyKey)!!
-        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", legacyNumber), trusted = true)
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        val (viewModel, effects) = createViewModel(encrypted = true,
-            deviceKeys = FakeChatDeviceKeys())
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted)
-        viewModel.onAction(ChatAction.SendMessage("Code free MLS draft"))
-        advanceUntilIdle()
-        assertEquals(listOf(MessageDraft.Text("Code free MLS draft")), messages.sent)
-        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `product legacy route never offers a code and becomes encrypted after MLS activation`() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel(encrypted = true, forceProductRouting = true,
-            deviceKeys = FakeChatDeviceKeys())
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.SendMessage("Never fall back"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
-
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        connectivity.isOnline.value = false
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted)
-    }
-
-    @Test
-    fun `unknown MLS routing does not borrow a legacy verified badge or send`() = runTest(dispatcher) {
-        cryptoPlatform.ensureIdentity()
-        val legacyKey = CryptoPlatform().ensureIdentity().publicKey
-        val legacyNumber = cryptoPlatform.safetyNumberOf(legacyKey)!!
-        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", legacyNumber), trusted = true)
-        messages.unavailableMlsConversations += conversationId.value
-        val (viewModel, effects) = createViewModel(encrypted = true,
-            deviceKeys = FakeChatDeviceKeys())
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        assertFalse(viewModel.state.value.isNativeMls)
-        assertFalse(viewModel.state.value.isEncrypted, "unknown MLS routing is not evidence of a live cipher")
-        viewModel.onAction(ChatAction.SendMessage("Do not choose legacy"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
-    }
-
-    @Test
-    fun `active MLS direct queues without a code QR or an identity dialog`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        // Native policy, not this fake UI, checks the signed roster and relay state when
-        // the repository actually encrypts the draft.
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted)
-        viewModel.onAction(ChatAction.SendMessage("Hello without QR"))
-        advanceUntilIdle()
-        assertEquals(listOf(MessageDraft.Text("Hello without QR")), messages.sent)
-        assertTrue(messages.comparedMlsDevices.isEmpty())
-        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `active MLS group queues without requiring every installation to be compared`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(groupPreview(jane))
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertTrue(viewModel.state.value.isEncrypted)
-        viewModel.onAction(ChatAction.SendMessage("Group without codes"))
-        advanceUntilIdle()
-        assertEquals(listOf(MessageDraft.Text("Group without codes")), messages.sent)
-        assertTrue(messages.comparedMlsDevices.isEmpty())
-        assertFalse(effects.contains(ChatEffect.ShowMessageError(MessageError.VerificationRequired)))
-    }
-
-    @Test
-    fun `missing local MLS cipher does not open a code dialog or queue plaintext`() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = false
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.isNativeMls)
-        assertFalse(viewModel.state.value.isEncrypted)
-        viewModel.onAction(ChatAction.SendMessage("Wait for Welcome"))
-        advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.EncryptionFailed)))
     }
 
     @Test
@@ -1153,59 +872,6 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun unavailableMlsReadRetriesTheSameVisibleMessageAfterTheVaultRecovers() = runTest(dispatcher) {
-        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
-        messages.timeline.emit(timeline(message(2), message(1)))
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
-        advanceTimeBy(1.seconds)
-        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
-
-        conversations.markReadResult = AppResult.Success(Unit)
-        advanceTimeBy(2.seconds)
-        runCurrent()
-        assertEquals(listOf(MessageId("id-2"), MessageId("id-2")), conversations.markedAsRead)
-    }
-
-    @Test
-    fun hidingTheChatCancelsFailedMlsReadRetries() = runTest(dispatcher) {
-        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
-        messages.timeline.emit(timeline(message(2)))
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
-        advanceTimeBy(1.seconds)
-        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
-
-        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
-        advanceTimeBy(8.seconds)
-        runCurrent()
-        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead,
-            "An invisible chat cannot retry or advance a read cursor")
-    }
-
-    @Test
-    fun aReadResolvedOnAnotherDeviceCancelsVisibleRetry() = runTest(dispatcher) {
-        conversations.markReadResult = AppResult.Failure(ConversationError.EncryptionUnavailable)
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
-        messages.timeline.emit(timeline(message(2)))
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
-        advanceTimeBy(1.seconds)
-        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
-
-        conversations.conversation.value = AppResult.Success(preview(unreadCount = 0))
-        advanceTimeBy(8.seconds)
-        runCurrent()
-        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead,
-            "The read cursor already caught up, so no retry should run")
-    }
-
-    @Test
     fun failedLoadOfOlderMessagesIsReported() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         messages.olderResult = AppResult.Failure(MessageError.Network)
@@ -1368,48 +1034,6 @@ class ChatViewModelTest {
         )
         assertTrue(viewModel.state.value.attachments.isEmpty())
         assertTrue(effects.isEmpty())
-    }
-
-    @Test
-    fun aRepositoryQueueRefusalKeepsTheMlsCaptionAndEveryStagedFile() = runTest(dispatcher) {
-        messages.mlsConversations += conversationId.value
-        messages.activeGroupEncryption = true
-        val (viewModel, effects) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.timeline.emit(timeline())
-        advanceUntilIdle()
-
-        viewModel.onAction(ChatAction.InputChanged(" Keep my caption "))
-        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), source = AttachSource.Media))
-        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
-        advanceUntilIdle()
-        messages.acceptsQueue = false
-        assertFalse(viewModel.sendFromComposer(" Keep my caption "))
-        advanceUntilIdle()
-        assertEquals(listOf(photo(1).uri, pdf.uri), viewModel.state.value.attachments.map { it.key })
-        assertEquals(ComposerDraft(" Keep my caption "), composerDrafts.drafts[conversationId])
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.SessionExpired)))
-    }
-
-    @Test
-    fun aPartialMultiFileQueueKeepsOnlyUnqueuedFilesForAnExplicitRetry() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel()
-        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2), video), source = AttachSource.Media))
-        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
-        messages.rejectQueueAfter = 1
-        assertTrue(viewModel.sendFromComposer(" Holiday "), "the first album was already queued")
-        runCurrent()
-        assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(1), photo(2)), caption = "Holiday")),
-            messages.sent)
-        assertEquals(listOf(video.uri, pdf.uri), viewModel.state.value.attachments.map { it.key })
-        assertTrue(effects.contains(ChatEffect.ShowMessageError(MessageError.SessionExpired)))
-
-        messages.rejectQueueAfter = null
-        assertTrue(viewModel.sendFromComposer(""))
-        runCurrent()
-        assertEquals(listOf(MessageDraft.Video(video), MessageDraft.Document(pdf)), messages.sent.drop(1))
-        assertTrue(viewModel.state.value.attachments.isEmpty())
     }
 
     @Test
@@ -1692,36 +1316,6 @@ class ChatViewModelTest {
         assertEquals(listOf("clip.mp4"), mediaFiles.downloadNames)
         assertEquals(MediaDownloadUi.Downloaded("/files/media/c_u_1_0.mp4"), viewModel.downloads.stateOf(source))
         assertTrue(effects.isEmpty())
-    }
-
-    @Test
-    fun openedMlsTimelineRestoresExactOfflinePhotoAndVideoPosterWithoutRoomOrNetwork() = runTest(dispatcher) {
-        val source = MediaSource.Remote(
-            path = "mls/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/" +
-                "33333333-3333-3333-3333-333333333333/0.bin",
-            key = FileKey("test-key", "test-nonce", 65_536), sizeBytes = 72, fileExtension = "jpg",
-        )
-        val poster = source.copy(path = source.path.replace("/0.bin", "/1.bin"), sizeBytes = 12)
-        val photo = message(1).copy(content = MessageContent.Image(ImageAttachment(source, sizeBytes = 72)))
-        val movie = message(2).copy(content = MessageContent.Video(
-            VideoAttachment(source = source, thumbnail = poster, sizeBytes = 72, thumbnailSizeBytes = 12),
-        ))
-        mediaFiles.cachedMls[source] = "/cache/private/0.jpg"
-        mediaFiles.cachedMls[poster] = "/cache/private/1.jpg"
-        val (viewModel, _) = createViewModel()
-        messages.timeline.emit(timeline(movie, photo))
-        advanceUntilIdle()
-
-        assertEquals(MediaDownloadUi.Downloaded("/cache/private/0.jpg"), viewModel.downloads.stateOf(source))
-        assertEquals(MediaDownloadUi.Downloaded("/cache/private/1.jpg"), viewModel.downloads.stateOf(poster))
-        assertTrue(mediaFiles.downloads.isEmpty(), "A cache probe must never fetch Storage")
-        assertTrue(mediaFiles.stored.value.isEmpty(), "MLS metadata must not be put in Room's list")
-
-        mediaFiles.cachedMls.remove(source)
-        messages.timeline.emit(timeline(message(3), movie, photo))
-        advanceUntilIdle()
-        assertEquals(MediaDownloadUi.NotDownloaded, viewModel.downloads.stateOf(source))
-        assertEquals(MediaDownloadUi.Downloaded("/cache/private/1.jpg"), viewModel.downloads.stateOf(poster))
     }
 
     @Test
@@ -2331,7 +1925,7 @@ class ChatViewModelTest {
             observeConversation = ObserveConversationUseCase(conversations),
             searchMessages = SearchMessagesUseCase(messages),
             decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
-            security = ConversationSecurityUseCase(FakeChatDeviceKeys(encrypted)),
+            security = ConversationSecurityUseCase(FakeChatDeviceKeys(encrypted), DeviceTrustUseCase(cryptoPlatform)),
             openingCache = ChatOpeningCache(currentUserId = { null }),
             clock = object : Clock { override fun now(): Instant = now },
             mappingDispatcher = dispatcher,
@@ -2458,85 +2052,6 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun mlsSearchUsesProtectedHistoryPagesInsteadOfReplacingResultsWithTheVisibleWindow() = runTest(dispatcher) {
-        messages.fullLocalSearch = true
-        messages.requiresSealedSend = true
-        val vm = createSearchViewModel()
-        messages.timeline.emit(timeline(message(1), hasOlder = true))
-        conversations.conversation.value = AppResult.Success(preview())
-        val matchOutsideVisibleWindow = message(2)
-        val cursor = MessageCursor(matchOutsideVisibleWindow.sentAt, matchOutsideVisibleWindow.id)
-        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(
-            items = listOf(matchOutsideVisibleWindow), nextCursor = cursor, hasMore = true,
-        )))
-        advanceUntilIdle()
-        vm.onAction(ChatSearchAction.QueryChanged("private result"))
-        advanceUntilIdle()
-        assertTrue(vm.state.value.isLocal)
-        assertFalse(vm.state.value.localHistoryLimited)
-        assertTrue(vm.state.value.hasMore)
-        assertEquals(listOf(matchOutsideVisibleWindow.id.value), vm.state.value.results.map { it.messageId })
-        assertEquals(listOf("private result" to null), messages.searches)
-
-        // A timeline refresh has only its small window, not the native search's older matches.
-        messages.timeline.emit(timeline(message(1), hasOlder = true))
-        advanceUntilIdle()
-        assertEquals(listOf(matchOutsideVisibleWindow.id.value), vm.state.value.results.map { it.messageId })
-        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(3)))))
-        vm.onAction(ChatSearchAction.LoadMore)
-        advanceUntilIdle()
-        assertEquals(listOf("private result" to null, "private result" to cursor), messages.searches)
-        assertEquals(listOf(matchOutsideVisibleWindow.id.value, message(3).id.value),
-            vm.state.value.results.map { it.messageId })
-    }
-
-    @Test
-    fun mlsSearchAutomaticallyPassesEmptyProtectedScanWindowsUntilAMatchAppears() = runTest(dispatcher) {
-        messages.fullLocalSearch = true
-        messages.requiresSealedSend = true
-        val vm = createSearchViewModel()
-        messages.timeline.emit(timeline(message(1), hasOlder = true))
-        val first = MessageCursor(message(30).sentAt, message(30).id)
-        val second = MessageCursor(message(20).sentAt, message(20).id)
-        messages.searchPages = mutableListOf(
-            AppResult.Success(SearchPage(items = emptyList(), nextCursor = first, hasMore = true)),
-            AppResult.Success(SearchPage(items = emptyList(), nextCursor = second, hasMore = true)),
-            AppResult.Success(SearchPage(items = listOf(message(10)), hasMore = false)),
-        )
-        advanceUntilIdle()
-
-        vm.onAction(ChatSearchAction.QueryChanged("private result"))
-        advanceUntilIdle()
-        assertEquals(listOf("private result" to null, "private result" to first,
-            "private result" to second), messages.searches)
-        assertEquals(listOf(message(10).id.value), vm.state.value.results.map { it.messageId })
-        assertTrue(vm.state.value.isLocal)
-        assertFalse(vm.state.value.localHistoryLimited)
-        assertFalse(vm.state.value.hasMore)
-        assertNull(vm.state.value.failure)
-    }
-
-    @Test
-    fun mlsSearchRejectsAStalledNativeCursorInsteadOfRepeatingTheSamePage() = runTest(dispatcher) {
-        messages.fullLocalSearch = true
-        messages.requiresSealedSend = true
-        val vm = createSearchViewModel()
-        val cursor = MessageCursor(message(30).sentAt, message(30).id)
-        messages.searchPages = mutableListOf(
-            AppResult.Success(SearchPage(items = emptyList(), nextCursor = cursor, hasMore = true)),
-            AppResult.Success(SearchPage(items = emptyList(), nextCursor = cursor, hasMore = true)),
-        )
-        advanceUntilIdle()
-
-        vm.onAction(ChatSearchAction.QueryChanged("private result"))
-        advanceUntilIdle()
-        assertEquals(listOf("private result" to null, "private result" to cursor), messages.searches)
-        assertTrue(vm.state.value.results.isEmpty())
-        assertEquals(MessageError.DecryptionFailed, vm.state.value.failure)
-        assertEquals(LoadMoreStatus.Failed, vm.state.value.loadMoreStatus)
-    }
-
-    @Test
     fun encryptedChatSearchWorksOfflineAndClearsWithoutARemoteRequest() = runTest(dispatcher) {
         val viewModel = createSearchViewModel(encrypted = true)
         conversations.conversation.value = AppResult.Success(preview())
@@ -2629,9 +2144,181 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertNull(viewModel.state.value.peerPresenceStatus)
     }
+
+    @Test
+    fun changedPeerKeyNeedsTheOtherPersonsNumberBeforeTheChatCanRepin() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val original = CryptoPlatform().ensureIdentity()
+        val replacement = CryptoPlatform().ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = original.publicKey, pendingKey = replacement.publicKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        val changed = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.state.value.security?.isKeyChangeDialogVisible == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange("not-the-number", changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+
+        // A directory update before the user confirms cannot accept the *new* candidate on the
+        // strength of the old dialog's number, even when the entered number matched that dialog.
+        val unexpected = CryptoPlatform().ensureIdentity()
+        keys.pendingKey = unexpected.publicKey
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange(changed, changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertNotEquals(changed, current)
+
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange(current, current))
+        advanceUntilIdle()
+        assertEquals(unexpected.publicKey, keys.pinnedKey)
+        assertNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun scanningAChangedKeyUsesTheSameComparisonAndTheDisplayedCandidate() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val original = CryptoPlatform().ensureIdentity()
+        val replacement = CryptoPlatform().ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = original.publicKey, pendingKey = replacement.publicKey)
+        val scanner = ManualQrCodeScanner()
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys, qrCodeScanner = scanner)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        val shown = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+
+        val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel", changedKeyNumber = shown)
+        viewModel.onAction(action)
+        scanner.deliver("https://example.invalid/$shown")
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+
+        viewModel.onAction(action)
+        val another = CryptoPlatform().ensureIdentity()
+        keys.pendingKey = another.publicKey
+        scanner.deliver(shown)
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+
+        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        viewModel.onAction(action.copy(changedKeyNumber = current))
+        scanner.deliver(current)
+        advanceUntilIdle()
+        assertEquals(another.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun firstEncryptedSendOpensVerificationAndDoesNotQueueUntilTheNumberIsCompared() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        val keys = FakeChatDeviceKeys(pinnedKey = peerKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.SendMessage("Keep this draft"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+
+        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isMismatch == true)
+        assertTrue(messages.sent.isEmpty())
+
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertTrue(messages.sent.isEmpty(), "verification never auto-sends the unverified draft")
+        viewModel.onAction(ChatAction.SendMessage("Keep this draft"))
+        advanceUntilIdle()
+        assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("Keep this draft")), messages.sent)
+    }
+
+    @Test
+    fun reportingAMismatchRevokesPriorTrustAndBlocksAnotherSend() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        val number = cryptoPlatform.safetyNumberOf(key)!!
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", number), trusted = true)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys(pinnedKey = key))
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.state.value.security?.isMismatch == true)
+        viewModel.onAction(ChatAction.SendMessage("do not send"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+    }
 }
 
-/** Local-only legacy E2EE route; never supplies an MLS identity or send approval. */
-internal class FakeChatDeviceKeys(private val encrypted: Boolean = true) : E2eeDeviceKeys {
+/** Local-only E2EE state for chat tests; optionally supplies a pinned and changed peer key. */
+private object NoQrCodeScanner : QrCodeScanner {
+    override val isAvailable: Boolean = false
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) {
+        error("The scanner is unavailable")
+    }
+}
+
+private class ManualQrCodeScanner : QrCodeScanner {
+    override val isAvailable: Boolean = true
+    private var pending: QrCodeScannerCallback? = null
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) {
+        pending = callback
+    }
+
+    fun deliver(code: String) {
+        val callback = requireNotNull(pending)
+        pending = null
+        callback.onCode(code)
+    }
+}
+
+internal class FakeChatDeviceKeys(
+    private val encrypted: Boolean = true,
+    var pinnedKey: String? = null,
+    var pendingKey: String? = null,
+) : E2eeDeviceKeys {
+    override suspend fun publishDeviceKey() = Unit
+    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? = pinnedKey
+    override suspend fun peerAccountOf(conversationId: ConversationId): UserId? = UserId("jane")
     override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = encrypted
+    override suspend fun pendingPeerKey(conversationId: ConversationId): String? = pendingKey
+    override suspend fun refreshPeerKey(conversationId: ConversationId): String? = pendingKey
+    override suspend fun acceptPeerKeyChange(conversationId: ConversationId, expectedPeerKey: String): String? {
+        if (pendingKey != expectedPeerKey) return null
+        pinnedKey = expectedPeerKey
+        pendingKey = null
+        return expectedPeerKey
+    }
 }

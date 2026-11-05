@@ -3,22 +3,19 @@
     Auto Backup and device-to-device transfer, for Android 12+ (ADR 0048 §2.5).
 
     `cloud-backup` is what leaves the device; `device-transfer` is what a new phone receives over
-    the cable. Both would otherwise copy E2EE identity keys and decrypted media without a protected
-    recovery protocol. The MLS installation ID and its wrapped SQLCipher key are separately stored
-    in noBackupFilesDir. Excluding them means a new Android installation cannot recover old MLS
-    history by login alone (ADR 0059). Push read cursors are not portable backup state.
+    the cable. Both would otherwise carry the E2EE identity key and the decrypted media, which would
+    make the password-sealed key backup beside the point: the key would simply arrive in the new
+    install, without the password.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="." />
         <exclude domain="file" path="." />
         <exclude domain="external" path="." />
-        <exclude domain="sharedpref" path="metochat.mls.push_read.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="." />
         <exclude domain="file" path="." />
         <exclude domain="external" path="." />
-        <exclude domain="sharedpref" path="metochat.mls.push_read.xml" />
     </device-transfer>
 </data-extraction-rules>

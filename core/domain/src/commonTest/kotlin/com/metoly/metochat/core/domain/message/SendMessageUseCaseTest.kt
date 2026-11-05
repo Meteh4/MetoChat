@@ -32,16 +32,13 @@ class SendMessageUseCaseTest {
     @Suppress("unused")
     private class RecordingMessageRepository : MessageRepository {
         val sent = mutableListOf<MessageDraft>()
-        var acceptsQueue = true
 
         override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = emptyFlow()
 
         override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?): Boolean {
-            if (!acceptsQueue) return false
+        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
             sent += draft
-            return true
         }
 
         override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
@@ -76,7 +73,7 @@ class SendMessageUseCaseTest {
             targetConversationId: ConversationId,
         ): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-        override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> =
+        override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
             AppResult.Success(emptyList())
 
         override suspend fun searchMessages(
@@ -100,13 +97,6 @@ class SendMessageUseCaseTest {
     fun textIsTrimmedBeforeSending() {
         assertEquals(AppResult.Success(Unit), sendMessage(conversationId, "  Hello \n"))
         assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), repository.sent)
-    }
-
-    @Test
-    fun ownerChangeBeforeQueueIsNotReportedAsAQueuedSend() {
-        repository.acceptsQueue = false
-        assertEquals(AppResult.Failure(MessageError.SessionExpired), sendMessage(conversationId, "Keep this draft"))
-        assertTrue(repository.sent.isEmpty())
     }
 
     @Test

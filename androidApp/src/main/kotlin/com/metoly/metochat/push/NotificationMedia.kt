@@ -9,25 +9,13 @@ import android.net.Uri
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.data.notification.AndroidPushSession
-import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
-import com.metoly.metochat.core.domain.notification.MlsPushPreview
-import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.media.MlsMediaPath
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.koin.mp.KoinPlatform
-
-/** A hash-named, locally decoded notification image. No key or filename enters OS extras. */
-internal class MlsNotificationPicture(val uri: Uri, val cacheName: String)
 
 /**
  * The pictures of a notification (ADR 0023): who wrote (a round avatar, or a lettered disc), and
@@ -84,76 +72,14 @@ internal class NotificationMedia(private val context: Context) {
      * the app's resources, or the photo / poster / uploaded sticker from the private bucket.
      */
     suspend fun picture(payload: PushPayload): Uri? {
-        // FCM never supplies an MLS decryption key. Do not open a legacy media path that an old
-        // worker mistakenly included in an otherwise MLS-labelled push.
-        if (payload.isMls) return null
         payload.stickerId?.let { return bundledSticker(it) }
         val path = payload.attachmentPath ?: return null
-        // Legacy wire IDs are provider-controlled. Never use one as a filesystem path segment.
-        val messageId = payload.messageId?.takeIf(SAFE_LEGACY_MESSAGE_ID::matches)
-            ?: path.hashCode().toString()
+        val messageId = payload.messageId ?: path.hashCode().toString()
         val name = "media_$messageId"
         NotificationImages.cached(context, name)?.let { return NotificationImages.uriFor(context, it) }
         val maxSize = if (payload.messageKind == "sticker") STICKER_PX else PICTURE_PX
         val bitmap = bucketImage(path, maxSize) ?: return null
         return NotificationImages.uriFor(context, NotificationImages.write(context, name, bitmap))
-    }
-
-    /** Only [preview] from the owner-bound native opener may supply a picture. FCM's
-     * attachment path, kind, name and caption are ignored; the Storage file remains ciphertext.
-     * Return a scaled PNG URI under the app's no-backup notification cache, never its key. */
-    suspend fun mlsPicture(
-        preview: MlsPushPreview.Preview.Media,
-        ownerId: String, conversationId: String, messageId: String, deliveryOrder: Long,
-    ): MlsNotificationPicture? {
-        if (deliveryOrder <= 0 || AndroidPushSession.currentOwnerIdOrNull() != ownerId) return null
-        val name = MlsNotificationCacheNames.forDelivery(ownerId, conversationId, messageId, deliveryOrder)
-        return try {
-            // Cross-module public properties cannot be smart-cast; capture stable nullable values.
-            val stickerId = preview.bundledStickerId
-            val picture = preview.picture
-            val bitmap = when {
-                stickerId != null -> BUNDLED_STICKERS[stickerId]
-                    ?.let { NotificationImages.vector(context, it, STICKER_PX) }
-                picture != null -> openedMlsBitmap(picture,
-                    if (preview.kind == MlsPushPreview.MediaKind.Sticker) STICKER_PX else PICTURE_PX)
-                else -> null
-            } ?: return null
-            currentCoroutineContext().ensureActive()
-            if (AndroidPushSession.currentOwnerIdOrNull() != ownerId) return null
-            val file = NotificationImages.write(context, name, bitmap)
-            if (AndroidPushSession.currentOwnerIdOrNull() != ownerId) {
-                NotificationImages.delete(context, name)
-                return null
-            }
-            MlsNotificationPicture(NotificationImages.uriFor(context, file), name)
-        } catch (cancelled: CancellationException) {
-            NotificationImages.delete(context, name)
-            throw cancelled
-        } catch (_: Exception) {
-            // Exceptions from native, Storage or bitmap decoders may include private data.
-            NotificationImages.delete(context, name)
-            log.w { "An MLS notification picture could not be opened; its text stays." }
-            null
-        }
-    }
-
-    /** The image must be a native-authenticated sealed raster reference, not a provider URL. */
-    private suspend fun openedMlsBitmap(source: MediaSource.Remote, maxSize: Int): Bitmap? {
-        if (MlsMediaPath.objectNameOrNull(source.path) == null || source.key == null ||
-            source.sizeBytes == null || source.sizeBytes !in 1..MAX_MLS_PICTURE_BYTES ||
-            source.fileExtension !in MLS_RASTER_EXTENSIONS
-        ) return null
-        val repository = KoinPlatform.getKoinOrNull()?.getOrNull<MediaRepository>() ?: return null
-        val copy = (repository.decryptedCopy(source) as? AppResult.Success)?.data ?: return null
-        return withContext(Dispatchers.IO) {
-            File(copy).takeIf { it.isFile && it.length() == source.sizeBytes }
-                ?.let { NotificationImages.decodeFile(it.path, maxSize) }
-        }
-    }
-
-    fun discardMlsPicture(name: String?) {
-        if (name != null) NotificationImages.delete(context, name)
     }
 
     private fun bundledSticker(id: String): Uri? {
@@ -198,14 +124,11 @@ internal class NotificationMedia(private val context: Context) {
         if (url.isNullOrBlank()) "letter_${name.hashCode()}" else "avatar_${url.hashCode()}"
 
     private companion object {
-        private val MLS_RASTER_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
-        private val SAFE_LEGACY_MESSAGE_ID = Regex("[A-Za-z0-9_-]{1,80}")
         const val AVATAR_PX = 192
         const val PICTURE_PX = 1280
         const val STICKER_PX = 512
         const val TIMEOUT_MILLIS = 3_000
         const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
-        const val MAX_MLS_PICTURE_BYTES = MessageLimits.MAX_FILE_BYTES
 
         /** The stickers shipped with the app, by the id a message carries (BundledStickers.kt). */
         val BUNDLED_STICKERS: Map<String, Int> = mapOf(

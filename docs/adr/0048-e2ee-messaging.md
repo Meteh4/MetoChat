@@ -1,6 +1,6 @@
 # ADR 0048: End-to-End Encrypted Messaging
 
-- **Status:** Historical E2EE v1 design. Legacy ciphertext reading remains; password backup, QR linking and manual chat comparison product flows were retired under ADR 0060. First-release MLS policy is ADR 0058; security sign-off pending.
+- **Status:** Accepted (first-contact hardening pending build/test validation; security sign-off pending)
 - **Date:** 2026-10-25, revised 2026-10-31 (first-contact trust boundary)
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
@@ -533,7 +533,7 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   real-world identity; the first-key comparison remains necessary.
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
-- **Multi-device E2EE (historical)**: ADR 0052 proposed explicit QR linking of a shared E2EE v1 identity. That client flow is retired (ADR 0060); the first-release MLS direction is ADR 0058 with independent installations. Neither the old password bundle nor MLS login restores old native MLS epochs (ADR 0059).
+- **Multi-device E2EE**: the current accepted direction is ADR 0052 (explicit QR linking that transfers the shared account identity inside a ciphertext-only relay). Linked installations can decrypt the account's encrypted history; revoking a login session cannot erase an identity-key copy already transferred. The independent-key/fan-out proposal in ADR 0051 is superseded, and key-backup restore remains distinct from device linking.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: group epoch keys/signatures use the separate design in ADR 0057. The direct-chat

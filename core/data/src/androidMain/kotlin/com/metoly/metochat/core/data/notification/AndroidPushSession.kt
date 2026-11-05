@@ -50,17 +50,17 @@ public object AndroidPushSession {
         val koin = KoinPlatform.getKoinOrNull() ?: return false.also { log.w { "Koin is not running" } }
         val owner = koin.get<LocalDataOwner>()
         val session = koin.get<SessionRepository>()
-        val ready = withTimeoutOrNull(timeout) {
-            val ownerReady = combine(owner.userId, session.authState) { userId, authState ->
+        var ready = false
+        withTimeoutOrNull(timeout) {
+            ready = combine(owner.userId, session.authState) { userId, authState ->
                 when {
-                    userId != null && authState is AuthState.SignedIn &&
-                        authState.user.id == userId -> true
+                    userId != null -> true
                     authState is AuthState.SignedOut -> false
                     else -> null
                 }
             }.filterNotNull().first()
-            ownerReady && koin.get<Auth>().awaitUsableToken()
-        } == true
+            if (ready) koin.get<Auth>().awaitUsableToken()
+        }
         if (!ready) log.w { "The signed-in account was not ready within $timeout (${describe(koin)})" }
         return ready
     }
@@ -72,22 +72,14 @@ public object AndroidPushSession {
     public suspend fun awaitSession(timeout: Duration): Boolean {
         val koin = KoinPlatform.getKoinOrNull() ?: return false.also { log.w { "Koin is not running" } }
         val session = koin.get<SessionRepository>()
-        val signedIn = withTimeoutOrNull(timeout) {
-            session.authState.first { it !is AuthState.Loading } is AuthState.SignedIn &&
-                koin.get<Auth>().awaitUsableToken()
-        } == true
+        var signedIn = false
+        withTimeoutOrNull(timeout) {
+            signedIn = session.authState.first { it !is AuthState.Loading } is AuthState.SignedIn
+            if (signedIn) koin.get<Auth>().awaitUsableToken()
+        }
         if (!signedIn) log.w { "No signed-in session within $timeout (${describe(koin)})" }
         return signedIn
     }
-
-    /** Only the published owner of this installation may accept account-scoped MLS push routing.
-     * During sign-out, account switch and session restore the answer is null (not the last owner). */
-    public fun currentOwnerIdOrNull(): String? = runCatching {
-        val koin = KoinPlatform.getKoinOrNull() ?: return@runCatching null
-        val ownerId = koin.get<LocalDataOwner>().userId.value ?: return@runCatching null
-        val signedInId = (koin.get<SessionRepository>().authState.value as? AuthState.SignedIn)?.user?.id
-        ownerId.takeIf { it == signedInId }
-    }.getOrNull()
 
     /**
      * `true` while the chat [conversationId] is on screen: the user is reading it, so a notification
@@ -100,22 +92,20 @@ public object AndroidPushSession {
     /**
      * Returns once the access token is accepted by the server. Nothing to wait for without a
      * session; an expired token that supabase-kt is already renewing is waited for, one nobody
-     * renews is refreshed here (which also restarts the automatic refresh). A failed or timed-out
-     * refresh is NOT a ready session; callers keep a generic alert or retry after recovery.
+     * renews is refreshed here (which also restarts the automatic refresh). A refresh that fails
+     * is left to the request: it reports the failure the way it always does.
      */
-    private suspend fun Auth.awaitUsableToken(): Boolean {
-        // A cold FCM/WorkManager process can publish an owner before Supabase restores its token.
-        val current = sessionStatus.first { it is SessionStatus.Authenticated } as SessionStatus.Authenticated
-        if (current.session.isUsable()) return true
+    private suspend fun Auth.awaitUsableToken() {
+        val current = sessionStatus.value
+        if (current !is SessionStatus.Authenticated || current.session.isUsable()) return
         if (!isAutoRefreshRunning) {
             log.i { "The access token expired while nothing was renewing it; refreshing the session" }
             suspendRunCatching { refreshCurrentSession() }
-                .onFailure { log.w { "Refreshing the expired session failed" } }
-        } else {
-            log.i { "The access token expired while the process slept; waiting for the refresh under way" }
-            sessionStatus.first { it !is SessionStatus.Authenticated || it.session.isUsable() }
+                .onFailure { log.w(it) { "Refreshing the expired session failed" } }
+            return
         }
-        return (sessionStatus.value as? SessionStatus.Authenticated)?.session?.isUsable() == true
+        log.i { "The access token expired while the process slept; waiting for the refresh under way" }
+        sessionStatus.first { it !is SessionStatus.Authenticated || it.session.isUsable() }
     }
 
     private fun UserSession.isUsable(): Boolean = expiresAt > Clock.System.now() + TOKEN_MARGIN

@@ -65,8 +65,6 @@
 
     <!-- The editable profile (ADR 0017): the photo, the sections and their glass sheets. -->
     <string name="profile_avatar_edit">Change profile photo</string>
-    <string name="profile_avatar_open">View profile photo</string>
-    <string name="profile_avatar_close">Close profile photo</string>
     <string name="profile_group_account">Account</string>
     <string name="profile_group_app">Settings</string>
     <string name="profile_section_details">Profile information</string>
@@ -239,11 +237,6 @@
     <string name="profile_devices_title">Devices</string>
     <string name="profile_devices_overview_title">YOUR SESSIONS</string>
     <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
-    <string name="profile_devices_lost_installation_title">Encrypted chat is not ready on this device</string>
-    <string name="profile_devices_lost_installation_body">Only if you know an entry below is an installation you lost or erased, sign out that one device. Activity does not prove it still has encryption keys. Do not sign out devices you still use. This does not restore old messages or instantly unlock the chat: a joined member must still publish a signed update.</string>
-    <string name="profile_devices_signed_in_at">Signed in: %1$s</string>
-    <string name="profile_devices_signed_in_unknown">unavailable</string>
-    <string name="profile_devices_lost_installation_confirm_body">Session signed in: %1$s. Sign out only if you recognize it as erased or lost. Other devices will stay signed in. This does not restore earlier messages or instantly unlock the encrypted chat.</string>
     <plurals name="profile_devices_overview_count">
         <item quantity="one">%1$d device</item>
         <item quantity="other">%1$d devices</item>
@@ -358,4 +351,58 @@
         <item quantity="one">%1$d account</item>
         <item quantity="other">%1$d accounts</item>
     </plurals>
+    <!-- E2EE key backup (ADR 0048) -->
+    <string name="profile_e2ee_backup_title">E2EE key backup</string>
+    <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
+    <string name="profile_e2ee_backup_password_label">Password</string>
+    <string name="profile_e2ee_backup_password_placeholder">At least 12 characters</string>
+    <string name="profile_e2ee_confirm_password_label">Confirm password</string>
+    <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
+    <string name="profile_e2ee_create_backup">Create backup</string>
+    <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
+    <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
+    <string name="profile_e2ee_restore_title">Restore encrypted keys</string>
+    <string name="profile_e2ee_restore_subtitle">Read your encrypted messages again after a reinstall or on a new device.</string>
+    <string name="profile_e2ee_restore_password_label">Backup password</string>
+    <string name="profile_e2ee_restore_action">Restore keys</string>
+    <string name="profile_e2ee_restore_wrong_password">That password does not open the backup.</string>
+    <string name="profile_e2ee_restore_no_backup">This account has no key backup yet.</string>
+    <string name="profile_e2ee_restore_success_toast">Keys restored</string>
+    <string name="profile_e2ee_backup_failed">The key backup could not be saved. Check your connection and try again.</string>
+    <string name="profile_e2ee_restore_failed">The keys could not be restored. Check your connection and try again.</string>
+    <string name="profile_e2ee_restore_warning">Restoring replaces the key this device uses now. Messages sealed for the current key will not open with the restored one.</string>
+    <string name="profile_e2ee_backup_state_backed_up">Backed up — recover your history on a new device</string>
+    <string name="profile_e2ee_backup_state_missing">Not backed up — a reinstall loses your history</string>
+    <string name="profile_e2ee_delete_backup_title">Delete key backup</string>
+    <string name="profile_e2ee_delete_backup_body">The backup is removed from your account. This device keeps its key and its messages, but a reinstall or a new device will no longer be able to read your encrypted history, and nobody — including MetoChat — can restore it.</string>
+    <string name="profile_e2ee_delete_backup_confirm">Delete backup</string>
+    <string name="profile_e2ee_delete_backup_cancel">Keep it</string>
+    <string name="profile_e2ee_delete_backup_deleted_toast">Key backup deleted</string>
+    <string name="profile_e2ee_delete_backup_failed_toast">The key backup could not be deleted. Check your connection and try again.</string>
+    <string name="profile_e2ee_backup_offline_warning">The backup is stored sealed, and only this password opens it — so it is only as strong as the password. Anyone who copies it can try passwords offline, without MetoChat or a rate limit, which is why a long one matters.</string>
+    <!-- E2EE device linking (ADR 0052) -->
+    <string name="profile_e2ee_link_device_title">Link a device</string>
+    <string name="profile_e2ee_link_device_subtitle">Share your encrypted message history with another device that you control.</string>
+    <string name="profile_e2ee_link_qr_instructions">On your signed-in phone, open Profile → Link a device and scan this code.</string>
+    <string name="profile_e2ee_link_scan_button">Scan a device code</string>
+    <string name="profile_e2ee_link_scan_prompt">Scan the QR code shown by another device already signed in to your account.</string>
+    <string name="profile_e2ee_link_confirm_title">Share your account key with this device?</string>
+    <string name="profile_e2ee_link_confirm_body">Only continue if you are linking a device you control. This sends the account key in encrypted form and gives that device access to your encrypted message history.</string>
+    <string name="profile_e2ee_link_confirm_button">Share account key</string>
+    <string name="profile_e2ee_link_waiting">Waiting for approval from your other device…</string>
+    <string name="profile_e2ee_link_expires">This code expires in three minutes and can be used once.</string>
+    <string name="profile_e2ee_link_security_warning">A linked device receives the account key and can read its encrypted message history. Signing it out cannot erase a key copy already transferred to that device.</string>
+    <string name="profile_e2ee_link_target_key_warning">Linking replaces this device’s temporary key. Messages already encrypted only for this key may become unreadable.</string>
+    <string name="profile_e2ee_link_preparing">Preparing a secure device link…</string>
+    <string name="profile_e2ee_link_authorizing">Encrypting and sending your account key…</string>
+    <string name="profile_e2ee_link_target_success">Device linked. This device can now read the account’s encrypted messages.</string>
+    <string name="profile_e2ee_link_source_success">Encrypted key sent. The other device will finish linking when it receives it.</string>
+    <string name="profile_e2ee_link_invalid_code">This is not a valid MetoChat device-link code. Try scanning again.</string>
+    <string name="profile_e2ee_link_expired">This link expired. Close this sheet and start again.</string>
+    <string name="profile_e2ee_link_failed">The device could not be linked. Check your connection and try again.</string>
+    <string name="profile_e2ee_link_scanner_unavailable">QR scanning is unavailable on this device.</string>
+    <string name="profile_e2ee_link_permission_denied">Camera access was denied. Allow camera access in system settings and try again.</string>
+    <string name="profile_e2ee_link_scan_title">Link a device</string>
+    <string name="profile_e2ee_link_scan_subtitle">Scan the code on the device you want to link</string>
+    <string name="profile_e2ee_link_scan_cancel">Cancel</string>
 </resources>

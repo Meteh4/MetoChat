@@ -37,8 +37,6 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
         lastMessage = lastMessagePreview(),
         unreadCount = unreadCount.coerceAtLeast(0),
         peerLastReadAt = peerLastReadAt,
-        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
-        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
         kind = kind,
         title = conversationTitle,
         participants = participants.map { participant ->
@@ -52,8 +50,6 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
                 role = ConversationRole.fromValue(participant.role),
                 lastReadAt = participant.lastReadAt,
                 joinedAt = participant.joinedAt,
-                mlsReadDeliveryOrder = participant.mlsReadDeliveryOrder,
-                mlsJoinDeliveryOrder = participant.mlsJoinDeliveryOrder,
             )
         },
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
@@ -72,10 +68,7 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         id = MessageId(id),
         senderId = UserId(senderId),
         kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
-        // A server cannot make an encrypted preview show an untrusted plaintext body, even if
-        // ciphertext/nonce is missing or it supplies both fields at once.
-        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM || lastMessageIsEncrypted) ""
-            else lastMessageBody.orEmpty(),
+        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM) "" else lastMessageBody.orEmpty(),
         sentAt = sentAt,
         attachmentCount = (lastMessageAttachmentCount ?: 0).coerceAtLeast(0),
         fileName = lastMessageFileName,

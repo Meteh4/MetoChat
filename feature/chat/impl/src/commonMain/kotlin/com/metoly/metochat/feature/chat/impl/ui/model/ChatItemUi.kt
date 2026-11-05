@@ -61,8 +61,6 @@ internal data class MessageItemUi(
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
     val groupReceipt: GroupReceiptUi? = null,
-    /** This device has no native MLS proof for this history row; actions are read-only. */
-    val isRecoveredArchive: Boolean = false,
 ) : ChatItemUi
 
 /**
@@ -92,12 +90,9 @@ internal data class GroupReaderUi(
 @Serializable
 internal data class GroupEventItemUi(
     override val key: String,
-    /** The bounded MLS PNG is removed before this serializable UI row is constructed. */
     val event: GroupMembershipEvent,
     val time: String,
     val isMine: Boolean,
-    /** Distinguishes an authenticated photo update from its null/removal event without bytes. */
-    val photoWasSet: Boolean = false,
 ) : ChatItemUi
 
 /** Heading above the first message of a day. */
@@ -236,11 +231,7 @@ internal sealed interface MessageBodyUi {
 
     /** Server-authored group activity; rendered as a centered, non-interactive timeline row. */
     @Serializable
-    data class System(
-        /** UI-only, photo bytes stripped before this serializable state is created. */
-        val event: GroupMembershipEvent,
-        val photoWasSet: Boolean = false,
-    ) : MessageBodyUi
+    data class System(val event: GroupMembershipEvent) : MessageBodyUi
 
     /** A message kind this app version cannot show. */
     @Serializable

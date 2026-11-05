@@ -18,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.push.PushHousekeeping
 import org.koin.android.ext.android.inject
 
 private const val LIGHT_WINDOW_BACKGROUND = 0xFFFBF8FF.toInt()
@@ -31,6 +32,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyInitialWindowAppearance(themePreferences.themePreference.value)
         super.onCreate(savedInstanceState)
+        // The panel follows the app from here on: an opened chat drops its notification (ADR 0023).
+        PushHousekeeping.start(this)
         // Only on a fresh launch: after recreation the same intent was already handled.
         // Re-read a share after process death; the inbox deduplicates activity recreations.
         if (savedInstanceState == null || intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {

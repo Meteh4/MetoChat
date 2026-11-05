@@ -56,12 +56,6 @@ internal class InAppNotificationDecider(
 
     private var isSettling = true
 
-    /** Server activity is only a workload hint: a native-authenticated message must still pass
-     * the freshness test below before it can be announced. Do not catch up decades of old chats
-     * on every read/signal when only a new message could produce a banner. */
-    internal fun mayHaveFreshMessage(lastActivityAt: Instant, now: Instant): Boolean =
-        now - lastActivityAt <= freshness
-
     /**
      * Forgets everything and makes the next [decide] call record a baseline instead of announcing
      * anything: called whenever the app comes forward or another account signs in, because what

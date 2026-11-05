@@ -11,7 +11,6 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /**
@@ -40,7 +39,6 @@ internal data class ForwardTargetUi(
     val memberCount: Int = 0,
     val avatarUrl: String? = null,
     val photoPath: String? = null,
-    @Transient val photoInline: String? = null,
     val isGroup: Boolean = false,
     val isArchived: Boolean = false,
 )

@@ -1,21 +1,11 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
-import org.gradle.api.tasks.Exec
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
 }
-
-// The JNI pair is generated outside Gradle. Check the actual ELF exports before APK packaging:
-// Kotlin alone can compile against a stale .so, then crash on first MLS use. This is a build
-// refusal, not a fallback to an older/unencrypted transport or an automatic vault reset.
-val verifyAndroidMlsNative = tasks.register<Exec>("verifyAndroidMlsNative") {
-    commandLine("python3", rootProject.file("scripts/verify-android-mls-native.py").absolutePath)
-}
-tasks.matching { it.name == "preBuild" || it.name.startsWith("pre") && it.name.endsWith("Build") }
-    .configureEach { dependsOn(verifyAndroidMlsNative) }
 
 kotlin {
     compilerOptions {
@@ -36,12 +26,9 @@ dependencies {
     // Home-screen widgets: Jetpack Glance AppWidget (ADR 0049). Android-only, so it is declared on
     // the app shell rather than in commonMain.
     implementation(libs.androidx.glance.appwidget)
-    // FCM may stop the process before a cold MLS catch-up or encrypted thumbnail finishes.
-    implementation(libs.androidx.work.runtime.ktx)
     // Logging: the push service reports what FCM delivered, so a missing notification can be traced
     // with `adb logcat` (R-*: logging uses Kermit, never println).
     implementation(libs.kermit)
-    testImplementation(kotlin("test"))
 }
 
 android {

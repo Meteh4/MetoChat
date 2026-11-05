@@ -14,8 +14,6 @@ import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_sessio
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_unknown
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_user_not_found
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_not_friends
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_encryption_unavailable
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_error_encryption_pending
 import org.jetbrains.compose.resources.StringResource
 
 internal fun FriendError.message(): StringResource = when (this) {
@@ -34,7 +32,5 @@ internal fun ConversationError.message(): StringResource = when (this) {
     ConversationError.NotFriends -> Res.string.create_chat_error_not_friends
     ConversationError.SessionExpired -> Res.string.contacts_error_session_expired
     ConversationError.Network -> Res.string.contacts_error_network
-    ConversationError.EncryptionUnavailable -> Res.string.create_chat_error_encryption_unavailable
-    ConversationError.EncryptionSetupPending -> Res.string.create_chat_error_encryption_pending
     ConversationError.Blocked, ConversationError.Unknown -> Res.string.contacts_error_unknown
 }

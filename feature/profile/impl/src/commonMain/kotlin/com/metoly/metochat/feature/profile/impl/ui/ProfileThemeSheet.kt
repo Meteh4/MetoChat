@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +35,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
-import com.metoly.metochat.core.designsystem.component.MetoRadioButtonDefaults
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -138,12 +137,9 @@ private fun ThemeOptionTile(
     MetoSettingTile(
         title = stringResource(option.labelResource()),
         icon = option.iconResource(),
-        tint = ProfileSectionColors.App,
-        titleColor = if (isSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.App)
-            else MaterialTheme.colorScheme.onSurface,
+        tint = MetoSettingColors.Appearance,
         supportingText = stringResource(option.descriptionResource()),
         selected = isSelected,
-        selectedColor = ProfileSectionColors.App,
         role = Role.RadioButton,
         modifier = Modifier
             .onGloballyPositioned { coordinates ->
@@ -176,16 +172,7 @@ private fun ThemeOptionTile(
                     ?: onSelect(option)
             }
         },
-        trailing = {
-            MetoRadioButton(
-                selected = isSelected,
-                onClick = null,
-                colors = MetoRadioButtonDefaults.colors(
-                    selectedColor = ProfileSectionColors.App,
-                    dotColor = ProfileSectionColors.onAccent(ProfileSectionColors.App),
-                ),
-            )
-        },
+        trailing = { MetoRadioButton(selected = isSelected, onClick = null) },
     )
 }
 

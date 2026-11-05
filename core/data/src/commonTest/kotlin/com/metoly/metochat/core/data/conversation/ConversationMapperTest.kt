@@ -63,26 +63,6 @@ class ConversationMapperTest {
     }
 
     @Test
-    fun directPeerMlsOrderSurvivesRoomWithoutTurningLegacyTimeIntoRelayOrder() {
-        val legacyRead = Instant.parse("2030-01-01T00:00:00Z")
-        val dto = ConversationPreviewDto(
-            conversationId = "direct-id", createdAt = Instant.parse("2026-10-10T09:00:00Z"),
-            peerId = "peer-id", peerUsername = "peer", peerLastReadAt = legacyRead,
-            peerMlsReadDeliveryOrder = 40, peerMlsJoinDeliveryOrder = 12,
-        )
-        val preview = dto.toDomain()
-        assertEquals(40L, preview.peerMlsReadDeliveryOrder)
-        assertEquals(12L, preview.peerMlsJoinDeliveryOrder)
-        assertEquals(legacyRead, preview.peerLastReadAt)
-        assertEquals(preview, preview.toEntity().toDomain())
-        val old = dto.copy(peerMlsReadDeliveryOrder = null, peerMlsJoinDeliveryOrder = null)
-            .toDomain().toEntity().toDomain()
-        assertNull(old.peerMlsReadDeliveryOrder)
-        assertNull(old.peerMlsJoinDeliveryOrder)
-        assertEquals(legacyRead, old.peerLastReadAt)
-    }
-
-    @Test
     fun pinnedPreviewSurvivesTheStoredCopy() {
         val pinnedAt = Instant.parse("2026-10-20T08:00:00Z")
         val dto = ConversationPreviewDto(
@@ -156,29 +136,6 @@ class ConversationMapperTest {
         )
 
         assertEquals(false, dto.toDomain().lastMessage?.mentionsMe)
-    }
-
-    @Test
-    fun anEncryptedPreviewNeverFallsBackToAnUntrustedBodyInTheServerOrRoomRow() {
-        val dto = ConversationPreviewDto(
-            conversationId = "sealed-chat",
-            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
-            lastMessageId = "message-id",
-            lastMessageSenderId = "peer-id",
-            lastMessageKind = "text",
-            lastMessageBody = "forged plaintext preview",
-            lastMessageIsEncrypted = true,
-            lastMessageCreatedAt = Instant.parse("2026-10-22T09:00:00Z"),
-            // A missing nonce is not permission to treat the body as authenticated plaintext.
-            lastMessageCiphertext = "unopenable-ciphertext",
-        )
-        val preview = dto.toDomain()
-
-        assertEquals("", preview.lastMessage?.text)
-        assertEquals("", preview.toEntity().lastMessageText)
-        val oldEntity = dto.copy(lastMessageIsEncrypted = false).toDomain().toEntity()
-            .copy(lastMessageIsEncrypted = true, lastMessageText = "stale body from an old client")
-        assertEquals("", oldEntity.toDomain().lastMessage?.text)
     }
 
     @Test

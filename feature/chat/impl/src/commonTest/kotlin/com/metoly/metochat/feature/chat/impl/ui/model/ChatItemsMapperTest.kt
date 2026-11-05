@@ -43,7 +43,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
-import kotlinx.serialization.json.Json
 
 class ChatItemsMapperTest {
 
@@ -69,8 +68,6 @@ class ChatItemsMapperTest {
         peerLastReadAt: Instant? = null,
         senderNames: Map<String, String> = emptyMap(),
         groupMembers: List<ConversationParticipant> = emptyList(),
-        peerMlsReadDeliveryOrder: Long? = null,
-        peerMlsJoinDeliveryOrder: Long? = null,
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -84,8 +81,6 @@ class ChatItemsMapperTest {
         timeZone = TimeZone.UTC,
         today = today,
         groupMembers = groupMembers,
-        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
-        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
     )
 
     @Test
@@ -157,25 +152,6 @@ class ChatItemsMapperTest {
         assertEquals("Sana", eventItem.event.memberName)
         assertTrue(eventItem.isMine)
         assertFalse(items.any { it is MessageItemUi })
-    }
-
-    @Test
-    fun groupPhotoEventCannotPersistPngInSerializableChatRows() {
-        val secret = "PRIVATE_PNG_BASE64_NOT_A_UI_VALUE"
-        val updated = message(1, "me", "2026-10-08T10:00:00Z").copy(
-            content = MessageContent.System(GroupMembershipEvent(
-                GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = secret,
-            )),
-        )
-        val row = build(listOf(updated)).filterIsInstance<GroupEventItemUi>().single()
-        assertTrue(row.photoWasSet)
-        assertNull(row.event.newPhoto)
-        assertFalse(Json.encodeToString(GroupEventItemUi.serializer(), row).contains(secret))
-        val removed = build(listOf(updated.copy(content = MessageContent.System(
-            GroupMembershipEvent(GroupMembershipEvent.Kind.PhotoChanged, "", ""),
-        )))).filterIsInstance<GroupEventItemUi>().single()
-        assertFalse(removed.photoWasSet)
-        assertNull(removed.event.newPhoto)
     }
 
     @Test
@@ -730,85 +706,5 @@ class ChatItemsMapperTest {
 
         assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
         assertEquals(listOf("Ben"), receiptOf(items, "id-1")?.notSeen?.map { it.name })
-    }
-
-    @Test
-    fun nativeGroupReceiptsUseCommitOrderEvenWhenWallClocksRunBackwards() {
-        val native = message(1, "me", "2026-10-08T10:03:00Z")
-            .copy(isNativeMls = true, mlsDeliveryOrder = 30)
-        val ann = member("ann", readAt = "2026-10-08T10:02:00Z")
-            .copy(mlsReadDeliveryOrder = 31, mlsJoinDeliveryOrder = 0)
-        val ben = member("ben", readAt = "2026-10-08T10:10:00Z")
-            .copy(mlsReadDeliveryOrder = 29, mlsJoinDeliveryOrder = 0)
-        val late = member("late", readAt = null, joinedAt = "2026-10-08T09:00:00Z")
-            .copy(mlsReadDeliveryOrder = 0, mlsJoinDeliveryOrder = 35)
-        val items = build(listOf(native), groupMembers = listOf(ann, ben, late))
-        assertEquals(listOf("Ann"), receiptOf(items, "id-1")?.seen?.map { it.name })
-        assertEquals(listOf("Ben"), receiptOf(items, "id-1")?.notSeen?.map { it.name })
-        assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
-
-        val allRead = build(listOf(native), groupMembers = listOf(ann,
-            ben.copy(mlsReadDeliveryOrder = 32), late))
-        assertEquals(MessageStatusUi.Seen, statusOf(allRead, "id-1"))
-        assertEquals(emptyList(), receiptOf(allRead, "id-1")?.notSeen?.map { it.name })
-    }
-
-    @Test
-    fun nativeReceiptsWithoutExactOrderOrFullCursorSnapshotNeverFallBackToLegacyTime() {
-        val native = message(1, "me", "2026-10-08T10:03:00Z")
-            .copy(isNativeMls = true, mlsDeliveryOrder = 30)
-        val peer = member("ann", readAt = "2026-10-08T10:10:00Z")
-            .copy(mlsReadDeliveryOrder = 31, mlsJoinDeliveryOrder = 0)
-        val legacyRead = Instant.parse("2026-10-08T10:20:00Z")
-        for ((message, members) in listOf(
-            native.copy(mlsDeliveryOrder = null) to listOf(peer),
-            native to listOf(peer.copy(mlsReadDeliveryOrder = null)),
-            native to listOf(peer.copy(mlsJoinDeliveryOrder = null)),
-        )) {
-            val items = build(listOf(message), peerLastReadAt = legacyRead, groupMembers = members)
-            assertNull(receiptOf(items, "id-1"))
-            assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
-        }
-        assertEquals(MessageStatusUi.Sent,
-            statusOf(build(listOf(native), peerLastReadAt = legacyRead), "id-1"),
-            "A direct native chat cannot use the legacy peer timestamp either")
-        val serialized = Json.encodeToString(Message.serializer(), native)
-        assertFalse(serialized.contains("mlsDeliveryOrder"))
-        assertFalse(serialized.contains("isNativeMls"))
-    }
-
-    @Test
-    fun directNativeReadFollowsRelayOrderNotAnInvertedLegacyTimestamp() {
-        val own = message(1, "me", "2026-10-08T10:03:00Z")
-            .copy(isNativeMls = true, mlsDeliveryOrder = 100)
-        val oldClock = Instant.parse("2026-10-08T09:00:00Z")
-        val seen = build(listOf(own), peerLastReadAt = oldClock,
-            peerMlsReadDeliveryOrder = 101, peerMlsJoinDeliveryOrder = 0)
-        assertEquals(MessageStatusUi.Seen, statusOf(seen, "id-1"))
-        assertNull(receiptOf(seen, "id-1"), "Direct chat has no group seen-by list")
-        assertEquals(MessageStatusUi.Sent, statusOf(build(listOf(own), peerLastReadAt =
-            Instant.parse("2030-01-01T00:00:00Z"), peerMlsReadDeliveryOrder = 99,
-            peerMlsJoinDeliveryOrder = 0), "id-1"))
-        assertEquals(MessageStatusUi.Seen, statusOf(build(
-            listOf(own.copy(isNativeMls = false, mlsDeliveryOrder = null)),
-            peerLastReadAt = Instant.parse("2030-01-01T00:00:00Z")), "id-1"),
-            "Legacy direct receipts retain their timestamp policy")
-    }
-
-    @Test
-    fun directNativeMissingOrderCursorOrPreJoinMessageCannotClaimSeen() {
-        val own = message(1, "me", "2026-10-08T10:03:00Z")
-            .copy(isNativeMls = true, mlsDeliveryOrder = 100)
-        val futureLegacy = Instant.parse("2030-01-01T00:00:00Z")
-        for ((message, read, join) in listOf(
-            Triple(own.copy(mlsDeliveryOrder = null), 101L, 0L),
-            Triple(own, null, 0L),
-            Triple(own, 101L, null),
-            Triple(own, 101L, -1L),
-            Triple(own, 101L, 100L),
-            Triple(own, 99L, 0L),
-        )) assertEquals(MessageStatusUi.Sent, statusOf(build(listOf(message),
-            peerLastReadAt = futureLegacy, peerMlsReadDeliveryOrder = read,
-            peerMlsJoinDeliveryOrder = join), "id-1"))
     }
 }

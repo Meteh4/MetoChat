@@ -19,15 +19,11 @@ internal class NotificationSummary(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
 
-    /** Draws the summary from the panel; [ownerId] excludes stale/unowned threads during MLS
-     * account reconciliation even if Android has not yet removed an old notification. */
-    @SuppressLint("MissingPermission") // An OS permission change between active query and notify is caught below.
-    fun update(badge: Int? = null, ownerId: String? = null) {
+    /** Draws the summary from the conversation notifications in the panel; [badge] is the account's unread count. */
+    @SuppressLint("MissingPermission") // Only called right after a conversation notification was posted.
+    fun update(badge: Int? = null) {
         val threads = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
             .filter { it.id == ConversationNotifications.ID_CONVERSATION && it.tag != null }
-            .filter { posted -> ownerId == null || ConversationThread.from(posted.notification)?.let {
-                it.isMls && it.mlsOwnerId == ownerId
-            } == true }
             .sortedByDescending { it.postTime }
         if (threads.size < 2) {
             manager.cancel(ID_SUMMARY)

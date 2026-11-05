@@ -18,9 +18,7 @@ import kotlinx.coroutines.flow.stateIn
 
 /**
  * The JDK has no connectivity callbacks, so desktop polls its network interfaces: online while a
- * non-loopback interface is up and has an address. Virtual/VPN adapters count too: a working
- * Supabase connection may use only one of those. This is a hint, not a request-level verdict.
- * Cheap (no traffic), checked every few seconds.
+ * non-loopback interface is up and has an address. Cheap (no traffic), checked every few seconds.
  */
 internal class JvmNetworkMonitor(scope: CoroutineScope) : NetworkMonitor {
 
@@ -38,6 +36,7 @@ internal class JvmNetworkMonitor(scope: CoroutineScope) : NetworkMonitor {
         NetworkInterface.getNetworkInterfaces()?.asSequence().orEmpty().any { networkInterface ->
             networkInterface.isUp &&
                 !networkInterface.isLoopback &&
+                !networkInterface.isVirtual &&
                 networkInterface.inetAddresses.hasMoreElements()
         }
     } catch (_: SocketException) {

@@ -9,7 +9,6 @@ import com.metoly.metochat.core.data.common.logBlockedRefusal
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.message.MessageError
-import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.media.StorageRejectedException
 
 /**
@@ -18,7 +17,6 @@ import com.metoly.metochat.core.network.media.StorageRejectedException
  */
 internal fun Throwable.toMessageError(): MessageError = when (this) {
     is MessagePreparationException -> error
-    is LegacyContentDisabledException -> MessageError.EncryptionFailed
     is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
         StorageRejectedException.Reason.UnsupportedType -> MessageError.UnsupportedFile
@@ -38,9 +36,7 @@ internal fun RemoteFailure.toMessageError(): MessageError = when (this) {
     is RemoteFailure.Domain -> when (code) {
         RemoteErrorCodes.CONVERSATION_NOT_FOUND,
         RemoteErrorCodes.E2EE_CONVERSATION_NOT_FOUND,
-        RemoteErrorCodes.MLS_CONVERSATION_NOT_FOUND,
         -> MessageError.ConversationNotFound
-        RemoteErrorCodes.MLS_REQUIRED -> MessageError.EncryptionFailed
         RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
         RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
         RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked

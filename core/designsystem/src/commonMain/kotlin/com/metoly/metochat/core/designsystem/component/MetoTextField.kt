@@ -13,14 +13,11 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import org.jetbrains.compose.resources.DrawableResource
@@ -34,10 +31,6 @@ import org.jetbrains.compose.resources.painterResource
  * @param lineLimits [TextFieldLineLimits.SingleLine] by default; [TextFieldLineLimits.MultiLine]
  *   makes the field grow with its text between the given line counts, with Enter inserting a line
  *   break instead of acting.
- * @param focusedColor Optional section accent for the focus glow; `null` keeps the standard
- *   theme appearance. Error styling always takes precedence.
- * @param focusedContentColor Contrast-safe shade of [focusedColor] for the outline, small label,
- *   caret and icons. Defaults to [focusedColor] for callers whose accent is already readable.
  */
 @Composable
 public fun MetoTextField(
@@ -53,16 +46,12 @@ public fun MetoTextField(
     onKeyboardAction: KeyboardActionHandler? = null,
     inputTransformation: InputTransformation? = null,
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
-    focusedColor: Color? = null,
-    focusedContentColor: Color? = focusedColor,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.large
     val isError = errorText != null
-    val glow = rememberFieldGlowModifier(
-        interactionSource = interactionSource, shape = shape, isError = isError, focusedColor = focusedColor,
-    )
+    val glow = rememberFieldGlowModifier(interactionSource = interactionSource, shape = shape, isError = isError)
 
     Column(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -82,23 +71,7 @@ public fun MetoTextField(
             lineLimits = lineLimits,
             shape = shape,
             interactionSource = interactionSource,
-            colors = metoOutlinedFieldColors(focusedContentColor),
         )
         MetoFieldSupportingText(errorText = errorText, supportingText = supportingText)
     }
 }
-
-/** Keep Material defaults unless a destination supplies a readable focus foreground. */
-@Composable
-internal fun metoOutlinedFieldColors(focusedContentColor: Color?): TextFieldColors =
-    if (focusedContentColor == null) {
-        OutlinedTextFieldDefaults.colors()
-    } else {
-        OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = focusedContentColor,
-            focusedLabelColor = focusedContentColor,
-            focusedLeadingIconColor = focusedContentColor,
-            focusedTrailingIconColor = focusedContentColor,
-            cursorColor = focusedContentColor,
-        )
-    }

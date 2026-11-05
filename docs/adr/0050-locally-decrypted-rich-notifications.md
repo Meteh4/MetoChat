@@ -140,10 +140,9 @@ Room, request one normal refresh and open one row — never send, edit, delete o
 - **R-PUSH-1.** Plaintext never goes to the server. No new RPC, no new Edge Function field, no
   analytics event and no log line contains the opened text. The only place it exists is the
   `String` returned to the notification poster.
-- **R-PUSH-2 (original text-only scope).** Opened message words are not app-persisted in Room,
-  a plaintext file, `PendingIntent`/custom thread `Bundle` extras, or a shortcut; sign-out and
-  dismissal keep the existing `PushHousekeeping` / `ConversationNotifications.cancelAll`
-  behaviour. See the limited MLS raster-cache follow-up below and current `PROJECT_RULES.md`.
+- **R-PUSH-2.** Plaintext is never persisted. It is not written back to Room, to a file, to a
+  `PendingIntent` extra, to a shortcut or to a `Bundle`; sign-out and dismissal keep the existing
+  `PushHousekeeping` / `ConversationNotifications.cancelAll` behaviour.
 - **R-PUSH-3.** `preview_enabled` is honoured **twice**: the server builds a generic push when it
   is off, and the device refuses to replace that line unless the preference was **confirmed by the
   server in this process**. Unconfirmed defaults, failures and timeouts all mean off.
@@ -160,14 +159,6 @@ Room, request one normal refresh and open one row — never send, edit, delete o
 
 The lock-screen visibility of the resulting text is still the user's OS + in-app
 "show previews" choice; the app does not add a second, weaker gate.
-
-**2026-11-04 MLS group/media follow-up:** The original phase-1 non-goals above describe the
-legacy direct-chat rollout, not today's MLS group support. `PROJECT_RULES.md` R-PUSH-2 now
-explicitly limits Android's native-authenticated photo/album/poster/sticker preview to an
-owner-scoped, backup-excluded temporary media cache and notification PNG; opened text/title,
-media keys and provider data still cannot be app-persisted. An app-initiated read/dismissal
-deletes the PNG; OS-dismissed leftovers are pruned. The generic APNs background notification
-has **no** native text or visual preview without a separately reviewed iOS vault/NSE design.
 
 ## 6. Deploying `send-push` (the first requested step)
 

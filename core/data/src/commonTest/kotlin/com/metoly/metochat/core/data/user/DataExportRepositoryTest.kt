@@ -81,7 +81,7 @@ class DataExportRepositoryTest {
     }
 
     @Test
-    fun `requestExport enqueues job and updates latestJob after nudging worker`() = runTest {
+    fun `requestExport enqueues job, nudges worker, and updates latestJob`() = runTest {
         val owner = FakeDataOwner("user-1")
         val remote = FakeDataExportUserRemoteDataSource()
         val files = FakeLocalFileStore()
@@ -106,7 +106,7 @@ class DataExportRepositoryTest {
     }
 
     @Test
-    fun `downloadExportArchive streams zip and quantizes progress and reuses cached file`() = runTest {
+    fun `downloadExportArchive streams zip to exportsDirectory, quantizes progress, and reuses cached file`() = runTest {
         val owner = FakeDataOwner("user-1")
         val remote = FakeDataExportUserRemoteDataSource()
         remote.chunkCount = 500

@@ -21,10 +21,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,16 +43,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
-import com.metoly.metochat.core.designsystem.component.MetoEmptyStateVariant
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
-import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
-import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -79,14 +78,12 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_de
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_cancel
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_back
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_offline_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_headline
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_offline_body
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_offline_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_clear
@@ -133,11 +130,6 @@ internal fun ConversationsDestination(
     val archivedUnreadCount by viewModel.archivedUnreadCount.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onAction(ConversationsAction.Resumed)
-        onPauseOrDispose { }
-    }
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
@@ -205,8 +197,6 @@ internal fun ConversationsScreen(
     LaunchedEffect(state.isSearchOpen) {
         if (state.isSearchOpen) searchFocus.requestFocus()
     }
-    // The welcome and the FAB agree on the same known-empty All-list condition.
-    val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
         modifier = modifier,
         // The glass chrome floats over the list instead of filling the top bar slot: glass blurs
@@ -259,11 +249,9 @@ internal fun ConversationsScreen(
                             },
                             modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                         )
-                        showWelcomeEmpty -> EmptyConversations(
+                        !state.isLoading && state.conversations.isEmpty() -> EmptyConversations(
                             onCreateChatClick = onCreateChatClick,
-                            modifier = Modifier.fillMaxSize().padding(contentPadding),
-                        )
-                        !state.isLoading && state.conversations.isEmpty() -> OfflineConversations(
+                            onAddFriendClick = onAddFriendClick,
                             modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                         )
                         else -> ConversationList(
@@ -300,7 +288,7 @@ internal fun ConversationsScreen(
                         onAddFriendClick = onAddFriendClick,
                         modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { size -> topBarHeight = size.height },
                     )
-                    if (!showWelcomeEmpty) MetoGlassFab(
+                    MetoGlassFab(
                         onClick = onCreateChatClick,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -340,29 +328,22 @@ internal fun ConversationsScreen(
     }
 }
 
-/** First-use All list: one clear action; Add friend remains in the top chrome. */
+/** No chats yet: says what to do next instead of only that the list is empty. */
 @Composable
-private fun EmptyConversations(onCreateChatClick: () -> Unit, modifier: Modifier = Modifier) {
-    MetoEmptyState(
-        icon = null,
-        title = stringResource(Res.string.conversations_empty_headline),
-        body = stringResource(Res.string.conversations_empty_body),
-        modifier = modifier,
-        variant = MetoEmptyStateVariant.Welcome,
-        action = {
-            MetoPrimaryButton(text = stringResource(Res.string.conversations_action_create_chat), onClick = onCreateChatClick)
-        },
-    )
-}
-
-/** No local chats while offline is not evidence that the account has no chats. */
-@Composable
-private fun OfflineConversations(modifier: Modifier = Modifier) {
+private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: () -> Unit, modifier: Modifier = Modifier) {
     MetoEmptyState(
         icon = MetoIcons.ChatBubble,
-        title = stringResource(Res.string.conversations_empty_offline_title),
-        body = stringResource(Res.string.conversations_empty_offline_body),
+        title = stringResource(Res.string.conversations_empty),
+        body = stringResource(Res.string.conversations_empty_body),
         modifier = modifier,
+        action = {
+            FilledTonalButton(onClick = onCreateChatClick) {
+                Text(stringResource(Res.string.conversations_action_create_chat))
+            }
+            TextButton(onClick = onAddFriendClick) {
+                Text(stringResource(Res.string.conversations_action_add_friend))
+            }
+        },
     )
 }
 
@@ -381,7 +362,9 @@ private fun EmptyArchive(isKnown: Boolean, onBackToChats: () -> Unit, modifier: 
         ),
         modifier = modifier,
         action = {
-            MetoSecondaryButton(text = stringResource(Res.string.conversations_empty_archive_back), onClick = onBackToChats)
+            TextButton(onClick = onBackToChats) {
+                Text(stringResource(Res.string.conversations_empty_archive_back))
+            }
         },
     )
 }
@@ -400,7 +383,9 @@ private fun SearchFailedConversations(onRetry: () -> Unit, modifier: Modifier = 
         modifier = modifier,
         tint = MaterialTheme.colorScheme.error,
         action = {
-            MetoSecondaryButton(text = stringResource(Res.string.conversations_search_failed_retry), onClick = onRetry)
+            FilledTonalButton(onClick = onRetry) {
+                Text(stringResource(Res.string.conversations_search_failed_retry))
+            }
         },
     )
 }
@@ -429,7 +414,9 @@ private fun NoMatchingConversations(
         ),
         modifier = modifier,
         action = {
-            MetoSecondaryButton(text = stringResource(Res.string.conversations_empty_search_clear), onClick = onClear)
+            TextButton(onClick = onClear) {
+                Text(stringResource(Res.string.conversations_empty_search_clear))
+            }
         },
     )
 }
@@ -521,22 +508,19 @@ private fun ConversationList(
 internal fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
-    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending -> Res.string.conversations_error_unknown
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
 }
 
 /** A pin that could not be stored is its own news, not a failed list load. */
 internal fun ConversationError.pinMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
-    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending ->
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.conversations_pin_failed
 }
 
 /** An archive that could not be stored is its own news too (ADR 0033). */
 internal fun ConversationError.archiveMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown,
-    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending ->
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.conversations_archive_failed
 }

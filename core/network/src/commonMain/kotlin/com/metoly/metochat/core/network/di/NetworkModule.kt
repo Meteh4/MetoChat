@@ -8,31 +8,13 @@ import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSourc
 import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteDataSource
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.DeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsConversationCreationRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsGroupAdditionRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsHistoryBackupRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsHistoryBackupRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsGroupRemovalRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsGroupSelfLeaveRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupAdditionRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupRemovalRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupSelfLeaveRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsGroupRoleRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsInitialWelcomeRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsKeyPackageRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsApplicationRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsConversationCreationRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsEpochCommitRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsInitialWelcomeRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.MlsRoutingRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsRoutingRemoteDataSource
-import com.metoly.metochat.core.network.e2ee.SupabaseMlsKeyPackageRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseGroupKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseKeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.firebaseAndroidConfigFromBuildConfig
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
@@ -46,9 +28,7 @@ import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseMessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseTypingRemoteDataSource
 import com.metoly.metochat.core.network.message.TypingRemoteDataSource
-import com.metoly.metochat.core.network.notification.MlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.notification.NotificationRemoteDataSource
-import com.metoly.metochat.core.network.notification.SupabaseMlsPushConversationPolicyRemoteDataSource
 import com.metoly.metochat.core.network.notification.SupabaseNotificationRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
@@ -83,19 +63,8 @@ public val networkModule: Module = module {
     // E2EE directory, encrypted link relay and password backup (ADR 0048/0052).
     singleOf(::SupabaseDeviceKeyRemoteDataSource) { bind<DeviceKeyRemoteDataSource>() }
     singleOf(::SupabaseGroupKeyRemoteDataSource) { bind<GroupKeyRemoteDataSource>() }
-    // MLS directory and opaque message relay are transport only. The shipping message repository
-    // must not consume them before native trust, transactional ratchet/outbox and receive exist.
-    singleOf(::SupabaseMlsKeyPackageRemoteDataSource) { bind<MlsKeyPackageRemoteDataSource>() }
-    singleOf(::SupabaseMlsConversationCreationRemoteDataSource) { bind<MlsConversationCreationRemoteDataSource>() }
-    singleOf(::SupabaseMlsInitialWelcomeRemoteDataSource) { bind<MlsInitialWelcomeRemoteDataSource>() }
-    singleOf(::SupabaseMlsEpochCommitRemoteDataSource) { bind<MlsEpochCommitRemoteDataSource>() }
-    singleOf(::SupabaseMlsGroupRemovalRemoteDataSource) { bind<MlsGroupRemovalRemoteDataSource>() }
-    singleOf(::SupabaseMlsGroupSelfLeaveRemoteDataSource) { bind<MlsGroupSelfLeaveRemoteDataSource>() }
-    singleOf(::SupabaseMlsGroupAdditionRemoteDataSource) { bind<MlsGroupAdditionRemoteDataSource>() }
-    singleOf(::SupabaseMlsGroupRoleRemoteDataSource) { bind<MlsGroupRoleRemoteDataSource>() }
-    singleOf(::SupabaseMlsApplicationRemoteDataSource) { bind<MlsApplicationRemoteDataSource>() }
-    singleOf(::SupabaseMlsHistoryBackupRemoteDataSource) { bind<MlsHistoryBackupRemoteDataSource>() }
-    singleOf(::SupabaseMlsRoutingRemoteDataSource) { bind<MlsRoutingRemoteDataSource>() }
+    singleOf(::SupabaseDeviceLinkRemoteDataSource) { bind<DeviceLinkRemoteDataSource>() }
+    singleOf(::SupabaseKeyBackupRemoteDataSource) { bind<KeyBackupRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseDeviceSessionRemoteDataSource) { bind<DeviceSessionRemoteDataSource>() }
@@ -107,9 +76,6 @@ public val networkModule: Module = module {
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
     singleOf(::SupabaseMediaRemoteDataSource) { bind<MediaRemoteDataSource>() }
     singleOf(::SupabaseNotificationRemoteDataSource) { bind<NotificationRemoteDataSource>() }
-    singleOf(::SupabaseMlsPushConversationPolicyRemoteDataSource) {
-        bind<MlsPushConversationPolicyRemoteDataSource>()
-    }
     singleOf(::SupabaseStickerLibraryBackupRemoteDataSource) { bind<StickerLibraryBackupRemoteDataSource>() }
     single<GeocodingRemoteDataSource> { NominatimGeocodingRemoteDataSource() }
 }

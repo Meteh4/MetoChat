@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -67,12 +68,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
-import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
-import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
-import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
-import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -87,12 +84,9 @@ import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
-import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
-import com.metoly.metochat.core.model.message.HistoryErasureStatus
-import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -141,22 +135,14 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
 import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_confirmed
-import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_pending
-import com.metoly.metochat.feature.chat.impl.resources.chat_backup_erase_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
-import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_confirm
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_failure
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_saved
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_session_changed
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_too_large
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_warning_title
-import com.metoly.metochat.feature.chat.impl.resources.chat_export_write_failure
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -169,11 +155,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_waiting
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_review_devices
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_rejoin_notice
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_empty_on_device
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_recovered_read_only
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
@@ -194,22 +175,14 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_imported
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
-import com.metoly.metochat.feature.chat.impl.resources.chat_timeline_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_unread_badge_overflow
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
-import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
-import io.github.vinceglb.filekit.dialogs.compose.rememberFileSaverLauncher
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
-import io.github.vinceglb.filekit.write
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
@@ -239,8 +212,6 @@ internal class ChatNavigation(
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
     val onOpenGroup: () -> Unit,
-    /** Review one lost installation without ever signing out all other devices by default. */
-    val onReviewDevices: () -> Unit = {},
     /** Pick the conversation to forward a message into (ADR 0005 §8). */
     val onForwardMessage: (sourceMessageId: String) -> Unit = {},
 )
@@ -264,44 +235,6 @@ internal fun ChatDestination(
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
-    var showExportWarning by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.isNativeMls) { if (!state.isNativeMls) showExportWarning = false }
-    // Unlike the DSAR ZIP save helper, this picker runs BEFORE any plaintext is produced. An OS
-    // cancel leaves no export bytes or app-cache file. Only the selected destination is written.
-    val saveLocalTranscript = rememberFileSaverLauncher(
-        dialogSettings = FileKitDialogSettings.createDefault(),
-        onError = {
-            scope.launch { toastState.show(getString(Res.string.chat_export_failure), MetoToastKind.Error) }
-        },
-    ) { destination ->
-        if (destination != null) scope.launch {
-            when (val result = viewModel.exportLocalMlsTranscript()) {
-                is AppResult.Success -> {
-                    val bytes = result.data.encodeToByteArray()
-                    try {
-                        withContext(Dispatchers.IO) { destination.write(bytes) }
-                        toastState.show(getString(Res.string.chat_export_saved), MetoToastKind.Success)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        // A provider might have written part of the chosen file before failing.
-                        // Never imply that partial plaintext has been erased; don't log its path.
-                        toastState.show(getString(Res.string.chat_export_write_failure), MetoToastKind.Error)
-                    } finally {
-                        bytes.fill(0) // best-effort; the immutable String itself is not retained
-                    }
-                }
-                is AppResult.Failure -> {
-                    val label = when (result.error) {
-                        LocalChatExportError.Unavailable -> Res.string.chat_export_failure
-                        LocalChatExportError.TooLarge -> Res.string.chat_export_too_large
-                        LocalChatExportError.SessionChanged -> Res.string.chat_export_session_changed
-                    }
-                    toastState.show(getString(label), MetoToastKind.Error)
-                }
-            }
-        }
-    }
     var stickerImportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pickers = rememberAttachmentPickers { picked, source ->
         when (source) {
@@ -378,13 +311,6 @@ internal fun ChatDestination(
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
             }
-            is ChatEffect.ShowMessageError -> scope.launch {
-                val host = if (state.mediaEditor != null) mediaToastState else toastState
-                val kind = if (effect.error == MessageError.ArchiveErasurePending) {
-                    MetoToastKind.Info // Local hide succeeded; only backup erasure is pending.
-                } else MetoToastKind.Error
-                host.show(messageErrorText(effect.error), kind)
-            }
             // Every other effect reports a failure.
             else -> scope.launch {
                 val host = if (state.mediaEditor != null) mediaToastState else toastState
@@ -421,34 +347,11 @@ internal fun ChatDestination(
             },
             requestMicrophone = requestMicrophone,
             onAction = onAction,
-            onComposerSend = viewModel::sendFromComposer,
             navigation = navigation,
             composerState = composerState,
             composerFocus = composerFocus,
             stickerSheetState = stickerSheetState,
-            onExportLocal = { showExportWarning = true },
         )
-        if (showExportWarning && state.isNativeMls) {
-            MetoAlertDialog(
-                onDismissRequest = { showExportWarning = false },
-                title = stringResource(Res.string.chat_export_warning_title),
-                body = stringResource(Res.string.chat_export_warning),
-                icon = MetoIcons.Download,
-                confirm = MetoDialogAction(
-                    text = stringResource(Res.string.chat_export_confirm),
-                    onClick = {
-                        showExportWarning = false
-                        saveLocalTranscript.launch(
-                            suggestedName = "MetoChat-local-chat", defaultExtension = "txt",
-                        )
-                    },
-                ),
-                dismiss = MetoDialogAction(
-                    text = stringResource(Res.string.chat_dialog_cancel),
-                    onClick = { showExportWarning = false },
-                ),
-            )
-        }
     }
 }
 
@@ -474,15 +377,12 @@ internal fun ChatScreen(
     requestMicrophone: () -> Unit,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
-    /** Returns false if validation, account ownership or encryption readiness refused the queue. */
-    onComposerSend: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     followState: MessageListFollowState = rememberMessageListFollowState(),
     composerState: TextFieldState = rememberTextFieldState(),
     composerFocus: FocusRequester = remember { FocusRequester() },
     stickerSheetState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
-    onExportLocal: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -615,13 +515,10 @@ internal fun ChatScreen(
         )
     }
     val selectedDeletableKeys = remember(selectedMessages) {
-        selectedMessages.filter { !it.isRecoveredArchive &&
-            (it.messageId != null || it.status == MessageStatusUi.Failed) }.map { it.key }
+        selectedMessages.filter { it.messageId != null || it.status == MessageStatusUi.Failed }.map { it.key }
     }
     val canDeleteSelected = selectedMessages.isNotEmpty() && selectedDeletableKeys.size == selectedMessages.size
-    val starCandidates = remember(selectedMessages) {
-        selectedMessages.filter { it.messageId != null && !it.isRecoveredArchive }
-    }
+    val starCandidates = remember(selectedMessages) { selectedMessages.filter { it.messageId != null } }
     val canStarSelected = selectedMessages.isNotEmpty() && starCandidates.size == selectedMessages.size
     val areAllSelectedStarred = canStarSelected && starCandidates.all { it.isStarred }
     val selectedCopyText = remember(selectedMessages) {
@@ -665,17 +562,13 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    // Preserve the draft if encryption has not come up; native preparation rechecks the
-    // owner-bound signed MLS tree and relay state. No QR/code approval belongs in the composer.
-    val encryptionUnavailable = state.isEncryptionUnavailableForSend()
-    val composerActions = remember(onAction, onComposerSend, requestMicrophone, playback, haptics,
-        pickers, navigation, encryptionUnavailable) {
+    val needsPeerVerification = (state.isEncrypted || state.security != null) && state.peer?.isGroup != true &&
+        state.security?.isVerified != true
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, needsPeerVerification) {
         ComposerActions(
             onSend = { text ->
-                onComposerSend?.invoke(text) ?: run {
-                    onAction(ChatAction.SendMessage(text))
-                    !encryptionUnavailable
-                }
+                onAction(ChatAction.SendMessage(text))
+                !needsPeerVerification
             },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
@@ -760,51 +653,6 @@ internal fun ChatScreen(
                     .imePadding(),
             ) {
                 OfflineBanner(isOffline = state.isOffline)
-                // Read again from native hidden history + server tombstones after reopening.
-                // Never turn a local mask or an offline cached answer into remote confirmation.
-                val erasureText = when (state.historyErasureStatus) {
-                    HistoryErasureStatus.NotApplicable -> null
-                    HistoryErasureStatus.Pending -> Res.string.chat_backup_erase_pending
-                    HistoryErasureStatus.ServerConfirmed -> Res.string.chat_backup_erase_confirmed
-                    HistoryErasureStatus.Unavailable -> Res.string.chat_backup_erase_unavailable
-                }
-                if (erasureText != null) {
-                    Text(
-                        text = stringResource(erasureText),
-                        modifier = Modifier.fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                // A fresh installation may know this MLS conversation but not its signed tree.
-                // Do not turn a server roster or an inaccessible ciphertext into a ready cipher.
-                if (state.shouldOfferLostDeviceReview()) {
-                    Column(modifier = Modifier.fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(text = stringResource(Res.string.chat_mls_rejoin_notice),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium)
-                        MetoSecondaryButton(
-                            text = stringResource(Res.string.chat_mls_review_devices),
-                            onClick = navigation.onReviewDevices,
-                        )
-                    }
-                }
-                if (state.hasRecoveredHistory) {
-                    Text(
-                        text = stringResource(Res.string.chat_mls_recovered_read_only),
-                        modifier = Modifier.fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                        textAlign = TextAlign.Center,
-                    )
-                }
                 // Where the chat is, when it is not in the chat list (ADR 0033): a new message does
                 // not bring an archived chat back, so the way out stays in sight.
                 ArchivedChatBanner(
@@ -838,15 +686,6 @@ internal fun ChatScreen(
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
                             state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
-                            state.items.isEmpty() && state.timelineError != null -> CenteredMessage(
-                                stringResource(when {
-                                    state.timelineError == MessageError.Network -> Res.string.chat_error_network
-                                    state.timelineError == MessageError.SessionExpired -> Res.string.chat_error_session_expired
-                                    state.isNativeMls && state.timelineError == MessageError.DecryptionFailed ->
-                                        Res.string.chat_mls_device_waiting
-                                    else -> Res.string.chat_timeline_unavailable
-                                }),
-                            )
                             state.isLoading -> MessageListPlaceholder(
                                 topInset = topBarInset,
                                 bottomInset = composerInset,
@@ -878,10 +717,7 @@ internal fun ChatScreen(
                                     )
                                 }
                                 if (state.items.isEmpty() && !state.isPeerTyping) {
-                                    CenteredMessage(stringResource(
-                                        if (state.isNativeMls) Res.string.chat_mls_empty_on_device
-                                        else Res.string.chat_empty,
-                                    ))
+                                    CenteredMessage(stringResource(Res.string.chat_empty))
                                 }
                             }
                         }
@@ -928,8 +764,10 @@ internal fun ChatScreen(
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
-                                isNativeMls = state.isNativeMls,
-                                onExportLocal = if (state.isNativeMls) onExportLocal else null,
+                                isVerified = state.security?.isVerified == true,
+                                onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
+                                    { onAction(ChatAction.OpenSecurityDialog) }
+                                } else null,
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -1024,7 +862,7 @@ internal fun ChatScreen(
                 canEditVideos = state.canEditVideos,
                 canCompressVideos = state.canCompressVideos,
                 captionState = composerState,
-                requiresPeerVerification = false, // Encryption failures are reported by the repository; no code sheet.
+                requiresPeerVerification = needsPeerVerification,
                 toastState = mediaToastState,
                 onAction = onAction,
                 onAddMore = pickers.pickMedia,
@@ -1057,7 +895,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                if (!encryptionUnavailable) isPollSheetOpen = false
+                if (!needsPeerVerification) isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
@@ -1119,6 +957,53 @@ internal fun ChatScreen(
             onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
         )
+    }
+    // The native camera sheet lives outside Compose: resolve its copy before opening either
+    // safety-number dialog, and carry the number shown when the scan started for key changes.
+    val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
+    val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
+    val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
+    val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+    val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
+        { changedKeyNumber: String? ->
+            onAction(
+                ChatAction.ScanSafetyNumber(
+                    accentArgb = accentArgb,
+                    title = scanTitle,
+                    subtitle = scanSubtitle,
+                    cancelLabel = scanCancel,
+                    changedKeyNumber = changedKeyNumber,
+                ),
+            )
+        }
+    }
+    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
+        // A first-use number is only marked verified after the other screen was compared.
+        SafetyNumberVerificationDialog(
+            safetyNumber = security.safetyNumber,
+            isMismatch = security.isMismatch,
+            isVerified = security.isVerified,
+            onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
+            onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
+            onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
+            canScan = security.canScanSafetyNumber,
+            onScan = { onScanSafetyNumber(null) },
+        )
+    }
+    // A reinstall, restore or directory substitution: a different key stays pending until the
+    // number on the peer's screen is entered/scanned, not merely accepted with a tap.
+    state.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
+        security.changedSafetyNumber?.let { changedSafetyNumber ->
+            PeerKeyChangedDialog(
+                newSafetyNumber = changedSafetyNumber,
+                isMismatch = security.isKeyChangeMismatch,
+                onAccept = { entered -> onAction(ChatAction.AcceptPeerKeyChange(entered, changedSafetyNumber)) },
+                onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
+                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
+                canScan = security.canScanSafetyNumber,
+                onScan = { onScanSafetyNumber(changedSafetyNumber) },
+            )
+        }
     }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(
@@ -1347,6 +1232,8 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
+    // The camera could not be used to read their code; typing it in still works.
+    ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,

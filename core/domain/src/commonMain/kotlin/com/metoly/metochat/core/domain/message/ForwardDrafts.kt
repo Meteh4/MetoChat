@@ -9,7 +9,6 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
@@ -44,10 +43,6 @@ internal suspend fun forwardDraftOf(
     is MessageContent.Location,
     is MessageContent.Poll,
     is MessageContent.System,
-    is MessageContent.Reaction,
-    is MessageContent.Edit,
-    is MessageContent.Retraction,
-    is MessageContent.PollVote,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Success(null)
@@ -118,10 +113,6 @@ internal suspend fun resentDraftOf(
     is MessageContent.Encrypted -> AppResult.Failure(MessageError.EncryptionFailed)
     is MessageContent.Poll,
     is MessageContent.System,
-    is MessageContent.Reaction,
-    is MessageContent.Edit,
-    is MessageContent.Retraction,
-    is MessageContent.PollVote,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> AppResult.Failure(MessageError.ActionNotAllowed)
@@ -160,8 +151,7 @@ private suspend fun List<ImageAttachment>.localCopies(downloadMedia: DownloadMed
  * the user just watched costs nothing).
  *
  * [sentName] is the name the file was sent with and keeps; without one the copy is named after the
- * last segment of its path. An MLS object's opaque `.bin` suffix is replaced by the authenticated
- * file extension sealed inside the source message (never by an untrusted Storage filename).
+ * last segment of its path, the way the device names every downloaded file.
  */
 private suspend fun MediaSource.localCopy(
     downloadMedia: DownloadMediaUseCase,
@@ -181,15 +171,7 @@ private suspend fun MediaSource.localCopy(
 }
 
 private fun MediaSource.copyName(): String = when (this) {
-    is MediaSource.Remote -> {
-        val objectName = path.substringAfterLast('/')
-        // MLS Storage objects have an opaque .bin suffix. Only the authenticated inner content
-        // knows the actual type; preserve that sealed extension when preparing the target copy,
-        // especially for playable video/audio and auto-rendered photos/stickers.
-        if (path.startsWith(MlsMediaPath.PREFIX) && fileExtension != null) {
-            "${objectName.substringBeforeLast('.')}.$fileExtension"
-        } else objectName
-    }
+    is MediaSource.Remote -> path.substringAfterLast('/')
     is MediaSource.Local -> uri.substringAfterLast('/')
 }.ifBlank { "file" }
 

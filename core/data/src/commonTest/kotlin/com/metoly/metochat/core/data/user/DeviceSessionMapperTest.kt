@@ -59,7 +59,7 @@ class DeviceSessionMapperTest {
     }
 
     @Test
-    fun `an unnamed session keeps no name so the screen can localize one`() {
+    fun `an unnamed session keeps no name, so the screen can localize one`() {
         assertNull(dto(deviceName = null).toDomain().deviceName)
         assertNull(dto(deviceName = "   ").toDomain().deviceName)
     }

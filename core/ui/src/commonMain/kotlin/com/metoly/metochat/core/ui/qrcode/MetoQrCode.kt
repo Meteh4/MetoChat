@@ -26,7 +26,9 @@ public const val QR_CODE_QUIET_ZONE_MODULES: Int = 4
  * A QR symbol, drawn the one way this app draws them.
  *
  * The symbol itself comes from `core:common`'s encoder (`QrCode`); this is its rendering, and it is
- * used by the user-invite screen (R-COMP-55).
+ * shared so a code looks and measures the same everywhere it appears — the invite screen and the
+ * safety-number comparison draw the same object rather than two composables that could drift
+ * (R-COMP-55).
  *
  * The theme never tints it: [MetoQrCodeColors] are deliberately fixed, because a code is read by a
  * camera, not by the app's theme, and the quiet zone has to stay opaque. Every module is kept on a
@@ -37,7 +39,8 @@ public const val QR_CODE_QUIET_ZONE_MODULES: Int = 4
  * @param darkModules row-major indices (`y * size + x`) of the dark modules.
  * @param contentDescription what a screen reader says instead of the pattern; a QR is meaningless
  *   to it, and the value it encodes is the text beside it.
- * @param maxSize the largest the code may get; its container decides how much room it has.
+ * @param maxSize the largest the code may get; where it sits decides how much room it has — a
+ *   dialog's code is smaller than the invite screen's.
  */
 @Composable
 public fun MetoQrCode(

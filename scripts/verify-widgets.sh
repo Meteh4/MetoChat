@@ -119,24 +119,8 @@ check(f'static let chatPrefix = "{prefix}"' in text("iosApp/WidgetExtension/Widg
 check(f'private static let messageParam = "{const("MESSAGE_PARAM")}"' in
       text("iosApp/WidgetExtension/WidgetSnapshotStore.swift"),
       "iOS messageParam does not mirror WidgetContract.MESSAGE_PARAM")
-app_group = const("APP_GROUP_ID")
-check(app_group.startswith("group."), "iOS App Group identifier must start with group.")
-for path in (
-    "iosApp/Configuration/MetoChat.entitlements",
-    "iosApp/Configuration/MetoChatShare.entitlements",
-    "iosApp/ShareExtension/ShareExtension.entitlements",
-    "iosApp/WidgetExtension/WidgetExtension.entitlements",
-):
-    with (root / path).open("rb") as handle:
-        groups = plistlib.load(handle).get("com.apple.security.application-groups")
-    check(groups == [app_group], f"{path}: entitlements do not match WidgetContract.APP_GROUP_ID")
-for path in (
-    "iosApp/iosApp/iOSApp.swift",
-    "iosApp/ShareExtension/ShareViewController.swift",
-    "iosApp/WidgetExtension/WidgetSnapshotStore.swift",
-    "shared/src/iosMain/kotlin/com/metoly/metochat/NativeShareReceipt.ios.kt",
-):
-    check(f'"{app_group}"' in text(path), f"{path}: App Group access does not match WidgetContract.APP_GROUP_ID")
+check(f'<string>{const("APP_GROUP_ID")}</string>' in text("iosApp/WidgetExtension/WidgetExtension.entitlements"),
+      "WidgetExtension entitlements do not match WidgetContract.APP_GROUP_ID")
 check(f'action android:name="{const("REFRESH_ACTION")}"' in android_manifest,
       "AndroidManifest.xml refresh action does not match WidgetContract.REFRESH_ACTION")
 check(f'const val REFRESH_RECEIVER: String = "com.metoly.metochat.widget.WidgetRefreshReceiver"' in contract,

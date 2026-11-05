@@ -3,7 +3,6 @@
 package com.metoly.metochat.navigation
 
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -35,23 +34,28 @@ internal sealed interface NavTransitions {
     val sizeTransform: SizeTransform?
 
     /**
-     * Opening a [HeroDestination][com.metoly.metochat.core.navigation.HeroDestination]: the chat
-     * stays put while the viewer fades in above it and the photo alone travels (R-MOT-13).
-     * Keep this direction unchanged; the tapped bubble must remain visible beneath the flight.
+     * The step a [HeroDestination][com.metoly.metochat.core.navigation.HeroDestination] takes: the
+     * two screens crossfade where they stand, and the element being handed over (a photo out of its
+     * bubble, R-MOT-13) is the only thing that moves.
+     *
+     * The shared-axis slide of [forward]/[backward] would carry the bubble's own copy of that photo
+     * sideways while the same photo is already flying towards the viewer: two pictures, two paths,
+     * one gesture. A crossfade leaves the screens still, which is what makes the flight read as a
+     * hand-over rather than as one of two competing animations.
+     *
+     * The screen that is leaving does not fade at all: it has to stay where it is, whole, for as
+     * long as the element is over it — the bubble the photo came out of is what the eye follows,
+     * and a bubble fading out behind its own photo reads as two of them. The new screen fades in on
+     * top of it over exactly the time the element needs to land ([HERO_TRAVEL_MILLIS]).
+     *
+     * The old screen's fade is therefore a one-frame drop at the very end: it holds its last frame
+     * for the whole travel and is gone in the next one, which is the public way to say "keep this
+     * on screen until the transition is over" — the platform's own
+     * `ExitTransition.KeepUntilTransitionsFinished` is internal.
      */
     fun hero(): ContentTransform =
         fadeIn(tween(HERO_TRAVEL_MILLIS)) togetherWith
             fadeOut(tween(durationMillis = 1, delayMillis = HERO_TRAVEL_MILLIS - 1))
-
-    /**
-     * On return, reveal the chat *behind* the viewer from the first frame. Fading the chat in on
-     * top of an opaque viewer (and dropping that viewer in one frame) exposes a fullscreen photo
-     * and flashes at the landing. Instead fade the viewer away as the shared photo shrinks; the
-     * incoming chat is fully drawn under it, with no second screen movement or final-frame cut.
-     * NavDisplay itself puts the popped-to scene below the viewer; it ignores a transform's zIndex.
-     */
-    fun heroPop(): ContentTransform =
-        EnterTransition.None togetherWith fadeOut(tween(HERO_TRAVEL_MILLIS))
 
     /** Material "shared axis X"-style transitions for regular full-screen destinations. */
     object SharedAxis : NavTransitions {

@@ -145,11 +145,6 @@ internal class FakeMetadataDao : MetadataDao {
 
     override suspend fun get(name: String): String? = rows.value[name]
 
-    override suspend fun listByPrefix(prefix: String): List<MetadataEntity> = rows.value
-        .filterKeys { it.startsWith(prefix) }
-        .toList().sortedBy { it.first }
-        .map { (name, value) -> MetadataEntity(name, value) }
-
     override suspend fun put(entry: MetadataEntity) {
         if (failDesignations && entry.name.startsWith(E2eeKeyManager.DESIGNATED_PREFIX)) {
             throw IllegalStateException("Designation storage unavailable")
@@ -213,22 +208,20 @@ internal class FakePagingStateDao : PagingStateDao {
 /** The `pending_reads` table in memory. */
 internal class FakePendingReadDao : PendingReadDao {
 
-    val rows = MutableStateFlow<Map<String, PendingReadEntity>>(emptyMap())
+    val rows = MutableStateFlow<Map<Pair<String, String>, PendingReadEntity>>(emptyMap())
 
     override fun observeAll(): Flow<List<PendingReadEntity>> = rows.map { it.values.toList() }
 
     override suspend fun upsert(read: PendingReadEntity) {
-        rows.update { current -> current + (read.conversationId to read) }
+        rows.update { current -> current + ((read.conversationId to read.lastMessageId) to read) }
     }
 
     override suspend fun delete(conversationId: String, lastMessageId: String) {
-        rows.update { current ->
-            if (current[conversationId]?.lastMessageId == lastMessageId) current - conversationId else current
-        }
+        rows.update { current -> current - (conversationId to lastMessageId) }
     }
 
     override suspend fun deleteConversation(conversationId: String) {
-        rows.update { current -> current - conversationId }
+        rows.update { current -> current.filterKeys { it.first != conversationId } }
     }
 }
 

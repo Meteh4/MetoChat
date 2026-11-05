@@ -6,7 +6,6 @@ import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /**
  * A cached chat-list row and the header data for one conversation.
@@ -19,8 +18,6 @@ import kotlinx.serialization.Transient
  * @property lastMessage the newest message, `null` while the conversation is empty.
  * @property unreadCount messages the signed-in user has not seen (capped at 100).
  * @property peerLastReadAt read cursor used to show Seen status; for groups, all other members must have read.
- * @property peerMlsReadDeliveryOrder current direct peer's relay-order read cursor, or null if unavailable.
- * @property peerMlsJoinDeliveryOrder last delivery before that direct peer joined, or null if unavailable.
  * @property mutedUntil while in the future, notifications of this conversation are suppressed for
  *   the signed-in user; `null` when the conversation is not silenced ([MuteDuration]).
  * @property pinnedAt when the signed-in user pinned the chat; `null` when it is not pinned. A pin
@@ -39,17 +36,12 @@ public data class ConversationPreview(
     val unreadCount: Int = 0,
     @Serializable(with = InstantIso8601Serializer::class)
     val peerLastReadAt: Instant? = null,
-    val peerMlsReadDeliveryOrder: Long? = null,
-    val peerMlsJoinDeliveryOrder: Long? = null,
     val kind: ConversationKind = ConversationKind.Direct,
     val title: String? = null,
     val participants: List<ConversationParticipant> = emptyList(),
     val currentUserRole: ConversationRole? = null,
-    /** Private Storage path for explicitly legacy group history; never set for a native MLS group. */
+    /** Private Storage path of a group's photo; `null` for direct conversations or groups without one. */
     val groupPhotoPath: String? = null,
-    /** Authenticated MLS inline PNG data URI, held only in this device's live UI. Never encode it
-     * into Room, SavedState, a widget, a push payload or the relay metadata response. */
-    @Transient val groupPhotoInline: String? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val mutedUntil: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.repository.BackupState
 
 private val SampleProfile = ProfileUiState(
     userId = "preview-user",
@@ -65,6 +66,7 @@ private fun ProfileTabPreview(state: ProfileUiState, darkTheme: Boolean) {
                 onOpenStorage = {},
                 onOpenDevices = {},
                 onOpenRetention = {},
+                backupState = BackupState.HasBackup,
             )
         }
     }

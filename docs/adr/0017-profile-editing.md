@@ -63,14 +63,9 @@ clear of the bar through the content's bottom padding (`LocalMetoBottomBarInset`
 do — never by stopping the page at the bar's edge.
 
 Each editable part opens a glass bottom sheet (`MetoGlassModalBottomSheet`) over the profile: photo
-(choose / remove), profile information (first name, last name, username), bio, notifications. Tapping
-an existing photo instead opens the same full-screen, zoomable viewer as contact info; the separate
-pencil still opens the editing sheet. Without a photo, the photo area is not an action and the pencil
-opens the picker. `ProfileSheet.PhotoPreview` binds the viewer to the signed-in user and current photo
-URL, so a restored dialog cannot show a replaced photo or a previous account's photo. Back, tapping
-the background, or the close button dismisses it without editing. The screen is one `ProfileUiState`
-with `sheet: ProfileSheet?`; editable sheets keep their own `TextFieldState` (UDF: the text is transient
-UI state). Meanwhile, the view model holds what it decided: per-field errors
+(choose / remove), profile information (first name, last name, username), bio, notifications. The
+screen is one `ProfileUiState` with `sheet: ProfileSheet?`, and each sheet holds its own `TextFieldState`
+(UDF: the text is transient UI state). Meanwhile, the view model holds what it decided: per-field errors
 cleared on the next edit, `isSaving` that also blocks dismissal, and the username's availability,
 looked up 500 ms after typing pauses (`collectLatest`, so a newer keystroke cancels the request) and
 never for the user's own handle or a malformed one. Save is offered only once something changed.

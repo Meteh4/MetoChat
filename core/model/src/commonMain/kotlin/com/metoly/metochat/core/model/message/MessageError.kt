@@ -79,16 +79,9 @@ public sealed interface MessageError {
     @Serializable
     public data object Unknown : MessageError
 
-    /** Legacy wire name: secure send is unavailable. In MLS this means the local signed tree,
-     * active relay roster/epoch or pending transition is not ready; it does NOT ask for a code. */
+    /** E2EE: sending is blocked until the current peer key is independently verified. */
     @Serializable
     public data object VerificationRequired : MessageError
-
-    /** The native MLS hide committed locally, but account-backup erasure has not been confirmed.
-     * The protected hide flag survives restart so remote erasure can be retried; this is NOT a
-     * failed local delete or a send error. */
-    @Serializable
-    public data object ArchiveErasurePending : MessageError
 
     /**
      * A prior attempt might have succeeded but its ciphertext was lost, or the server returned a

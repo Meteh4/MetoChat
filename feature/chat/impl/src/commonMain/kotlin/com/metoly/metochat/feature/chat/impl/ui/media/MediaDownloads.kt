@@ -6,12 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.StoredMediaFile
-import kotlin.concurrent.Volatile
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 
 /**
@@ -45,160 +40,85 @@ internal sealed interface MediaDownloadUi {
     data object Failed : MediaDownloadUi
 }
 
-/** A media-viewer/gallery identity; unlike an MLS cache lookup this is only a Storage path. */
+/**
+ * Identifies a file across messages: the same file forwarded into two chats is one download, and
+ * both bubbles change together.
+ */
 internal val MediaSource.fileKey: String
     get() = when (this) {
         is MediaSource.Remote -> path
         is MediaSource.Local -> uri
     }
 
-/** Never use just a path as an MLS bubble identity: two authenticated refs can disagree on key. */
-@Serializable
-private sealed interface DownloadKey {
-    @Immutable
-    @Serializable
-    data class Legacy(val path: String) : DownloadKey
-
-    @Immutable
-    @Serializable
-    data class Mls(val source: MediaSource.Remote) : DownloadKey
-}
-
-private val MediaSource.Remote.downloadKey: DownloadKey
-    get() = if (path.startsWith(MlsMediaPath.PREFIX)) DownloadKey.Mls(this) else DownloadKey.Legacy(path)
-
-/** Captured when starting a download; a late completion from an older login is discarded. */
-@Immutable
-@Serializable
-internal data class MediaDownloadTicket(val ownerId: String, val generation: Long, val attempt: Long)
-
 /**
- * Session-only bubble state. Legacy entries mirror Room's downloaded-file list; MLS entries are
- * keyed by the entire native-authenticated reference and restored from the actual cache file on
- * opening a chat. No MLS key, filename, MIME type or download index is written to Room. The
- * session callback clears in-memory references on sign-out/account switch, including when no
- * chat screen is open. A missing/evicted MLS copy is checked again on the next opened timeline.
+ * The download state of the files a screen shows, one entry per file.
+ *
+ * Snapshot state, so a bubble reads only its own file's entry and a progress tick redraws that one
+ * bubble: a list full of downloading media never recomposes as a whole. It lives as long as the
+ * app rather than as long as a screen, so leaving a chat does not lose what its downloads achieved
+ * and coming back shows the truth instead of asking again.
  */
 @Stable
-internal class MediaDownloads(
-    private val currentUserId: () -> String? = { "preview" },
-) {
-    private val states = mutableStateMapOf<DownloadKey, MediaDownloadUi>()
-    // Progress arrives from the file I/O dispatcher; never read a concurrently mutated HashMap.
-    private val attempts = MutableStateFlow<Map<DownloadKey, Long>>(emptyMap())
-    private val nextAttempt = MutableStateFlow(0L)
-    @Volatile private var ownerId: String? = currentUserId()
-    @Volatile private var generation: Long = 0
+internal class MediaDownloads {
 
-    /** Called by the session observer even when no bubble is mounted. */
-    fun refreshOwner() { ensureOwner() }
+    private val states = mutableStateMapOf<String, MediaDownloadUi>()
 
-    private fun ensureOwner(): Boolean {
-        val current = currentUserId()
-        if (current != ownerId) {
-            states.clear()
-            attempts.value = emptyMap()
-            ownerId = current
-            generation++
-        }
-        return current != null
+    /**
+     * The state of the file [source] points at. A file that is already on this device — one the
+     * user picked and has not sent yet — needs no download and is ready as it is.
+     */
+    fun stateOf(source: MediaSource): MediaDownloadUi = when (source) {
+        is MediaSource.Local -> MediaDownloadUi.Downloaded(source.uri)
+        is MediaSource.Remote -> states[source.path] ?: MediaDownloadUi.NotDownloaded
     }
 
-    /** A picked local file needs no fetch; a remote file needs a matching owner and reference. */
-    fun stateOf(source: MediaSource): MediaDownloadUi {
-        if (!ensureOwner()) return MediaDownloadUi.NotDownloaded
-        return when (source) {
-            is MediaSource.Local -> MediaDownloadUi.Downloaded(source.uri)
-            is MediaSource.Remote -> states[source.downloadKey] ?: MediaDownloadUi.NotDownloaded
-        }
-    }
-
-    /** A download starts; its owner-bound ticket must accompany all later progress and results. */
-    fun begin(source: MediaSource.Remote): MediaDownloadTicket? {
-        if (!ensureOwner()) return null
-        val key = source.downloadKey
+    /** A download of [key] starts: from here on the bubble shows a ring, and no second one begins. */
+    fun begin(key: String) {
         states[key] = MediaDownloadUi.Downloading(null)
-        val attempt = nextAttempt.updateAndGet { it + 1 }
-        attempts.update { it + (key to attempt) }
-        return MediaDownloadTicket(checkNotNull(ownerId), generation, attempt)
     }
 
-    private fun accepts(source: MediaSource.Remote, ticket: MediaDownloadTicket): Boolean =
-        currentUserId() == ticket.ownerId && ensureOwner() && ownerId == ticket.ownerId &&
-            generation == ticket.generation && attempts.value[source.downloadKey] == ticket.attempt
-
-    /** A small tick does not redraw a list of media. A late tick cannot undo a finished file. */
-    fun progress(source: MediaSource.Remote, fraction: Float?, ticket: MediaDownloadTicket) {
-        if (!accepts(source, ticket)) return
-        val key = source.downloadKey
+    /**
+     * How much of [key] arrived. A download reports every buffer it writes, so a tick too small to
+     * move the ring is dropped here rather than written a thousand times for nothing (R-PERF-9);
+     * the tick that finishes it always lands. A late report cannot undo a download that already
+     * finished, and one for a file nobody is fetching is ignored.
+     */
+    fun progress(key: String, fraction: Float?) {
         val current = states[key] as? MediaDownloadUi.Downloading ?: return
         val previous = current.progress
+        // The first fraction a ring gets and the last one always land; those between have to be
+        // worth a redraw.
         val movesTheRing = previous == null || fraction == null || fraction >= 1f || fraction - previous >= PROGRESS_STEP
         if (movesTheRing) states[key] = MediaDownloadUi.Downloading(fraction)
     }
 
-    fun complete(source: MediaSource.Remote, localPath: String, ticket: MediaDownloadTicket) {
-        if (!accepts(source, ticket)) return
-        val key = source.downloadKey
-        if (states[key] is MediaDownloadUi.Downloading) {
-            states[key] = MediaDownloadUi.Downloaded(localPath)
-            attempts.update { it - key }
-            trimMlsStates()
-        }
+    fun complete(key: String, localPath: String) {
+        states[key] = MediaDownloadUi.Downloaded(localPath)
     }
 
-    fun fail(source: MediaSource.Remote, ticket: MediaDownloadTicket) {
-        if (!accepts(source, ticket)) return
-        val key = source.downloadKey
-        if (states[key] is MediaDownloadUi.Downloading) {
-            states[key] = MediaDownloadUi.Failed
-            attempts.update { it - key }
-            trimMlsStates()
-        }
+    fun fail(key: String) {
+        states[key] = MediaDownloadUi.Failed
     }
 
-    fun isBusy(source: MediaSource.Remote): Boolean =
-        ensureOwner() && states[source.downloadKey] is MediaDownloadUi.Downloading
+    /** Whether a download of [key] is running, so the same file is never fetched twice. */
+    fun isBusy(key: String): Boolean = states[key] is MediaDownloadUi.Downloading
 
     /**
-     * Read-only rehydration from a native-history reference: the repository checked the exact
-     * key/nonce, length, extension and disk copy. Do not override an in-flight download; if a
-     * cached file was evicted, stop claiming it is playable offline.
+     * Mirrors what the device's store holds: a file that is there is ready, one that is not there
+     * anymore is offered again. A download in flight is left alone — the store does not know about
+     * it yet, and the download itself will report how it ended.
      */
-    fun refreshCachedMls(source: MediaSource.Remote, localPath: String?, viewerId: String) {
-        if (!ensureOwner() || ownerId != viewerId || !source.path.startsWith(MlsMediaPath.PREFIX)) return
-        val key = source.downloadKey
-        if (states[key] is MediaDownloadUi.Downloading) return
-        if (localPath != null) {
-            states[key] = MediaDownloadUi.Downloaded(localPath)
-            trimMlsStates()
-        } else if (states[key] is MediaDownloadUi.Downloaded) states.remove(key)
-    }
-
-    /** Bound in-memory MLS references; Room is not an acceptable overflow index. */
-    private fun trimMlsStates() {
-        val keys = states.keys.toList().filterIsInstance<DownloadKey.Mls>()
-        keys.filter { states[it] !is MediaDownloadUi.Downloading }
-            .take((keys.size - MAX_MLS_STATES).coerceAtLeast(0))
-            .forEach { states.remove(it) }
-    }
-
-    /** Room is an index of LEGACY files only. Never adopt an MLS row with no authenticated key. */
     fun publish(stored: List<StoredMediaFile>) {
-        if (!ensureOwner()) return
-        val ready = stored.filterNot { it.path.startsWith(MlsMediaPath.PREFIX) }
-            .associate { it.path to it.localPath }
+        val ready = stored.associate { it.path to it.localPath }
         ready.forEach { (path, localPath) ->
-            val key = DownloadKey.Legacy(path)
-            if (states[key] !is MediaDownloadUi.Downloading) states[key] = MediaDownloadUi.Downloaded(localPath)
+            if (states[path] !is MediaDownloadUi.Downloading) states[path] = MediaDownloadUi.Downloaded(localPath)
         }
-        states.keys.toList().filterIsInstance<DownloadKey.Legacy>()
-            .filter { states[it] is MediaDownloadUi.Downloaded && it.path !in ready }
+        states.keys
+            .toList()
+            .filter { states[it] is MediaDownloadUi.Downloaded && it !in ready }
             .forEach { states.remove(it) }
     }
 }
 
 /** How far a ring has to move before it is worth redrawing the bubble that shows it. */
 private const val PROGRESS_STEP = 0.01f
-/** No persistent Room index and no unbounded retention of native file keys in UI memory. */
-private const val MAX_MLS_STATES = 256

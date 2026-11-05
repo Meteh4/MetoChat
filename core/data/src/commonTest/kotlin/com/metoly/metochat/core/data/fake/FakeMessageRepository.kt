@@ -48,7 +48,7 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> =
         AppResult.Success(Unit)
 
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = false
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = Unit
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
 
@@ -80,7 +80,7 @@ internal class FakeMessageRepository : MessageRepository {
         targetConversationId: ConversationId,
     ): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-    override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> =
+    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
         error("Unused")
 
     override suspend fun searchMessages(

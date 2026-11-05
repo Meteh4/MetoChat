@@ -89,15 +89,12 @@ internal object EncryptedFiles {
             val read = source.readAtMostTo(pending, sealedChunk - pending.size)
             if (read <= 0L) break
         }
-        // Even an empty plaintext file has a 16-byte authenticated final chunk. Zero bytes of
-        // ciphertext can never be a valid file, including when a caller expected zero plaintext.
-        if (index == 0 && pending.size == 0L) throw CryptoException(CryptoError.DecryptionFailed)
         // Whatever is left is the last chunk: a full-size buffer would have been taken above.
         if (pending.size > 0) {
             written += writePlain(crypto, key, index, pending.readByteArray(pending.size.toInt()), sink)
         }
         sink.flush()
-        if (expectedPlaintextBytes != null && (expectedPlaintextBytes < 0 || written != expectedPlaintextBytes)) {
+        if (expectedPlaintextBytes != null && expectedPlaintextBytes >= 0 && written != expectedPlaintextBytes) {
             throw CryptoException(CryptoError.DecryptionFailed)
         }
         return written

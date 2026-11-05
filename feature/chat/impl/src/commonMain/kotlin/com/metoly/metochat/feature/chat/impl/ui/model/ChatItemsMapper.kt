@@ -38,7 +38,6 @@ private class Entry(
     val isStarred: Boolean,
     val reactions: ImmutableList<ReactionUi>,
     val groupReceipt: GroupReceiptUi?,
-    val isRecoveredArchive: Boolean,
 )
 
 /** A disputed outbox attempt and the stored row with its client id need distinct UI keys. */
@@ -64,9 +63,6 @@ internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String {
  * @param groupMembers the participants of a group, with their own read cursors (ADR 0046); empty
  *   for a direct chat. Each stored message the signed-in user sent gets the members who have read
  *   it and those who have not.
- * @param peerMlsReadDeliveryOrder the current direct peer's committed relay-order read cursor.
- * @param peerMlsJoinDeliveryOrder the last delivery before that peer joined. Missing metadata
- *   cannot make a native message Seen via the legacy timestamp fallback.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
@@ -76,8 +72,6 @@ internal fun buildChatItems(
     senderNames: Map<String, String> = emptyMap(),
     mentionNames: Map<String, String> = emptyMap(),
     groupMembers: List<ConversationParticipant> = emptyList(),
-    peerMlsReadDeliveryOrder: Long? = null,
-    peerMlsJoinDeliveryOrder: Long? = null,
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -120,10 +114,7 @@ internal fun buildChatItems(
     }
     timeline.messages.forEach { message ->
         val isMine = message.senderId.value == viewer
-        val receipt = if (isMine && !message.isDeleted && !message.isRecoveredArchive) {
-            if (message.isNativeMls) message.mlsDeliveryOrder?.let { groupReceiptForMls(it, readers) }
-            else groupReceiptFor(message.sentAt, readers)
-        } else null
+        val receipt = if (isMine && !message.isDeleted) groupReceiptFor(message.sentAt, readers) else null
         entries += entry(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
@@ -141,17 +132,11 @@ internal fun buildChatItems(
             isMine = isMine,
             status = when {
                 !isMine -> null
-                message.isRecoveredArchive -> MessageStatusUi.Sent
                 // A group: seen once every member who was in it has read it (ADR 0046).
                 receipt != null -> when {
                     receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
                     else -> MessageStatusUi.Sent
                 }
-                // A direct MLS read needs the exact native order and the current peer's own
-                // read/join boundaries. A pre-v13 sender ACK never uses legacy timestamps.
-                message.isNativeMls -> if (directMlsReadThrough(message.mlsDeliveryOrder,
-                        peerMlsReadDeliveryOrder, peerMlsJoinDeliveryOrder)) MessageStatusUi.Seen
-                    else MessageStatusUi.Sent
                 peerLastReadAt != null && message.sentAt <= peerLastReadAt -> MessageStatusUi.Seen
                 else -> MessageStatusUi.Sent
             },
@@ -163,7 +148,6 @@ internal fun buildChatItems(
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
             groupReceipt = receipt,
-            isRecoveredArchive = message.isRecoveredArchive,
         )
     }
 
@@ -181,7 +165,6 @@ internal fun buildChatItems(
                     event = systemEvent.event,
                     time = entry.time,
                     isMine = entry.isMine,
-                    photoWasSet = systemEvent.photoWasSet,
                 )
             } else {
                 items += MessageItemUi(
@@ -201,7 +184,6 @@ internal fun buildChatItems(
                     isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                     isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
                     groupReceipt = entry.groupReceipt,
-                    isRecoveredArchive = entry.isRecoveredArchive,
                 )
             }
         }
@@ -231,7 +213,6 @@ private fun entry(
     reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
     groupReceipt: GroupReceiptUi?,
-    isRecoveredArchive: Boolean = false,
 ): Entry = Entry(
     key = key,
     clientId = clientId,
@@ -249,7 +230,6 @@ private fun entry(
     isStarred = isStarred,
     reactions = reactions,
     groupReceipt = groupReceipt,
-    isRecoveredArchive = isRecoveredArchive,
 )
 
 /**
@@ -271,28 +251,6 @@ private fun groupReceiptFor(sentAt: Instant, readers: List<ConversationParticipa
         notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
     )
 }
-
-/** Only an exact native order and a COMPLETE current member cursor snapshot can produce a
- * positive MLS receipt. Both joins and reads are ordered by relay commit, not by wall clock. */
-private fun groupReceiptForMls(order: Long, readers: List<ConversationParticipant>): GroupReceiptUi? {
-    if (order <= 0 || readers.isEmpty() || readers.any {
-        (it.mlsJoinDeliveryOrder ?: -1L) < 0L || (it.mlsReadDeliveryOrder ?: -1L) < 0L
-    }) return null
-    val present = readers.filter { it.mlsJoinDeliveryOrder!! < order }
-    val seen = present.filter { it.mlsReadDeliveryOrder!! >= order }
-    val notSeen = present.filter { it.mlsReadDeliveryOrder!! < order }
-    return GroupReceiptUi(
-        seen = seen.sortedWith(compareByDescending<ConversationParticipant> { it.mlsReadDeliveryOrder })
-            .map { it.toGroupReaderUi() }.toImmutableList(),
-        notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
-    )
-}
-
-/** Relay receipt metadata cannot prove identity, but a current peer's committed cursor can
- * show Seen only for an exact native send after that peer joined. */
-private fun directMlsReadThrough(order: Long?, read: Long?, joined: Long?): Boolean =
-    order != null && order > 0L && joined != null && joined >= 0L && joined < order &&
-        read != null && read >= order
 
 /** The member's read cursor reaches [sentAt]: they have read that message. */
 private fun ConversationParticipant.hasReadThrough(sentAt: Instant): Boolean =

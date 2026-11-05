@@ -1,4 +1,4 @@
-@file:Suppress("RedundantSuppression", "SpellCheckingInspection", "CAST_NEVER_SUCCEEDS")
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
 package com.metoly.metochat.core.data.user
 
@@ -6,32 +6,17 @@ import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import kotlin.uuid.Uuid
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
-// NSString.writeToFile is an Objective-C extension provided by Foundation's Kotlin/Native interop.
-import platform.Foundation.*
+import platform.Foundation.NSBundle
 import platform.UIKit.UIDevice
-import platform.posix.memcpy
 
 /**
- * The installation ID must NOT come from backed-up NSUserDefaults: restoring it on a different
- * phone could impersonate a server-pinned MLS device without the original phone's Keychain key.
- * Missing or torn files are never recovered from the old backed-up preference. A missing file
- * with an existing native vault is rejected by IosMlsKeyVault, not auto-provisioned.
+ * iOS [DeviceIdentity]. Without the user-assigned-device-name entitlement `UIDevice.name` returns
+ * the model ("iPhone"), which is exactly the neutral label the list should show; the OS string and
+ * the bundle's short version complete it.
  */
-@OptIn(ExperimentalForeignApi::class)
 internal class IosDeviceIdentity(
     private val preferences: DevicePreferencesDataSource,
-    private val base: String = IosProtectedLocalStorage.base,
 ) : DeviceIdentity {
-    private val lock = NSLock()
-    private val file: String get() = "$base/metochat-installation-id"
-
-    private inline fun <T> locked(block: () -> T): T {
-        lock.lock()
-        return try { block() } finally { lock.unlock() }
-    }
 
     override fun deviceInfo(): LocalDeviceInfo {
         val device = UIDevice.currentDevice
@@ -46,47 +31,10 @@ internal class IosDeviceIdentity(
         )
     }
 
-    /** After invalidating the Room owner marker; before any native vault deletion. */
-    fun rotateInstallationId(): String = locked {
-        val old = readExisting()
-        storeNewId().also { check(it != old) { "iOS installation rotation failed" } }
-    }
-
-    private fun installationId(): String = locked {
-        readExisting()?.let { id ->
-            // An upgrade intentionally does not migrate the former backed-up device identity.
-            preferences.putString(DEVICE_ID_PREFERENCE_KEY, null)
-            id
-        } ?: storeNewId()
-    }
-
-    private fun readExisting(): String? {
-        if (!IosProtectedLocalStorage.manager.fileExistsAtPath(file)) return null
-        check(IosProtectedLocalStorage.isRegularFile(file)) { "iOS installation identity unavailable" }
-        val data = IosProtectedLocalStorage.manager.contentsAtPath(file)
-            ?: error("iOS installation identity unreadable")
-        check(data.length.toInt() == 36) { "iOS installation identity is invalid" }
-        val bytes = ByteArray(36)
-        bytes.usePinned { memcpy(it.addressOf(0), data.bytes, data.length) }
-        val id = bytes.decodeToString()
-        check(runCatching { Uuid.parse(id).toString() == id }.getOrDefault(false)) {
-            "iOS installation identity is invalid"
-        }
-        return id
-    }
-
-    private fun storeNewId(): String {
-        IosProtectedLocalStorage.ensureDirectory(base)
+    private fun installationId(): String {
+        preferences.getString(DEVICE_ID_PREFERENCE_KEY)?.let { return it }
         val generated = Uuid.random().toString()
-        check((generated as NSString).writeToFile(file, true, NSUTF8StringEncoding, null)) {
-            "iOS installation identity commit failed"
-        }
-        check(IosProtectedLocalStorage.manager.setAttributes(
-            mapOf(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication),
-            ofItemAtPath = file, error = null,
-        )) { "iOS installation protection failed" }
-        IosProtectedLocalStorage.excludeFromBackup(file)
-        preferences.putString(DEVICE_ID_PREFERENCE_KEY, null)
+        preferences.putString(DEVICE_ID_PREFERENCE_KEY, generated)
         return generated
     }
 }

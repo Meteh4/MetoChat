@@ -1,80 +1,12 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
-import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
-import org.gradle.api.plugins.ExtensionAware
-import org.gradle.api.tasks.Exec
-import org.gradle.kotlin.dsl.configure
-import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
-import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
-
 plugins {
     alias(libs.plugins.metochat.kmp.library)
     alias(libs.plugins.kotlinSerialization)
 }
 
-// The disposable simulator test app must carry Keychain entitlements in its Mach-O, not
-// its ad-hoc code signature. Only the debug TEST executable gets these linker sections;
-// production frameworks and device binaries keep their existing signing/configuration.
-val iosMlsTestEntitlements = rootProject.file("scripts/ios-mls-signed-tests.entitlements")
-val iosMlsTestEncoder = rootProject.file("scripts/ios_mls_simulator_entitlements.py")
-val iosMlsTestDer = layout.buildDirectory.file("ios-mls-signed-tests/MetoChatMlsTests.entitlements.der")
-val generateIosMlsTestDer = tasks.register<Exec>("generateIosMlsTestDer") {
-    inputs.file(iosMlsTestEntitlements)
-    inputs.file(iosMlsTestEncoder)
-    outputs.file(iosMlsTestDer)
-    commandLine("python3", iosMlsTestEncoder.absolutePath, "write",
-        iosMlsTestEntitlements.absolutePath, iosMlsTestDer.get().asFile.absolutePath)
-}
-tasks.matching { it.name == "linkDebugTestIosSimulatorArm64" }.configureEach {
-    dependsOn(generateIosMlsTestDer)
-    inputs.file(iosMlsTestEntitlements)
-    inputs.file(iosMlsTestDer)
-}
-
 kotlin {
     explicitApi()
-
-    // Only core:data runs the MLS Android Keystore + JNI smoke tests on a real device.
-    (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
-        withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    }
-
-    // Both Apple targets use the same SQLCipher-only C ABI as Android. The iOS archive's
-    // sqlite3_* symbols are namespaced so they cannot bind to Room's ordinary SQLite.
-    // Archives are built manually before linking; no plaintext fallback is linked.
-    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
-        val rustTarget = if (target.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
-        val archive = rootProject.file(
-            "core/mls-native/target/$rustTarget/release/libmetochat_mls_native_namespaced.a",
-        )
-        target.compilations.getByName("main").cinterops.create("metochatMls") {
-            defFile(project.file("src/nativeInterop/cinterop/metochatMls.def"))
-            includeDirs(rootProject.file("core/mls-native/include"))
-            linkerOpts(
-                "-L${archive.parentFile.absolutePath}",
-                "-lmetochat_mls_native_namespaced", "-framework", "Security",
-            )
-        }
-        // C interop resolves declarations, but its linkerOpts are not automatically carried
-        // into this module's standalone Kotlin/Native test executable. Link the actual archive
-        // to that binary too; an absent/mismatched simulator archive must fail the build.
-        target.binaries.all {
-            linkerOpts(archive.absolutePath, "-framework", "Security")
-        }
-        if (target.name == "iosSimulatorArm64") {
-            target.binaries.withType<TestExecutable>().configureEach {
-                if (buildType == NativeBuildType.DEBUG) {
-                    // Kotlin/Native sends linkerOpts directly to Apple's ld, not through clang:
-                    // -Xlinker is invalid here. Never add these test-only sections to a product
-                    // framework or device binary.
-                    linkerOpts(
-                        "-sectcreate", "__TEXT", "__entitlements", iosMlsTestEntitlements.absolutePath,
-                        "-sectcreate", "__TEXT", "__ents_der", iosMlsTestDer.get().asFile.absolutePath,
-                    )
-                }
-            }
-        }
-    }
 
     sourceSets {
         commonMain.dependencies {
@@ -98,13 +30,6 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
-        }
-        val androidDeviceTest by getting {
-            dependencies {
-                implementation(libs.androidx.test.runner)
-                implementation(libs.androidx.test.ext.junit)
-                implementation(libs.kotlinx.coroutines.test)
-            }
         }
         androidMain.dependencies {
             implementation(libs.mlkit.segmentation.selfie)

@@ -4,10 +4,6 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
-import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
-import com.metoly.metochat.core.data.e2ee.FakeMlsApplicationStore
-import com.metoly.metochat.core.data.e2ee.MlsNativeDraftStore
-import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.MessageId
@@ -35,26 +31,10 @@ class OfflineFirstComposerDraftRepositoryTest {
     private val conversationId = ConversationId("conversation")
     private val drafts = FakeComposerDraftDao()
     private val owner = FakeLocalDataOwner(USER_ID)
-    private val routingRemote = FakeMlsRoutingRemoteDataSource()
-    private val protectedDrafts = mutableMapOf<String, ComposerDraft>()
-    private val native = object : MlsNativeDraftStore {
-        override suspend fun readDraft(ownerId: String, conversationId: String): ComposerDraft? =
-            protectedDrafts["$ownerId/$conversationId"]
-        override suspend fun saveDraft(ownerId: String, conversationId: String, draft: ComposerDraft) {
-            protectedDrafts["$ownerId/$conversationId"] = draft
-        }
-        override suspend fun clearDraft(ownerId: String, conversationId: String) {
-            protectedDrafts.remove("$ownerId/$conversationId")
-        }
-    }
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(UPDATED_AT_SECONDS)
     }
-    private val repository = OfflineFirstComposerDraftRepository(
-        drafts = drafts, owner = owner, clock = clock,
-        mlsRouting = MlsRoutingGate(routingRemote, owner), native = native,
-        legacyWriteFixturesEnabled = true, // Historical Room-draft tests exercise the old path.
-    )
+    private val repository = OfflineFirstComposerDraftRepository(drafts = drafts, owner = owner, clock = clock)
 
     private val quote = ReplyPreview(
         messageId = MessageId("message"),
@@ -69,25 +49,6 @@ class OfflineFirstComposerDraftRepositoryTest {
 
         assertEquals(ComposerDraft(text = "On my way", replyTo = quote), repository.readDraft(conversationId))
         assertEquals(UPDATED_AT_SECONDS * 1_000_000, drafts.rows.value[conversationId.value]?.updatedAtMicros)
-    }
-
-    @Test
-    fun firstReleaseDoesNotReadOrWriteRoomDraftsForAnExplicitLegacyChat() = runTest {
-        val release = OfflineFirstComposerDraftRepository(
-            drafts, owner, clock, MlsRoutingGate(routingRemote, owner), native,
-        )
-        release.saveDraft(conversationId, ComposerDraft(text = "unsendable plaintext", replyTo = quote))
-        assertTrue(drafts.rows.value.isEmpty())
-        assertNull(release.readDraft(conversationId))
-        // Read/erasure of historical user data remains possible via the dedicated clear action.
-        repository.saveDraft(conversationId, ComposerDraft("historical row"))
-        assertNull(release.readDraft(conversationId))
-        release.clearDraft(conversationId)
-        assertTrue(drafts.rows.value.isEmpty())
-        routingRemote.protectedConversations += conversationId.value
-        release.saveDraft(conversationId, ComposerDraft("native only"))
-        assertEquals("native only", release.readDraft(conversationId)?.text)
-        assertTrue(drafts.rows.value.isEmpty())
     }
 
     @Test
@@ -109,48 +70,6 @@ class OfflineFirstComposerDraftRepositoryTest {
         assertNotNull(stored)
         assertEquals("On my way", stored.text)
         assertNull(stored.replyTo)
-    }
-
-    @Test
-    fun mlsDraftsUseNativeProtectedStoreAndEraseStaleRoomPlaintext() = runTest {
-        repository.saveDraft(conversationId, ComposerDraft("Stale plaintext"))
-        routingRemote.protectedConversations += conversationId.value
-        val protected = ComposerDraft("Only in native", quote)
-        repository.saveDraft(conversationId, protected)
-        assertTrue(drafts.rows.value.isEmpty())
-        assertEquals(protected, repository.readDraft(conversationId))
-        assertEquals(protected, protectedDrafts["$USER_ID/${conversationId.value}"])
-        repository.clearDraft(conversationId)
-        assertTrue(protectedDrafts.isEmpty())
-    }
-
-    @Test
-    fun localMlsGroupOverridesServerLegacyAnswerForPrivateComposerDrafts() = runTest {
-        val groups = FakeMlsApplicationStore(USER_ID, "test-device", "test-group")
-        val privateRepository = OfflineFirstComposerDraftRepository(
-            drafts, owner, clock, MlsRoutingGate(routingRemote, owner), native, groups,
-        )
-        privateRepository.saveDraft(conversationId, ComposerDraft("Encrypted at rest", quote))
-        assertTrue(drafts.rows.value.isEmpty())
-        assertEquals("Encrypted at rest", privateRepository.readDraft(conversationId)?.text)
-        assertEquals("Encrypted at rest", protectedDrafts["$USER_ID/${conversationId.value}"]?.text)
-
-        routingRemote.failure = IllegalStateException("offline")
-        assertEquals("Encrypted at rest", privateRepository.readDraft(conversationId)?.text)
-        groups.localGroupError = true
-        privateRepository.saveDraft(conversationId, ComposerDraft("Do not use plaintext fallback"))
-        assertTrue(drafts.rows.value.isEmpty(), "A locked native vault cannot authorize a Room draft")
-        assertNull(privateRepository.readDraft(conversationId))
-    }
-
-    @Test
-    fun unknownRoutingNeverWritesPlaintextAndDoesNotReadAStaleDraft() = runTest {
-        repository.saveDraft(conversationId, ComposerDraft("Stale plaintext"))
-        routingRemote.failure = IllegalStateException("offline")
-        repository.saveDraft(conversationId, ComposerDraft("Sensitive pending text"))
-        assertEquals("Stale plaintext", drafts.rows.value[conversationId.value]?.text)
-        assertNull(repository.readDraft(conversationId))
-        assertTrue(protectedDrafts.isEmpty())
     }
 
     @Test

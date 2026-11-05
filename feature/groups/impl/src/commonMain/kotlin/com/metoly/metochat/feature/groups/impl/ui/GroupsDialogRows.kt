@@ -48,8 +48,8 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The group's photo: native MLS inline bytes ([photoInline]), a legacy path ([photoPath]),
- * a freshly picked local file ([localUri]), or the groups glyph while there is neither.
+ * The group's photo: the stored one ([photoPath]), a picked file not uploaded yet ([localUri]),
+ * or the groups glyph while there is neither.
  */
 @Composable
 internal fun GroupPhotoAvatar(
@@ -59,14 +59,12 @@ internal fun GroupPhotoAvatar(
     localUri: String? = null,
     modifier: Modifier = Modifier,
     groupId: String? = null,
-    photoInline: String? = null,
 ) {
     MetoAvatar(
         modifier = modifier,
         groupId = groupId,
-        imageUrl = if (localUri == null) photoInline else null,
-        imageSource = localUri?.let(MediaSource::Local)
-            ?: photoPath?.takeIf { photoInline == null }?.let(MediaSource::Remote),
+        imageUrl = null,
+        imageSource = localUri?.let(MediaSource::Local) ?: photoPath?.let(MediaSource::Remote),
         contentDescription = contentDescription,
         size = size,
         placeholderPainter = painterResource(MetoIcons.Groups),

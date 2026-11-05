@@ -17,8 +17,6 @@ internal class PushPayload(private val data: Map<String, String>) {
     val body: String get() = text(KEY_BODY).orEmpty()
     val conversationId: String? get() = text(KEY_CONVERSATION_ID)
     val messageId: String? get() = text("message_id")
-    val deliveryOrder: Long? get() = positiveOrder("delivery_order")
-    val readDeliveryOrder: Long? get() = positiveOrder("read_delivery_order")
     val senderId: String? get() = text("sender_id")
     val deepLink: String? get() = text("deep_link")
     val friendshipId: String? get() = text("friendship_id")
@@ -27,61 +25,6 @@ internal class PushPayload(private val data: Map<String, String>) {
     val badge: Int? get() = text("badge")?.toIntOrNull()
 
     val isGroup: Boolean get() = text("conversation_kind") == "group"
-
-    /** An opaque MLS wire has no server-readable preview and cannot use legacy quick replies. */
-    val protocol: String? get() = text("protocol")
-    val isMls: Boolean get() = protocol == "mls"
-    /** First-release chat alerts cannot interpret an absent/unknown protocol as plaintext. */
-    fun mayShowInFirstRelease(): Boolean =
-        (type != TYPE_MESSAGE && type != TYPE_MENTION) || isMls
-    /** Server-derived target for this installation, used only to scope MLS push state. */
-    val mlsRecipientId: String? get() = if (isMls) text("recipient_id")?.takeIf(MLS_UUID::matches) else null
-
-    /**
-     * Never render a server-provided MLS title, body, preview, sender, attachment or avatar. A
-     * buggy/old push worker (or malicious metadata) must not make a ciphertext-only conversation
-     * look like a plaintext notification. Keep only checked routing IDs and a bounded badge; the
-     * generic words are supplied by Android resources, not by FCM.
-     */
-    fun genericMls(appTitle: String, genericBody: String): PushPayload {
-        if (!isMls) return this
-        val safe = mutableMapOf(
-            KEY_TYPE to TYPE_MESSAGE,
-            "protocol" to "mls",
-            KEY_TITLE to appTitle,
-            KEY_BODY to genericBody,
-            KEY_PREVIEW to genericBody,
-            "conversation_kind" to if (isGroup) "group" else "direct",
-        )
-        conversationId?.takeIf(MLS_UUID::matches)?.let { id ->
-            safe[KEY_CONVERSATION_ID] = id
-            safe["deep_link"] = "metochat://chat/$id"
-        }
-        messageId?.takeIf(MLS_UUID::matches)?.let { safe["message_id"] = it }
-        mlsRecipientId?.let { safe["recipient_id"] = it }
-        deliveryOrder?.let { safe["delivery_order"] = it.toString() }
-        badge?.takeIf { it in 0..MAX_BADGE }?.let { safe["badge"] = it.toString() }
-        // If an older worker omitted sent_at, freeze a local timestamp here. The quick post and
-        // a later WorkManager re-post must identify the SAME message; two separate calls to
-        // System.currentTimeMillis() would fail the active-notification boundary check.
-        safe["sent_at"] = (text("sent_at")?.toLongOrNull()?.takeIf { it > 0 }
-            ?: System.currentTimeMillis()).toString()
-        return PushPayload(safe)
-    }
-
-    /** Sanitize provider-controlled MLS fields BEFORE adding locally authenticated text. A
-     * provider preview, even one labeled as native, cannot survive this transformation. The
-     * caller supplies [openedLocalPreview] only from the exact owner-bound native MLS record. */
-    fun forNotification(
-        appTitle: String, genericBody: String, ownerId: String?, openedLocalPreview: String?,
-    ): PushPayload {
-        val safe = genericMls(appTitle, genericBody)
-        val local = openedLocalPreview?.takeIf { it.isNotBlank() }
-        return if (safe.isMls && ownerId != null && safe.mlsRecipientId == ownerId &&
-            safe.conversationId != null && safe.messageId != null && safe.deliveryOrder != null &&
-            local != null
-        ) safe.withPreview(local) else safe
-    }
 
     /** The message calls this account by name, so it gets its own channel and wording (ADR 0040). */
     val isMention: Boolean get() = type == TYPE_MENTION
@@ -109,19 +52,10 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     /**
      * A copy whose preview is [text], opened from the ciphertext on this device (ADR 0050). The
-     * copy lives only in memory before the two posts: neither FCM nor Room receives plaintext.
-     * With the owner's preview consent, the OS notification itself intentionally shows this text;
-     * do not put it in a PendingIntent, shortcut label or cache filename.
+     * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
+     * database, the shortcut or the notification extras are written with plaintext.
      */
     fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
-
-    /** Called ONLY after [genericMls] removed provider fields and the native MLS title index
-     * authenticated this group's title under current preview consent. The title is for the OS
-     * notification on this device, never FCM, WorkManager or a quick-reply PendingIntent. */
-    fun withLocalGroupTitle(title: String): PushPayload =
-        if (isMls && isGroup && title.isNotBlank()) {
-            PushPayload(data + ("conversation_title" to title))
-        } else this
 
     /**
      * When the message was sent, in epoch milliseconds; now, when the function did not say — read
@@ -136,8 +70,6 @@ internal class PushPayload(private val data: Map<String, String>) {
     val stickerId: String? get() = text("sticker_id")
 
     private fun text(key: String): String? = data[key]?.takeIf { it.isNotBlank() }
-
-    private fun positiveOrder(key: String): Long? = text(key)?.toLongOrNull()?.takeIf { it > 0 }
 
     companion object {
         const val TYPE_MESSAGE: String = "message"
@@ -155,7 +87,5 @@ internal class PushPayload(private val data: Map<String, String>) {
         private const val KEY_BODY: String = "body"
         private const val KEY_CONVERSATION_ID: String = "conversation_id"
         private const val KEY_PREVIEW: String = "preview"
-        private const val MAX_BADGE: Int = 10_000
-        private val MLS_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
     }
 }

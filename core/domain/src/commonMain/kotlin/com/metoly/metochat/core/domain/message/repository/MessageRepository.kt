@@ -6,7 +6,6 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
-import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -17,20 +16,9 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
-import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-
-/** Readable MLS transcript errors are separate from message-send failures. */
-public enum class LocalChatExportError {
-    /** No authenticated native history, locked vault, unsupported route, or malformed rows. */
-    Unavailable,
-    /** This installation's bounded memory export would be incomplete; no plaintext is written. */
-    TooLarge,
-    /** The account changed or signed out while reading the protected history. */
-    SessionChanged,
-}
 
 /** Messages of the signed-in user's conversations. */
 public interface MessageRepository {
@@ -53,17 +41,8 @@ public interface MessageRepository {
      * prepared (photos compressed, video details read) and uploaded with progress, then the message
      * is stored. Delivery continues when the chat is left; a failure marks the message as failed.
      * [draft] must be valid (see `MessageDraftValidator`). With [replyTo], the message quotes it.
-     * Returns false only if the request could not even be queued for this signed-in owner; a
-     * queued message can still fail asynchronous native verification/delivery and remains in the
-     * outgoing timeline for an explicit retry. This result is NOT a delivery confirmation.
      */
-    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null): Boolean
-
-    /** A notification reply MUST remain MLS even if routing changes after enqueue. A missing
-     * implementation refuses rather than entering the ordinary (possibly legacy) composer. */
-    public suspend fun queueMlsNotificationReply(
-        conversationId: ConversationId, ownerId: UserId, text: String,
-    ): EmptyResult<MessageError> = AppResult.Failure(MessageError.EncryptionFailed)
+    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null)
 
     /** Sends a failed message again (files already uploaded are not uploaded twice). */
     public fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId)
@@ -142,58 +121,13 @@ public interface MessageRepository {
      */
     public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
 
-    /** MLS's protected native history can search all local pages without asking the relay.
-     * Legacy encrypted chats still search only their already-opened timeline. Fail closed on
-     * an unknown route; this flag must never authorize a plaintext server query. */
-    public suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = false
-
-    /** This installation's locally hidden MLS messages versus the CURRENT server backup.
-     * A failed/unavailable read must not be interpreted as remote erasure. */
-    public suspend fun historyErasureStatus(conversationId: ConversationId): HistoryErasureStatus =
-        HistoryErasureStatus.NotApplicable
-
-    /**
-     * Explicit, local-only, readable export of THIS installation's completed MLS history.
-     * The caller must first obtain informed user consent and an OS-selected destination; a
-     * canceled picker must never decrypt anything. Never use a server DSAR ZIP, Room plaintext,
-     * a legacy route, or an app-cache plaintext file as the source/destination. Attachments are
-     * described but not copied. Bounded in memory; an oversize chat fails, never truncates.
-     */
-    public suspend fun exportLocalMlsTranscript(
-        conversationId: ConversationId,
-    ): AppResult<String, LocalChatExportError> = AppResult.Failure(LocalChatExportError.Unavailable)
-
-    /**
-     * Forwarding must distinguish the native MLS transport from older sealed/legacy chats before
-     * it downloads a file or constructs a resend draft. `null` means the route cannot be trusted:
-     * never guess a legacy path. The native sender still verifies its local group and trust policy.
-     */
-    public suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? = null
-
-
-    /**
-     * Authenticate the UI-requested MLS read ID against native history, then return the latest
-     * contiguous native receive cursor for the server's delivery-order read boundary. Neither an
-     * untrusted server ID nor a legacy Room row may advance an MLS read cursor.
-     */
-    public suspend fun mlsReadBoundary(conversationId: ConversationId, messageId: MessageId): MlsReadBoundary =
-        MlsReadBoundary.Unavailable
-
-    /**
-     * True ONLY for an established legacy group E2EE session. Unlike [requiresSealedSend], a
-     * pending MLS-from-birth chat or an unavailable routing answer must not show a lock claiming
-     * messages are already protected. Direct-chat key state is exposed by E2eeDeviceKeys.
-     */
-    public suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = false
-
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**
-     * Copies file-free content into another conversation of the signed-in user (ADR 0005 §8).
-     * In a legacy chat, the server copies text, locations, polls (without votes) and bundled
-     * stickers; a retry uses the same client ID. For MLS→MLS, only file-free content opened in
-     * this owner's native history is re-encrypted as a fresh target-bound wire. File-bearing MLS
-     * forwards use [forwardNativeMlsMedia] instead; cross-transport copies are refused.
+     * Copies a message that carries **no file** into another conversation of the signed-in user
+     * (ADR 0005 §8): text, a location, a poll (without its votes) and a bundled sticker. The server
+     * writes the copy with a `client_id` of its own choosing, which makes a retried forward answer
+     * with the message the first attempt stored instead of storing a second one.
      *
      * Like every action on a stored message this needs the server's answer, so it is online-only
      * (R-OFF-10) and fails with [MessageError.Network] offline. The server refuses a target the
@@ -201,11 +135,11 @@ public interface MessageRepository {
      * everyone or a membership event ([MessageError.MessageNotFound],
      * [MessageError.ActionNotAllowed]), a direct chat where either side has blocked the other
      * ([MessageError.Blocked], shown to the sender as a generic failure — ADR 0029 §3) and a
-     * message whose files it does not copy ([MessageError.ActionNotAllowed]) — a known legacy
-     * file is forwarded through [sendMessage] instead.
+     * message whose files it does not copy
+     * ([MessageError.ActionNotAllowed]) — that one is forwarded through [sendMessage] instead.
      *
-     * A legacy success enters the target's stored timeline when watched; an MLS success refreshes
-     * the authenticated native history. Neither path writes MLS plaintext into Room.
+     * On success the server's answer is written to the target conversation's stored timeline when
+     * this device is watching it, so the copy appears without waiting for the next refresh.
      */
     public suspend fun forwardMessage(
         sourceMessageId: MessageId,
@@ -213,28 +147,10 @@ public interface MessageRepository {
     ): EmptyResult<MessageError>
 
     /**
-     * Re-send a file-bearing message from authenticated, owner-bound native MLS history. The
-     * repository checks the source and the target's verification gate BEFORE invoking [copyToDraft]
-     * (which downloads and opens the source object's ciphertext locally), then rechecks ownership,
-     * routing and the gate before queueing a new, target-bound encrypted media send. It never
-     * accepts a Room row as the source or sends an MLS media path/key through a legacy RPC.
-     *
-     * Success means the new message was queued, NOT delivered: preparation, fresh-key encryption
-     * and upload continue in the target's outgoing bubble, which reports any later failure.
-     * The default refuses rather than letting an implementation without a native store downgrade.
+     * One page of the signed-in user's starred messages, newest first. [before] is the send time of the
+     * last message of the previous page, or `null` for the first page.
      */
-    public suspend fun forwardNativeMlsMedia(
-        sourceMessageId: MessageId,
-        targetConversationId: ConversationId,
-        copyToDraft: suspend (MessageContent) -> AppResult<MessageDraft, MessageError>,
-    ): EmptyResult<MessageError> = AppResult.Failure(MessageError.ActionNotAllowed)
-
-    /**
-     * One page of the signed-in user's starred messages, newest first. [before] is the exact
-     * (send time, message ID) of the last *fetched* row; timestamps alone can omit ties between
-     * the native MLS and legacy lists. Null requests the first page.
-     */
-    public suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError>
+    public suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError>
 
     /**
      * One page of the messages of [conversationId] whose text contains [query], newest first: the
@@ -252,10 +168,8 @@ public interface MessageRepository {
 
     /**
      * Resolves server-side Open Graph metadata for [url] via the SSRF-allowlisted `unfurl-link`
-     * Edge Function (ADR 0045). Only a known plaintext direct chat may request a card. Any
-     * encrypted chat, group (including one still in rollout), unknown chat or missing conversation
-     * ID returns `Success(null)` without sending the URL to the server. Non-previewable and
-     * SSRF-blocked URLs also return null. HTML is never fetched on device.
+     * Edge Function (ADR 0045). Returns `Success(null)` when the URL carries no previewable
+     * metadata or is blocked by the server's SSRF policy; never fetches third-party HTML on device.
      */
     public suspend fun unfurlLink(
         url: String,

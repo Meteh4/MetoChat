@@ -17,7 +17,6 @@ import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /**
@@ -147,7 +146,6 @@ internal data class CommonGroupUi(
     val conversationId: String,
     val title: String,
     val photoPath: String?,
-    @Transient val photoInline: String? = null,
     val memberCount: Int,
 )
 

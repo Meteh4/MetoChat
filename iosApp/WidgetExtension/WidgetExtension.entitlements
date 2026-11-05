@@ -8,7 +8,7 @@
 <dict>
     <key>com.apple.security.application-groups</key>
     <array>
-        <string>group.com.metoly.metochat.Metochat</string>
+        <string>group.com.metoly.metochat</string>
     </array>
 </dict>
 </plist>

@@ -203,7 +203,8 @@ internal fun ChatComposer(
         hasUnsendableVideo = hasUnsendableVideo,
     )
     val send = {
-        // Keep the draft if the cipher is unavailable; the repository rechecks before delivery.
+        // An unverified E2EE chat opens the safety-number dialog instead of accepting the send.
+        // Keep the text until the person verifies and explicitly presses Send again.
         if (actions.onSend(state.text.toString())) state.clearText()
     }
 
@@ -441,7 +442,7 @@ private fun AnimatedContentTransitionScope<*>.iconSwap(motion: MotionScheme): Co
 /** What the composer reports; one stable instance per screen (R-PERF-9). */
 @Immutable
 internal class ComposerActions(
-    /** `false` when encryption is unavailable; keep the text in the field. */
+    /** `false` when verification is required; the text must stay in the field. */
     val onSend: (text: String) -> Boolean,
     /** The field's text as it changed: the typing indicator and the chat's stored draft follow it. */
     val onTextChanged: (text: String) -> Unit,

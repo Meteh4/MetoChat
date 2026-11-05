@@ -18,7 +18,6 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
-import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -194,99 +193,6 @@ class ForwardViewModelTest {
         // The row is released as the sheet closes: a row left spinning would take every later tap
         // with it if the sheet ever stayed.
         assertNull(viewModel.state.value.forwardingTargetId)
-    }
-
-    @Test
-    fun nativeMlsForwardUsesTheRepositoryNotAPlaintextResendDraft() = runTest(dispatcher) {
-        messages.mlsConversations += setOf(FixturesSourceConversation, "g1")
-        messages.requiresSealedSend = true
-        val (viewModel, effects) = createViewModel()
-        advanceUntilIdle()
-
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-
-        assertEquals(listOf(source.id to ConversationId("g1")), messages.forwarded)
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(mediaFiles.downloads.isEmpty())
-        assertEquals(listOf(ForwardEffect.Forwarded("g1", "Team")), effects)
-    }
-
-    @Test
-    fun aRefusedNativeMlsMediaForwardNeverDownloadsOrResendsThroughTheLegacyDraftPath() = runTest(dispatcher) {
-        messages.mlsConversations += setOf(FixturesSourceConversation, "g1")
-        messages.actionResult = AppResult.Failure(MessageError.ActionNotAllowed)
-        val photo = storedPhotoMessage()
-        val (viewModel, effects) = createViewModel(source = photo)
-        advanceUntilIdle()
-
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-
-        assertEquals(listOf(photo.id to ConversationId("g1")), messages.forwarded)
-        assertTrue(mediaFiles.downloads.isEmpty())
-        assertTrue(messages.sent.isEmpty())
-        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed)), effects)
-    }
-
-    @Test
-    fun nativeMlsMediaForwardOpensAnAuthenticatedFileAndQueuesANewSend() = runTest(dispatcher) {
-        messages.mlsConversations += setOf(FixturesSourceConversation, "g1")
-        val original = storedPhotoMessage(caption = "Private photo")
-        val image = (original.content as MessageContent.Image).image
-        val path = "mls/11111111-1111-1111-1111-111111111111/" +
-            "22222222-2222-2222-2222-222222222222/33333333-3333-3333-3333-333333333333/0.bin"
-        val source = original.copy(content = MessageContent.Image(image.copy(source = MediaSource.Remote(
-            path = path,
-            key = cryptoPlatform.newFileKey(64 * 1024),
-            sizeBytes = image.sizeBytes,
-            fileExtension = "jpg",
-        )), "Private photo"))
-        val (viewModel, effects) = createViewModel(source = source)
-        advanceUntilIdle()
-
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-
-        assertEquals(listOf(path), mediaFiles.downloads)
-        assertEquals(listOf("0.jpg"), mediaFiles.downloadNames,
-            "The sealed extension, not Storage's opaque .bin, names the playable copy")
-        assertEquals(listOf(source.id to ConversationId("g1")), messages.forwarded)
-        val draft = messages.sent.single() as MessageDraft.Images
-        assertEquals("Private photo", draft.caption)
-        assertEquals("0.jpg", draft.files.single().name)
-        assertEquals(listOf(ForwardEffect.Forwarded("g1", "Team")), effects)
-    }
-
-    @Test
-    fun mixedAndUnavailableMlsRoutesRefuseBeforeDownloadingOrResending() = runTest(dispatcher) {
-        messages.mlsConversations += FixturesSourceConversation
-        val photo = storedPhotoMessage()
-        val (viewModel, effects) = createViewModel(source = photo)
-        advanceUntilIdle()
-
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed)), effects)
-        assertTrue(mediaFiles.downloads.isEmpty())
-        assertTrue(messages.forwarded.isEmpty())
-        assertTrue(messages.sent.isEmpty())
-
-        messages.mlsConversations.clear()
-        messages.mlsConversations += "g1"
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-        assertEquals(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed), effects.last())
-        assertTrue(messages.sent.isEmpty())
-
-        messages.mlsConversations.clear()
-        messages.unavailableMlsConversations += "g1"
-        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
-        advanceUntilIdle()
-        assertEquals(ForwardEffect.ShowMessageError(MessageError.EncryptionFailed), effects.last())
-        assertTrue(mediaFiles.downloads.isEmpty())
-        assertTrue(messages.forwarded.isEmpty())
-        assertTrue(messages.sent.isEmpty())
     }
 
     @Test

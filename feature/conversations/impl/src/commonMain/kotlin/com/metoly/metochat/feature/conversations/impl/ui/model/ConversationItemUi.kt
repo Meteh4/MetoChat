@@ -6,7 +6,6 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /**
  * One row of the chat list, ready to render (R-PERF-8).
@@ -36,9 +35,6 @@ internal data class ConversationItemUi(
     /** The user archived this chat, so it lives in the Archive (ADR 0033). */
     val isArchived: Boolean = false,
     val peerId: String? = null,
-    val isGroup: Boolean = false,
-    val groupPhotoPath: String? = null,
-    @Transient val groupPhotoInline: String? = null,
 )
 
 /**

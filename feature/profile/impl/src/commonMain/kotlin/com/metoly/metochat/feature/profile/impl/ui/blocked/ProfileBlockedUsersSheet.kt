@@ -34,6 +34,7 @@ import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSh
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -49,7 +50,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_toast_restored
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_toast_unblocked
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_toast_undo
-import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import com.metoly.metochat.feature.profile.impl.ui.ProfileSheetHeader
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -133,7 +133,7 @@ internal fun ProfileBlockedUsersSheet(
             title = stringResource(Res.string.profile_blocked_confirm_title, user.name),
             body = stringResource(Res.string.profile_blocked_confirm_body),
             icon = MetoIcons.Block,
-            tint = ProfileSectionColors.Security,
+            tint = MetoSettingColors.Privacy,
             confirm = MetoDialogAction(
                 text = stringResource(Res.string.profile_blocked_action_unblock),
                 onClick = { viewModel.onAction(BlockedUsersAction.ConfirmUnblock) },
@@ -167,7 +167,7 @@ internal fun BlockedUsersSheetContent(
                     state.users.size,
                 ),
                 style = MaterialTheme.typography.labelLarge,
-                color = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = MetoSpacing.sm),
             )
         }

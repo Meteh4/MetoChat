@@ -14,12 +14,7 @@ import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
-/**
- * Message RPCs and change signals. First-release production transport refuses the historical
- * write/search/URL-unfurl methods with [com.metoly.metochat.core.network.LegacyContentDisabledException];
- * signatures remain for historical fake-remote tests and legacy read/erasure compatibility.
- * Native MLS uses its own transport. `core:data` maps transport refusals to domain errors.
- */
+/** Message RPCs and change signals. Methods throw Supabase/Ktor exceptions; `core:data` maps them. */
 public interface MessageRemoteDataSource {
 
     /** Up to [limit] messages older than [before] (or the newest ones), newest first. */
@@ -148,15 +143,15 @@ public interface MessageRemoteDataSource {
      */
     public suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto
 
-    /** The signed-in user's *legacy* starred messages, ordered by (createdAt, id) descending.
-     * [before] excludes only rows at/after this exact composite position. MLS stars never enter
-     * the server's message-starring RPC or plaintext message_details view. */
-    public suspend fun fetchStarredMessages(before: MessageCursorDto?, limit: Int): List<MessageDto>
+    /**
+     * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`
+     * of the last row of the previous page, or `null` for the first page.
+     */
+    public suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto>
 
     /**
      * Unfurls [url] through the server-side `unfurl-link` Edge Function (ADR 0045). Clients never
-     * fetch third-party HTML directly. The server refuses requests without a valid conversation
-     * and rejects MLS-enabled chats; a null conversation is kept only for legacy callers.
+     * fetch third-party HTML directly.
      */
     public suspend fun unfurlLink(url: String, conversationId: String? = null): LinkPreviewDto?
 

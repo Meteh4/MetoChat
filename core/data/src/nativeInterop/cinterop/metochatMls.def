@@ -1,3 +1,0 @@
-# Shared by the iOS device and arm64 simulator; each links its own Rust static archive.
-headers = metochat_mls_native.h
-package = com.metoly.metochat.core.data.e2ee.ffi

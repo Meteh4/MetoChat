@@ -2,9 +2,7 @@
 
 package com.metoly.metochat.core.data.message
 
-import com.metoly.metochat.core.data.media.MimeTypes
 import com.metoly.metochat.core.model.media.FileKey
-import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
@@ -36,11 +34,7 @@ internal fun MessageContent.withSealedFiles(
     // conversation ever see it — it is sealed like the rest of the content.
     fun MediaSource.sealedOrSame(sizeBytes: Long?): MediaSource = when (this) {
         is MediaSource.Local -> remotePathOf(uri)
-            ?.let { path -> MediaSource.Remote(
-                path = path, key = keyOf(path), sizeBytes = sizeBytes,
-                fileExtension = if (path.startsWith(MlsMediaPath.PREFIX))
-                    MimeTypes.safeExtension(uri, fallback = "bin") else null,
-            ) }
+            ?.let { path -> MediaSource.Remote(path = path, key = keyOf(path), sizeBytes = sizeBytes) }
             ?: this
         is MediaSource.Remote -> keyOf(path)?.let { key -> copy(key = key, sizeBytes = sizeBytes) } ?: this
     }
@@ -49,9 +43,8 @@ internal fun MessageContent.withSealedFiles(
 
     fun VideoAttachment.sealed(): VideoAttachment = copy(
         source = source.sealedOrSame(sizeBytes),
-        // A poster is a second object with its own authenticated plaintext length. In MLS
-        // this catches a ciphertext truncated exactly at a chunk boundary.
-        thumbnail = thumbnail?.sealedOrSame(sizeBytes = thumbnailSizeBytes),
+        // A poster frame has no size of its own in the message; only the video's is declared.
+        thumbnail = thumbnail?.sealedOrSame(sizeBytes = null),
     )
 
     return when (this) {
@@ -59,10 +52,6 @@ internal fun MessageContent.withSealedFiles(
         is MessageContent.Location,
         is MessageContent.Poll,
         is MessageContent.System,
-        is MessageContent.Reaction,
-        is MessageContent.Edit,
-        is MessageContent.Retraction,
-        is MessageContent.PollVote,
         MessageContent.Unsupported,
         MessageContent.Deleted,
         is MessageContent.Encrypted,

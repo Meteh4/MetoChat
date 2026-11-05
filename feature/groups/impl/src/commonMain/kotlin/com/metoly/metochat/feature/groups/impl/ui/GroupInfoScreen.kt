@@ -42,8 +42,6 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_requested
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_screen
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_unavailable
 import com.metoly.metochat.feature.groups.impl.resources.groups_navigate_back
@@ -87,9 +85,6 @@ internal fun GroupInfoDestination(
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             is GroupsEffect.LeftGroup -> navigation.onLeft(effect.conversationId)
-            GroupsEffect.LeaveRequested -> scope.launch {
-                toastState.show(getString(Res.string.groups_leave_requested), MetoToastKind.Info)
-            }
             is GroupsEffect.OpenContact -> navigation.onOpenContact(effect.userId)
             // The screen is the group's: no chat opens from here, nothing is created.
             is GroupsEffect.OpenChat, GroupsEffect.ShowGroupPhotoNotUploaded -> Unit
@@ -179,14 +174,6 @@ private fun GroupInfoContent(
                     GroupInfoOverview(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto, topInset = topInset)
                 }
             }
-            // Only an unfinished server exit can be pending. Once access is revoked the
-            // authenticated status is Left, regardless of the retained peers' MLS rekey.
-            state.pendingLeave -> Text(
-                text = stringResource(Res.string.groups_leave_pending_screen),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.xl),
-            )
             state.isLoading -> MetoLoadingIndicator(modifier = Modifier.align(Alignment.Center))
             else -> Text(
                 text = stringResource(Res.string.groups_info_unavailable),

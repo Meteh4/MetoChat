@@ -58,7 +58,6 @@ class FakeConversationRepository : ConversationRepository {
     )
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
     val markedAsRead = mutableListOf<MessageId>()
-    var markReadResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override fun observeConversations(
         list: ConversationList,
@@ -100,7 +99,7 @@ class FakeConversationRepository : ConversationRepository {
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
         markedAsRead += lastMessageId
-        return markReadResult
+        return AppResult.Success(Unit)
     }
 
     val pinned = mutableListOf<Pair<ConversationId, Boolean>>()
@@ -131,18 +130,6 @@ class FakeMessageRepository : MessageRepository {
     val discarded = mutableListOf<ClientMessageId>()
     var olderResult: EmptyResult<MessageError> = AppResult.Success(Unit)
     var olderLoads = 0
-    var requiresSealedSend: Boolean = false
-    var fullLocalSearch: Boolean = false
-    var activeGroupEncryption: Boolean = false
-    val mlsConversations = mutableSetOf<String>()
-    val unavailableMlsConversations = mutableSetOf<String>()
-
-    override suspend fun isNativeMlsConversation(conversationId: ConversationId): Boolean? =
-        if (conversationId.value in unavailableMlsConversations) null else conversationId.value in mlsConversations
-
-    override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = requiresSealedSend
-    override suspend fun supportsFullLocalSearch(conversationId: ConversationId): Boolean = fullLocalSearch
-    override suspend fun hasActiveGroupEncryption(conversationId: ConversationId): Boolean = activeGroupEncryption
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = timeline
 
@@ -174,33 +161,9 @@ class FakeMessageRepository : MessageRepository {
         return actionResult
     }
 
-    override suspend fun forwardNativeMlsMedia(
-        sourceMessageId: MessageId,
-        targetConversationId: ConversationId,
-        copyToDraft: suspend (MessageContent) -> AppResult<MessageDraft, MessageError>,
-    ): EmptyResult<MessageError> {
-        forwardGate?.await()
-        forwarded += sourceMessageId to targetConversationId
-        if (actionResult is AppResult.Failure) return actionResult
-        val source = stored[sourceMessageId] ?: return AppResult.Failure(MessageError.MessageNotFound)
-        return when (val copy = copyToDraft(source.content)) {
-            is AppResult.Failure -> AppResult.Failure(copy.error)
-            is AppResult.Success -> if (sendMessage(targetConversationId, copy.data)) {
-                AppResult.Success(Unit)
-            } else {
-                AppResult.Failure(MessageError.SessionExpired)
-            }
-        }
-    }
-
-    var acceptsQueue = true
-    var rejectQueueAfter: Int? = null
-
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?): Boolean {
-        if (!acceptsQueue || sent.size >= (rejectQueueAfter ?: Int.MAX_VALUE)) return false
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
         sent += draft
         replies += replyTo
-        return true
     }
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> {
@@ -239,12 +202,9 @@ class FakeMessageRepository : MessageRepository {
 
     var starredMessages: List<Message> = emptyList()
     var starredResult: AppResult<List<Message>, MessageError>? = null
-    val starredRequests = mutableListOf<MessageCursor?>()
 
-    override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> {
-        starredRequests += before
-        return starredResult ?: AppResult.Success(starredMessages)
-    }
+    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
+        starredResult ?: AppResult.Success(starredMessages)
 
     /** What every search asked for, in order. */
     val searches = mutableListOf<Pair<String, MessageCursor?>>()

@@ -10,9 +10,4 @@
     <string name="designsystem_range_start_forward">Move start later</string>
     <string name="designsystem_range_end_back">Move end earlier</string>
     <string name="designsystem_range_end_forward">Move end later</string>
-    <!-- Sample copy for the standalone empty-state design previews. -->
-    <string name="designsystem_preview_empty_title">A good chat starts here</string>
-    <string name="designsystem_preview_empty_after_action">Your next chat starts here</string>
-    <string name="designsystem_preview_empty_body">Pick a friend and say hello. Your chats will be here when you return.</string>
-    <string name="designsystem_preview_empty_action">New chat</string>
 </resources>

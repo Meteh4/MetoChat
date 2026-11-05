@@ -240,9 +240,7 @@ internal class MessagePreparer(
         val contentType = MimeTypes.of(file.mimeType, file.name)
             ?.takeIf { it in STICKER_TYPES }
             ?: throw MessagePreparationException(MessageError.UnsupportedFile)
-        // The extension must describe the media type we put in the protected message, not an
-        // arbitrary picked filename (an SVG/HTML suffix could trigger an unsafe decoder).
-        val extension = requireNotNull(StickerFormats.extensionFor(contentType))
+        val extension = MimeTypes.safeExtension(file.name, fallback = contentType.substringAfter('/'))
         val name = "0.$extension"
         val localPath = files.write(workDirectory, name, bytes)
         val size = ImageDimensions.read(bytes)
@@ -292,7 +290,6 @@ internal class MessagePreparer(
             durationMillis = details.durationMillis,
             sizeBytes = sizeBytes,
             mimeType = contentType,
-            thumbnailSizeBytes = uploads.getOrNull(1)?.sizeBytes,
         )
         val request = SendMessageRequestDto(
             kind = MessageKindDto.VIDEO,
@@ -512,13 +509,8 @@ internal class MessagePreparer(
         return path
     }
 
-    /** Move only a *new* recording owned by the composer. A forwarded voice note is a downloaded
-     * media/cache copy: moving or deleting it would break the original message's offline playback
-     * (and could remove another account's validated cache copy during a sign-out). */
+    /** Moves the recording (it belongs to the app, not to the user's files) into the work directory. */
     private suspend fun keepRecording(uri: String, workDirectory: String, name: String): String {
-        if (!uri.startsWith("${files.recordingsDirectory()}/")) {
-            return keepCopy(uri, workDirectory, name)
-        }
         val path = files.child(workDirectory, name)
         files.createDirectory(workDirectory)
         val moved = suspendRunCatching { files.move(uri, path) }
@@ -589,9 +581,7 @@ internal class MessagePreparer(
     }
 }
 
-/** A poll as the sender sees it until confirmation. `pending-*` IDs are UI-only; MLS sending
- * replaces them with client-bound canonical IDs in [com.metoly.metochat.core.data.e2ee.MlsPollContent],
- * never serializing this optimistic content into the protected native wire. */
+/** A poll as the sender sees it until the stored copy arrives: its options have no ids or votes yet. */
 private fun pollContent(draft: MessageDraft.Poll): MessageContent.Poll = MessageContent.Poll(
     MessagePoll(
         question = draft.question,

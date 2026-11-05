@@ -6,7 +6,6 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
-import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import kotlinx.coroutines.flow.Flow
 
@@ -26,15 +25,6 @@ public interface MediaFileRepository {
      * truth on disk rather than what a table once claimed.
      */
     public suspend fun localFileFor(path: String): String?
-
-    /**
-     * Offline check for an MLS copy. Unlike [localFileFor], a path is NOT enough: the native-
-     * authenticated key, nonce, declared plaintext length and playback extension must identify the
-     * same copy. A retained GCM ciphertext may be opened back into the OS-evictable plaintext cache
-     * after eviction; no network, signed URL or Room reference is used. `null` if neither copy is
-     * available. Other implementations may have no MLS cache at all.
-     */
-    public suspend fun cachedMlsCopy(source: MediaSource.Remote): String? = null
 
     /** Every file this device holds, newest first. Records of missing files are left out. */
     public fun storedFiles(): Flow<List<StoredMediaFile>>

@@ -47,8 +47,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val sentClientIds = mutableListOf<String>()
     val sentRequests = mutableListOf<SendMessageRequestDto>()
     var fetchCount = 0
-    /** Simulate a server route/owner change while a legacy page is still in flight. */
-    var duringFetch: (suspend () -> Unit)? = null
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
 
@@ -57,8 +55,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     var pendingRemovedIds: List<String> = emptyList()
     var pendingClearedAt: Instant? = null
     val changesRequests = mutableListOf<Instant>()
-    /** Simulate an MLS cutover between reading and applying legacy change rows. */
-    var duringFetchChanges: (suspend () -> Unit)? = null
 
     /** Thrown by edit, delete and react. */
     var actionError: Throwable? = null
@@ -156,7 +152,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
         fetchCount++
-        duringFetch?.invoke()
         fetchError?.let { throw it }
         return stored
             .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
@@ -198,7 +193,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
         changesRequests += since
-        duringFetchChanges?.invoke()
         fetchError?.let { throw it }
         return MessageChangesDto(
             messages = pendingChanges,
@@ -209,10 +203,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         )
     }
 
-    val editedBodies = mutableListOf<String?>()
-
     override suspend fun editMessage(messageId: String, body: String?): MessageDto {
-        editedBodies += body
         actionError?.let { throw it }
         return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
     }
@@ -258,10 +249,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         }
     }
 
-    val deletionCalls = mutableListOf<String>()
-
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
-        deletionCalls += messageId
         actionError?.let { throw it }
         val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
         update(messageId) {
@@ -283,10 +271,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     }
 
     val starredIds = mutableSetOf<String>()
-    val starCalls = mutableListOf<Pair<String, Boolean>>()
 
     override suspend fun setStar(messageId: String, starred: Boolean) {
-        starCalls += messageId to starred
         actionError?.let { throw it }
         if (starred) starredIds += messageId else starredIds -= messageId
     }
@@ -323,14 +309,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId, signature, epoch)
     }
 
-    override suspend fun fetchStarredMessages(before: MessageCursorDto?, limit: Int): List<MessageDto> =
-        stored.asSequence().filter { it.id in starredIds && it.deletedAt == null }
-            .filter { before == null || it.createdAt < before.createdAt ||
-                it.createdAt == before.createdAt && it.id < before.id }
-            .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
-            .take(limit).toList()
-
-    val searchedQueries = mutableListOf<String>()
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
     override suspend fun searchMessages(
         conversationId: String,
@@ -338,7 +317,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         before: MessageCursorDto?,
         limit: Int,
     ): List<MessageDto> {
-        searchedQueries += query
         actionError?.let { throw it }
         return stored
             .filter {
@@ -407,10 +385,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     }
 
     var reactionGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
-    val reactionAttempts = mutableListOf<Pair<String, String?>>()
 
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
-        reactionAttempts += messageId to emoji
         reactionGate?.await()
         actionError?.let { throw it }
         return update(messageId) { message ->

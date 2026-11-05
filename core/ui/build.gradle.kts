@@ -17,8 +17,6 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.coil.compose)
-            // The shared full-screen profile-photo viewer uses the same zoom as chat media.
-            implementation(libs.telephoto.zoomable)
             // Request headers of OpenStreetMap tiles (identifying User-Agent).
             implementation(libs.coil.network.core)
             implementation(libs.filekit.dialogs.compose)

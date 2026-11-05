@@ -4,7 +4,6 @@ package com.metoly.metochat.core.model.message
 
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.user.UserId
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -46,9 +45,6 @@ public object SealedContent {
         ignoreUnknownKeys = true
     }
 
-    // MLS has no legacy plaintext or forward-compatible unverified metadata fallback.
-    private val mlsJson = Json { encodeDefaults = true; ignoreUnknownKeys = false }
-
     /**
      * What a payload is sealed for: the conversation it belongs to, and — when the caller knows it
      * — the message inside it.
@@ -65,13 +61,7 @@ public object SealedContent {
     public sealed interface Opened {
 
         /** The content the sender sealed. */
-        public data class Content(
-            public val content: MessageContent,
-            /** MLS-only authenticated quote. Never read this from a server column. */
-            public val replyTo: ReplyPreview? = null,
-            /** MLS-only authenticated group mentions. Never read this from a server column. */
-            public val mentions: List<UserId> = emptyList(),
-        ) : Opened
+        public data class Content(public val content: MessageContent) : Opened
 
         /**
          * Not an envelope at all: raw text, sealed by a build from before the envelope existed. The
@@ -101,29 +91,6 @@ public object SealedContent {
         }
     }
 
-    /** MLS-only v2 inner payload. The quote and mentions travel INSIDE the MLS ciphertext;
-     * no plaintext reply snippet, coordinates, emoji or group mention is sent to old RPCs.
-     * The Rust store authenticates the same exact conversation/client fields and version byte.
-     * Do not include an unencrypted media path or local thumbnail in an MLS quote. */
-    public fun encodeMls(
-        content: MessageContent, context: Context,
-        replyTo: ReplyPreview? = null, mentions: List<UserId> = emptyList(),
-    ): ByteArray {
-        require(context.conversationId.isNotBlank() && !context.clientId.isNullOrBlank())
-        require(replyTo?.thumbnail == null) { "An MLS quote cannot reference unsealed media" }
-        // Preserve the exact plaintext of an already prepared text attempt across an app update:
-        // the native protected outbox refuses to re-encrypt a changed draft under the same ID.
-        if (replyTo == null && mentions.isEmpty()) return encode(content, context)
-        val body = mlsJson.encodeToString(MlsBound.serializer(), MlsBound(
-            conversationId = context.conversationId, clientId = context.clientId,
-            content = content, replyTo = replyTo, mentions = mentions,
-        )).encodeToByteArray()
-        return ByteArray(body.size + 1).also { enveloped ->
-            enveloped[0] = VERSION_BOUND
-            body.copyInto(enveloped, destinationOffset = 1)
-        }
-    }
-
     /**
      * The content inside [plaintext], checked against the message it is being used for.
      *
@@ -132,26 +99,7 @@ public object SealedContent {
      */
     public fun open(plaintext: ByteArray, context: Context): Opened {
         if (plaintext.isEmpty() || plaintext[0] != VERSION_BOUND) return openLegacy(plaintext)
-        return openBound(plaintext, context, strict = false)
-    }
 
-    /** MLS has no pre-v2 message history. Unlike [open], reject raw text, v1 payloads and a v2
-     * envelope without the exact client ID. Only native-authenticated plaintext may reach here. */
-    public fun openMls(plaintext: ByteArray, context: Context): Opened {
-        if (context.clientId.isNullOrBlank() || context.conversationId.isBlank() ||
-            plaintext.firstOrNull() != VERSION_BOUND
-        ) return Opened.Refused("MLS content must have a bound v2 envelope")
-        val bound = runCatching {
-            mlsJson.decodeFromString(MlsBound.serializer(), plaintext.decodeToString(startIndex = 1))
-        }.getOrNull() ?: return Opened.Refused("MLS inner payload could not be read")
-        if (bound.conversationId != context.conversationId || bound.clientId != context.clientId) {
-            return Opened.Refused("MLS content was sealed for another message")
-        }
-        if (bound.replyTo?.thumbnail != null) return Opened.Refused("Unsealed MLS quote media")
-        return Opened.Content(bound.content, bound.replyTo, bound.mentions)
-    }
-
-    private fun openBound(plaintext: ByteArray, context: Context, strict: Boolean): Opened {
         val bound = runCatching {
             json.decodeFromString(
                 Bound.serializer(),
@@ -165,9 +113,7 @@ public object SealedContent {
         if (bound.conversationId != context.conversationId) {
             return Opened.Refused("sealed for another conversation")
         }
-        if (strict && bound.clientId != context.clientId ||
-            !strict && context.clientId != null && bound.clientId != null && bound.clientId != context.clientId
-        ) {
+        if (context.clientId != null && bound.clientId != null && bound.clientId != context.clientId) {
             return Opened.Refused("sealed for another message")
         }
         return Opened.Content(bound.content)
@@ -197,16 +143,6 @@ public object SealedContent {
         val clientId: String? = null,
         val content: MessageContent,
     )
-
-    /** The same bound v2 wire accepted by the native store, with encrypted MLS-only metadata. */
-    @Serializable
-    private data class MlsBound(
-        val conversationId: String,
-        val clientId: String?,
-        val content: MessageContent,
-        val replyTo: ReplyPreview? = null,
-        val mentions: List<UserId> = emptyList(),
-    )
 }
 
 /**
@@ -231,10 +167,6 @@ public fun MessageContent.withEditedText(text: String?): MessageContent = when (
     is MessageContent.Sticker,
     is MessageContent.Poll,
     is MessageContent.System,
-    is MessageContent.Reaction,
-    is MessageContent.Edit,
-    is MessageContent.Retraction,
-    is MessageContent.PollVote,
     is MessageContent.Encrypted,
     MessageContent.Deleted,
     MessageContent.Unsupported,
@@ -276,10 +208,6 @@ public val MessageContent.isSealableEndToEnd: Boolean
         }
 
         is MessageContent.System,
-        is MessageContent.Reaction,
-        is MessageContent.Edit,
-        is MessageContent.Retraction,
-        is MessageContent.PollVote,
         MessageContent.Unsupported,
         MessageContent.Deleted,
         is MessageContent.Encrypted,

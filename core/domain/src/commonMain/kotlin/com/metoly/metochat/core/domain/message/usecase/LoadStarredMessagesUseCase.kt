@@ -6,8 +6,8 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
-import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
+import kotlin.time.Instant
 
 /**
  * One page of the messages the user starred, newest first.
@@ -21,7 +21,7 @@ public class LoadStarredMessagesUseCase(
     private val repository: MessageRepository,
     private val decryptMessage: DecryptMessageUseCase,
 ) {
-    public suspend operator fun invoke(before: MessageCursor?): AppResult<List<Message>, MessageError> =
+    public suspend operator fun invoke(before: Instant?): AppResult<List<Message>, MessageError> =
         when (val page = repository.loadStarredMessages(before)) {
             is AppResult.Failure -> page
             is AppResult.Success -> AppResult.Success(page.data.map { message -> opened(message) })

@@ -32,8 +32,6 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     peerDisplayName = peer?.displayName,
     peerAvatarUrl = peer?.avatarUrl,
     peerLastReadMicros = peerLastReadAt?.toEpochMicros(),
-    peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
-    peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
     unreadCount = unreadCount,
     lastMessageId = lastMessage?.id?.value,
     lastMessageSenderId = lastMessage?.senderId?.value,
@@ -86,8 +84,6 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
         lastMessage = lastMessagePreview(),
         unreadCount = unreadCount,
         peerLastReadAt = peerLastReadMicros?.let(::instantOfEpochMicros),
-        peerMlsReadDeliveryOrder = peerMlsReadDeliveryOrder,
-        peerMlsJoinDeliveryOrder = peerMlsJoinDeliveryOrder,
         kind = conversationKind,
         title = title,
         participants = participantsJson?.let { json ->
@@ -110,9 +106,7 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
         id = MessageId(id),
         senderId = UserId(senderId),
         kind = MessageKind.entries.firstOrNull { it.name == lastMessageKind } ?: MessageKind.Unsupported,
-        // Old/corrupt rows with an encrypted flag may still have a body column. The widget and
-        // chat list must never fall back to displaying it if ciphertext cannot be opened.
-        text = if (lastMessageIsEncrypted) "" else lastMessageText.orEmpty(),
+        text = lastMessageText.orEmpty(),
         sentAt = instantOfEpochMicros(sentMicros),
         attachmentCount = lastMessageAttachmentCount,
         fileName = lastMessageFileName,

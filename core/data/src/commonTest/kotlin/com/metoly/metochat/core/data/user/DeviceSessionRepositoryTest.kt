@@ -6,8 +6,6 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
-import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
-import com.metoly.metochat.core.data.e2ee.MlsEnrollmentOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -72,73 +70,6 @@ class DeviceSessionRepositoryTest {
         assertEquals("current", repository.sessions.value?.first()?.id)
         assertTrue(repository.sessions.value?.first()?.isCurrent == true)
         assertEquals(2, repository.sessions.value?.size)
-    }
-
-    @Test
-    fun `MLS onboarding starts only after authenticated registration and refresh`() = runTest {
-        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
-        val onboarding = FakeMlsOnboarding()
-        repository(remote = remote, mlsOnboarding = onboarding)
-        runCurrent()
-        assertEquals(listOf("user-1" to "installation-1"), onboarding.calls)
-
-        val noCurrent = FakeMlsOnboarding()
-        repository(remote = FakeDeviceSessionRemote().apply {
-            listResult = listOf(otherDto)
-        }, mlsOnboarding = noCurrent)
-        runCurrent()
-        assertTrue(noCurrent.calls.isEmpty())
-
-        val refreshFailed = FakeMlsOnboarding()
-        repository(remote = FakeDeviceSessionRemote().apply {
-            listFailure = IllegalStateException("offline")
-        }, mlsOnboarding = refreshFailed)
-        runCurrent()
-        assertTrue(refreshFailed.calls.isEmpty())
-
-        val registrationFailed = FakeMlsOnboarding()
-        repository(remote = FakeDeviceSessionRemote().apply {
-            registerFailure = IllegalStateException("offline")
-        }, mlsOnboarding = registrationFailed)
-        runCurrent()
-        assertTrue(registrationFailed.calls.isEmpty())
-    }
-
-    @Test
-    fun `explicit MLS chat setup registers and refreshes the same installation first`() = runTest {
-        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
-        val onboarding = FakeMlsOnboarding()
-        val repository = repository(remote = remote, mlsOnboarding = onboarding)
-
-        assertEquals(MlsEnrollmentOutcome.SessionChanged,
-            repository.ensureForChat("user-1", "a-different-installation"))
-        assertEquals(0, remote.registerCalls)
-        assertTrue(onboarding.calls.isEmpty())
-
-        // Do not run the launch-time job: an immediate user tap must complete the same
-        // authenticated registration and session refresh before provisioning any signer.
-        assertEquals(MlsEnrollmentOutcome.Available(1),
-            repository.ensureForChat("user-1", "installation-1"))
-        assertEquals(1, remote.registerCalls)
-        assertEquals(listOf("user-1" to "installation-1"), onboarding.calls)
-        assertTrue(repository.sessions.value?.any { it.isCurrent } == true)
-    }
-
-    @Test
-    fun `explicit MLS setup cannot provision after a failed registration or current-session check`() = runTest {
-        val remote = FakeDeviceSessionRemote().apply { listResult = listOf(otherDto) }
-        val onboarding = FakeMlsOnboarding()
-        val repository = repository(remote = remote, mlsOnboarding = onboarding)
-
-        assertEquals(MlsEnrollmentOutcome.RemoteUnavailable,
-            repository.ensureForChat("user-1", "installation-1"))
-        assertTrue(onboarding.calls.isEmpty())
-
-        remote.listResult = listOf(currentDto)
-        remote.registerFailure = IllegalStateException("offline")
-        assertEquals(MlsEnrollmentOutcome.RemoteUnavailable,
-            repository.ensureForChat("user-1", "installation-1"))
-        assertTrue(onboarding.calls.isEmpty())
     }
 
     @Test
@@ -321,7 +252,6 @@ class DeviceSessionRepositoryTest {
         sessionRepository: FakeSessionRepository = FakeSessionRepository(),
         mapError: (Throwable) -> DeviceSessionError = { it.toDeviceSessionError() },
         heartbeatInterval: Duration? = null,
-        mlsOnboarding: MlsDeviceOnboarding? = null,
     ): SupabaseDeviceSessionRepository = SupabaseDeviceSessionRepository(
         remote = remote,
         owner = owner,
@@ -333,19 +263,8 @@ class DeviceSessionRepositoryTest {
         ioDispatcher = UnconfinedTestDispatcher(testScheduler),
         touchInterval = 5.minutes,
         heartbeatInterval = heartbeatInterval,
-        mlsOnboarding = mlsOnboarding,
         mapError = mapError,
     )
-}
-
-private class FakeMlsOnboarding : MlsDeviceOnboarding {
-    val calls = mutableListOf<Pair<String, String>>()
-    override suspend fun afterRegisteredDeviceSession(
-        ownerId: String, deviceId: String, now: Instant,
-    ): MlsEnrollmentOutcome {
-        calls += ownerId to deviceId
-        return MlsEnrollmentOutcome.Available(1)
-    }
 }
 
 private class FakeOwner(initialUserId: String?) : LocalDataOwner {
@@ -404,7 +323,6 @@ private class FakeDeviceSessionRemote : DeviceSessionRemoteDataSource {
     var listResult: List<DeviceSessionDto> = emptyList()
     var listFailure: Throwable? = null
     var registerCalls: Int = 0
-    var registerFailure: Throwable? = null
     var touchCalls: Int = 0
     var revokeOthersCalls: Int = 0
     var revokeOthersResult: Int = 0
@@ -423,7 +341,6 @@ private class FakeDeviceSessionRemote : DeviceSessionRemoteDataSource {
         appVersion: String?,
     ) {
         registerCalls++
-        registerFailure?.let { throw it }
     }
 
     override suspend fun touchDeviceSession() {

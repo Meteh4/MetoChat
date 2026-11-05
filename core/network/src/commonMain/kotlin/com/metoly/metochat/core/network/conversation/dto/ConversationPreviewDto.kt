@@ -6,7 +6,6 @@ import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /**
  * Row returned by the direct- or group-conversation list RPC.
@@ -29,9 +28,6 @@ public data class ConversationPreviewDto(
     @SerialName("peer_avatar_url") val peerAvatarUrl: String? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("peer_last_read_at") val peerLastReadAt: Instant? = null,
-    /** Joined from the current-member MLS direct peer cursor RPC, never from list JSON. */
-    @Transient val peerMlsReadDeliveryOrder: Long? = null,
-    @Transient val peerMlsJoinDeliveryOrder: Long? = null,
     @SerialName("last_message_id") val lastMessageId: String? = null,
     @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
     @SerialName("last_message_kind") val lastMessageKind: String? = null,

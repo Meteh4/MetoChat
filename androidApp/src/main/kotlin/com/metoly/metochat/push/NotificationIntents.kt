@@ -5,7 +5,6 @@ package com.metoly.metochat.push
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -29,10 +28,6 @@ internal object NotificationIntents {
     const val ACTION_DECLINE_FRIEND: String = "com.metoly.metochat.push.DECLINE_FRIEND"
 
     const val EXTRA_CONVERSATION_ID: String = "conversation_id"
-    const val EXTRA_IS_MLS_ACTION: String = "mls_action"
-    const val EXTRA_MLS_OWNER_ID: String = "mls_owner_id"
-    const val EXTRA_MESSAGE_ID: String = "mls_message_id"
-    const val EXTRA_DELIVERY_ORDER: String = "mls_delivery_order"
     const val EXTRA_FRIENDSHIP_ID: String = "friendship_id"
     const val EXTRA_SENDER_NAME: String = "sender_name"
 
@@ -58,14 +53,14 @@ internal object NotificationIntents {
     }
 
     /** The inline "Reply" of a conversation, with its text field. */
-    fun replyAction(context: Context, thread: ConversationThread): NotificationCompat.Action {
+    fun replyAction(context: Context, conversationId: String): NotificationCompat.Action {
         val remoteInput = RemoteInput.Builder(KEY_REPLY_TEXT)
             .setLabel(context.getString(R.string.notification_reply_hint))
             .build()
-        val intent = conversationAction(context, ACTION_REPLY, thread)
+        val intent = receiverIntent(context, ACTION_REPLY).putExtra(EXTRA_CONVERSATION_ID, conversationId)
         val pending = PendingIntent.getBroadcast(
             context,
-            requestCode(actionKey(thread), REQUEST_REPLY),
+            requestCode(conversationId, REQUEST_REPLY),
             intent,
             mutableFlags(), // The system writes the typed text into the intent.
         )
@@ -76,17 +71,17 @@ internal object NotificationIntents {
         )
             .addRemoteInput(remoteInput)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-            .setAllowGeneratedReplies(!thread.isMls) // no smart reply to a generic/locked MLS alert
+            .setAllowGeneratedReplies(true)
             .setShowsUserInterface(false)
             .build()
     }
 
     /** "Mark as read" of a conversation. */
-    fun markReadAction(context: Context, thread: ConversationThread): NotificationCompat.Action {
-        val intent = conversationAction(context, ACTION_MARK_READ, thread)
+    fun markReadAction(context: Context, conversationId: String): NotificationCompat.Action {
+        val intent = receiverIntent(context, ACTION_MARK_READ).putExtra(EXTRA_CONVERSATION_ID, conversationId)
         val pending = PendingIntent.getBroadcast(
             context,
-            requestCode(actionKey(thread), REQUEST_MARK_READ),
+            requestCode(conversationId, REQUEST_MARK_READ),
             intent,
             immutableFlags(),
         )
@@ -133,35 +128,6 @@ internal object NotificationIntents {
             pending,
         ).setShowsUserInterface(false).build()
     }
-
-    /** MLS action extras are routing hints only. The receiver compares them against the active
-     * notification, signed-in owner and native history before any reply/read can be accepted. */
-    private fun conversationAction(context: Context, action: String, thread: ConversationThread): Intent =
-        receiverIntent(context, action).putExtra(EXTRA_CONVERSATION_ID, thread.conversationId)
-            .putExtra(EXTRA_IS_MLS_ACTION, thread.isMls)
-            .apply {
-                if (thread.isMls) {
-                    // Intent extras are ignored by PendingIntent equality. Use only routing IDs
-                    // (never text/media/key) to distinguish messages even if request codes collide.
-                    data = Uri.Builder().scheme("metochat-notification-action")
-                        .authority(context.packageName)
-                        .appendPath(thread.mlsOwnerId.orEmpty())
-                        .appendPath(thread.conversationId)
-                        .appendPath(thread.lastMessageId.orEmpty())
-                        .appendPath(thread.deliveryOrder.toString())
-                        .build()
-                    putExtra(EXTRA_MLS_OWNER_ID, thread.mlsOwnerId)
-                    putExtra(EXTRA_MESSAGE_ID, thread.lastMessageId)
-                    putExtra(EXTRA_DELIVERY_ORDER, thread.deliveryOrder ?: 0L)
-                }
-            }
-
-    // A new MLS message needs a NEW PendingIntent, not FLAG_UPDATE_CURRENT replacing the old
-    // action's extras. A tap on an earlier notification must not mark a later unseen wire read.
-    private fun actionKey(thread: ConversationThread): String =
-        if (thread.isMls) {
-            "${thread.mlsOwnerId}/${thread.conversationId}/${thread.lastMessageId}/${thread.deliveryOrder}"
-        } else thread.conversationId
 
     private fun receiverIntent(context: Context, action: String): Intent =
         Intent(context, NotificationActionReceiver::class.java).setAction(action)

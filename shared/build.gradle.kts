@@ -7,17 +7,9 @@ plugins {
 
 kotlin {
     listOf(iosArm64(), iosSimulatorArm64()).forEach { iosTarget ->
-        val rustTarget = if (iosTarget.name == "iosArm64") "aarch64-apple-ios" else "aarch64-apple-ios-sim"
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
-            // The product must use the same isolated SQLCipher archive as core:data tests;
-            // Room's ordinary SQLite must never satisfy the MLS crypto backend's symbols.
-            linkerOpts(
-                "-L${rootProject.file("core/mls-native/target/$rustTarget/release").absolutePath}",
-                "-lmetochat_mls_native_namespaced",
-                "-framework", "Security",
-            )
         }
     }
 

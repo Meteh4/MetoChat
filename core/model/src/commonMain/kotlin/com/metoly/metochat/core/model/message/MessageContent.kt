@@ -6,10 +6,8 @@ import com.metoly.metochat.core.model.location.GeoPoint
 import kotlinx.serialization.Serializable
 
 /**
- * What a message carries. Ordinary chat subtypes match `public.message_kind` of the legacy
- * database. [Reaction], [Edit], [Retraction] and [PollVote] are MLS-only application events sealed
- * as opaque bytes; they never enter that table or become public kinds/sidecars. Older readers
- * must not display unknown events.
+ * What a message carries. Each subtype matches one `public.message_kind` of the database; a new
+ * kind is added as a new subtype (and older app versions show it as [Unsupported]).
  */
 @Serializable
 public sealed interface MessageContent {
@@ -50,28 +48,7 @@ public sealed interface MessageContent {
     @Serializable
     public data class Poll(val poll: MessagePoll) : MessageContent
 
-    /** An MLS-only mutation of an already authenticated message. It is never a timeline bubble,
-     * an unencrypted server reaction row, or a standalone legacy message kind. Null removes the
-     * sender's previous reaction. The receiver attributes it to the signed MLS credential. */
-    @Serializable
-    public data class Reaction(val targetMessageId: MessageId, val emoji: String?) : MessageContent
-
-    /** MLS-only text/caption replacement. Null removes a caption; a text body cannot be null.
-     * File keys and paths stay in the original sealed message, not in the edit event. */
-    @Serializable
-    public data class Edit(val targetMessageId: MessageId, val newText: String?) : MessageContent
-
-    /** MLS-only, signer-attributed delete-for-everyone event. The original encrypted row and
-     * media objects remain in protected history; this is a visible tombstone, not key erasure. */
-    @Serializable
-    public data class Retraction(val targetMessageId: MessageId) : MessageContent
-
-    /** An MLS-only replacement ballot. The signed MLS credential supplies the voter; an empty
-     * selection withdraws their vote. This is never a standalone bubble or a legacy poll RPC. */
-    @Serializable
-    public data class PollVote(val targetMessageId: MessageId, val optionIds: List<String>) : MessageContent
-
-    /** Legacy server-authored membership activity or a native-authenticated MLS title change. */
+    /** Server-authored group activity, such as a member joining or leaving. */
     @Serializable
     public data class System(val event: GroupMembershipEvent) : MessageContent
 
@@ -115,9 +92,6 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Location -> MessageKind.Location
         is MessageContent.Sticker -> MessageKind.Sticker
         is MessageContent.Poll -> MessageKind.Poll
-        // Protected application events, not public kinds or plaintext sidecars.
-        is MessageContent.Reaction, is MessageContent.Edit, is MessageContent.Retraction,
-        is MessageContent.PollVote -> MessageKind.System
         is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted

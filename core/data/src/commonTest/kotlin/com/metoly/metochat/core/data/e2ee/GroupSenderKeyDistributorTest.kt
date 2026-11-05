@@ -31,8 +31,7 @@ import kotlinx.coroutines.test.runTest
  */
 class GroupSenderKeyDistributorTest {
 
-    private val aliceIdentityStore = InMemoryCryptoKeyStore()
-    private val alice = CryptoPlatform(aliceIdentityStore)
+    private val alice = CryptoPlatform()
     private val bob = CryptoPlatform()
     private val carol = CryptoPlatform()
 
@@ -145,13 +144,13 @@ class GroupSenderKeyDistributorTest {
     }
 
     @Test
-    fun aRestartedInstallationRecoversItsPreviouslyPublishedEnvelope() = runTest {
+    fun aLinkedDeviceRecoversTheEnvelopeAnotherDevicePublished() = runTest {
         setUp()
-        val restarted = CryptoPlatform(aliceIdentityStore).also { it.ensureIdentity() }
+        val linked = CryptoPlatform().also { it.importKeyBundleAsLinkedDevice(alice.exportKeyBundle()) }
         val signing = GroupMessageSignature().generateKeyPair()
         val otherDeviceKey = GroupSenderKeyMaterial(ByteArray(32) { 3 }, signing.publicKey, signing.privateKey)
         val self = assertNotNull(
-            GroupSenderKeyEnvelopeCodec(restarted).seal(
+            GroupSenderKeyEnvelopeCodec(linked).seal(
                 GroupSenderKeyContext(GROUP, EPOCH.toLong(), ALICE, ALICE),
                 otherDeviceKey,
                 aliceKey,

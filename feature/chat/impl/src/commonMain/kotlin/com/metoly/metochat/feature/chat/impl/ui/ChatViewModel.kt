@@ -10,11 +10,13 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
-import com.metoly.metochat.core.domain.message.repository.LocalChatExportError
 import com.metoly.metochat.core.domain.message.TypingTimings
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.domain.validation.MessageValidator
@@ -26,10 +28,8 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
-import com.metoly.metochat.core.model.message.HistoryErasureStatus
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.Message
@@ -40,7 +40,6 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
-import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.sticker.StickerBackupStatus
@@ -54,9 +53,9 @@ import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.presenceStatusFlow
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.videoSendNotice
-import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadTicket
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
@@ -66,7 +65,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
@@ -90,6 +88,7 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -101,7 +100,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -116,19 +114,18 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -177,9 +174,17 @@ private data class LocalState(
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
-    /** Null until the native MLS route is known; unknown is never send-ready. */
-    val isNativeMls: Boolean? = null,
+    /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
+    val security: ChatSecurityUi? = null,
+    /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
     val isEncrypted: Boolean = false,
+    val isSecurityDialogVisible: Boolean = false,
+    val isSafetyNumberMismatch: Boolean = false,
+    /** The "safety number changed" dialog is open (a new peer key is waiting for an answer). */
+    val isPeerKeyChangeDialogVisible: Boolean = false,
+    val isPeerKeyChangeMismatch: Boolean = false,
+    /** The changed number the user already answered "not now" to, so it does not reopen. */
+    val dismissedPeerKeyChange: String? = null,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
@@ -207,11 +212,6 @@ private data class StickerLibraryState(
     val packs: ImmutableList<StickerPackUi> = persistentListOf(),
     val recents: ImmutableList<StickerRef> = persistentListOf(),
     val backupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
-)
-
-/** Legacy and MLS direct peer reads travel together so chat updates on either cursor. */
-private data class PeerReadState(
-    val legacy: Instant?, val mlsRead: Long?, val mlsJoin: Long?,
 )
 
 /**
@@ -265,6 +265,12 @@ internal class ChatViewModel(
     private val openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
     /** Ephemeral message-jump and share requests from other destinations. */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
+    /**
+     * The camera, for reading the peer's safety number off their screen instead of typing thirty-two
+     * characters by hand (ADR 0048 §2.2). Platforms without a scanner UI bind an implementation
+     * that reports `isAvailable = false` and the dialog hides the action.
+     */
+    private val qrCodeScanner: QrCodeScanner = UnavailableQrCodeScanner,
 ) : ViewModel() {
 
     private val log = Logger.withTag("ChatViewModel")
@@ -273,14 +279,13 @@ internal class ChatViewModel(
     val effects: Flow<ChatEffect> = _effects.receiveAsFlow()
 
     private val isVisible = MutableStateFlow(false)
-    /** A read predating a new deletion request must never keep an old confirmed banner. */
-    private val erasureStatusRefresh = MutableStateFlow(0)
-    private val erasureDeleteInFlight = MutableStateFlow(0)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
 
+    /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
+    private var scanActive: Boolean = false
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -364,27 +369,6 @@ internal class ChatViewModel(
     private val isPeerBlocked = MutableStateFlow(false)
     private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
-    /** No optimistic confirmation: reload protected hides and server tombstones on opening,
-     * reconnect, each local hide, and while this screen remains visible. No plaintext cached. */
-    private val erasureStatus: StateFlow<Pair<Int, HistoryErasureStatus>> = combine(
-        isVisible, isOnline, erasureStatusRefresh,
-    ) { visible, online, revision -> Triple(visible, online, revision) }
-        .flatMapLatest { (visible, _, revision) ->
-            val lookup = useCases.getHistoryErasureStatus
-            if (!visible || lookup == null) flowOf(revision to HistoryErasureStatus.NotApplicable)
-            else flow {
-                while (true) {
-                    val status = try { lookup(conversationId) }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { HistoryErasureStatus.Unavailable }
-                    emit(revision to status)
-                    delay(HISTORY_ERASURE_STATUS_REFRESH_MILLIS)
-                }
-            }
-        }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            0 to HistoryErasureStatus.NotApplicable)
     private val recentReactions: StateFlow<ImmutableList<String>> =
         (useCases.observeRecentReactions?.invoke() ?: flowOf(emptyList()))
             .map { list -> list.filter(MessageActionPolicy::isValidReactionEmoji).toImmutableList() }
@@ -424,32 +408,18 @@ internal class ChatViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationState.Loading)
 
-    // A failed MLS read must remain visible until an authenticated timeline succeeds. Toasts
-    // alone are transient and leave a cold installation on its loading placeholder forever.
-    private val timelineError = MutableStateFlow<MessageError?>(null)
     private val timeline: SharedFlow<MessageTimeline> = flow {
         useCases.observeMessages(conversationId).collect { result ->
             when (result) {
-                is AppResult.Success -> {
-                    timelineError.value = null
-                    emit(result.data)
-                }
-                is AppResult.Failure -> {
-                    if (timelineError.value != result.error) {
-                        _effects.trySend(ChatEffect.ShowMessageError(result.error))
-                    }
-                    timelineError.value = result.error
-                }
+                is AppResult.Success -> emit(result.data)
+                is AppResult.Failure -> _effects.send(ChatEffect.ShowMessageError(result.error))
             }
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerRead = conversation
-        .map { state ->
-            val preview = (state as? ConversationState.Loaded)?.preview
-            PeerReadState(preview?.peerLastReadAt, preview?.peerMlsReadDeliveryOrder,
-                preview?.peerMlsJoinDeliveryOrder)
-        }.distinctUntilChanged()
+    private val peerLastReadAt = conversation
+        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
+        .distinctUntilChanged()
     private val groupSenderNames: StateFlow<Map<String, String>> = conversation
         .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
         .distinctUntilChanged()
@@ -505,14 +475,14 @@ internal class ChatViewModel(
     private val messages: StateFlow<MessagesState> = timeline
         .flatMapLatest { timeline ->
             combine(
-                peerRead,
+                peerLastReadAt,
                 groupSenderNames,
                 groupMentionNames,
                 groupMembers,
                 // Bumped when the key a chat decrypts with changes: the rows that were sealed
                 // before have to be opened again (ADR 0048 §2.2).
                 refreshTicks,
-            ) { read, senderNames, mentionNames, members, _ ->
+            ) { readAt, senderNames, mentionNames, members, _ ->
                 val zone = timeZone()
                 // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
                 // the chat draws plaintext, and a row nobody can open stays visibly sealed.
@@ -525,9 +495,7 @@ internal class ChatViewModel(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
                         timeline = decrypted,
-                        peerLastReadAt = read.legacy,
-                        peerMlsReadDeliveryOrder = read.mlsRead,
-                        peerMlsJoinDeliveryOrder = read.mlsJoin,
+                        peerLastReadAt = readAt,
                         timeZone = zone,
                         today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                         senderNames = senderNames,
@@ -575,22 +543,13 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .onStart { emit(false) }
 
-    private val messageView = combine(
-        messages, timelineError, erasureStatus, erasureStatusRefresh, erasureDeleteInFlight,
-    ) { content, error, read, requestedRevision, activeDeletes ->
-        val status = if ((activeDeletes > 0 || read.first < requestedRevision) &&
-            read.second == HistoryErasureStatus.ServerConfirmed
-        ) HistoryErasureStatus.Pending else read.second
-        Triple(content, error, status)
-    }
-
     val state: StateFlow<ChatUiState> = combine(
         conversation,
-        messageView,
+        messages,
         presenceHeader,
         isPeerTyping,
         screen,
-    ) { conversation, (messages, timelineError, erasureStatus), (presenceStatus, onlineUsers), typing, screen ->
+    ) { conversation, messages, (presenceStatus, onlineUsers), typing, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
@@ -605,15 +564,8 @@ internal class ChatViewModel(
             peerPresenceStatus = presenceStatus,
             isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
-            isLoading = !messages.isLoaded && empty && timelineError == null &&
-                conversation !is ConversationState.Unavailable,
-            timelineError = timelineError,
+            isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,
-            hasRecoveredHistory = messages.items.any { (it as? MessageItemUi)?.isRecoveredArchive == true },
-            historyErasureStatus = if (screen.isOffline && erasureStatus == HistoryErasureStatus.ServerConfirmed) {
-                HistoryErasureStatus.Pending // A prior online read is not a fresh offline check.
-            } else if (conversation is ConversationState.Loaded) erasureStatus
-            else HistoryErasureStatus.NotApplicable,
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
@@ -653,7 +605,12 @@ internal class ChatViewModel(
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
-            isNativeMls = local.isNativeMls == true,
+            security = local.security?.copy(
+                isDialogVisible = local.isSecurityDialogVisible,
+                isMismatch = local.isSafetyNumberMismatch,
+                isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
+                isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
+            ),
         )
     }.stateIn(
         viewModelScope,
@@ -954,9 +911,11 @@ internal class ChatViewModel(
         }
     }
 
-    /** Recheck the product MLS route, owner-bound native group and relay when the chat is opened
-     * or foregrounded. Never reuse a legacy safety number to label an MLS sender verified or
-     * keep an old encryption indicator through an unresolved device/epoch transition. */
+    /**
+     * Keeps what the chat says about its encryption current (ADR 0048 §2.2): the safety number
+     * follows the conversation (a new chat pins its peer key on the first send, and the number is
+     * there from then on) and disappears when the chat is not encrypted at all.
+     */
     private fun followEncryption() {
         viewModelScope.launch {
             combine(
@@ -965,53 +924,245 @@ internal class ChatViewModel(
                     Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
                 }.distinctUntilChanged(),
                 isOnline,
-                // A Welcome can be joined while this chat is backgrounded without changing
-                // the peer/last-message preview. On each foreground return recheck the native
-                // group against the live roster; the server's enabled bit alone never draws a
-                // lock. The initial emission also covers a screen not yet marked visible.
-                merge(
-                    isVisible.filter { it }.map { Unit }.onStart { emit(Unit) },
-                    // A stored Welcome can join BEFORE the first native read succeeds, with no
-                    // error or preview change. Recheck once on the first authenticated timeline;
-                    // subsequent messages already change the preview. Failed opens also trigger
-                    // below when their timeline error clears after a real native join.
-                    timeline.take(1).map { Unit },
-                ),
-                timelineError,
-            ) { chat, _, _, _ -> chat }
-                .collect { (_, _, _) ->
-                    // An unknown or legacy route is not a send-ready MLS session.
-                    localState.update { it.copy(isEncrypted = false, isNativeMls = null) }
-                    val route = suspendRunCatching { useCases.sealed?.nativeMlsRoute(conversationId) }
-                        .getOrElse { error ->
-                            log.w(error) { "Looking up the MLS route failed" }
-                            null
-                        }
-                    val isEncrypted = suspendRunCatching {
-                        when {
-                            route == true -> useCases.sealed?.hasActiveGroupEncryption(conversationId) == true
-                            // Isolated legacy fixture only; the product DI always binds `sealed`.
-                            useCases.sealed == null -> useCases.security?.isEndToEnd(conversationId) == true
-                            else -> false
-                        }
-                    }.getOrElse { error ->
-                        log.w(error) { "Confirming the active chat cipher failed" }
-                        false
+            ) { chat, _ -> chat }
+                .collect { (peerId, _, _) ->
+                    val security = securityOf(peerId)
+                    // Answered separately: a chat created as E2EE has no safety number until its
+                    // peer key is pinned, and it is already encrypted for all that.
+                    val isEncrypted = security != null ||
+                        useCases.security?.isEndToEnd(conversationId) == true ||
+                        useCases.sealed?.invoke(conversationId) == true
+                    localState.update { local ->
+                        val changed = security?.changedSafetyNumber
+                        local.copy(
+                            security = security,
+                            isEncrypted = isEncrypted,
+                            isPeerKeyChangeMismatch = local.isPeerKeyChangeMismatch &&
+                                changed == local.security?.changedSafetyNumber,
+                            // A new key opens the dialog by itself — the chat cannot be read until
+                            // the user decides — but answering "not now" is remembered for it.
+                            isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible ||
+                                (changed != null && changed != local.dismissedPeerKeyChange),
+                        )
                     }
-                    localState.update { it.copy(isNativeMls = route, isEncrypted = isEncrypted) }
                 }
         }
     }
 
-    /** A UX preflight only: the repository also checks native MLS and live relay state. */
-    private fun isCipherReadyForSend(): Boolean {
+    /**
+     * This chat's safety number, `null` while it is not end-to-end encrypted.
+     *
+     * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
+     * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
+     */
+    private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        val security = useCases.security ?: return null
+        val state = security.stateOf(conversationId, peerId) ?: return null
+        return ChatSecurityUi(
+            safetyNumber = state.safetyNumber,
+            isVerified = state.isVerified,
+            changedSafetyNumber = state.changedSafetyNumber,
+            canScanSafetyNumber = qrCodeScanner.isAvailable,
+        )
+    }
+
+    /** A new chat can fetch its first directory key only after the chat is loaded / online. */
+    private fun openSecurityDialog() {
+        val current = localState.value.security
+        if (current != null) {
+            localState.update { it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
+            return
+        }
+        viewModelScope.launch {
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val resolved = suspendRunCatching { securityOf(peerId) }.getOrElse { error ->
+                log.w(error) { "Loading the first safety number failed" }
+                null
+            }
+            if (resolved == null) {
+                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            } else {
+                localState.update { it.copy(security = resolved, isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
+            }
+        }
+    }
+
+    /** The composer keeps its draft until the number is verified; only the repository can send. */
+    private fun requireVerifiedForSend(): Boolean {
         val local = localState.value
-        // The product DI always binds `sealed`. A null route exists only in legacy test fixtures;
-        // it must never re-enable an encrypted legacy send or a code/QR ceremony.
-        if (useCases.sealed == null && !local.isEncrypted) return true
-        if (useCases.sealed != null && local.isNativeMls == true && local.isEncrypted) return true
-        emit(ChatEffect.ShowMessageError(MessageError.EncryptionFailed))
+        val kind = (conversation.value as? ConversationState.Loaded)?.preview?.kind
+        if ((!local.isEncrypted && local.security == null) || kind == ConversationKind.Group) return true
+        val security = local.security
+        if (security?.isVerified == true && security.changedSafetyNumber == null) return true
+        if (security?.changedSafetyNumber != null) {
+            localState.update { it.copy(isPeerKeyChangeDialogVisible = true) }
+        } else {
+            openSecurityDialog()
+        }
         return false
+    }
+
+    /** A reported or typed mismatch also revokes an earlier verification, across restarts. */
+    private fun reportSafetyNumberMismatch(changedKey: Boolean) {
+        // Block the UI synchronously: a second Send tap must not race the durable trust write.
+        localState.update { local ->
+            local.copy(
+                security = local.security?.copy(isVerified = false),
+                isSafetyNumberMismatch = !changedKey,
+                isPeerKeyChangeMismatch = changedKey,
+            )
+        }
+        viewModelScope.launch {
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val security = useCases.security ?: return@launch
+            val revoked = suspendRunCatching { security.reportMismatch(conversationId, peerId) }.getOrElse { error ->
+                log.w(error) { "Revoking a mismatched safety number failed" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                false
+            }
+            if (!revoked) emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            val refreshed = suspendRunCatching { securityOf(peerId) }.getOrNull()
+            localState.update { local ->
+                local.copy(security = refreshed?.copy(isVerified = revoked && refreshed.isVerified))
+            }
+        }
+    }
+
+    /**
+     * Compares what the user typed with this chat's safety number and, when it matches, records
+     * that they checked it: the peer's device becomes verified instead of merely trusted on first
+     * use (ADR 0048 §2.2). A number that does not match leaves the dialog open, saying so.
+     */
+    private fun verifySafetyNumber(entered: String) {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            val verify = useCases.verifySafetyNumber ?: return@launch
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return@launch
+            when (verify.verify(fingerprint, entered)) {
+                TrustDecision.Trusted -> {
+                    val saved = suspendRunCatching { verify.trustDevice(fingerprint, entered) }.getOrElse { error ->
+                        log.w(error) { "Saving safety-number verification failed" }
+                        emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                        return@launch
+                    }
+                    if (saved != TrustDecision.Trusted) return@launch
+                    val refreshed = securityOf(peerId)
+                    localState.update { local ->
+                        local.copy(
+                            security = refreshed,
+                            isSecurityDialogVisible = false,
+                            isSafetyNumberMismatch = false,
+                        )
+                    }
+                }
+                // A mismatch is security-relevant even if this key was verified in the past.
+                TrustDecision.Untrusted, TrustDecision.Unknown -> reportSafetyNumberMismatch(changedKey = false)
+            }
+        }
+    }
+
+    /**
+     * Opens the camera to read the other phone's safety number, and compares what it read exactly
+     * as if it had been typed (ADR 0048 §2.2).
+     *
+     * A code is untrusted input like any other: it goes through the same whole-number comparison,
+     * so a code showing anything else — another chat's number, a truncated one, a QR of somebody's
+     * website — is simply a mismatch. Cancellation stays quiet; permission denial and a missing
+     * camera say so, and the field remains the fallback.
+     */
+    private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            // Native scanner APIs can race success, dismissal and lifecycle callbacks; whichever
+            // terminal answer arrives first owns this scan.
+            private var finished: Boolean = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish {
+                val changedNumber = action.changedKeyNumber
+                if (changedNumber != null) acceptPeerKeyChange(value, changedNumber) else verifySafetyNumber(value)
+            }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (error: Exception) {
+            // Service lookup and native presentation can both fail synchronously.
+            scanActive = false
+            log.w(error) { "Opening the scanner for a safety number failed" }
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+        }
+    }
+
+    /**
+     * Re-pins only the candidate whose number was compared out of band. A mismatch or a directory
+     * update leaves the previous key in place; a successful comparison also marks the new key as
+     * verified for this peer (ADR 0048 §2.2).
+     */
+    private fun acceptPeerKeyChange(entered: String, shownSafetyNumber: String) {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val accepted = suspendRunCatching {
+                security.acceptKeyChange(conversationId, peerId, shownSafetyNumber, entered)
+            }.getOrElse { error ->
+                log.w(error) { "Saving the verified peer key failed; keeping the comparison open" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                return@launch
+            }
+            if (!accepted) {
+                val refreshed = securityOf(peerId)
+                localState.update { local ->
+                    local.copy(
+                        security = refreshed,
+                        isPeerKeyChangeDialogVisible = refreshed?.changedSafetyNumber != null,
+                        isPeerKeyChangeMismatch = refreshed?.changedSafetyNumber != null,
+                    )
+                }
+                return@launch
+            }
+            sealedTimeline.invalidate()
+            openingCache.remove(conversationId)
+            localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    isPeerKeyChangeMismatch = false,
+                    dismissedPeerKeyChange = null,
+                    isSafetyNumberMismatch = false,
+                )
+            }
+            val refreshed = securityOf(peerId)
+            localState.update { local -> local.copy(security = refreshed) }
+            // Everything that was sealed is opened again with the key just pinned.
+            refreshTicks.update { it + 1 }
+        }
     }
 
     /** What another screen asked of this chat, taken once and only while fresh. */
@@ -1063,15 +1214,6 @@ internal class ChatViewModel(
         // in the scope that outlives it (ADR 0034).
         flushDraft()
         super.onCleared()
-    }
-
-    /** Only called after the OS picker returns a destination. Never retain the readable text in
-     * saved UI state, Room, the outbox, or a plaintext app-cache file. */
-    suspend fun exportLocalMlsTranscript(): AppResult<String, LocalChatExportError> {
-        if (localState.value.isNativeMls != true) return AppResult.Failure(LocalChatExportError.Unavailable)
-        val exporter = useCases.exportLocalMlsTranscript
-            ?: return AppResult.Failure(LocalChatExportError.Unavailable)
-        return exporter(conversationId) // repository checks route, owner and protected native store again
     }
 
     fun onAction(action: ChatAction) {
@@ -1132,7 +1274,7 @@ internal class ChatViewModel(
                     // The original ciphertext may be lost, or the returned row may not match the
                     // send. Explain why this id stays stopped instead of flashing a spinner.
                     emit(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown))
-                } else if (isCipherReadyForSend()) {
+                } else if (requireVerifiedForSend()) {
                     useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
                 }
             }
@@ -1161,6 +1303,22 @@ internal class ChatViewModel(
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
+            ChatAction.OpenSecurityDialog -> openSecurityDialog()
+            ChatAction.DismissSecurityDialog -> localState.update {
+                it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
+            }
+            ChatAction.ReportSafetyNumberMismatch ->
+                reportSafetyNumberMismatch(changedKey = localState.value.isPeerKeyChangeDialogVisible)
+            is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
+            is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
+            is ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange(action.entered, action.shownSafetyNumber)
+            ChatAction.DismissPeerKeyChange -> localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    isPeerKeyChangeMismatch = false,
+                    dismissedPeerKeyChange = local.security?.changedSafetyNumber,
+                )
+            }
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.UnarchiveConversation -> unarchive()
@@ -1191,7 +1349,7 @@ internal class ChatViewModel(
 
     /** Sends one message that is not staged (a sticker or a poll), validated like any message; the reply it quotes is used up. */
     private fun sendOne(draft: MessageDraft) {
-        if (!isCipherReadyForSend()) return
+        if (!requireVerifiedForSend()) return
         val normalized = MessageDraftValidator.normalize(draft)
         MessageDraftValidator.validate(normalized)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
@@ -1441,18 +1599,15 @@ internal class ChatViewModel(
 
     /**
      * Sends the staged files (photos as one album, every video and document on its own, [text] as
-     * the caption of the first) or [text] alone. Validate all drafts before queuing any. Only a
-     * successfully queued draft may clear the composer; any later MLS refusal remains a failed
-     * outgoing bubble with an explicit retry, not a delivery receipt.
+     * the caption of the first) or [text] alone. Everything is validated before anything is sent,
+     * so a message never goes out half-sent.
      */
-    internal fun sendFromComposer(text: String): Boolean = send(text)
-
-    private fun send(text: String): Boolean {
-        if (!isCipherReadyForSend()) return false
+    private fun send(text: String) {
+        if (!requireVerifiedForSend()) return
         val local = localState.value
         (local.composerMode as? ComposerModeUi.Editing)?.let { editing ->
             saveEdit(editing, text)
-            return true // edit failures use their existing FillComposer recovery
+            return
         }
         // The text is what mentions somebody (ADR 0040): a picked name is plain text once it is in
         // the field, so a draft or a restored draft needs no hidden selection to mean the same.
@@ -1478,62 +1633,42 @@ internal class ChatViewModel(
             .map(MessageDraftValidator::normalize)
         if (drafts.isEmpty()) {
             emit(ChatEffect.ShowMessageError(MessageError.Blank))
-            return false
+            return
         }
         drafts.firstNotNullOfOrNull(MessageDraftValidator::validate)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
-            return false
+            return
         }
-        // Only the first message of a send quotes (an album and its caption are one message).
-        // Stop at the first refusal; later attachments must remain staged, not silently disappear.
-        var queued = 0
-        for ((index, draft) in drafts.withIndex()) {
-            when (val result = useCases.sendMessage(conversationId, draft,
-                replyTo = local.replyTo.takeIf { index == 0 })) {
-                is AppResult.Success -> queued++
-                is AppResult.Failure -> {
-                    emit(ChatEffect.ShowMessageError(result.error))
-                    break
-                }
-            }
-        }
-        if (queued == 0) return false // keep text, caption, reply and every staged attachment
-
         composerUnfurlJob?.cancel()
         composerUnfurlJob = null
-        if (queued == drafts.size) {
+        // Only the first message of a send quotes (an album and its caption are one message).
+        var allQueued = true
+        drafts.forEachIndexed { index, draft ->
+            useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
+                .onFailure { error ->
+                    allQueued = false
+                    emit(ChatEffect.ShowMessageError(error))
+                }
+        }
+        if (allQueued) {
             incomingShareIds.forEach(chatIntents::completeShare)
             incomingShareIds.clear()
         }
-        // buildDrafts queues all images as ONE album first, then other files in staged order.
-        // When a later queue fails, keep ONLY the unqueued attachments so retry cannot duplicate
-        // an already queued album/file. The first queued draft owned the caption and reply.
-        val queuedAlbum = local.attachments.any { it.kind == AttachmentKind.Image } && queued > 0
-        var queuedSingleFiles = queued - if (queuedAlbum) 1 else 0
-        val remaining = local.attachments.filter { attachment ->
-            when {
-                attachment.kind == AttachmentKind.Image -> !queuedAlbum
-                queuedSingleFiles > 0 -> { queuedSingleFiles--; false }
-                else -> true
-            }
-        }.toImmutableList()
-        val remainingKeys = remaining.mapTo(mutableSetOf()) { it.key }
         localState.update {
             it.copy(
-                attachments = remaining,
+                attachments = persistentListOf(),
                 composerMode = ComposerModeUi.Compose,
                 composerLinkPreview = null,
                 dismissedLinkPreviewUrl = null,
                 replyTo = null,
                 mediaEditor = null,
-                videoPreviews = it.videoPreviews.filter { preview -> preview.key in remainingKeys }.toImmutableList(),
+                videoPreviews = persistentListOf(),
             )
         }
         composerEdits.tryEmit(false)
         composerLinkTexts.tryEmit("")
-        // Queued: only the unsent files, if any, remain staged; the caption belonged to draft 1.
+        // Sent: what the composer held is no longer a draft.
         publishDraft(draftOf(""))
-        return true
     }
 
     /**
@@ -1614,7 +1749,7 @@ internal class ChatViewModel(
                 copyText = MessageActionPolicy.copyableText(stored),
                 primaryLinkUrl = primaryLink,
                 canOpenInViewer = stored.content.isSound(),
-                canDelete = !stored.isRecoveredArchive,
+                canDelete = true,
                 isStarred = stored.isStarred,
             )
         } else {
@@ -1659,14 +1794,10 @@ internal class ChatViewModel(
     /**
      * One vote at a time per poll. A choice made while the earlier one is still on its way waits
      * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
-     * the wire. Legacy chats can preview a vote locally; MLS polls change only after the native
-     * protected ACK and authenticated-history refresh. The poll card disables taps while busy.
+     * the server. The answer shows at once either way (the repository stores it before asking).
      */
     private fun votePoll(messageId: String, optionIds: List<String>) {
-        if (timeline.replayCache.lastOrNull()?.messages?.any {
-                it.id.value == messageId && it.isRecoveredArchive
-            } == true) return
-        if (!isCipherReadyForSend()) return
+        if (!requireVerifiedForSend()) return
         if (messageId in localState.value.votingPollIds) {
             waitingVotes[messageId] = optionIds
             return
@@ -1687,9 +1818,6 @@ internal class ChatViewModel(
 
     private fun toggleStar(messageId: String, starred: Boolean) {
         localState.update { it.copy(messageActions = null) }
-        if (timeline.replayCache.lastOrNull()?.messages?.any {
-                it.id.value == messageId && it.isRecoveredArchive
-            } == true) return
         viewModelScope.launch {
             useCases.setMessageStar(MessageId(messageId), starred)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
@@ -1702,7 +1830,7 @@ internal class ChatViewModel(
         val messages = timeline.replayCache.lastOrNull()?.messages
             ?.filter { it.itemKey() in selectedKeys }
             .orEmpty()
-        if (messages.isEmpty() || messages.any { it.isRecoveredArchive }) return
+        if (messages.isEmpty()) return
 
         viewModelScope.launch {
             var firstError: MessageError? = null
@@ -1767,7 +1895,6 @@ internal class ChatViewModel(
             actions?.takeIf { it.key == key && it.canDelete }?.let { useCases.discardMessage(conversationId, ClientMessageId(it.clientId)) }
             return
         }
-        if (message.isRecoveredArchive) return
         val deletion = MessageDeletionUi(
             messageId = message.id.value,
             canDeleteForEveryone = MessageActionPolicy.canDeleteForEveryone(message, current.viewerId, clock.now()),
@@ -1797,22 +1924,13 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
         val messageId = MessageId(deletion.messageId)
-        val eraseForMe = !forEveryone || !deletion.canDeleteForEveryone
-        if (eraseForMe) erasureDeleteInFlight.update { it + 1 }
         viewModelScope.launch {
-            try {
-                val result = if (!eraseForMe) {
-                    useCases.deleteMessageForEveryone(messageId)
-                } else {
-                    useCases.deleteMessagesForMe(listOf(messageId))
-                }
-                result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
-            } finally {
-                if (eraseForMe) {
-                    erasureStatusRefresh.update { it + 1 }
-                    erasureDeleteInFlight.update { (it - 1).coerceAtLeast(0) }
-                }
+            val result = if (forEveryone && deletion.canDeleteForEveryone) {
+                useCases.deleteMessageForEveryone(messageId)
+            } else {
+                useCases.deleteMessagesForMe(listOf(messageId))
             }
+            result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
 
@@ -1825,7 +1943,7 @@ internal class ChatViewModel(
             outgoing.status is OutgoingMessageStatus.Failed &&
                 current.outgoingItemKey(outgoing) in selectedKeys
         }
-        if (stored.isEmpty() && failedOutgoing.isEmpty() || stored.any { it.isRecoveredArchive }) return
+        if (stored.isEmpty() && failedOutgoing.isEmpty()) return
 
         val deletedIds = stored.map { it.id.value }.toSet()
         val mode = localState.value.composerMode
@@ -1844,14 +1962,10 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
 
-        if (stored.isNotEmpty()) erasureDeleteInFlight.update { it + 1 }
         viewModelScope.launch {
-            if (stored.isNotEmpty()) try {
+            if (stored.isNotEmpty()) {
                 useCases.deleteMessagesForMe(stored.map { it.id }.distinct())
                     .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
-            } finally {
-                erasureStatusRefresh.update { it + 1 }
-                erasureDeleteInFlight.update { (it - 1).coerceAtLeast(0) }
             }
             failedOutgoing.forEach { outgoing ->
                 useCases.discardMessage(conversationId, outgoing.clientId)
@@ -2080,7 +2194,7 @@ internal class ChatViewModel(
     }
 
     private fun startRecording() {
-        if (!isCipherReadyForSend()) return
+        if (!requireVerifiedForSend()) return
         if (recordingJob?.isActive == true) return
         recordingJob = viewModelScope.launch {
             useCases.media.startVoiceRecording().onFailure { error ->
@@ -2108,7 +2222,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             // Stops reading levels; when called from the level collector itself, it ends there.
             job.cancelAndJoin()
-            if (send && !isCipherReadyForSend()) {
+            if (send && !requireVerifiedForSend()) {
                 useCases.media.cancelVoiceRecording()
                 return@launch
             }
@@ -2131,21 +2245,6 @@ internal class ChatViewModel(
                 .catch { error -> log.w(error) { "Observing the downloaded files failed" } }
                 .collect { files -> downloads.publish(files) }
         }
-        viewModelScope.launch {
-            // Room intentionally has no MLS file metadata. On every opened native timeline,
-            // independently ask the cache for each exact, authenticated reference. This restores
-            // offline/playable bubbles after process restart without fetching from Storage; a
-            // path-only Room entry can never claim an MLS file is decrypted.
-            messages.map { state ->
-                state.viewerId to state.searchableMessages.flatMap { it.content.mlsMediaSources() }.distinct()
-            }.collectLatest { (viewerId, sources) ->
-                val viewer = viewerId?.takeIf { it.isNotEmpty() } ?: return@collectLatest
-                for (source in sources) {
-                    val local = useCases.media.downloadMedia.cachedMlsCopy(source)
-                    downloads.refreshCachedMls(source, local, viewer)
-                }
-            }
-        }
     }
 
     /**
@@ -2159,27 +2258,27 @@ internal class ChatViewModel(
     private fun downloadMedia(source: MediaSource, file: MediaFileUi, isAutomatic: Boolean) {
         // A file the user picked is on the device already: there is nothing to fetch.
         if (source !is MediaSource.Remote) return
-        if (downloads.isBusy(source) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
-        val ticket = downloads.begin(source) ?: return
+        val key = source.fileKey
+        if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
+        downloads.begin(key)
         applicationScope.launch {
             var settled = false
             try {
-                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file, ticket) }
-                    else fetch(source, file, ticket)
+                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
                 when (result) {
                     is AppResult.Success -> {
                         settled = true
-                        downloads.complete(source, result.data, ticket)
+                        downloads.complete(key, result.data)
                     }
                     is AppResult.Failure -> {
                         settled = true
-                        downloads.fail(source, ticket)
+                        downloads.fail(key)
                         // A photo nobody asked for fails quietly: its bubble offers the download again.
                         if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
                     }
                 }
             } finally {
-                if (!settled) downloads.fail(source, ticket)
+                if (!settled) downloads.fail(key)
             }
         }
     }
@@ -2190,15 +2289,14 @@ internal class ChatViewModel(
      * not move the ring is dropped there, so a fast download does not redraw its bubble hundreds
      * of times (R-PERF-9).
      */
-    private suspend fun fetch(source: MediaSource.Remote, file: MediaFileUi, ticket: MediaDownloadTicket) =
-        useCases.media.downloadMedia(
-            source = source,
-            fileName = file.fileName,
-            kind = file.kind,
-            mimeType = file.mimeType,
-            sizeBytes = file.sizeBytes,
-            onProgress = { fraction -> downloads.progress(source, fraction, ticket) },
-        )
+    private suspend fun fetch(source: MediaSource, file: MediaFileUi) = useCases.media.downloadMedia(
+        source = source,
+        fileName = file.fileName,
+        kind = file.kind,
+        mimeType = file.mimeType,
+        sizeBytes = file.sizeBytes,
+        onProgress = { fraction -> downloads.progress(source.fileKey, fraction) },
+    )
 
     private fun prepareAudio(key: String, source: MediaSource) {
         viewModelScope.launch {
@@ -2236,35 +2334,33 @@ internal class ChatViewModel(
     }
 
     /**
-     * While visible, mark the newest opened message read after a short quiet period. A locked
-     * native vault or unknown MLS route must not clear unread, but can become available without
-     * another message arriving: retry with bounded backoff until the chat is hidden, the unread
-     * count clears, or a newer message replaces this one. No read attempt outlives visibility.
+     * While the screen is visible and the conversation has unread messages, moves the read cursor
+     * to the newest stored message. Debounced, so a burst of messages costs one request.
      */
     private fun markAsReadWhileVisible() {
         viewModelScope.launch {
-            combine(
-                isVisible,
-                conversation.map { (it as? ConversationState.Loaded)?.preview?.unreadCount ?: 0 },
-                timeline.map { it.messages.firstOrNull()?.id },
-            ) { visible, unread, newestId -> newestId?.takeIf { visible && unread > 0 } }
-                .distinctUntilChanged()
-                .collectLatest { newestId ->
-                    if (newestId == null) return@collectLatest
-                    delay(MARK_READ_DEBOUNCE_MILLIS)
-                    var attempt = 0
-                    while (true) {
-                        when (val result = useCases.markConversationRead(conversationId, newestId)) {
-                            is AppResult.Success -> return@collectLatest
-                            is AppResult.Failure -> {
-                                if (attempt == 0) log.w { "Marking the conversation as read failed: ${result.error}" }
-                                if (result.error == ConversationError.SessionExpired) return@collectLatest
-                                delay((MARK_READ_FIRST_RETRY_MILLIS shl attempt).coerceAtMost(MARK_READ_MAX_RETRY_MILLIS))
-                                attempt = (attempt + 1).coerceAtMost(4)
-                            }
-                        }
+            isVisible
+                .flatMapLatest { visible ->
+                    if (!visible) {
+                        emptyFlow()
+                    } else {
+                        combine(
+                            conversation.map { (it as? ConversationState.Loaded)?.preview?.unreadCount ?: 0 },
+                            timeline.map { it.messages.firstOrNull()?.id },
+                        ) { unread, newestId -> newestId?.takeIf { unread > 0 } }
                     }
                 }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .debounce(MARK_READ_DEBOUNCE_MILLIS.milliseconds)
+                .collect { newestId -> markAsRead(newestId) }
+        }
+    }
+
+    private suspend fun markAsRead(messageId: MessageId) {
+        // Not shown to the user: the next visible change retries.
+        useCases.markConversationRead(conversationId, messageId).onFailure { error ->
+            log.w { "Marking the conversation as read failed: $error" }
         }
     }
 
@@ -2278,12 +2374,9 @@ internal class ChatViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
-        const val HISTORY_ERASURE_STATUS_REFRESH_MILLIS = 45_000L
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
-        private const val MARK_READ_FIRST_RETRY_MILLIS = 2_000L
-        private const val MARK_READ_MAX_RETRY_MILLIS = 30_000L
 
         /** How long the user must stop typing before the draft of this chat is written (ADR 0034). */
         private const val DRAFT_DEBOUNCE_MILLIS = 400L
@@ -2306,31 +2399,28 @@ internal class ChatViewModel(
 /** The list key of a stored message (see [buildChatItems]). */
 private fun Message.itemKey(): String = "${senderId.value}:${clientId.value}"
 
-/** Only opened native/legacy timeline content supplies a reference, never a server preview row. */
-private fun MessageContent.mlsMediaSources(): List<MediaSource.Remote> = buildList {
-    fun addIfMls(source: MediaSource?) {
-        val remote = source as? MediaSource.Remote ?: return
-        if (remote.path.startsWith(MlsMediaPath.PREFIX)) add(remote)
-    }
-    when (val content = this@mlsMediaSources) {
-        is MessageContent.Image -> addIfMls(content.image.source)
-        is MessageContent.MultiImage -> content.images.forEach { addIfMls(it.source) }
-        is MessageContent.Video -> {
-            addIfMls(content.video.source)
-            addIfMls(content.video.thumbnail)
-        }
-        is MessageContent.Audio -> addIfMls(content.audio.source)
-        is MessageContent.AudioFile -> addIfMls(content.audio.source)
-        is MessageContent.Document -> addIfMls(content.document.source)
-        is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.let { addIfMls(it.image.source) }
-        else -> Unit
-    }
-}
-
 /** A friendship failure as the chat tells failures: the connection, the session, or nothing specific. */
 private fun FriendError.toConversationError(): ConversationError = when (this) {
     FriendError.Network -> ConversationError.Network
     FriendError.SessionExpired -> ConversationError.SessionExpired
     FriendError.Blocked -> ConversationError.Blocked
     else -> ConversationError.Unknown
+}
+
+/**
+ * The scanner a chat has when none was injected (previews, tests): this platform's camera is not
+ * offered, so the safety-number dialog keeps the typed comparison and shows no Scan action. The app
+ * wires the real one in [ChatFeatureModule].
+ */
+private object UnavailableQrCodeScanner : QrCodeScanner {
+
+    override val isAvailable: Boolean = false
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) = callback.onUnavailable()
 }

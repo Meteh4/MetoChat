@@ -14,7 +14,6 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
-import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
@@ -56,9 +55,6 @@ internal class StarredMessagesViewModel(
     val effects: Flow<StarredMessagesEffect> = _effects.receiveAsFlow()
 
     private var isRequestRunning = false
-    // Track the last FETCHED position, not the last visible item: unstar removes a visible row
-    // without changing where the next mixed MLS/legacy page must resume.
-    private var pageCursor: MessageCursor? = null
 
     init {
         if (observeConversations != null) {
@@ -84,8 +80,8 @@ internal class StarredMessagesViewModel(
 
     fun onAction(action: StarredMessagesAction) {
         when (action) {
-            StarredMessagesAction.LoadMore -> if (_state.value.canLoadMore) loadPage(pageCursor)
-            StarredMessagesAction.Retry -> loadPage(pageCursor)
+            StarredMessagesAction.LoadMore -> if (_state.value.canLoadMore) loadPage(cursor())
+            StarredMessagesAction.Retry -> loadPage(cursor())
             StarredMessagesAction.ToggleSearch -> toggleSearch()
             is StarredMessagesAction.QueryChanged -> updateFilter(query = action.query)
             is StarredMessagesAction.FilterSelected -> updateFilter(filter = action.filter)
@@ -95,7 +91,9 @@ internal class StarredMessagesViewModel(
         }
     }
 
-    private fun loadPage(before: MessageCursor?) {
+    private fun cursor(): Instant? = rawMessages.value.lastOrNull()?.sentAt
+
+    private fun loadPage(before: Instant?) {
         if (isRequestRunning) return
         isRequestRunning = true
         _state.update { it.copy(isLoading = true, hasFailed = false) }
@@ -106,7 +104,6 @@ internal class StarredMessagesViewModel(
                         val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
                         val added = result.data.filterNot { it.id.value in existingIds }
                         rawMessages.value += added
-                        result.data.lastOrNull()?.let { pageCursor = MessageCursor(it.sentAt, it.id) }
                         _state.update { it.copy(canLoadMore = added.isNotEmpty()) }
                         rebuildItems()
                     }
@@ -215,7 +212,6 @@ private fun Message.toStarredUi(
         conversationTitle = header?.title,
         conversationAvatarUrl = header?.avatarUrl,
         groupPhotoPath = header?.groupPhotoPath,
-        groupPhotoInline = header?.groupPhotoInline,
         isGroup = isGroup,
         senderName = senderName,
         isOwnMessage = isOwn,

@@ -54,14 +54,6 @@ public interface ConversationDao {
     )
     public fun observeWidgetConversations(): Flow<List<ConversationEntity>>
 
-    /** One bounded snapshot of already-synced rows for an offline, on-device search. Never
-     * query Room for an MLS title or body: the caller must reopen each result from native MLS. */
-    @Query(
-        "SELECT * FROM conversations WHERE kind = :kind " +
-            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
-    )
-    public suspend fun cachedSearchSnapshot(kind: String): List<ConversationEntity>
-
     @Query("SELECT * FROM conversations WHERE id = :id")
     public fun observe(id: String): Flow<ConversationEntity?>
 

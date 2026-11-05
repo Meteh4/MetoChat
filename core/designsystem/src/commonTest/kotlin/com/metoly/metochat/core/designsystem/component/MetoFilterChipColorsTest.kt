@@ -32,25 +32,6 @@ class MetoFilterChipColorsTest {
     }
 
     @Test
-    fun `a section accent changes the selected tint and label without changing the neutral or disabled states`() {
-        val blue = Color(0xFF3D8BFF)
-        val readableBlue = Color(0xFF24599B)
-        val custom = filterChipColors(
-            container = colors.containerColor,
-            content = colors.contentColor,
-            selectedColor = blue,
-            selectedContent = readableBlue,
-        )
-
-        assertEquals(blue.copy(alpha = 0.10f), custom.selectionTintFor(selected = true, enabled = true))
-        assertEquals(readableBlue, custom.contentColorFor(selected = true, enabled = true))
-        assertEquals(colors.contentColor, custom.contentColorFor(selected = false, enabled = true))
-        assertEquals(Color.Transparent, custom.selectionTintFor(selected = false, enabled = true))
-        assertEquals(Color.Transparent, custom.selectionTintFor(selected = true, enabled = false))
-        assertEquals(colors.contentColor.copy(alpha = 0.38f), custom.contentColorFor(selected = true, enabled = false))
-    }
-
-    @Test
     fun `a disabled unselected chip fades its body and content without a tint`() {
         assertEquals(colors.disabledContainerColor, colors.containerColorFor(enabled = false))
         assertEquals(colors.disabledContentColor, colors.contentColorFor(selected = false, enabled = false))

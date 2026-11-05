@@ -23,8 +23,6 @@ import kotlinx.serialization.UseSerializers
  * @property appVersion the MetoChat version the installation reported, if it sent one.
  * @property activity how long ago the device was last seen, symbolic so the row can say "2 hours
  *   ago" with the plural rules of the language.
- * @property signedInAt when this exact login session began, for distinguishing older and newer
- *   installations with the same reported device name. It is not proof that a device was lost.
  * @property isStale unseen for [com.metoly.metochat.core.model.user.DeviceSession.STALE_AFTER]:
  *   shown as inactive instead of pretending it is in use.
  */
@@ -37,7 +35,6 @@ internal data class DeviceUi(
     val osVersion: String? = null,
     val appVersion: String? = null,
     val activity: DeviceActivityUi = DeviceActivityUi.Now,
-    val signedInAt: String? = null,
     val isCurrent: Boolean = false,
     val isStale: Boolean = false,
 )
@@ -102,16 +99,6 @@ internal data class DevicesUiState(
 
     val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
 }
-
-/** A lost-installation choice needs a fresh, completed session-list read, never a stale cache. */
-internal fun DevicesUiState.canOfferRecoveryRevocation(): Boolean =
-    !isBusy && !isLoading && !isRefreshing && loadError == null
-
-/** The question must still refer to that exact, noncurrent session on a fresh list. */
-internal fun DevicesUiState.canConfirmRecoveryRevocation(device: DeviceUi): Boolean =
-    !device.isCurrent && device.signedInAt != null && canOfferRecoveryRevocation() && otherDevices.any {
-        it.id == device.id && it.signedInAt == device.signedInAt
-    }
 
 /** The destructive question the screen asks before ending a session. */
 @Immutable

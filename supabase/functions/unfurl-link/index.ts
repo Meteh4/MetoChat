@@ -1650,23 +1650,12 @@ function readConfig(): UnfurlConfig {
   };
 }
 
-// The first-release product has no server-readable conversation content. Keep the reviewed
-// parser/SSRF helpers for historical tests, but the deployed HTTP entry point must reject even
-// an old authenticated client or webhook BEFORE reading its URL/message id, service credentials,
-// cache, or external network. Re-enabling requires an explicit protocol/privacy design change.
-function legacyUnfurlIsDisabled(): boolean {
-  return true;
-}
-
 export async function handleRequest(
   request: Request,
   deps: UnfurlDependencies = { fetchFn: fetch, dns: defaultDnsResolver },
 ): Promise<Response> {
   if (request.method !== "POST") {
     return json({ error: "Method not allowed" }, 405);
-  }
-  if (legacyUnfurlIsDisabled()) {
-    return json({ error: "Legacy link unfurl is disabled for MLS-only conversations" }, 410);
   }
 
   let config: UnfurlConfig;
@@ -1723,17 +1712,11 @@ export async function handleRequest(
       return await handleMessageUnfurl(config, messageId, authenticatedUserId, deps);
     }
 
-    // URL-only requests must name a conversation. An old client must not send the text or
-    // links of a pending or active MLS conversation to a third-party unfurl worker.
-    if (!conversationId || !isUuid(conversationId) || !authenticatedUserId) {
-      return json({ error: "Valid conversation_id required" }, 400);
-    }
-    const member = await isConversationParticipant(config, conversationId, authenticatedUserId);
-    if (!member) {
-      return json({ error: "Forbidden" }, 403);
-    }
-    if (await isMlsConversationProtected(config, conversationId, deps.fetchFn)) {
-      return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
+    if (conversationId && isUuid(conversationId) && authenticatedUserId) {
+      const member = await isConversationParticipant(config, conversationId, authenticatedUserId);
+      if (!member) {
+        return json({ error: "Forbidden" }, 403);
+      }
     }
 
     const preview = await resolveOrFetchPreview(
@@ -1772,10 +1755,6 @@ async function handleMessageUnfurl(
     if (!participant) {
       return json({ error: "Forbidden" }, 403);
     }
-  }
-
-  if (await isMlsConversationProtected(config, message.conversation_id, deps.fetchFn)) {
-    return json({ status: "ignored", reason: "mls_required", link_preview: null }, 200);
   }
 
   if (
@@ -1912,27 +1891,6 @@ async function verifyUserBearerToken(config: UnfurlConfig, token: string): Promi
   if (!response.ok) return null;
   const user = await response.json() as { id?: unknown };
   return asNonEmptyString(user.id);
-}
-
-/** Only the service-role worker can ask whether MLS blocks legacy server-side URL unfurling. */
-export async function isMlsConversationProtected(
-  config: UnfurlConfig,
-  conversationId: string,
-  fetchFn: typeof fetch = fetch,
-): Promise<boolean> {
-  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/is_mls_conversation_protected`, {
-    method: "POST",
-    headers: {
-      apikey: config.serviceRoleKey,
-      Authorization: `Bearer ${config.serviceRoleKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ p_conversation_id: conversationId }),
-  });
-  if (!response.ok) throw new Error("MLS protection status unavailable");
-  const protectedConversation: unknown = await response.json();
-  if (typeof protectedConversation !== "boolean") throw new Error("Invalid MLS protection status response");
-  return protectedConversation;
 }
 
 async function isConversationParticipant(

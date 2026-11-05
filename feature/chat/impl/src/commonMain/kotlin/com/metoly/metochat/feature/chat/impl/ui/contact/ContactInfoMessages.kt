@@ -58,6 +58,5 @@ internal fun ConversationError.conversationErrorResource(): StringResource = whe
     ConversationError.NotFriends -> Res.string.chat_contact_error_not_friends
     ConversationError.SessionExpired -> Res.string.chat_error_session_expired
     ConversationError.Network -> Res.string.chat_error_network
-    ConversationError.Blocked, ConversationError.Unknown,
-    ConversationError.EncryptionUnavailable, ConversationError.EncryptionSetupPending -> Res.string.chat_error_unknown
+    ConversationError.Blocked, ConversationError.Unknown -> Res.string.chat_error_unknown
 }

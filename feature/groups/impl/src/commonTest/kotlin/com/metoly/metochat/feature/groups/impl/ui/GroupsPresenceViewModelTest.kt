@@ -16,7 +16,6 @@ import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
-import com.metoly.metochat.core.domain.group.usecase.GetGroupLeaveStatusUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
@@ -47,7 +46,6 @@ import com.metoly.metochat.core.model.friend.FriendRequestOutcome
 import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.group.GroupError
-import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.notification.NotificationError
@@ -73,12 +71,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -141,362 +136,9 @@ class GroupsPresenceViewModelTest {
             assertFalse(updatedDialog.friends.single { it.id == "leo" }.isOnline)
         }
 
-    @Test
-    fun `group picker passes every selected friend in one add call`() = runTest(dispatcher) {
-        val group = ConversationPreview(
-            id = ConversationId("design-circle"),
-            kind = ConversationKind.Group,
-            title = "Design Circle",
-            currentUserRole = ConversationRole.Admin,
-            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-        )
-        val calls = mutableListOf<List<UserId>>()
-        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-            onAddMembers = { id, members ->
-                assertEquals(group.id, id)
-                calls += members
-                AppResult.Success(Unit)
-            })
-        backgroundScope.launch { viewModel.state.collect {} }
-        advanceUntilIdle()
-        viewModel.onAction(GroupsAction.ToggleAddMembers)
-        advanceUntilIdle()
-        viewModel.onAction(GroupsAction.ToggleAddFriend(riley.id.value))
-        viewModel.onAction(GroupsAction.ToggleAddFriend(sana.id.value))
-        advanceUntilIdle()
-        val selected = viewModel.state.value.dialog as GroupDialogUi.Manage
-        assertEquals(setOf(riley.id.value, sana.id.value), selected.selectedFriendIds)
-        viewModel.onAction(GroupsAction.ConfirmAddMembers)
-        advanceUntilIdle()
-        assertEquals(listOf(listOf(riley.id, sana.id)), calls)
-        val completed = viewModel.state.value.dialog as GroupDialogUi.Manage
-        assertFalse(completed.isAddingMembers)
-        assertTrue(completed.selectedFriendIds.isEmpty())
-    }
-
-    @Test
-    fun `confirmed server exit closes the group immediately without waiting for peer rekey`() =
-        runTest(dispatcher) {
-            val group = ConversationPreview(
-                id = ConversationId("design-circle"), kind = ConversationKind.Group,
-                title = "Design Circle", currentUserRole = ConversationRole.Member,
-                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Member),
-                    ConversationParticipant(profile = riley, role = ConversationRole.Admin)),
-            )
-            var status = GroupLeaveStatus.NotRequested
-            var statusReads = 0
-            var exits = 0
-            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-                onLeaveStatus = { statusReads++; AppResult.Success(status) },
-                onLeave = {
-                    exits++
-                    status = GroupLeaveStatus.Left // The authenticated server revoked membership.
-                    AppResult.Success(Unit) // Retained devices have NOT rekeyed yet.
-                })
-            backgroundScope.launch { viewModel.state.collect {} }
-            advanceUntilIdle()
-            viewModel.onAction(GroupsAction.RequestLeave)
-            runCurrent()
-            assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).isLeaveConfirmationVisible)
-            assertEquals(0, exits, "opening settings or confirmation cannot submit an exit")
-            viewModel.onAction(GroupsAction.ConfirmLeave)
-            runCurrent()
-            assertEquals(1, exits)
-            assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
-            assertNull(viewModel.state.value.dialog)
-            assertFalse(viewModel.state.value.pendingLeave)
-            val readsAfterExit = statusReads
-            advanceTimeBy(15_000)
-            runCurrent()
-            assertEquals(readsAfterExit, statusReads, "peer rekey must not keep exit polling alive")
-        }
-
-    @Test
-    fun `unfinished server exit stays visible until authenticated status reports Left`() = runTest(dispatcher) {
-        val group = ConversationPreview(
-            id = ConversationId("design-circle"), kind = ConversationKind.Group,
-            title = "Design Circle", currentUserRole = ConversationRole.Admin,
-            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin),
-                ConversationParticipant(profile = riley, role = ConversationRole.Member)),
-        )
-        var status = GroupLeaveStatus.NotRequested
-        var requests = 0
-        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-            onLeaveStatus = { AppResult.Success(status) },
-            onLeave = {
-                requests++
-                status = GroupLeaveStatus.Pending
-                AppResult.Failure(GroupError.LeavePending)
-            })
-        backgroundScope.launch { viewModel.state.collect {} }
-        advanceUntilIdle() // No watcher until a request has been submitted.
-        viewModel.onAction(GroupsAction.RequestLeave)
-        runCurrent()
-        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).isLeaveConfirmationVisible)
-        assertEquals(0, requests, "opening settings is not consent")
-        viewModel.onAction(GroupsAction.ConfirmLeave)
-        runCurrent()
-        assertEquals(1, requests)
-        assertEquals(GroupsEffect.LeaveRequested, viewModel.effects.first())
-        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).leavePending)
-        assertTrue(viewModel.state.value.pendingLeave)
-        status = GroupLeaveStatus.Left // Server revoked the earlier consent; peer rekey is independent.
-        advanceTimeBy(15_000)
-        runCurrent()
-        assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
-        assertNull(viewModel.state.value.dialog)
-        assertEquals(1, requests, "a status read never sends another leave request")
-    }
-
-    @Test
-    fun `pending earlier consent can finish server exit without asking for consent again`() =
-        runTest(dispatcher) {
-            val group = ConversationPreview(
-                id = ConversationId("design-circle"), kind = ConversationKind.Group,
-                title = "Design Circle", currentUserRole = ConversationRole.Admin,
-                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-            )
-            var calls = 0
-            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-                onLeaveStatus = { AppResult.Success(GroupLeaveStatus.Pending) },
-                onLeave = { calls++; AppResult.Success(Unit) })
-            backgroundScope.launch { viewModel.state.collect {} }
-            runCurrent()
-            assertTrue((viewModel.state.value.dialog as GroupDialogUi.Manage).leavePending)
-            viewModel.onAction(GroupsAction.RequestLeave)
-            runCurrent()
-            assertEquals(1, calls)
-            assertEquals(GroupsEffect.LeftGroup(group.id.value), viewModel.effects.first())
-            assertNull(viewModel.state.value.dialog)
-        }
-
-    @Test
-    fun `pending group finishes with one ID and then sends its selected photo`() = runTest(dispatcher) {
-        val group = ConversationPreview(
-            id = ConversationId("design-circle"), kind = ConversationKind.Group,
-            title = "Design Circle", currentUserRole = ConversationRole.Admin,
-            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-        )
-        val pendingId = ConversationId("44444444-4444-4444-4444-444444444444")
-        val selected = LocalFile("test-photo.jpg", "photo.jpg", 2048, "image/jpeg")
-        val created = mutableListOf<Pair<String, List<UserId>>>()
-        val resumed = mutableListOf<Triple<ConversationId, String, List<UserId>>>()
-        val photos = mutableListOf<Triple<ConversationId, LocalFile, String>>()
-        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-            onCreate = { title, members ->
-                created += title to members
-                AppResult.Failure(GroupError.CreationPending(pendingId, GroupError.AwaitingEncryption))
-            },
-            onResumeCreate = { id, title, members ->
-                resumed += Triple(id, title, members)
-                AppResult.Success(id)
-            },
-            onPhoto = { id, photo, clientId ->
-                photos += Triple(id, photo, clientId)
-                AppResult.Success(Unit)
-            },
-        )
-        backgroundScope.launch { viewModel.state.collect {} }
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateClicked)
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateTitleChanged("Family"))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ToggleCreateFriend("riley"))
-        viewModel.onAction(GroupsAction.GroupPhotoSelected(selected))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ConfirmCreate)
-        runCurrent()
-        val pending = viewModel.state.value.dialog as GroupDialogUi.Create
-        assertTrue(pending.isSetupPending)
-        assertEquals(selected.uri, pending.photoUri)
-        viewModel.onAction(GroupsAction.CreateTitleChanged("Wrong group"))
-        viewModel.onAction(GroupsAction.ToggleCreateFriend("leo"))
-        runCurrent()
-        val unchanged = viewModel.state.value.dialog as GroupDialogUi.Create
-        assertEquals("Family", unchanged.title)
-        assertEquals(setOf("riley"), unchanged.selectedFriendIds)
-        assertEquals(GroupsEffect.ShowGroupError(GroupError.CreationPending(
-            pendingId, GroupError.AwaitingEncryption)), viewModel.effects.first())
-        advanceTimeBy(15_000)
-        runCurrent()
-        assertEquals(listOf("Family" to listOf(riley.id)), created)
-        assertEquals(listOf(Triple(pendingId, "Family", listOf(riley.id))), resumed)
-        assertEquals(listOf(pendingId to selected), photos.map { it.first to it.second })
-        assertTrue(photos.single().third.isNotBlank())
-        assertEquals(GroupsEffect.OpenChat(pendingId.value), viewModel.effects.first())
-        assertNull(viewModel.state.value.dialog)
-    }
-
-    @Test
-    fun `a cross-group resume result never receives the selected photo`() = runTest(dispatcher) {
-        val group = ConversationPreview(
-            id = ConversationId("design-circle"), kind = ConversationKind.Group,
-            title = "Design Circle", currentUserRole = ConversationRole.Admin,
-            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-        )
-        val reserved = ConversationId("44444444-4444-4444-4444-444444444444")
-        val other = ConversationId("55555555-5555-5555-5555-555555555555")
-        val selected = LocalFile("test-photo.jpg", "photo.jpg", 2048, "image/jpeg")
-        var photoCalls = 0
-        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-            onCreate = { _, _ -> AppResult.Failure(GroupError.CreationPending(
-                reserved, GroupError.AwaitingEncryption)) },
-            onResumeCreate = { _, _, _ -> AppResult.Success(other) },
-            onPhoto = { _, _, _ -> photoCalls++; AppResult.Success(Unit) },
-        )
-        backgroundScope.launch { viewModel.state.collect {} }
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateClicked)
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateTitleChanged("Family"))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ToggleCreateFriend("riley"))
-        viewModel.onAction(GroupsAction.GroupPhotoSelected(selected))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ConfirmCreate)
-        runCurrent()
-        assertEquals(GroupsEffect.ShowGroupError(GroupError.CreationPending(
-            reserved, GroupError.AwaitingEncryption)), viewModel.effects.first())
-        viewModel.onAction(GroupsAction.ConfirmCreate)
-        runCurrent()
-        assertEquals(GroupsEffect.ShowGroupError(GroupError.ConfirmationUnknown), viewModel.effects.first())
-        assertEquals(0, photoCalls)
-        assertEquals(selected.uri, (viewModel.state.value.dialog as GroupDialogUi.Create).photoUri)
-        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Create).isSetupPending)
-    }
-
-    @Test
-    fun `photo failure keeps its copy and reuses the same MLS event without remaking the group`() =
-        runTest(dispatcher) {
-            val group = ConversationPreview(
-                id = ConversationId("design-circle"), kind = ConversationKind.Group,
-                title = "Design Circle", currentUserRole = ConversationRole.Admin,
-                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-            )
-            val groupId = ConversationId("44444444-4444-4444-4444-444444444444")
-            val selected = LocalFile("test-photo.jpg", "photo.jpg", 2048, "image/jpeg")
-            var creates = 0
-            val attempts = mutableListOf<Triple<ConversationId, LocalFile, String>>()
-            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-                onCreate = { _, _ -> creates++; AppResult.Success(groupId) },
-                onPhoto = { id, photo, clientId ->
-                    attempts += Triple(id, photo, clientId)
-                    if (attempts.size == 1) AppResult.Failure(GroupError.ConfirmationUnknown)
-                    else AppResult.Success(Unit)
-                },
-            )
-            backgroundScope.launch { viewModel.state.collect {} }
-            runCurrent()
-            viewModel.onAction(GroupsAction.CreateClicked)
-            runCurrent()
-            viewModel.onAction(GroupsAction.CreateTitleChanged("Family"))
-            runCurrent()
-            viewModel.onAction(GroupsAction.ToggleCreateFriend("riley"))
-            viewModel.onAction(GroupsAction.GroupPhotoSelected(selected))
-            runCurrent()
-            viewModel.onAction(GroupsAction.ConfirmCreate)
-            runCurrent()
-            val pending = viewModel.state.value.dialog as GroupDialogUi.Create
-            assertTrue(pending.isPhotoPending)
-            assertEquals(selected.uri, pending.photoUri)
-            assertEquals(GroupsEffect.ShowGroupPhotoNotUploaded, viewModel.effects.first())
-            viewModel.onAction(GroupsAction.CreateTitleChanged("Different"))
-            viewModel.onAction(GroupsAction.ToggleCreateFriend("leo"))
-            viewModel.onAction(GroupsAction.GroupPhotoSelected(LocalFile("other.jpg", "other.jpg", 8, "image/jpeg")))
-            runCurrent()
-            assertEquals("Family", (viewModel.state.value.dialog as GroupDialogUi.Create).title)
-            assertEquals(selected.uri, (viewModel.state.value.dialog as GroupDialogUi.Create).photoUri)
-            advanceTimeBy(15_000)
-            runCurrent()
-            assertEquals(1, creates)
-            assertEquals(2, attempts.size)
-            assertEquals(attempts[0], attempts[1], "photo must retry the exact client-bound attempt")
-            assertEquals(GroupsEffect.OpenChat(groupId.value), viewModel.effects.first())
-            assertNull(viewModel.state.value.dialog)
-        }
-
-    @Test
-    fun `user can enter the confirmed group while photo is unresolved without a false success`() =
-        runTest(dispatcher) {
-            val group = ConversationPreview(
-                id = ConversationId("design-circle"), kind = ConversationKind.Group,
-                title = "Design Circle", currentUserRole = ConversationRole.Admin,
-                participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-            )
-            val groupId = ConversationId("44444444-4444-4444-4444-444444444444")
-            var attempts = 0
-            val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-                onCreate = { _, _ -> AppResult.Success(groupId) },
-                onPhoto = { _, _, _ -> attempts++; AppResult.Failure(GroupError.Network) },
-            )
-            backgroundScope.launch { viewModel.state.collect {} }
-            runCurrent()
-            viewModel.onAction(GroupsAction.CreateClicked)
-            runCurrent()
-            viewModel.onAction(GroupsAction.CreateTitleChanged("Family"))
-            runCurrent()
-            viewModel.onAction(GroupsAction.ToggleCreateFriend("riley"))
-            viewModel.onAction(GroupsAction.GroupPhotoSelected(
-                LocalFile("test-photo.jpg", "photo.jpg", 2048, "image/jpeg")))
-            runCurrent()
-            viewModel.onAction(GroupsAction.ConfirmCreate)
-            runCurrent()
-            assertTrue((viewModel.state.value.dialog as GroupDialogUi.Create).isPhotoPending)
-            assertEquals(GroupsEffect.ShowGroupPhotoNotUploaded, viewModel.effects.first())
-            viewModel.onAction(GroupsAction.OpenCreatedGroup)
-            assertEquals(GroupsEffect.OpenChat(groupId.value), viewModel.effects.first())
-            assertNull(viewModel.state.value.dialog)
-            advanceTimeBy(30_000)
-            runCurrent()
-            assertEquals(1, attempts, "opening a chat cancels draft photo retries")
-        }
-
-    @Test
-    fun `closing a pending group draft cancels its photo retry`() = runTest(dispatcher) {
-        val group = ConversationPreview(
-            id = ConversationId("design-circle"), kind = ConversationKind.Group,
-            title = "Design Circle", currentUserRole = ConversationRole.Admin,
-            participants = listOf(ConversationParticipant(profile = me, role = ConversationRole.Admin)),
-        )
-        val pendingId = ConversationId("44444444-4444-4444-4444-444444444444")
-        var resumes = 0
-        val viewModel = createViewModel(group, MutableStateFlow(emptySet<UserId>()),
-            onCreate = { _, _ -> AppResult.Failure(GroupError.CreationPending(
-                pendingId, GroupError.AwaitingEncryption)) },
-            onResumeCreate = { _, _, _ -> resumes++; AppResult.Success(pendingId) },
-        )
-        backgroundScope.launch { viewModel.state.collect {} }
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateClicked)
-        runCurrent()
-        viewModel.onAction(GroupsAction.CreateTitleChanged("Family"))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ToggleCreateFriend("riley"))
-        runCurrent()
-        viewModel.onAction(GroupsAction.ConfirmCreate)
-        runCurrent()
-        assertTrue((viewModel.state.value.dialog as GroupDialogUi.Create).isSetupPending)
-        viewModel.onAction(GroupsAction.DismissDialog)
-        runCurrent()
-        advanceTimeBy(30_000)
-        runCurrent()
-        assertEquals(0, resumes)
-        assertNull(viewModel.state.value.dialog)
-    }
-
     private fun createViewModel(
         groupPreview: ConversationPreview,
         onlineUsers: MutableStateFlow<Set<UserId>>,
-        onCreate: suspend (String, List<UserId>) -> AppResult<ConversationId, GroupError> = { _, _ -> error("Unused") },
-        onResumeCreate: suspend (ConversationId, String, List<UserId>) -> AppResult<ConversationId, GroupError> =
-            { _, _, _ -> error("Unused") },
-        onPhoto: suspend (ConversationId, LocalFile, String) -> EmptyResult<GroupError> =
-            { _, _, _ -> error("Unused") },
-        onAddMembers: suspend (ConversationId, List<UserId>) -> EmptyResult<GroupError> = { _, _ -> error("Unused") },
-        onLeaveStatus: suspend (ConversationId) -> AppResult<GroupLeaveStatus, GroupError> =
-            { AppResult.Success(GroupLeaveStatus.NotRequested) },
-        onLeave: suspend (ConversationId) -> EmptyResult<GroupError> = { error("Unused") },
     ): GroupsViewModel {
         val groupRepository = object : GroupRepository {
             override fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>> =
@@ -505,25 +147,19 @@ class GroupsPresenceViewModelTest {
             override suspend fun createGroup(
                 title: String,
                 memberIds: List<UserId>,
-            ): AppResult<ConversationId, GroupError> = onCreate(title, memberIds)
-            override suspend fun resumeGroupCreation(
-                conversationId: ConversationId, title: String, memberIds: List<UserId>,
-            ): AppResult<ConversationId, GroupError> = onResumeCreate(conversationId, title, memberIds)
+            ): AppResult<ConversationId, GroupError> = error("Unused")
             override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> =
                 error("Unused")
             override suspend fun updateGroupPhoto(
                 conversationId: ConversationId,
                 photo: LocalFile,
-            ): EmptyResult<GroupError> = onPhoto(conversationId, photo, "")
-            override suspend fun updateGroupCreationPhoto(
-                conversationId: ConversationId, photo: LocalFile, clientId: String,
-            ): EmptyResult<GroupError> = onPhoto(conversationId, photo, clientId)
+            ): EmptyResult<GroupError> = error("Unused")
             override suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError> =
                 error("Unused")
             override suspend fun addMembers(
                 conversationId: ConversationId,
                 memberIds: List<UserId>,
-            ): EmptyResult<GroupError> = onAddMembers(conversationId, memberIds)
+            ): EmptyResult<GroupError> = error("Unused")
             override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> =
                 error("Unused")
             override suspend fun updateMemberRole(
@@ -531,10 +167,7 @@ class GroupsPresenceViewModelTest {
                 memberId: UserId,
                 role: ConversationRole,
             ): EmptyResult<GroupError> = error("Unused")
-            override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> =
-                onLeave(conversationId)
-            override suspend fun leaveStatus(conversationId: ConversationId): AppResult<GroupLeaveStatus, GroupError> =
-                onLeaveStatus(conversationId)
+            override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> = error("Unused")
         }
         val friendRepository = object : FriendRepository {
             override fun observeIncomingRequests(): Flow<AppResult<PagedList<FriendRequest>, FriendError>> =
@@ -648,7 +281,6 @@ class GroupsPresenceViewModelTest {
             updateGroupPhoto = UpdateGroupPhotoUseCase(groupRepository),
             removeGroupPhoto = RemoveGroupPhotoUseCase(groupRepository),
             leaveGroup = LeaveGroupUseCase(groupRepository),
-            getLeaveStatus = GetGroupLeaveStatusUseCase(groupRepository),
             setConversationMuted = SetConversationMutedUseCase(notificationRepository),
             clock = object : Clock {
                 override fun now(): Instant = Instant.parse("2026-10-21T12:00:00Z")

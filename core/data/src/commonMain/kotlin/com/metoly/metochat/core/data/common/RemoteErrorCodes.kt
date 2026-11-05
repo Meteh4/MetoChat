@@ -12,8 +12,10 @@ package com.metoly.metochat.core.data.common
  * `supabase/migrations/20261025120000_user_relationships.sql` (MC017), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
- * E2EE RPCs use their own `EE…` prefix (`E2EE_*` below); `RemoteFailure` accepts
- * both as domain refusals. Historical migrations retain codes for retired RPCs.
+ * `supabase/migrations/20261111120000_e2ee_messaging.sql`,
+ * `supabase/migrations/20261113120000_e2ee_key_exchange.sql`, and
+ * `supabase/migrations/20261118120000_e2ee_device_link.sql` use their own `EE…` prefix
+ * (`E2EE_*` below); `RemoteFailure` accepts both as domain refusals.
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -89,6 +91,18 @@ internal object RemoteErrorCodes {
     /** `publish_device_key` / `get_peer_device_key`: an unusable key or device id (EE009). */
     const val E2EE_INVALID_DEVICE_KEY: String = "EE009"
 
+    /** `save_key_backup`: an empty or oversized backup bundle (EE010). */
+    const val E2EE_INVALID_KEY_BACKUP: String = "EE010"
+
+    /** Device-link request is malformed or its one-time token does not match (EE011). */
+    const val E2EE_INVALID_DEVICE_LINK: String = "EE011"
+
+    /** Device-link request expired before it was approved/consumed (EE012). */
+    const val E2EE_DEVICE_LINK_EXPIRED: String = "EE012"
+
+    /** Device-link request has already been completed or consumed (EE013). */
+    const val E2EE_DEVICE_LINK_CONSUMED: String = "EE013"
+
     /** Group-key publication must refresh membership and regenerate keys (EG011). */
     const val GROUP_E2EE_STALE_EPOCH: String = "EG011"
 
@@ -112,29 +126,4 @@ internal object RemoteErrorCodes {
 
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"
-
-    /** The old message/media path was used for an MLS-only conversation (ML012). */
-    const val MLS_REQUIRED: String = "ML012"
-
-    /** No fresh one-time MLS package, or a package was already consumed (ML005).
-     * Group-add plans use this ONLY as an availability refusal, never as identity proof. */
-    const val MLS_PACKAGE_UNAVAILABLE: String = "ML005"
-
-    /** Claiming an MLS KeyPackage found no unclaimed, unexpired row (ML009). */
-    const val MLS_NO_PACKAGES: String = "ML009"
-
-    /** An MLS writer has no live registered installation for the current GoTrue session. */
-    const val MLS_DEVICE_SESSION_REQUIRED: String = "ML002"
-
-    /** MLS routing was requested for a conversation the caller cannot access (ML006). */
-    const val MLS_CONVERSATION_NOT_FOUND: String = "ML006"
-
-    /** A pending Welcome/Commit or stale epoch cannot authorize a role or new content. */
-    const val MLS_EPOCH_CHANGED: String = "ML015"
-
-    /** The active MLS roster differs from the complete registered-device directory. */
-    const val MLS_ROSTER_CHANGED: String = "ML017"
-
-    /** An MLS group role or membership write bypassed its authorized RPC. */
-    const val MLS_GROUP_RPC_REQUIRED: String = "ML039"
 }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -153,7 +152,6 @@ internal fun ProfileDeleteAccountSheetContent(
             state = emailState,
             label = stringResource(Res.string.profile_delete_account_email_label),
             enabled = !sheet.isDeleting,
-            focusedColor = MaterialTheme.colorScheme.error,
             errorText = sheet.emailError?.let { stringResource(it.message()) },
             supportingText = accountEmail?.takeIf { it.isNotBlank() }?.let {
                 stringResource(Res.string.profile_delete_account_email_supporting, it)
@@ -173,7 +171,6 @@ internal fun ProfileDeleteAccountSheetContent(
             state = codeState,
             label = stringResource(Res.string.profile_delete_account_code_label),
             enabled = !sheet.isDeleting,
-            focusedColor = MaterialTheme.colorScheme.error,
             errorText = sheet.codeError?.let { stringResource(it.message()) },
             supportingText = stringResource(Res.string.profile_delete_account_code_supporting),
             leadingIcon = MetoIcons.Lock,

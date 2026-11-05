@@ -2,7 +2,6 @@
 
 package com.metoly.metochat.core.network.conversation
 
-import com.metoly.metochat.core.network.LegacyContentDisabledException
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
@@ -20,13 +19,12 @@ internal class SupabaseConversationRemoteDataSource(
     private val supabase: SupabaseClient,
     private val channels: SharedRealtimeChannels,
 ) : ConversationRemoteDataSource {
-    private val mlsUnread = MlsUnreadCounts(supabase)
 
     override suspend fun fetchMyConversations(
         before: ConversationCursorDto?,
         limit: Int,
         archived: Boolean,
-    ): List<ConversationPreviewDto> = mlsUnread.enrich(
+    ): List<ConversationPreviewDto> =
         supabase.postgrest
             .rpc(
                 "get_my_conversations",
@@ -38,24 +36,38 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_limit", limit)
                 },
             )
-            .decodeList<ConversationPreviewDto>(),
-    )
+            .decodeList<ConversationPreviewDto>()
+
+    override suspend fun searchMyConversations(
+        query: String,
+        before: ConversationCursorDto?,
+        limit: Int,
+        archived: Boolean,
+    ): List<ConversationPreviewDto> =
+        supabase.postgrest
+            .rpc(
+                "search_my_conversations",
+                buildJsonObject {
+                    put("p_query", query)
+                    put("p_before_activity_at", before?.lastActivityAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_before_pinned", before?.pinned)
+                    put("p_archived", archived)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<ConversationPreviewDto>()
 
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
             .rpc("get_my_conversations", buildJsonObject { put("p_conversation_id", conversationId) })
             .decodeList<ConversationPreviewDto>()
             .firstOrNull()
-            ?.let { mlsUnread.enrich(listOf(it)).single() }
 
     override suspend fun createDirectConversation(friendId: String): String =
-        throw LegacyContentDisabledException()
-
-    override suspend fun reopenMlsDirectConversation(conversationId: String) {
-        supabase.postgrest.rpc("reopen_mls_direct_conversation", buildJsonObject {
-            put("p_conversation_id", conversationId)
-        })
-    }
+        supabase.postgrest
+            .rpc("create_direct_conversation", buildJsonObject { put("p_friend_id", friendId) })
+            .decodeAs<String>()
 
     override suspend fun deleteConversation(conversationId: String) {
         supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conversation_id", conversationId) })
@@ -70,15 +82,6 @@ internal class SupabaseConversationRemoteDataSource(
             },
         )
     }
-
-    override suspend fun markMlsAsRead(conversationId: String, lastMessageId: String): Long =
-        supabase.postgrest.rpc(
-            "mark_mls_conversation_read_confirmed",
-            buildJsonObject {
-                put("p_conversation_id", conversationId)
-                put("p_last_message_id", lastMessageId)
-            },
-        ).decodeAs<Long>()
 
     override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {
         supabase.postgrest.rpc(

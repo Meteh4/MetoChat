@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// A share extension cannot depend on the host app's authenticated UI or assume iOS will open it.
 /// Stage in the App Group, offer the handoff, and always provide a working Done action if iOS refuses.
 final class ShareViewController: UIViewController {
-    private let group = "group.com.metoly.metochat.Metochat"
+    private let group = "group.com.metoly.metochat"
     private let state = ShareViewState()
     private var isTurkish: Bool { Locale.current.language.languageCode?.identifier == "tr" }
 

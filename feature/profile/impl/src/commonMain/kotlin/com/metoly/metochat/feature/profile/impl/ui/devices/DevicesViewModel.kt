@@ -189,7 +189,6 @@ private fun DeviceSession.toUi(now: Instant, timeZone: TimeZone, today: LocalDat
     osVersion = osVersion,
     appVersion = appVersion,
     activity = lastSeenAt.toActivity(now, timeZone, today),
-    signedInAt = MetoDateTimeFormatter.dateTime(createdAt, timeZone),
     isCurrent = isCurrent,
     isStale = isStaleAt(now),
 )

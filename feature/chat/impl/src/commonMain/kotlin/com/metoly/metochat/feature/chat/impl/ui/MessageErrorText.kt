@@ -5,7 +5,6 @@ package com.metoly.metochat.feature.chat.impl.ui
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_archive_erasure_pending
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_action_not_allowed
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_blank
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_conversation_not_found
@@ -59,7 +58,6 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.EncryptionFailed -> Res.string.chat_error_encryption_failed
     MessageError.VerificationRequired -> Res.string.chat_error_verification_required
     MessageError.ConfirmationUnknown -> Res.string.chat_error_confirmation_unknown
-    MessageError.ArchiveErasurePending -> Res.string.chat_archive_erasure_pending
     MessageError.KeyChangedDuringSend -> Res.string.chat_error_key_changed_during_send
     MessageError.DecryptionFailed -> Res.string.chat_error_decryption_failed
     MessageError.KeyUntrusted -> Res.string.chat_error_key_untrusted
@@ -91,7 +89,6 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.EncryptionFailed,
     MessageError.VerificationRequired,
     MessageError.ConfirmationUnknown,
-    MessageError.ArchiveErasurePending,
     MessageError.KeyChangedDuringSend,
     MessageError.DecryptionFailed,
     MessageError.KeyUntrusted,

@@ -3,7 +3,6 @@
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageId
@@ -60,18 +59,6 @@ class ConversationItemUiMapperTest {
     )
 
     private fun ConversationPreview.map(online: Set<UserId> = emptySet()) = toItemUi(online, TimeZone.UTC, today, now)
-
-    @Test
-    fun chatsTabGroupRowUsesOnlyTheAuthenticatedInlineAvatarWhenPresent() {
-        val inline = "data:image/png;base64,opened-native-photo"
-        val item = preview().copy(peer = null, kind = ConversationKind.Group,
-            title = "Private group", groupPhotoPath = null, groupPhotoInline = inline).map()
-        assertTrue(item.isGroup)
-        assertEquals("Private group", item.nickname)
-        assertEquals(inline, item.groupPhotoInline)
-        assertNull(item.groupPhotoPath)
-        assertNull(item.peerId)
-    }
 
     @Test
     fun conversationWithoutMessagesShowsWhenItStarted() {

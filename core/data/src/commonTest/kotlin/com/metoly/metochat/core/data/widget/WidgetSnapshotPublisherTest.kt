@@ -3,11 +3,6 @@
 package com.metoly.metochat.core.data.widget
 
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.data.connectivity.NetworkMonitor
-import com.metoly.metochat.core.data.e2ee.MlsRoutingGate
-import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
-import com.metoly.metochat.core.data.fake.FakeMlsRoutingRemoteDataSource
-import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -24,8 +19,6 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
-import com.metoly.metochat.core.model.widget.WidgetContentKind
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -70,99 +63,15 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
-    fun loadingDoesNotPublishButAccountMismatchClearsThePreviousSnapshot() = runTest {
+    fun loadingAndAccountSwitchPublishNothing() = runTest {
         val sink = FakeSink()
         val reloader = FakeReloader()
-        val avatars = FakeAvatars()
         harness(authState = AuthState.Loading, ownerId = null, sink = sink, reloader = reloader)
+        harness(authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me", sink = sink, reloader = reloader)
+
         assertTrue(sink.publishes.isEmpty())
         assertTrue(sink.signedOut.isEmpty())
-        harness(
-            authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me",
-            sink = sink, reloader = reloader, avatars = avatars,
-        )
-
-        assertTrue(sink.publishes.isEmpty())
-        val cleared = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.signedOut.single())
-        assertFalse(cleared.signedIn)
-        assertEquals(1, reloader.count)
-        assertTrue(avatars.cleared)
-    }
-
-    @Test
-    fun switchingAccountsWhileAvatarsLoadCannotPublishTheOldOwnersSnapshot() = runTest {
-        val sink = FakeSink()
-        val reloader = FakeReloader()
-        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
-        val owner = FakeOwner("me")
-        val avatars = FakeAvatars()
-        val gate = CompletableDeferred<Unit>()
-        avatars.loadGate = gate
-        WidgetSnapshotPublisher(
-            dataSources = EmptyDataSources,
-            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
-            themePreferences = FakeThemePreferences(ThemePreference.System),
-            sessions = sessions,
-            owner = owner,
-            sink = sink,
-            avatars = avatars,
-            reloader = reloader,
-            ioDispatcher = Dispatchers.Unconfined,
-            clock = Clock.System,
-            applicationScope = backgroundScope,
-        )
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        assertTrue(sink.publishes.isEmpty(), "The old account's avatar read is still in flight")
-
-        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
-        runCurrent()
-        gate.complete(Unit)
-        runCurrent()
-
-        assertTrue(sink.publishes.isEmpty(), "An old draft cannot race with the new account's widget")
-        assertEquals(1, sink.signedOut.size)
-        assertTrue(avatars.cleared)
-        assertEquals(1, reloader.count)
-        owner.current.value = "other"
-        advanceTimeBy(250)
-        runCurrent()
-        assertEquals(1, sink.publishes.size)
-        assertEquals(2, reloader.count)
-    }
-
-    @Test
-    fun aFailedOldOwnerWriteIsNotRetriedIntoTheNewAccount() = runTest {
-        val sink = FakeSink(failures = 1)
-        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
-        val owner = FakeOwner("me")
-        WidgetSnapshotPublisher(
-            dataSources = EmptyDataSources,
-            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
-            themePreferences = FakeThemePreferences(ThemePreference.System),
-            sessions = sessions,
-            owner = owner,
-            sink = sink,
-            avatars = FakeAvatars(),
-            reloader = FakeReloader(),
-            ioDispatcher = Dispatchers.Unconfined,
-            clock = Clock.System,
-            applicationScope = backgroundScope,
-        )
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        assertEquals(1, sink.attempts)
-        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
-        runCurrent()
-        assertEquals(1, sink.signedOut.size, "A failed write must not delay account revocation")
-        advanceTimeBy(500)
-        runCurrent()
-
-        assertEquals(1, sink.attempts, "The stale data write must not be retried")
-        assertTrue(sink.publishes.isEmpty())
-        assertEquals(1, sink.signedOut.size)
+        assertEquals(0, reloader.count)
     }
 
     @Test
@@ -216,181 +125,6 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
-    fun accountSwitchDuringNativeWidgetReadCannotPublishTheOldOwner() = runTest {
-        val sink = FakeSink()
-        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
-        val owner = FakeOwner("me")
-        val gate = CompletableDeferred<Unit>()
-        val metadata = object : MlsWidgetMetadataSource {
-            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
-                gate.await()
-                return listOf(MlsWidgetHistory("old-owner", null, emptyList()))
-            }
-        }
-        WidgetSnapshotPublisher(
-            dataSources = EmptyDataSources,
-            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
-            themePreferences = FakeThemePreferences(ThemePreference.System),
-            sessions = sessions, owner = owner, sink = sink,
-            avatars = FakeAvatars(), reloader = FakeReloader(),
-            ioDispatcher = Dispatchers.Unconfined, clock = Clock.System,
-            applicationScope = backgroundScope, mlsMetadata = metadata,
-        )
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        assertTrue(sink.publishes.isEmpty())
-        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
-        runCurrent()
-        gate.complete(Unit)
-        runCurrent()
-        assertTrue(sink.publishes.isEmpty())
-        assertEquals(1, sink.signedOut.size)
-    }
-
-    @Test
-    fun signedInPublisherAddsNativeMetadataWithoutWritingAnMlsBody() = runTest {
-        val sink = FakeSink()
-        val chat = ConversationEntity(
-            id = "c1", lastActivityMicros = 1_700_000_000_000_000,
-            peerId = "peer", peerUsername = "peer", peerDisplayName = "Peer", peerAvatarUrl = null,
-            peerLastReadMicros = null, unreadCount = 1,
-            lastMessageId = null, lastMessageSenderId = null, lastMessageKind = null,
-            lastMessageText = null, lastMessageSentMicros = null, lastMessageAttachmentCount = 0,
-            lastMessageFileName = null, lastMessageDurationMillis = null,
-        )
-        val dataSources = object : WidgetDataSources {
-            override fun conversations(): Flow<List<ConversationEntity>> = flowOf(listOf(chat))
-            override fun recentMessages(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
-                flowOf(emptyList())
-        }
-        val metadata = object : MlsWidgetMetadataSource {
-            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
-                assertEquals("me", ownerId)
-                assertEquals(listOf("c1"), conversationIds)
-                val item = MlsWidgetMessage("native-id", "c1", "peer", 1_700_000_000_000L)
-                return listOf(MlsWidgetHistory("c1", item, listOf(item)))
-            }
-        }
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = dataSources, mlsMetadata = metadata)
-        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
-        assertEquals(WidgetContentKind.Encrypted, snapshot.chats.single().subtitleKind)
-        assertEquals("native-id", snapshot.messages.single().messageId)
-        assertNull(snapshot.messages.single().text)
-        assertEquals(1, snapshot.unreadTotal)
-    }
-
-    @Test
-    fun missingLocalGroupIsNotPermissionToUseCachedMlsTitleOrPreview() = runTest {
-        val sink = FakeSink()
-        val remote = FakeMlsRoutingRemoteDataSource().apply { protectedConversations += "c1" }
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = cachedWidgetChats(),
-            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")),
-            network = FakeNetworkMonitor(true))
-        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
-        val protected = snapshot.chats.first { it.conversationId == "c1" }
-        assertEquals("Group", protected.title)
-        assertNull(protected.subtitle)
-        assertNull(protected.avatarFileName)
-        assertEquals("allowed legacy text", snapshot.chats.first { it.conversationId == "c2" }.subtitle)
-        assertFalse("old group title" in sink.publishes.single())
-        assertFalse("stale group body" in sink.publishes.single())
-        assertFalse("old-group-photo" in sink.publishes.single())
-        assertEquals(listOf(listOf("c1", "c2")), remote.batchRequests)
-    }
-
-    @Test
-    fun failedNativeMetadataSourceCannotRestoreOldRoomMessagesEvenWithLegacyRouting() = runTest {
-        val sink = FakeSink()
-        val remote = FakeMlsRoutingRemoteDataSource()
-        val brokenVault = object : MlsWidgetMetadataSource {
-            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> =
-                error("native vault unavailable")
-        }
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = cachedWidgetChats(), mlsMetadata = brokenVault,
-            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = FakeNetworkMonitor(true))
-        assertEquals(1, sink.publishes.size)
-        assertEquals("Group", WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(),
-            sink.publishes.single()).chats.first().title)
-        assertFalse("stale group body" in sink.publishes.single())
-        assertFalse("allowed legacy text" in sink.publishes.single())
-    }
-
-    @Test
-    fun stalledRoutingBatchPublishesGenericRowsInsteadOfKeepingOldWidgetSnapshot() = runTest {
-        val sink = FakeSink()
-        val remote = FakeMlsRoutingRemoteDataSource().apply { batchGate = CompletableDeferred<Unit>() }
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = cachedWidgetChats(),
-            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = FakeNetworkMonitor(true))
-        assertTrue(sink.publishes.isEmpty())
-        advanceTimeBy(5_000)
-        runCurrent()
-        assertEquals(1, sink.publishes.size)
-        assertFalse("stale group body" in sink.publishes.single())
-        assertFalse("allowed legacy text" in sink.publishes.single())
-    }
-
-    @Test
-    fun stalledNativeSourcePublishesGenericRowsAfterTimeout() = runTest {
-        val sink = FakeSink()
-        val block = CompletableDeferred<Unit>()
-        val stalledVault = object : MlsWidgetMetadataSource {
-            override suspend fun recent(ownerId: String, conversationIds: List<String>, perChat: Int): List<MlsWidgetHistory> {
-                block.await()
-                return emptyList()
-            }
-        }
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = cachedWidgetChats(), mlsMetadata = stalledVault,
-            mlsRouting = MlsRoutingGate(FakeMlsRoutingRemoteDataSource(), FakeLocalDataOwner("me")),
-            network = FakeNetworkMonitor(true))
-        assertTrue(sink.publishes.isEmpty())
-        advanceTimeBy(5_000)
-        runCurrent()
-        assertEquals(1, sink.publishes.size)
-        assertFalse("stale group body" in sink.publishes.single())
-        assertFalse("allowed legacy text" in sink.publishes.single())
-    }
-
-    @Test
-    fun offlineAndFailedBatchHideOldContentUntilConnectionReturnsWithAFullAnswer() = runTest {
-        val sink = FakeSink()
-        val remote = FakeMlsRoutingRemoteDataSource().apply { failure = IllegalStateException("offline") }
-        val network = FakeNetworkMonitor(false)
-        harness(AuthState.SignedIn(AuthUser("me")), "me", sink = sink,
-            dataSources = cachedWidgetChats(),
-            mlsRouting = MlsRoutingGate(remote, FakeLocalDataOwner("me")), network = network)
-        assertTrue(remote.batchRequests.isEmpty(), "offline widget must not start an RPC")
-        assertFalse("stale group body" in sink.publishes.last())
-        assertFalse("allowed legacy text" in sink.publishes.last())
-
-        network.isOnline.value = true
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        assertEquals(1, remote.batchRequests.size)
-        assertFalse("stale group body" in sink.publishes.last(), "a failed RPC is not a legacy answer")
-
-        remote.failure = null
-        network.isOnline.value = false
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        network.isOnline.value = true
-        runCurrent()
-        advanceTimeBy(250)
-        runCurrent()
-        assertEquals(2, remote.batchRequests.size)
-        assertTrue("allowed legacy text" in sink.publishes.last())
-        assertTrue("stale group body" in sink.publishes.last(),
-            "only an explicit legacy answer may preserve an actual legacy Room snapshot")
-    }
-
-    @Test
     fun aFailedWriteIsRetriedAndTheWidgetsOnlyReloadAfterSuccess() = runTest {
         val sink = FakeSink(failures = 1)
         val reloader = FakeReloader()
@@ -415,13 +149,9 @@ class WidgetSnapshotPublisherTest {
         sink: FakeSink = FakeSink(),
         reloader: FakeReloader = FakeReloader(),
         avatars: FakeAvatars = FakeAvatars(),
-        dataSources: WidgetDataSources = EmptyDataSources,
-        mlsMetadata: MlsWidgetMetadataSource? = null,
-        mlsRouting: MlsRoutingGate? = null,
-        network: NetworkMonitor? = null,
     ) {
         WidgetSnapshotPublisher(
-            dataSources = dataSources,
+            dataSources = EmptyDataSources,
             notifications = FakeNotificationRepository(preferences),
             themePreferences = FakeThemePreferences(theme),
             sessions = FakeSessions(authState),
@@ -432,9 +162,6 @@ class WidgetSnapshotPublisherTest {
             ioDispatcher = Dispatchers.Unconfined,
             clock = Clock.System,
             applicationScope = backgroundScope,
-            mlsMetadata = mlsMetadata,
-            mlsRouting = mlsRouting,
-            network = network,
         )
         // backgroundScope work is intentionally skipped by advanceUntilIdle. Drive the publisher's
         // debounce and the first retry explicitly so every assertion observes a completed write.
@@ -445,28 +172,6 @@ class WidgetSnapshotPublisherTest {
         runCurrent()
     }
 
-    private fun cachedWidgetChats(): WidgetDataSources {
-        val group = ConversationEntity(
-            id = "c1", lastActivityMicros = 1_700_000_000_000_000,
-            peerId = null, peerUsername = null, peerDisplayName = null, peerAvatarUrl = null,
-            peerLastReadMicros = null, unreadCount = 1,
-            lastMessageId = "m1", lastMessageSenderId = "peer", lastMessageKind = "text",
-            lastMessageText = "stale group body", lastMessageSentMicros = 1_700_000_000_000_000,
-            lastMessageAttachmentCount = 0, lastMessageFileName = null, lastMessageDurationMillis = null,
-            kind = "group", title = "old group title", groupPhotoPath = "groups/old-group-photo.jpg",
-        )
-        val legacy = group.copy(
-            id = "c2", kind = "direct", title = null, groupPhotoPath = null,
-            peerId = "peer", peerUsername = "peer", peerDisplayName = "Peer",
-            lastMessageText = "allowed legacy text",
-        )
-        return object : WidgetDataSources {
-            override fun conversations(): Flow<List<ConversationEntity>> = flowOf(listOf(group, legacy))
-            override fun recentMessages(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
-                flowOf(emptyList())
-        }
-    }
-
     private object EmptyDataSources : WidgetDataSources {
         override fun conversations(): Flow<List<ConversationEntity>> = flowOf(emptyList())
         override fun recentMessages(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
@@ -474,15 +179,13 @@ class WidgetSnapshotPublisherTest {
     }
 
     private class FakeSessions(initial: AuthState) : SessionRepository {
-        val state = MutableStateFlow(initial)
-        override val authState: StateFlow<AuthState> = state
+        override val authState: StateFlow<AuthState> = MutableStateFlow(initial)
         override suspend fun signOut(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
         override suspend fun sendReauthenticationCode(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
     }
 
     private class FakeOwner(initial: String?) : LocalDataOwner {
-        val current = MutableStateFlow(initial)
-        override val userId: StateFlow<String?> = current
+        override val userId: StateFlow<String?> = MutableStateFlow(initial)
     }
 
     private class FakeThemePreferences(initial: ThemePreference) : ThemePreferencesRepository {
@@ -506,11 +209,7 @@ class WidgetSnapshotPublisherTest {
 
     private class FakeAvatars : WidgetAvatarProvider {
         var cleared = false
-        var loadGate: CompletableDeferred<Unit>? = null
-        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> {
-            loadGate?.await()
-            return emptyMap()
-        }
+        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> = emptyMap()
         override suspend fun clear() { cleared = true }
     }
 

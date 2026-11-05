@@ -18,9 +18,6 @@ const TOKEN_LIFETIME_SECONDS = 50 * 60;
 interface ProviderToken {
   value: string;
   createdAt: number;
-  teamId: string;
-  keyId: string;
-  keyP8: string;
 }
 
 let cachedToken: ProviderToken | null = null;
@@ -33,15 +30,12 @@ export async function sendToDevice(
   let providerToken: string;
   try {
     providerToken = await providerTokenFor(config);
-  } catch {
-    // A signing/provider failure must not put credentials or token data into Edge logs.
-    console.error("APNs authorization failed");
+  } catch (error) {
+    console.error(`APNs authorization failed: ${error}`);
     return "failed";
   }
 
-  const host = config.environment === "sandbox"
-    ? "api.sandbox.push.apple.com"
-    : "api.push.apple.com";
+  const host = config.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   const response = await fetch(`https://${host}/3/device/${deviceToken}`, {
     method: "POST",
     headers: notification.silent
@@ -86,25 +80,18 @@ export async function sendToDevice(
   if (response.ok) return "sent";
 
   const detail = await response.text();
-  if (
-    response.status === 410 || detail.includes("BadDeviceToken") ||
-    detail.includes("Unregistered")
-  ) {
-    console.warn(`APNs rejected a retired device (${response.status})`);
+  if (response.status === 410 || detail.includes("BadDeviceToken") || detail.includes("Unregistered")) {
+    console.warn(`APNs rejected device ${deviceToken}: ${response.status} ${detail}`);
     return "invalid";
   }
 
-  console.error(`APNs send failed with status ${response.status}`);
+  console.error(`APNs send failed with ${response.status}: ${detail}`);
   return "failed";
 }
 
 async function providerTokenFor(config: ApnsConfig): Promise<string> {
   const now = Date.now();
-  if (
-    cachedToken && cachedToken.teamId === config.teamId &&
-    cachedToken.keyId === config.keyId && cachedToken.keyP8 === config.keyP8 &&
-    now - cachedToken.createdAt < TOKEN_LIFETIME_SECONDS * 1000
-  ) return cachedToken.value;
+  if (cachedToken && now - cachedToken.createdAt < TOKEN_LIFETIME_SECONDS * 1000) return cachedToken.value;
 
   const value = await signJwt({
     algorithm: "ES256",
@@ -114,12 +101,6 @@ async function providerTokenFor(config: ApnsConfig): Promise<string> {
     // Apple's provider token has no `exp`; rotating it on time is the sender's job.
     lifetimeSeconds: null,
   });
-  cachedToken = {
-    value,
-    createdAt: now,
-    teamId: config.teamId,
-    keyId: config.keyId,
-    keyP8: config.keyP8,
-  };
+  cachedToken = { value, createdAt: now };
   return value;
 }

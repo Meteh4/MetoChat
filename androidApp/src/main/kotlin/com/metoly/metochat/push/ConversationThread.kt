@@ -19,12 +19,6 @@ internal class ConversationThread(
     /** The newest message the thread shows; what "Mark as read" reports as read. */
     val lastMessageId: String?,
     val isMention: Boolean = false,
-    /** MLS alerts remain generic unless this device authenticates the exact native message. */
-    val isMls: Boolean = false,
-    /** Ordered MLS delivery; never infer it from the transaction-start timestamp. */
-    val deliveryOrder: Long? = null,
-    /** Owner attached by the service-role routing hint and checked against the current session. */
-    val mlsOwnerId: String? = null,
 ) {
 
     /** A mention has its own channel; every other message follows the chat's kind. */
@@ -33,17 +27,10 @@ internal class ConversationThread(
     fun toBundle(): Bundle = Bundle().apply {
         putString(EXTRA_CONVERSATION_ID, conversationId)
         putBoolean(EXTRA_IS_GROUP, isGroup)
-        // MLS titles belong in the consented OS notification display, not in our own extras:
-        // an inline action / restored shortcut never needs to persist the private group name.
-        putString(EXTRA_TITLE, title.takeUnless { isMls })
+        putString(EXTRA_TITLE, title)
         putString(EXTRA_DEEP_LINK, deepLink)
         putString(EXTRA_LAST_MESSAGE_ID, lastMessageId)
         putBoolean(EXTRA_IS_MENTION, isMention)
-        putBoolean(EXTRA_IS_MLS, isMls)
-        if (isMls) {
-            putString(EXTRA_MLS_OWNER_ID, mlsOwnerId)
-        }
-        deliveryOrder?.let { putLong(EXTRA_DELIVERY_ORDER, it) }
     }
 
     companion object {
@@ -53,9 +40,6 @@ internal class ConversationThread(
         private const val EXTRA_DEEP_LINK = "com.metoly.metochat.push.thread.deep_link"
         private const val EXTRA_LAST_MESSAGE_ID = "com.metoly.metochat.push.thread.last_message_id"
         private const val EXTRA_IS_MENTION = "com.metoly.metochat.push.thread.is_mention"
-        private const val EXTRA_IS_MLS = "com.metoly.metochat.push.thread.is_mls"
-        private const val EXTRA_DELIVERY_ORDER = "com.metoly.metochat.push.thread.delivery_order"
-        private const val EXTRA_MLS_OWNER_ID = "com.metoly.metochat.push.thread.mls_owner_id"
 
         /** The thread of a pushed message; `null` when the push names no conversation. */
         fun of(payload: PushPayload): ConversationThread? {
@@ -69,9 +53,6 @@ internal class ConversationThread(
                 deepLink = payload.deepLink ?: "metochat://chat/$conversationId",
                 lastMessageId = payload.messageId,
                 isMention = payload.isMention,
-                isMls = payload.isMls,
-                deliveryOrder = payload.deliveryOrder.takeIf { payload.isMls },
-                mlsOwnerId = payload.mlsRecipientId.takeIf { payload.isMls },
             )
         }
 
@@ -82,13 +63,10 @@ internal class ConversationThread(
             return ConversationThread(
                 conversationId = conversationId,
                 isGroup = extras.getBoolean(EXTRA_IS_GROUP),
-                title = extras.getString(EXTRA_TITLE).takeUnless { extras.getBoolean(EXTRA_IS_MLS) },
+                title = extras.getString(EXTRA_TITLE),
                 deepLink = extras.getString(EXTRA_DEEP_LINK) ?: "metochat://chat/$conversationId",
                 lastMessageId = extras.getString(EXTRA_LAST_MESSAGE_ID),
                 isMention = extras.getBoolean(EXTRA_IS_MENTION),
-                isMls = extras.getBoolean(EXTRA_IS_MLS),
-                deliveryOrder = extras.getLong(EXTRA_DELIVERY_ORDER).takeIf { it > 0 },
-                mlsOwnerId = extras.getString(EXTRA_MLS_OWNER_ID),
             )
         }
     }

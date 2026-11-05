@@ -9,11 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shape
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 
 /**
@@ -64,20 +61,15 @@ public val LocalMetoSharedElements: ProvidableCompositionLocal<MetoSharedElement
  * of two different contents would need `sharedBounds` and would have to be drawn in the transition
  * overlay to escape that clip; a hero image does not.
  *
- * [clipShape] clips only the travelling element in the transition overlay. A bubble's parent clip
- * cannot follow it out of the list; on return its own rounded corners must follow its animated
- * bounds instead. At rest the bubble's existing album clip still owns its shape.
- *
  * Nothing happens without [key], without a `SharedTransitionLayout` above the destination, or under
  * reduce motion — there the two screens simply cross over, which is the same information without
  * the journey (R-MOT-8).
  */
 @Composable
-public fun Modifier.metoSharedElement(key: Any?, clipShape: Shape = RectangleShape): Modifier {
+public fun Modifier.metoSharedElement(key: Any?): Modifier {
     if (key == null) return this
     val elements = LocalMetoSharedElements.current ?: return this
     if (rememberMetoReduceMotion()) return this
-    val overlayClip = remember(elements.transition, clipShape) { elements.transition.OverlayClip(clipShape) }
     return with(elements.transition) {
         sharedElement(
             sharedContentState = rememberSharedContentState(key = key),
@@ -85,7 +77,6 @@ public fun Modifier.metoSharedElement(key: Any?, clipShape: Shape = RectangleSha
             // The same length the graph crossfades over ([HERO_TRAVEL_MILLIS]), so the photo lands
             // exactly as the screen under it settles.
             boundsTransform = { _, _ -> tween(HERO_TRAVEL_MILLIS, easing = FastOutSlowInEasing) },
-            clipInOverlayDuringTransition = overlayClip,
         )
     }
 }

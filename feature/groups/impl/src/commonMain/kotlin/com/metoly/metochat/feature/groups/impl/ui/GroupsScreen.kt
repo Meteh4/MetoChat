@@ -50,7 +50,6 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_requested
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -88,9 +87,6 @@ internal fun GroupsDestination(
             is GroupsEffect.OpenContact -> onOpenContact(effect.userId)
             // The tab's list drops the group by itself.
             is GroupsEffect.LeftGroup -> Unit
-            GroupsEffect.LeaveRequested -> scope.launch {
-                sheetToastState.show(getString(Res.string.groups_leave_requested), MetoToastKind.Info)
-            }
             is GroupsEffect.ShowGroupError -> reportError(effect.error.message())
             is GroupsEffect.ShowFriendError -> reportError(effect.error.groupsMessage())
             is GroupsEffect.ShowMuteError -> reportError(effect.error.muteMessage())
@@ -127,7 +123,6 @@ internal fun GroupsScreen(
     val backdrop = rememberMetoBackdropState()
     val searchField = rememberTextFieldState()
     val searchFocus = remember { FocusRequester() }
-    val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
         modifier = modifier,
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
@@ -164,8 +159,7 @@ internal fun GroupsScreen(
                         onQuery = { onAction(GroupsAction.SearchQueryChanged(it)) },
                         modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
                     )
-                    // The welcome has its own full-size action; one create affordance is enough.
-                    if (!showWelcomeEmpty) MetoGlassFab(
+                    MetoGlassFab(
                         onClick = { onAction(GroupsAction.CreateClicked) },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)

@@ -14,14 +14,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,44 +73,6 @@ class GroupSearchControllerTest {
         assertEquals(listOf("jane" to null, "jane" to cursor), search.queries)
         assertEquals(listOf(jane, joan), controller.state.value.conversations)
         assertFalse(controller.state.value.hasMore)
-    }
-
-    @Test
-    fun confirmedExitDropsAnInFlightSearchPageButDoesNotHideALaterRejoin() = runTest(dispatcher) {
-        val oldPage = CompletableDeferred<GroupSearchResult>()
-        val cursors = mutableListOf<ConversationCursor?>()
-        var currentMembers: List<ConversationPreview> = listOf(jane)
-        val controller = GroupSearchController(scope = backgroundScope, search = { _, after ->
-            cursors += after
-            when (cursors.size) {
-                1 -> AppResult.Success(SearchPage(items = listOf(jane), nextCursor = cursor, hasMore = true))
-                2 -> withContext(NonCancellable) { oldPage.await() } // Fetched before revocation.
-                else -> AppResult.Success(SearchPage(items = currentMembers))
-            }
-        })
-        controller.search("jane")
-        runCurrent()
-        assertEquals(listOf(jane), controller.state.value.conversations)
-        controller.loadMore()
-        runCurrent()
-        assertEquals(LoadMoreStatus.Loading, controller.state.value.status)
-
-        currentMembers = emptyList() // The server has now revoked membership.
-        controller.remove(jane.id.value)
-        runCurrent()
-        assertEquals(listOf(null, cursor, null), cursors, "search must restart at page one")
-        assertTrue(controller.state.value.conversations.isEmpty())
-        assertEquals(LoadMoreStatus.Idle, controller.state.value.status)
-        oldPage.complete(AppResult.Success(SearchPage(items = listOf(jane))))
-        runCurrent()
-        assertTrue(controller.state.value.conversations.isEmpty(),
-            "an obsolete response cannot reinsert the departed group")
-
-        currentMembers = listOf(jane) // A later, authorized rejoin is not tombstoned.
-        controller.search("")
-        controller.search("jane")
-        runCurrent()
-        assertEquals(listOf(jane), controller.state.value.conversations)
     }
 
     @Test

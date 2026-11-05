@@ -5,7 +5,6 @@ package com.metoly.metochat.di
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
-import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.widget.WidgetReloader
@@ -13,7 +12,6 @@ import com.metoly.metochat.location.IosDeviceLocationProvider
 import com.metoly.metochat.location.IosLocationBridge
 import com.metoly.metochat.nativesignin.IosNativeIdTokenSource
 import com.metoly.metochat.nativesignin.IosNativeSignInBridge
-import com.metoly.metochat.push.IosMlsReadCommitListener
 import com.metoly.metochat.push.IosNotificationPanel
 import com.metoly.metochat.push.IosPushBridge
 import com.metoly.metochat.push.IosPushMessaging
@@ -44,7 +42,6 @@ fun initKoin(
                 single<NativeIdTokenSource> { IosNativeIdTokenSource(nativeSignIn) }
                 single<DeviceLocationProvider> { IosDeviceLocationProvider(location) }
                 single<PushMessaging> { IosPushMessaging(push) }
-                single<MlsReadCommitListener> { IosMlsReadCommitListener() }
                 // QR invites: AVFoundation scanner sheet implemented in Swift (ADR 0047).
                 single<QrCodeScanner> { IosQrCodeScanner(qrScanner) }
                 // WidgetKit timeline reloads are requested after every snapshot write (ADR 0049 §2).

@@ -108,7 +108,7 @@ class MessageLinksTest {
         val repo = object : MessageRepository {
             override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = emptyFlow()
             override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
-            override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = true
+            override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) = Unit
             override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
             override fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
             override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> = AppResult.Success(Unit)
@@ -119,7 +119,7 @@ class MessageLinksTest {
             override suspend fun voteOnPoll(conversationId: ConversationId, messageId: MessageId, optionIds: List<String>): EmptyResult<MessageError> = AppResult.Success(Unit)
             override suspend fun storedMessage(messageId: MessageId): Message? = null
             override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
-            override suspend fun loadStarredMessages(before: MessageCursor?): AppResult<List<Message>, MessageError> = AppResult.Success(emptyList())
+            override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> = AppResult.Success(emptyList())
             override suspend fun searchMessages(conversationId: ConversationId, query: String, after: MessageCursor?): AppResult<SearchPage<Message, MessageCursor>, MessageError> = AppResult.Success(SearchPage(items = emptyList()))
             override suspend fun unfurlLink(url: String, conversationId: ConversationId?): AppResult<LinkPreview?, MessageError> {
                 requestedUrls += url

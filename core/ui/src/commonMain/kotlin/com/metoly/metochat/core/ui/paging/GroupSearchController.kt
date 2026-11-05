@@ -26,9 +26,9 @@ public typealias GroupSearchResult =
  *
  * @property query the normalized term the results belong to; empty means the search is off and the
  *   list itself is shown.
- * @property conversations the matches opened and filtered on this device for [query] so far.
+ * @property conversations the matches the server returned for [query] so far (all pages loaded).
  * @property cursor where the next page of [query] continues.
- * @property hasMore another page of matches may exist in the remaining membership-scoped list.
+ * @property hasMore another page of matches is waiting on the server.
  * @property isLoaded a page of [query] arrived (or its request failed): until then the matches are
  *   not known and the list shows placeholders instead of "no groups match".
  * @property status the "load the next page" state of this search ([LoadMoreStatus]).
@@ -51,10 +51,10 @@ public data class GroupSearchState(
  * [FriendSearchController] does for the friend list, and with the same promise — after a failure
  * automatic loading stops until [retry] (R-PAGE-6).
  *
- * The repository scans membership-scoped server pages but filters opened titles on the device:
- * the server must not see a potentially encrypted MLS group name as a search term. The query
- * arrives already debounced ([MetoUserSearch.DEBOUNCE_MILLIS]); every new one cancels the
- * request of the old one, so a slow answer for "ja" cannot overwrite "jane".
+ * The search is the server's question (R-PAGE-8): the device holds only the pages it has shown, so
+ * matching those would miss the rest of the list. The query arrives already debounced
+ * ([MetoUserSearch.DEBOUNCE_MILLIS]); every new one cancels the request of the old one, so a slow
+ * answer for "ja" can never overwrite the matches of "jane" (the stale result is dropped).
  *
  * A failure the network caused ([GroupError.Network]) is **not** reported to [onFailure]:
  * that is how the screen learns to match the stored pages instead, which is what a search shows
@@ -73,9 +73,6 @@ public class GroupSearchController(
     public val state: StateFlow<GroupSearchState> = _state.asStateFlow()
 
     private var job: Job? = null
-    // An answer fetched before a confirmed server exit must not repopulate the search after
-    // remove(), even if a remote adapter completes despite cancellation.
-    private var generation: Long = 0
 
     /**
      * The term to search for; the empty string turns the search off and drops what it found. A query
@@ -84,7 +81,6 @@ public class GroupSearchController(
     public fun search(query: String) {
         val normalized = query.trim().take(64)
         if (_state.value.query == normalized) return
-        generation++
         job?.cancel()
         job = null
         _state.value = GroupSearchState(query = normalized)
@@ -92,22 +88,10 @@ public class GroupSearchController(
         start(query = normalized, cursor = null)
     }
 
-    /** Remove a group only after confirmed server exit. Drop any older response, and restart
-     * an in-flight search at page one: a later genuine rejoin is never hidden by a tombstone. */
+    /** Remove a group that the viewer has just left from the current search snapshot. */
     public fun remove(conversationId: String) {
-        generation++
-        job?.cancel()
-        job = null
-        val current = _state.value
-        if (current.isActive && current.status == LoadMoreStatus.Loading) {
-            _state.value = GroupSearchState(query = current.query)
-            start(current.query, cursor = null)
-        } else {
-            _state.update { snapshot ->
-                snapshot.copy(conversations = snapshot.conversations.filterNot {
-                    it.id.value == conversationId
-                })
-            }
+        _state.update { current ->
+            current.copy(conversations = current.conversations.filterNot { it.id.value == conversationId })
         }
     }
 
@@ -126,13 +110,10 @@ public class GroupSearchController(
     }
 
     private fun start(query: String, cursor: ConversationCursor?) {
-        val startedGeneration = generation
         _state.update { it.copy(status = LoadMoreStatus.Loading) }
         job = scope.launch {
             val shown = _state.value
-            val result = search(query, cursor)
-            if (startedGeneration != generation) return@launch
-            when (result) {
+            when (val result = search(query, cursor)) {
                 is AppResult.Success -> _state.value = GroupSearchState(
                     query = query,
                     // A page after the first adds to what is shown; the first one replaces it.

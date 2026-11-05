@@ -4,16 +4,15 @@ package com.metoly.metochat.core.data.user
 
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 
-/** Legacy/general preference key (Desktop still uses it). Android/iOS deliberately ignore the
- * backed-up value and store their installation IDs in private no-backup locations instead. */
+/** Key of the installation id in the device preferences (never synced, never in an account). */
 internal const val DEVICE_ID_PREFERENCE_KEY: String = "device_installation_id"
 
 /**
  * What this installation tells the server about itself when it registers its session (ADR 0038).
  *
  * Platform implementations live in the narrowest source set (`androidMain`, `iosMain`, `jvmMain`).
- * [deviceInfo] may durably create a non-backed-up installation ID the first time (in platform
- * storage), so it is called from a background dispatcher whenever possible.
+ * [deviceInfo] may **write** the installation id to the device preferences the first time, so it is
+ * only called from a background dispatcher.
  */
 internal interface DeviceIdentity {
     fun deviceInfo(): LocalDeviceInfo

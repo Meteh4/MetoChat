@@ -76,12 +76,6 @@ internal class FakeConversationDao : ConversationDao {
         all.values.ordered(Int.MAX_VALUE)
     }
 
-    var afterSearchSnapshot: (() -> Unit)? = null
-    override suspend fun cachedSearchSnapshot(kind: String): List<ConversationEntity> =
-        rows.value.values.filter { it.kind == kind }.ordered(Int.MAX_VALUE).also {
-            afterSearchSnapshot?.invoke()
-        }
-
     override fun observeFirst(kind: String, limit: Int): Flow<List<ConversationEntity>> = rows.map { all ->
         all.values.filter { it.kind == kind }.ordered(limit)
     }
@@ -158,12 +152,6 @@ internal class FakeConversationRemote(
     val archiveCalls = mutableListOf<Pair<String, Boolean>>()
     val pinCalls = mutableListOf<Pair<String, Boolean>>()
     val deleteCalls = mutableListOf<String>()
-    val readCalls = mutableListOf<Pair<String, String>>()
-    val legacyReadCalls = mutableListOf<Pair<String, String>>()
-    val mlsReadCalls = mutableListOf<Pair<String, String>>()
-    var confirmedReadOrder: Long = 1
-    var failReadWith: Exception? = null
-    var afterRead: (() -> Unit)? = null
     var failArchiveWith: Exception? = null
 
     override suspend fun fetchMyConversations(
@@ -175,6 +163,13 @@ internal class FakeConversationRemote(
         .take(limit)
         .map { it.toPreviewDto() }
 
+    override suspend fun searchMyConversations(
+        query: String,
+        before: ConversationCursorDto?,
+        limit: Int,
+        archived: Boolean,
+    ): List<ConversationPreviewDto> = emptyList()
+
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? = null
 
     /** The id [createDirectConversation] answers with; the E2EE designation test uses it. */
@@ -182,39 +177,17 @@ internal class FakeConversationRemote(
 
     /** The peer of every [createDirectConversation] call, in order. */
     val createDirectCalls: MutableList<String> = mutableListOf()
-    val reopenMlsDirectCalls: MutableList<String> = mutableListOf()
-    var failReopenWith: Exception? = null
 
     override suspend fun createDirectConversation(friendId: String): String {
         createDirectCalls += friendId
         return createdConversationId
     }
 
-    override suspend fun reopenMlsDirectConversation(conversationId: String) {
-        reopenMlsDirectCalls += conversationId
-        failReopenWith?.let { throw it }
-    }
-
     override suspend fun deleteConversation(conversationId: String) {
         deleteCalls += conversationId
     }
 
-    override suspend fun markAsRead(conversationId: String, lastMessageId: String) {
-        legacyReadCalls += conversationId to lastMessageId
-        recordRead(conversationId, lastMessageId)
-    }
-
-    override suspend fun markMlsAsRead(conversationId: String, lastMessageId: String): Long {
-        mlsReadCalls += conversationId to lastMessageId
-        recordRead(conversationId, lastMessageId)
-        return confirmedReadOrder
-    }
-
-    private fun recordRead(conversationId: String, lastMessageId: String) {
-        readCalls += conversationId to lastMessageId
-        failReadWith?.let { throw it }
-        afterRead?.invoke()
-    }
+    override suspend fun markAsRead(conversationId: String, lastMessageId: String) = error("Not used")
 
     override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {
         pinCalls += conversationId to pinned

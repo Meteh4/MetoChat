@@ -40,8 +40,6 @@ import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_title
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_pending_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_members_hint
 import com.metoly.metochat.feature.groups.impl.resources.groups_info_members_hint_member
@@ -114,9 +112,7 @@ internal fun GroupInfoOverview(
 
         MetoSectionCaption(stringResource(Res.string.groups_section_you), modifier = Modifier.padding(top = MetoSpacing.md))
         MetoSettingTile(
-            title = stringResource(if (dialog.leavePending) Res.string.groups_leave_pending_title
-                else Res.string.groups_action_leave),
-            supportingText = if (dialog.leavePending) stringResource(Res.string.groups_leave_pending_body) else null,
+            title = stringResource(Res.string.groups_action_leave),
             icon = MetoIcons.Logout,
             tint = MaterialTheme.colorScheme.error,
             titleColor = MaterialTheme.colorScheme.error,
@@ -138,20 +134,18 @@ private fun GroupInfoHero(dialog: GroupDialogUi.Manage, onAction: (GroupsAction)
             if (dialog.canManage) {
                 MetoEditableAvatar(
                     onEditClick = {
-                        if (dialog.photoPath == null && dialog.photoInline == null) onPickGroupPhoto()
+                        if (dialog.photoPath == null) onPickGroupPhoto()
                         else onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Photo))
                     },
                     editContentDescription = stringResource(Res.string.groups_photo_change_description),
                     enabled = !dialog.isBusy || dialog.isSavingPhoto,
                     isBusy = dialog.isSavingPhoto,
                 ) { size ->
-                    GroupPhotoAvatar(dialog.photoPath, size, contentDescription = photoDescription,
-                        groupId = dialog.groupId, photoInline = dialog.photoInline)
+                    GroupPhotoAvatar(dialog.photoPath, size, contentDescription = photoDescription, groupId = dialog.groupId)
                 }
             } else {
                 GroupPhotoAvatar(dialog.photoPath, MetoSpacing.editableAvatarSize,
-                    contentDescription = photoDescription, groupId = dialog.groupId,
-                    photoInline = dialog.photoInline)
+                    contentDescription = photoDescription, groupId = dialog.groupId)
             }
             Text(
                 text = dialog.title.ifBlank { stringResource(Res.string.groups_group_untitled) },

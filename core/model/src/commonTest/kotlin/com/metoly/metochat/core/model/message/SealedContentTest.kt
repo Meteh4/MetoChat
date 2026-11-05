@@ -5,17 +5,12 @@ package com.metoly.metochat.core.model.message
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The inside of a sealed message (ADR 0048 §2.3): the whole content travels in the envelope, and
@@ -54,109 +49,6 @@ class SealedContentTest {
         assertIs<SealedContent.Opened.Content>(
             SealedContent.open(encoded, SealedContent.Context(conversationId = CHAT)),
         )
-    }
-
-    @Test
-    fun mlsAcceptsOnlyTheExactConversationAndClientBoundEnvelope() {
-        val content = MessageContent.Text("encrypted on this installation")
-        val encoded = SealedContent.encode(content, CONTEXT)
-        assertEquals(content, assertIs<SealedContent.Opened.Content>(
-            SealedContent.openMls(encoded, CONTEXT),
-        ).content)
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            encoded, SealedContent.Context(CHAT, "other-client"),
-        ))
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            encoded, SealedContent.Context("other-chat", CLIENT),
-        ))
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            encoded, SealedContent.Context(CHAT),
-        ))
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            "legacy raw text".encodeToByteArray(), CONTEXT,
-        ))
-        val legacy = byteArrayOf(1) + Json.encodeToString(MessageContent.serializer(), content).encodeToByteArray()
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(legacy, CONTEXT))
-        val missingId = SealedContent.encode(content, SealedContent.Context(CHAT))
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(missingId, CONTEXT))
-    }
-
-    @Test
-    fun mlsGroupTitleHasTheCanonicalBoundShapeRequiredForNativeCompletion() {
-        val title = MessageContent.System(GroupMembershipEvent(
-            GroupMembershipEvent.Kind.TitleChanged, "", "", "Family 💬",
-        ))
-        val payload = SealedContent.encodeMls(title, CONTEXT)
-        assertEquals(2, payload[0].toInt())
-        val bound = Json.parseToJsonElement(payload.decodeToString(startIndex = 1)).jsonObject
-        assertEquals(CHAT, bound.getValue("conversationId").jsonPrimitive.content)
-        assertEquals(CLIENT, bound.getValue("clientId").jsonPrimitive.content)
-        val content = bound.getValue("content").jsonObject
-        assertEquals("com.metoly.metochat.core.model.message.MessageContent.System",
-            content.getValue("type").jsonPrimitive.content)
-        val event = content.getValue("event").jsonObject
-        assertEquals("TitleChanged", event.getValue("kind").jsonPrimitive.content)
-        assertEquals("Family 💬", event.getValue("newTitle").jsonPrimitive.content)
-        assertEquals("", event.getValue("actorName").jsonPrimitive.content)
-        assertEquals("", event.getValue("memberName").jsonPrimitive.content)
-        // The SQLCipher title index requires exactly these four event fields. An optional MLS
-        // photo field, even a JSON null, would silently make all new group titles unindexable.
-        assertEquals(setOf("kind", "actorName", "memberName", "newTitle"), event.keys)
-    }
-
-    @Test
-    fun mlsPhotoIsBoundToItsMessageAndDoesNotChangeTheExistingTitleEnvelope() {
-        val photo = MessageContent.System(GroupMembershipEvent(
-            GroupMembershipEvent.Kind.PhotoChanged, "", "", newPhoto = "opaque-image-bytes",
-        ))
-        val encoded = SealedContent.encodeMls(photo, CONTEXT)
-        val event = Json.parseToJsonElement(encoded.decodeToString(startIndex = 1)).jsonObject
-            .getValue("content").jsonObject.getValue("event").jsonObject
-        assertEquals("PhotoChanged", event.getValue("kind").jsonPrimitive.content)
-        assertEquals("opaque-image-bytes", event.getValue("newPhoto").jsonPrimitive.content)
-        assertEquals(photo, assertIs<SealedContent.Opened.Content>(
-            SealedContent.openMls(encoded, CONTEXT),
-        ).content)
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(encoded,
-            SealedContent.Context(CHAT, "another-client")))
-    }
-
-    @Test
-    fun mlsReplyAndMentionsTravelInTheBoundInnerEnvelopeOnly() {
-        val reply = ReplyPreview(MessageId("quoted-id"), UserId("author-id"), MessageKind.Text, text = "private quote")
-        val mentions = listOf(UserId("mentioned-id"))
-        val payload = SealedContent.encodeMls(MessageContent.Text("hey"), CONTEXT, reply, mentions)
-        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.openMls(payload, CONTEXT))
-        assertEquals(MessageContent.Text("hey"), opened.content)
-        assertEquals(reply, opened.replyTo)
-        assertEquals(mentions, opened.mentions)
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            payload, SealedContent.Context(CHAT, "different-client"),
-        ))
-        assertIs<SealedContent.Opened.Refused>(SealedContent.openMls(
-            payload, SealedContent.Context("different-chat", CLIENT),
-        ))
-    }
-
-    @Test
-    fun mlsPlainTextKeepsTheOriginalBoundBytesForProtectedOutboxRetries() {
-        val content = MessageContent.Text("same protected attempt")
-        assertContentEquals(SealedContent.encode(content, CONTEXT), SealedContent.encodeMls(content, CONTEXT))
-        val oldPayload = SealedContent.encode(content, CONTEXT)
-        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.openMls(oldPayload, CONTEXT))
-        assertEquals(null, opened.replyTo)
-        assertTrue(opened.mentions.isEmpty())
-    }
-
-    @Test
-    fun mlsQuoteCannotCarryAnUnsealedThumbnail() {
-        val reply = ReplyPreview(
-            MessageId("quoted-id"), UserId("author-id"), MessageKind.Image,
-            thumbnail = MediaSource.Local("file:///private/photo.jpg"),
-        )
-        assertFailsWith<IllegalArgumentException> {
-            SealedContent.encodeMls(MessageContent.Text("reply"), CONTEXT, reply)
-        }
     }
 
     @Test

@@ -4,7 +4,6 @@ package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
@@ -15,7 +14,6 @@ import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
-import com.metoly.metochat.core.domain.group.usecase.GetGroupLeaveStatusUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
@@ -31,9 +29,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
-import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.group.GroupError
-import com.metoly.metochat.core.model.group.GroupLeaveStatus
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.paging.PagedList
@@ -47,15 +43,9 @@ import com.metoly.metochat.core.ui.paging.FriendSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.user.MetoUserSearch
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlin.uuid.Uuid
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.collections.immutable.toImmutableList
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,18 +92,12 @@ internal class GroupsViewModel(
     private val clock: Clock,
     observeConversation: ObserveConversationUseCase,
     pinnedGroupId: String? = null,
-    private val getLeaveStatus: GetGroupLeaveStatusUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<GroupsEffect>(Channel.BUFFERED)
     val effects: Flow<GroupsEffect> = _effects.receiveAsFlow()
 
     private val local = MutableStateFlow(GroupsLocalState())
-    private val log = Logger.withTag("GroupsViewModel")
-    private var leaveWatch: Job? = null
-    private var leaveWatchedGroup: String? = null
-    private var creationRetry: Job? = null
-    private var createDraftVersion = 0L
 
     private val groupSearch = GroupSearchController(
         scope = viewModelScope,
@@ -220,9 +204,7 @@ internal class GroupsViewModel(
         val serverSearch = groupSearchState.isActive && online
         val visibleGroups = when {
             serverSearch -> groupSearchState.conversations
-            groupSearchState.isActive -> cachedGroups.filter {
-                it.title.orEmpty().foldConversationSearch().contains(groupSearchState.query.foldConversationSearch())
-            }
+            groupSearchState.isActive -> cachedGroups.filter { it.title.orEmpty().contains(groupSearchState.query, ignoreCase = true) }
             else -> cachedGroups
         }
         val now = clock.now()
@@ -250,8 +232,6 @@ internal class GroupsViewModel(
                 canLoadMoreFriends = canLoadMoreFriends,
                 friendLoadMoreStatus = friendLoadMoreStatus,
                 isCreating = active.isCreating,
-                isSetupPending = active.pendingId != null || active.photoPendingId != null,
-                isPhotoPending = active.photoPendingId != null,
                 friendQuery = search.query,
                 hasFriends = friendPage.items.isNotEmpty(),
                 selectedFriends = active.selectedFriends.values
@@ -274,7 +254,6 @@ internal class GroupsViewModel(
                         members = members.toImmutableList(),
                         adminCount = group.participants.count { it.role == ConversationRole.Admin },
                         photoPath = group.groupPhotoPath,
-                        photoInline = group.groupPhotoInline,
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
                         page = active.page,
@@ -296,7 +275,6 @@ internal class GroupsViewModel(
                         pendingRemoval = active.pendingRemovalId?.let { id -> members.firstOrNull { it.id == id } },
                         isLeaveConfirmationVisible = active.isLeaveConfirmationVisible,
                         isLeaving = active.isLeaving,
-                        leavePending = active.leavePending,
                     )
                 }
             }
@@ -311,7 +289,6 @@ internal class GroupsViewModel(
             query = groupSearchState.query,
             isSearchFailed = serverSearch && groupSearchState.isLoaded && groupSearchState.conversations.isEmpty() && groupSearchState.status == LoadMoreStatus.Failed,
             dialog = dialog,
-            pendingLeave = (localState.dialog as? GroupsLocalDialog.Manage)?.leavePending == true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), GroupsUiState())
 
@@ -327,7 +304,6 @@ internal class GroupsViewModel(
         if (pinnedGroupId != null) {
             friendSearch.search("")
             local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = pinnedGroupId))
-            refreshLeaveStatus(pinnedGroupId)
         }
     }
 
@@ -338,23 +314,15 @@ internal class GroupsViewModel(
             is GroupsAction.SearchQueryChanged -> groupSearch.search(action.query)
             is GroupsAction.OpenMember -> _effects.trySend(GroupsEffect.OpenContact(action.memberId))
             GroupsAction.CreateClicked -> {
-                val previous = local.value.dialog as? GroupsLocalDialog.Create
-                if (previous?.isCreating == true) return
-                creationRetry?.cancel()
-                creationRetry = null
-                createDraftVersion++
-                previous?.photo?.let(::discardPhoto)
                 friendSearch.search("")
                 local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
             }
             GroupsAction.DismissDialog -> dismissDialog()
             is GroupsAction.CreateTitleChanged -> updateCreate {
-                if (isCreating || pendingId != null) this
-                else copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
+                copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
             }
             is GroupsAction.ToggleCreateFriend -> toggleCreateFriend(action.friendId)
             GroupsAction.ConfirmCreate -> create()
-            GroupsAction.OpenCreatedGroup -> openCreatedGroup()
             is GroupsAction.ManageClicked -> openManage(action.groupId)
             is GroupsAction.OpenSettingsPage -> openSettingsPage(action.page)
             GroupsAction.CloseSettingsPage -> closeSettingsPage()
@@ -370,11 +338,7 @@ internal class GroupsViewModel(
             GroupsAction.ConfirmRemoveMember -> removeMember()
             GroupsAction.DismissRemoveMember -> updateManage { copy(pendingRemovalId = null) }
             is GroupsAction.ChangeRole -> changeRole(action.memberId, action.role)
-            GroupsAction.RequestLeave -> {
-                val manage = local.value.dialog as? GroupsLocalDialog.Manage
-                if (manage?.leavePending == true) leave(continuePending = true)
-                else updateManage { copy(isLeaveConfirmationVisible = true) }
-            }
+            GroupsAction.RequestLeave -> updateManage { copy(isLeaveConfirmationVisible = true) }
             GroupsAction.ConfirmLeave -> leave()
             GroupsAction.DismissLeave -> updateManage {
                 if (isLeaving) this else copy(isLeaveConfirmationVisible = false)
@@ -391,129 +355,34 @@ internal class GroupsViewModel(
         }
     }
 
-    /** Keep one pending native conversation ID and picked photo across foreground retries. The
-     * name and member set stay frozen once the first native reservation is known; a completion
-     * on the global MLS worker cannot turn a retry into a second group. */
-    private fun create(automatic: Boolean = false) {
+    /**
+     * Creates the group and, if a photo was picked, uploads it to the new group before the chat
+     * opens; a photo that fails to upload is reported and the group is opened all the same — it
+     * can be set again from the group's settings.
+     */
+    private fun create() {
         val active = local.value.dialog as? GroupsLocalDialog.Create ?: return
-        if (active.isCreating) return
-        if (active.photoPendingId != null) {
-            retryCreationPhoto(active, automatic)
-            return
-        }
         val title = active.title.trim()
-        if (title.isBlank() || active.selectedFriends.isEmpty()) return
-        val version = createDraftVersion
-        val members = active.selectedFriends.keys.map(::UserId)
+        if (active.isCreating || title.isBlank() || active.selectedFriends.isEmpty()) return
         local.update { it.copy(dialog = active.copy(isCreating = true)) }
         viewModelScope.launch {
-            val result = if (active.pendingId == null) createGroup(title, members)
-                else createGroup.resume(active.pendingId, title, members)
-            if (version != createDraftVersion) return@launch
-            when (result) {
+            when (val result = createGroup(title, active.selectedFriends.keys.map(::UserId))) {
                 is AppResult.Success -> {
-                    // The repository also rejects a cross-group resume; enforce the same bound
-                    // draft at the UI boundary before even reading its picked photo.
-                    if (active.pendingId != null && result.data != active.pendingId) {
-                        updateCreate { copy(isCreating = false) }
-                        if (!automatic) _effects.send(GroupsEffect.ShowGroupError(GroupError.ConfirmationUnknown))
-                        return@launch
-                    }
-                    // A picked copy is consumed only for THIS draft, AFTER the native title ACK.
-                    // A dismissed/replaced sheet must not open a different chat or reuse its photo.
-                    val latest = local.value.dialog as? GroupsLocalDialog.Create ?: return@launch
-                    if (latest.pendingId != active.pendingId) return@launch
-                    val photo = latest.photo
-                    if (photo != null) {
-                        val clientId = latest.photoClientId ?: Uuid.random().toString()
-                        updateCreate { copy(pendingId = null, photoPendingId = result.data,
-                            photoClientId = clientId) }
-                        val photoResult = updateGroupPhoto.retryCreationPhoto(result.data, photo, clientId)
-                        if (version != createDraftVersion) return@launch
-                        if (photoResult is AppResult.Failure) {
-                            creationPhotoFailed(result.data, photoResult.error, automatic)
-                            return@launch
-                        }
-                    }
-                    finishCreatedGroup(result.data, version)
+                    // The group is there whatever happens to its photo: the chat opens either way,
+                    // and a photo that did not make it is reported over the chat, not in a sheet
+                    // that is closing.
+                    val photoResult = active.photo?.let { photo -> updateGroupPhoto(result.data, photo) }
+                    local.update { it.copy(dialog = null) }
+                    _effects.send(GroupsEffect.OpenChat(result.data.value))
+                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
                 }
                 is AppResult.Failure -> {
-                    val pending = result.error as? GroupError.CreationPending
-                    val mismatched = active.pendingId != null && pending != null &&
-                        active.pendingId != pending.conversationId
                     local.update { current ->
                         val dialog = current.dialog as? GroupsLocalDialog.Create
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(
-                            isCreating = false,
-                            pendingId = if (mismatched) active.pendingId else pending?.conversationId ?: active.pendingId,
-                        ))
+                        if (dialog == null) current else current.copy(dialog = dialog.copy(isCreating = false))
                     }
-                    if (pending != null && !mismatched) startCreationRetry()
-                    if (!automatic) _effects.send(GroupsEffect.ShowGroupError(
-                        if (mismatched) GroupError.ConfirmationUnknown else result.error))
+                    _effects.send(GroupsEffect.ShowGroupError(result.error))
                 }
-            }
-        }
-    }
-
-    /** Retry only the ORIGINAL photo ciphertext; this must never reenter group creation. */
-    private fun retryCreationPhoto(active: GroupsLocalDialog.Create, automatic: Boolean) {
-        val groupId = active.photoPendingId ?: return
-        val photo = active.photo ?: return
-        val clientId = active.photoClientId ?: return
-        val version = createDraftVersion
-        updateCreate { copy(isCreating = true) }
-        viewModelScope.launch {
-            val result = updateGroupPhoto.retryCreationPhoto(groupId, photo, clientId)
-            if (version != createDraftVersion) return@launch
-            when (result) {
-                is AppResult.Success -> finishCreatedGroup(groupId, version)
-                is AppResult.Failure -> creationPhotoFailed(groupId, result.error, automatic)
-            }
-        }
-    }
-
-    private suspend fun creationPhotoFailed(groupId: ConversationId, error: GroupError, automatic: Boolean) {
-        val draft = local.value.dialog as? GroupsLocalDialog.Create ?: return
-        if (draft.photoPendingId != groupId) return
-        updateCreate { copy(isCreating = false) }
-        if (error !in setOf(GroupError.InvalidPhoto, GroupError.PhotoTooLarge,
-                GroupError.PermissionDenied, GroupError.SessionExpired)) startCreationRetry()
-        else {
-            creationRetry?.cancel()
-            creationRetry = null
-        }
-        if (!automatic) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
-    }
-
-    private suspend fun finishCreatedGroup(groupId: ConversationId, version: Long) {
-        if (version != createDraftVersion || local.value.dialog !is GroupsLocalDialog.Create) return
-        creationRetry?.cancel()
-        creationRetry = null
-        local.update { current ->
-            if (current.dialog is GroupsLocalDialog.Create) current.copy(dialog = null) else current
-        }
-        _effects.send(GroupsEffect.OpenChat(groupId.value))
-    }
-
-    private fun openCreatedGroup() {
-        val draft = local.value.dialog as? GroupsLocalDialog.Create ?: return
-        val id = draft.photoPendingId ?: return
-        if (draft.isCreating) return
-        // Closing explicitly discards the temporary photo. An already committed native MLS
-        // outbox remains durable; opening the group is NOT evidence that its photo was saved.
-        dismissDialog()
-        _effects.trySend(GroupsEffect.OpenChat(id.value))
-    }
-
-    private fun startCreationRetry() {
-        if (creationRetry?.isActive == true) return
-        creationRetry = viewModelScope.launch {
-            while (isActive) {
-                delay(15.seconds)
-                val draft = local.value.dialog as? GroupsLocalDialog.Create ?: break
-                if (draft.pendingId == null && draft.photoPendingId == null) break
-                if (!draft.isCreating && !state.value.isOffline) create(automatic = true)
             }
         }
     }
@@ -522,7 +391,6 @@ internal class GroupsViewModel(
         if (state.value.groups.none { it.id == groupId }) return
         friendSearch.search("")
         local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = groupId))
-        refreshLeaveStatus(groupId)
     }
 
     private fun openSettingsPage(page: GroupSettingsPage) {
@@ -557,26 +425,16 @@ internal class GroupsViewModel(
 
     /** A photo came back from the picker: for a group being created it waits; for an open one it is saved. */
     private fun photoSelected(file: LocalFile) {
-        when (val dialog = local.value.dialog) {
-            is GroupsLocalDialog.Create -> if (dialog.isCreating || dialog.photoPendingId != null) {
-                // An uncertain MLS photo event is bound to the original bytes and client ID.
-                discardPhoto(file)
-            } else {
-                updateCreate { copy(photo = file, photoClientId = Uuid.random().toString()) }
-                dialog.photo?.let(::discardPhoto)
-            }
-            is GroupsLocalDialog.Manage -> savePhoto(file)
-            null -> discardPhoto(file) // The picker returned after its sheet closed.
+        when (state.value.dialog) {
+            is GroupDialogUi.Create -> updateCreate { if (isCreating) this else copy(photo = file) }
+            is GroupDialogUi.Manage -> savePhoto(file)
+            null -> Unit
         }
     }
 
     private fun savePhoto(photo: LocalFile) {
-        val manageUi = state.value.dialog as? GroupDialogUi.Manage
-        val localManage = local.value.dialog as? GroupsLocalDialog.Manage
-        if (manageUi?.canManage != true || localManage?.isBusy != false) {
-            discardPhoto(photo)
-            return
-        }
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
+        if (!manageUi.canManage) return
         mutateGroup(
             canStart = { !isBusy },
             begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
@@ -586,7 +444,7 @@ internal class GroupsViewModel(
 
     private fun removePhoto() {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || manageUi.photoPath == null && manageUi.photoInline == null) return
+        if (!manageUi.canManage || manageUi.photoPath == null) return
         mutateGroup(
             canStart = { !isBusy },
             begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
@@ -653,74 +511,21 @@ internal class GroupsViewModel(
         ) { updateGroupMemberRole(ConversationId(it.groupId), UserId(memberId), role) }
     }
 
-    private fun refreshLeaveStatus(groupId: String) {
-        viewModelScope.launch { readLeaveStatus(groupId) }
-    }
-
-    private suspend fun readLeaveStatus(groupId: String) {
-        val result = try {
-            getLeaveStatus(ConversationId(groupId))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return // A failed read is NEVER evidence of completion.
-        }
-        if ((local.value.dialog as? GroupsLocalDialog.Manage)?.groupId != groupId) return
-        if (result !is AppResult.Success) return
-        when (result.data) {
-            // A read started before the confirmation can finish after a newer pending reply.
-            GroupLeaveStatus.NotRequested -> updateManage { if (leavePending) this else copy(leavePending = false) }
-            GroupLeaveStatus.Pending -> {
-                updateManage { copy(leavePending = true, isLeaveConfirmationVisible = false) }
-                watchPendingLeave(groupId)
-            }
-            GroupLeaveStatus.Left -> {
-                local.update { it.copy(dialog = null) }
-                groupSearch.remove(groupId)
-                _effects.send(GroupsEffect.LeftGroup(groupId))
-            }
-        }
-    }
-
-    private fun watchPendingLeave(groupId: String) {
-        if (leaveWatchedGroup == groupId && leaveWatch?.isActive == true) return
-        leaveWatch?.cancel()
-        leaveWatchedGroup = groupId
-        leaveWatch = viewModelScope.launch {
-            // Poll only an unfinished exit through the read-only authenticated status RPC.
-            // A competing mutation may need retry; no peer approval or local timeout ends access.
-            while (isActive && (local.value.dialog as? GroupsLocalDialog.Manage)?.let {
-                    it.groupId == groupId && it.leavePending
-                } == true
-            ) {
-                delay(15.seconds)
-                readLeaveStatus(groupId)
-            }
-        }
-    }
-
-    private fun leave(continuePending: Boolean = false) {
+    private fun leave() {
         val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
-        if (active.isLeaving || (!active.isLeaveConfirmationVisible &&
-                !(continuePending && active.leavePending))) return
+        if (active.isLeaving || !active.isLeaveConfirmationVisible) return
         local.update { it.copy(dialog = active.copy(isLeaving = true)) }
         viewModelScope.launch {
             when (val result = leaveGroup(ConversationId(active.groupId))) {
-                // Server membership has ended; close this UI without erasing native history.
+                // The group is gone from the device: so is everything that was open about it.
                 is AppResult.Success -> {
                     local.update { it.copy(dialog = null) }
                     groupSearch.remove(active.groupId)
                     _effects.send(GroupsEffect.LeftGroup(active.groupId))
                 }
                 is AppResult.Failure -> {
-                    if (result.error == GroupError.LeavePending) {
-                        updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false, leavePending = true) }
-                        watchPendingLeave(active.groupId)
-                        if (!continuePending) _effects.send(GroupsEffect.LeaveRequested)
-                    } else {
-                        updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
-                        _effects.send(GroupsEffect.ShowGroupError(result.error))
-                    }
+                    updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
+                    _effects.send(GroupsEffect.ShowGroupError(result.error))
                 }
             }
         }
@@ -770,7 +575,6 @@ internal class GroupsViewModel(
 
     private fun toggleCreateFriend(friendId: String) {
         val createUi = state.value.dialog as? GroupDialogUi.Create ?: return
-        if (createUi.isCreating || createUi.isSetupPending) return
         val friend = createUi.friends.firstOrNull { it.id == friendId }
         updateCreate { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
@@ -798,17 +602,9 @@ internal class GroupsViewModel(
 
     private fun toggleAddFriend(friendId: String) {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || !manageUi.isAddingMembers || manageUi.isSavingMembers) return
+        if (!manageUi.canManage || !manageUi.isAddingMembers) return
         val friend = manageUi.friends.firstOrNull { it.id == friendId }
-        // Keep the whole selection until confirmation: the repository reserves one native MLS
-        // Commit for all chosen accounts and never sends a partial subset to the server.
-        updateManage {
-            copy(selectedFriends = when {
-                friendId in selectedFriends -> selectedFriends - friendId
-                friend != null && selectedFriends.size < 99 -> selectedFriends + (friendId to friend)
-                else -> selectedFriends
-            })
-        }
+        updateManage { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
 
     private inline fun updateCreate(transform: GroupsLocalDialog.Create.() -> GroupsLocalDialog.Create) {
@@ -836,29 +632,7 @@ internal class GroupsViewModel(
         }
         // The next dialog starts from its own list, not from what the closed one searched for — but a
         // refusal to close (a running request) keeps everything, search included.
-        if (dismissed != before) {
-            if (before.dialog is GroupsLocalDialog.Create) {
-                createDraftVersion++
-                creationRetry?.cancel()
-                creationRetry = null
-                before.dialog.photo?.let(::discardPhoto)
-            }
-            friendSearch.search("")
-        }
-    }
-
-    /** The staging directory contains only our picker copies. A canceled/dismissed sheet must
-     * not leave a raw private image in cache, nor delete the original selected file. */
-    private fun discardPhoto(photo: LocalFile) {
-        viewModelScope.launch {
-            try {
-                discardPickedGroupPhoto(photo)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                log.w { "Discarding a staged group photo failed" }
-            }
-        }
+        if (dismissed != before) friendSearch.search("")
     }
 
     /** The three lists one dialog needs: the groups, the friends and the current friend search. */

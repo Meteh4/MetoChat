@@ -26,9 +26,9 @@ public typealias ConversationSearchResult =
  *
  * @property query the normalized term the results belong to; empty means the search is off and the
  *   list itself is shown.
- * @property conversations the matches opened and filtered on this device for [query] so far.
+ * @property conversations the matches the server returned for [query] so far (all pages loaded).
  * @property cursor where the next page of [query] continues.
- * @property hasMore another page of matches may exist in the remaining membership-scoped list.
+ * @property hasMore another page of matches is waiting on the server.
  * @property isLoaded a page of [query] arrived (or its request failed): until then the matches are
  *   not known and the list shows placeholders instead of "no chats match".
  * @property status the "load the next page" state of this search ([LoadMoreStatus]).
@@ -51,10 +51,10 @@ public data class ConversationSearchState(
  * [FriendSearchController] does for the friend list, and with the same promise — after a failure
  * automatic loading stops until [retry] (R-PAGE-6).
  *
- * The repository scans unfiltered membership pages and matches opened previews on the device;
- * a term may be an MLS message, so it must never go to the old server search RPC. The query
- * arrives already debounced ([MetoUserSearch.DEBOUNCE_MILLIS]); every new one cancels the old
- * request, so a slow answer for "ja" cannot overwrite "jane".
+ * The search is the server's question (R-PAGE-8): the device holds only the pages it has shown, so
+ * matching those would miss the rest of the list. The query arrives already debounced
+ * ([MetoUserSearch.DEBOUNCE_MILLIS]); every new one cancels the request of the old one, so a slow
+ * answer for "ja" can never overwrite the matches of "jane" (the stale result is dropped).
  *
  * A failure the network caused ([ConversationError.Network]) is **not** reported to [onFailure]:
  * that is how the screen learns to match the stored pages instead, which is what a search shows

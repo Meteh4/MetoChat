@@ -9,17 +9,12 @@
     - `file` holds the decrypted copies of sealed media, the outbox and the sticker library;
     - `external` is not used at all.
 
-    Settings do follow the user, through the preferences below. The MLS installation ID now lives
-    only in noBackupFilesDir: copying an ID without its Android Keystore key could reuse a pinned
-    device ID with a different signing key. The SQLCipher DB and wrapped key live there too.
-    Excluding these secrets can make old encrypted history unreadable after reinstall. Server-side
-    ciphertext and login alone cannot restore its keys; Android currently has no automatic MLS
-    history recovery path (ADR 0059). MLS push read cursors are ephemeral routing metadata and
-    must not follow a restored installation.
+    Settings do follow the user, through the preferences below. History does not need a backup: it
+    comes back from the server as ciphertext, and the password-sealed key backup is the one path
+    that is allowed to restore readability — which is the promise the backup sheet makes.
 -->
 <full-backup-content>
     <exclude domain="database" path="." />
     <exclude domain="file" path="." />
     <exclude domain="external" path="." />
-    <exclude domain="sharedpref" path="metochat.mls.push_read.xml" />
 </full-backup-content>

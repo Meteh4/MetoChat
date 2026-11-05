@@ -15,15 +15,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
-/** Light/dark and interactive previews of default chips and a section-accented selection. */
+/** Light/dark and interactive previews of the neutral pill and its selected navigation lens. */
 @Preview(name = "MetoFilterChip light", showBackground = true)
 @Composable
 private fun MetoFilterChipLightPreview() {
@@ -62,18 +60,6 @@ private fun MetoFilterChipPreviewContent() {
                 }
                 MetoFilterChip(selected = false, onClick = {}, icon = MetoIcons.Audiotrack) {
                     Text("Audio")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
-                val sectionColors = MetoFilterChipDefaults.colors(
-                    selectedColor = MetoSettingColors.Storage,
-                    selectedContentColor = lerp(MetoSettingColors.Storage, MaterialTheme.colorScheme.onSurface, 0.55f),
-                )
-                MetoFilterChip(selected = true, onClick = {}, colors = sectionColors, icon = MetoIcons.Storage) {
-                    Text("Storage")
-                }
-                MetoFilterChip(selected = false, onClick = {}, colors = sectionColors) {
-                    Text("All")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {

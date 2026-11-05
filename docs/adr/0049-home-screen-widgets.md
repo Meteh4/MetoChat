@@ -65,18 +65,16 @@ Why a file and not Room/DataStore directly:
 - A single denormalised JSON keeps the widget dumb: no Koin, no SQL, no network, no auth. It works
   **offline** and shows exactly what the app last knew.
 - The snapshot is a *cache*, never a source of truth. Republishing is idempotent and cheap; the
-  publisher coalesces data bursts with a 250 ms delay and `distinctUntilChanged`, but never delays
-  a sign-out or account-mismatch clear.
+  publisher coalesces bursts with a 250 ms debounce and `distinctUntilChanged`.
 
 ### Publisher state machine (K1, K2, Y5)
 
-`combine(authState, owner.userId).flatMapLatest` has four outcomes:
+`combine(authState, owner.userId).flatMapLatest` has exactly three outcomes:
 
 | Session / owner | Action |
 | --- | --- |
 | `SignedOut` | Write the explicit `WidgetSnapshot.SignedOut`, prune every avatar, clear the in-memory avatar cache. |
-| `Loading` or `PasswordRecovery` | **Emit nothing** until the signed-in identity is known. |
-| `SignedIn` whose id differs from `LocalDataOwner.userId` (including `null`) | Immediately write the signed-out snapshot and clear avatars; never keep another account's message/chat preview on the home screen while Room switches owners. |
+| `Loading`, `PasswordRecovery`, or owner mismatch | **Emit nothing.** A cold start or account switch must not wipe the last good snapshot (R-OFF-6). |
 | `SignedIn` whose id equals `LocalDataOwner.userId` | Build and publish the snapshot. |
 
 `NotificationRepository.observePreferences()` internally `flatMapLatest`s the owner id and returns
@@ -90,10 +88,9 @@ A **missing** file means "the app has never published"; `signedIn == false` mean
 The native widgets show two different empty states, and WidgetKit gets a real timeline entry to
 render instead of a stale one.
 
-A failed write is retried three times with a short backoff, unless the owner/session changes;
-that ends the backoff immediately so a queued clear can run. An in-flight data write rechecks the
-owner after building the draft and loading avatars. `WidgetReloader.reload()` runs only after a
-current snapshot was written. `suspendRunCatching` rethrows `CancellationException`.
+A failed write is retried three times with a short backoff, and `WidgetReloader.reload()` is called
+only after the files were written successfully. `suspendRunCatching` rethrows
+`CancellationException`, so cancellation is never swallowed.
 
 ### Shared contract (Y2)
 

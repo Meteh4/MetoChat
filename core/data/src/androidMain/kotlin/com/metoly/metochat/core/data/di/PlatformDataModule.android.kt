@@ -8,17 +8,8 @@ import com.metoly.metochat.core.data.auth.nativesignin.ForegroundActivityTracker
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.connectivity.AndroidNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
-import com.metoly.metochat.core.data.e2ee.AndroidMlsDeviceOnboarding
-import com.metoly.metochat.core.data.e2ee.AndroidMlsSessionBridge
-import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
-import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
-import com.metoly.metochat.core.data.e2ee.MlsHistoryArchiveKeyStore
-import com.metoly.metochat.core.data.e2ee.UnsupportedMlsHistoryArchiveKeyStore
-import com.metoly.metochat.core.data.e2ee.MlsNativeSessionStore
-import com.metoly.metochat.core.data.e2ee.NativeMlsSessionAdapter
 import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
-import com.metoly.metochat.core.data.local.NativeSessionEraser
 import com.metoly.metochat.core.data.media.AndroidAudioInspector
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
 import com.metoly.metochat.core.data.media.AndroidVideoToolkit
@@ -83,24 +74,7 @@ internal actual val platformDataModule: Module = module {
     single<PushMessaging> { AndroidPushMessaging(context = androidContext(), firebase = get()) }
     // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
     single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
-    single { AndroidDeviceIdentity(context = androidContext(), preferences = get()) }
-    single<DeviceIdentity> { get<AndroidDeviceIdentity>() }
-    // One owner-bound native handle for enrollment, Welcome and application ratchets. The JNI
-    // library is loaded only on first actual native use; missing/mismatched artifacts stop MLS,
-    // never create a plaintext identity. Erasure rotates the no-backup device ID and invalidates
-    // every native key before LocalDataOwner can publish another account.
-    single {
-        val identity = get<AndroidDeviceIdentity>()
-        AndroidMlsSessionBridge(androidContext(), { identity.deviceInfo().deviceId },
-            rotateInstallation = identity::rotateInstallationId)
-    }
-    single<NativeSessionEraser> { get<AndroidMlsSessionBridge>() }
-    single<MlsNativeSessionStore> { NativeMlsSessionAdapter(bridge = get<AndroidMlsSessionBridge>(), owner = get()) }
-    single<MlsHistoryArchiveKeyStore> { UnsupportedMlsHistoryArchiveKeyStore }
-    single { MlsDeviceEnrollment(native = get<MlsNativeSessionStore>(), remote = get(), owner = get()) }
-    single<MlsDeviceOnboarding> {
-        AndroidMlsDeviceOnboarding(bridge = get(), enrollment = get(), owner = get())
-    }
+    single<DeviceIdentity> { AndroidDeviceIdentity(context = androidContext(), preferences = get()) }
     // QR invites: Play services shows the scanner UI, so no CAMERA permission is declared.
     single<QrCodeScanner> { AndroidQrCodeScanner(androidContext()) }
     // Home-screen widgets (ADR 0049): the snapshot is written to filesDir, shared with the Glance

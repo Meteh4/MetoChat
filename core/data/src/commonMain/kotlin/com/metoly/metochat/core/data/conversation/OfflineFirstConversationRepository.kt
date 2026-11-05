@@ -10,9 +10,6 @@ import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.e2ee.MlsApplicationMessages
-import com.metoly.metochat.core.data.e2ee.MlsConversationProvisioner
-import com.metoly.metochat.core.data.e2ee.MlsCreationOutcome
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -35,16 +32,12 @@ import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
-import com.metoly.metochat.core.domain.message.repository.MessageRepository
-import com.metoly.metochat.core.domain.message.repository.MlsReadBoundary
-import com.metoly.metochat.core.domain.notification.MlsReadCommitListener
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.conversation.foldConversationSearch
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
@@ -52,7 +45,6 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlin.time.Clock
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -63,11 +55,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
@@ -80,7 +69,6 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
-    private val messageRepository: MessageRepository,
     private val e2ee: E2eeKeyManager,
     private val sealedPreviews: SealedPreviewOpener,
     private val groupRemote: GroupRemoteDataSource,
@@ -95,10 +83,6 @@ internal class OfflineFirstConversationRepository(
     private val network: NetworkMonitor,
     private val clock: Clock,
     private val applicationScope: CoroutineScope,
-    private val mlsProvisioner: MlsConversationProvisioner? = null,
-    private val nativePreviews: MlsNativePreviewOpener? = null,
-    private val mlsReadCommitListener: MlsReadCommitListener? = null,
-    private val mlsMessages: MlsApplicationMessages? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -132,7 +116,7 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    private fun pager(list: ConversationList, expectedOwnerId: String): KeysetPager<ConversationEntity, ConversationKey> =
+    private fun pager(list: ConversationList): KeysetPager<ConversationEntity, ConversationKey> =
         KeysetPager(
             listKey = list.pagingKey,
             config = PagerConfig(
@@ -151,10 +135,8 @@ internal class OfflineFirstConversationRepository(
             keySerializer = ConversationKey.serializer(),
             applicationScope = applicationScope,
         ) { after, limit ->
-            val rows = remote.fetchMyConversations(after?.toConversationCursorDto(), limit,
-                list == ConversationList.Archive)
-            if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
-            rows.map { toSafeCachedConversation(it.toDomain(), expectedOwnerId) }
+            remote.fetchMyConversations(after?.toConversationCursorDto(), limit, list == ConversationList.Archive)
+                .map { it.toDomain().toEntity() }
         }
 
     /** The two lists of the Chats tab, each with its own paging state. */
@@ -176,9 +158,8 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    private val pagers = PerUser { userId ->
-        Pagers(chatList = pager(ConversationList.Chats, userId),
-            archive = pager(ConversationList.Archive, userId))
+    private val pagers = PerUser { _ ->
+        Pagers(chatList = pager(ConversationList.Chats), archive = pager(ConversationList.Archive))
     }
 
     init {
@@ -191,18 +172,6 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    /** Realtime is a hint, not durable delivery. A bounded read while a list is collected
-     * also discovers a new chat on a peer's already-open Desktop after a missed broadcast. */
-    private fun inboxSignals(userId: String): Flow<Unit> = merge(
-        remote.conversationChanges(userId),
-        flow {
-            while (true) {
-                delay(INBOX_FALLBACK_REFRESH_MILLIS)
-                emit(Unit)
-            }
-        },
-    )
-
     override fun observeConversations(
         list: ConversationList,
     ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
@@ -210,24 +179,19 @@ internal class OfflineFirstConversationRepository(
             if (userId == null) {
                 emptyFlow()
             } else {
-                // An accepted native Welcome changes local preview eligibility without
-                // changing the server's cached metadata or broadcasting a conversation row.
-                val joinSignals = mlsMessages?.nativeJoinChanges(userId) ?: emptyFlow()
-                val joined = joinSignals.onStart { emit("") }
                 pagers[userId]
                     .of(list)
-                    .observe(changes = merge(inboxSignals(userId), joinSignals.map { Unit }),
-                        isOnline = network.isOnline, isFatal = ::isFatal)
-                    .combine(joined) { event, _ -> event }
+                    .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
                     .map { event ->
-                        // Opening legacy sealed or protected native MLS history suspends. The
-                        // pager writes only server-safe rows; plaintext is added to this result
-                        // in memory, never persisted into the Room conversation cache.
+                        // Written out instead of `toResult`: opening a sealed preview suspends, and
+                        // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
+                        // newest message is cached as ciphertext and opened here, on the device,
+                        // so the list can say what it says.
                         when (event) {
                             is PagerEvent.Loaded -> AppResult.Success(
                                 PagedList(
                                     items = event.list.items.map { entity ->
-                                        openPreview(entity.toDomain())
+                                        sealedPreviews.open(entity.toDomain())
                                     },
                                     hasMore = event.list.hasMore,
                                     isLoaded = event.list.isLoaded,
@@ -267,77 +231,36 @@ internal class OfflineFirstConversationRepository(
         after: ConversationCursor?,
         list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
-        val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT).foldConversationSearch()
+        // What the search field sends: trimmed, without the handle's `@`, never longer than the
+        // server reads.
+        val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT)
+        // A blank search box is the list itself, not a query.
         if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
-        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
-        // Only the bounded, previously synced membership cache is searchable offline. Never
-        // match a Room body directly: old rows can predate the MLS cache scrub. Open every
-        // candidate through the same native/legacy preview gate as the online chat list.
-        if (!network.isOnline.value) return suspendRunCatching {
-            val stored = conversations.cachedSearchSnapshot(ConversationKind.Direct.value)
-            if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-            val matches = mutableListOf<ConversationPreview>()
-            for (row in stored) {
-                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-                if ((row.archivedAtMicros != null) != (list == ConversationList.Archive)) continue
-                val untrusted = row.toDomain()
-                val key = untrusted.searchCursor()
-                if (after != null && !key.follows(after)) continue
-                val opened = openPreview(untrusted, localOnly = true)
-                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-                if (opened.kind == ConversationKind.Direct && opened.matchesSearch(term)) {
-                    matches += opened
-                    if (matches.size > SEARCH_PAGE_SIZE) break
-                }
-            }
-            val page = matches.take(SEARCH_PAGE_SIZE)
-            SearchPage(items = page,
-                nextCursor = if (matches.size > SEARCH_PAGE_SIZE) page.last().searchCursor() else null,
-                hasMore = matches.size > SEARCH_PAGE_SIZE)
-        }.fold(
-            onSuccess = { AppResult.Success(it) },
-            onFailure = { error ->
-                log.w(error) { "Searching cached conversations failed" }
-                AppResult.Failure(error.toConversationError())
-            },
-        )
 
+        // Nothing is stored for a search, so offline there is nothing to ask: the screens match the
+        // stored pages instead (R-PAGE-8, §8.8), and reporting Network is what tells them so.
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+
+        // One row more than a page: getting it means there is another page (R-PAGE-1).
         return suspendRunCatching {
-            val matches = mutableListOf<ConversationPreview>()
-            var cursor = after
-            // A global search term can be an MLS message's plaintext. Never send it to the old
-            // search_my_conversations RPC, even when the peer's public name would also match.
-            // Walk unfiltered, membership-scoped list pages (including Archive) and match only
-            // after opening native/legacy previews in memory. Keep scanning an empty match page
-            // so the UI cannot report "no results" while older chats remain unexamined.
-            do {
-                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-                val rows = remote.fetchMyConversations(cursor?.toCursorDto(), PAGE_SIZE,
-                    list == ConversationList.Archive)
-                if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-                check(rows.size <= PAGE_SIZE) { "Oversized conversation list page" }
-                var previous = cursor
-                for (row in rows) {
-                    val untrusted = row.toDomain()
-                    val key = untrusted.searchCursor()
-                    val last = previous
-                    check(last == null || key.follows(last)) { "Conversation list cursor did not advance" }
-                    previous = key
-                    val opened = openPreview(untrusted)
-                    if (owner.userId.value != userId) throw CancellationException("Conversation search owner changed")
-                    if (opened.kind == ConversationKind.Direct && opened.matchesSearch(term)) {
-                        matches += opened
-                        if (matches.size > SEARCH_PAGE_SIZE) break
-                    }
-                }
-                if (matches.size > SEARCH_PAGE_SIZE || rows.size < PAGE_SIZE) break
-                cursor = previous
-            } while (true)
-            val page = matches.take(SEARCH_PAGE_SIZE)
+            val rows = remote.searchMyConversations(
+                term,
+                after?.toCursorDto(),
+                SEARCH_PAGE_SIZE + 1,
+                list == ConversationList.Archive,
+            )
+            val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                items = page,
-                nextCursor = if (matches.size > SEARCH_PAGE_SIZE) page.last().searchCursor() else null,
-                hasMore = matches.size > SEARCH_PAGE_SIZE,
+                // A search result is not stored, so its sealed preview is opened right here.
+                items = page.map { row -> sealedPreviews.open(row.toDomain()) },
+                nextCursor = page.lastOrNull()?.let { row ->
+                    ConversationCursor(
+                        lastActivityAt = row.lastMessageAt ?: row.createdAt,
+                        id = ConversationId(row.conversationId),
+                        isPinned = row.pinnedAt != null,
+                    )
+                },
+                hasMore = rows.size > page.size,
             )
         }.fold(
             onSuccess = { AppResult.Success(it) },
@@ -346,23 +269,6 @@ internal class OfflineFirstConversationRepository(
                 AppResult.Failure(error.toConversationError())
             },
         )
-    }
-
-    private fun ConversationPreview.matchesSearch(term: String): Boolean =
-        peer?.username?.foldConversationSearch()?.contains(term) == true ||
-            peer?.displayName?.foldConversationSearch()?.contains(term) == true ||
-            lastMessage?.text?.foldConversationSearch()?.contains(term) == true
-
-    private fun ConversationPreview.searchCursor(): ConversationCursor =
-        ConversationCursor(lastActivityAt, id, isPinned)
-
-    /** The server sorts pinned first, then (activity, UUID) descending. Check every row to
-     * prevent a broken/hostile relay from looping forever during a local-only search. */
-    private fun ConversationCursor.follows(earlier: ConversationCursor): Boolean = when {
-        earlier.isPinned && !isPinned -> true
-        !earlier.isPinned && isPinned -> false
-        else -> lastActivityAt < earlier.lastActivityAt ||
-            lastActivityAt == earlier.lastActivityAt && id.value < earlier.id.value
     }
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
@@ -376,13 +282,10 @@ internal class OfflineFirstConversationRepository(
     ): Flow<AppResult<ConversationPreview?, ConversationError>> = channelFlow {
         // The server said it does not exist (or the user left it).
         val missing = MutableStateFlow(false)
-        val joinSignals = mlsMessages?.nativeJoinChanges(userId)?.filter { it == id.value }
-            ?: emptyFlow()
         launch {
             network.isOnline.collectLatest { online ->
                 if (!online) return@collectLatest
-                merge(remote.conversationChanges(userId, conversationId = id.value),
-                    joinSignals.map { Unit })
+                remote.conversationChanges(userId, conversationId = id.value)
                     .keepListening(log, description = "conversation ${id.value}")
                     .onStart { emit(Unit) }
                     .collectLatest {
@@ -390,13 +293,8 @@ internal class OfflineFirstConversationRepository(
                         while (true) {
                             val error = suspendRunCatching {
                                 val fresh = remote.fetchConversation(id.value) ?: groupRemote.fetchGroup(id.value)
-                                if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
                                 if (fresh == null) clearCachedConversation(id.value)
-                                else {
-                                    val safe = toSafeCachedConversation(fresh.toDomain(), userId)
-                                    if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
-                                    conversations.upsert(listOf(safe))
-                                }
+                                else conversations.upsert(listOf(fresh.toDomain().toEntity()))
                                 missing.value = fresh == null
                             }.exceptionOrNull() ?: break
                             log.w(error) { "Refreshing a conversation failed" }
@@ -407,11 +305,10 @@ internal class OfflineFirstConversationRepository(
                     }
             }
         }
-        val joined = joinSignals.onStart { emit(id.value) }
-        combine(conversations.observe(id.value), missing, joined) { row, isMissing, _ -> row to isMissing }
+        combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
             .collect { (row, isMissing) ->
                 when {
-                    row != null -> send(AppResult.Success(openPreview(row.toDomain())))
+                    row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
                     isMissing -> send(AppResult.Success(null))
                     // Unknown yet: nothing stored and not fetched.
                     else -> Unit
@@ -419,119 +316,53 @@ internal class OfflineFirstConversationRepository(
             }
     }.distinctUntilChanged()
 
-    /** A server DTO is not native-authenticated message content. Unknown routing is not
-     * permission to keep its body, filename or ciphertext in the Room preview cache. */
-    private suspend fun toSafeCachedConversation(
-        preview: ConversationPreview, expectedOwnerId: String,
-    ): ConversationEntity {
-        if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
-        val mode = messageRepository.isNativeMlsConversation(preview.id)
-        if (owner.userId.value != expectedOwnerId) throw CancellationException("Inbox owner changed")
-        return (if (mode == false) preview else preview.withoutServerContent()).toEntity()
-    }
-
-    private fun ConversationPreview.withoutServerContent(): ConversationPreview = copy(
-        lastMessage = null,
-        title = if (kind == ConversationKind.Group) null else title,
-        groupPhotoPath = if (kind == ConversationKind.Group) null else groupPhotoPath,
-        groupPhotoInline = null,
-    )
-
-    /** Open only in memory. A missing native opener cannot fall back to a legacy body for an
-     * MLS/unknown route; the protected history stays unavailable rather than leaking a DTO. */
-    private suspend fun openPreview(
-        preview: ConversationPreview, localOnly: Boolean = false,
-    ): ConversationPreview {
-        nativePreviews?.let { return it.open(preview, localOnly = localOnly) }
-        // Without an opener no native row can be authenticated. An offline search also has no
-        // fresh explicit legacy route, so neither Room nor a remote classification is trusted.
-        if (localOnly) return preview.withoutServerContent()
-        val userId = owner.userId.value ?: throw CancellationException("Inbox owner unavailable")
-        val mode = messageRepository.isNativeMlsConversation(preview.id)
-        if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
-        return if (mode == false) sealedPreviews.open(preview) else preview.withoutServerContent()
-    }
-
-    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
-        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
-        // Network-interface polling is a hint, not proof that the Supabase request will fail.
-        // Let the idempotent MLS path try the real RPC, even if a desktop VPN or virtual adapter
-        // was classified as offline. Actual transport failures remain typed as Network.
-        // The old create_direct_conversation RPC creates a legacy chat even if the client later
-        // writes an E2EE designation. Never use it for a new conversation. A missing native MLS
-        // installation cannot be fixed by requiring a QR or silently falling back to that RPC.
-        val provisioner = mlsProvisioner ?: return AppResult.Failure(ConversationError.EncryptionUnavailable)
-        return when (val result = provisioner.createDirect(friendId.value)) {
-            is MlsCreationOutcome.Ready -> {
-                // The idempotent birth may reuse a chat this participant deleted. Its explicit-ID
-                // lookup still opens the screen, but the Chats list filters hidden_at forever
-                // without a new message (which verification currently prevents). Only a user tap,
-                // AFTER the native group and live roster match, may reopen this user's own row.
-                // Never do this inside the provisioner: it also runs unattended birth retries.
-                if (owner.userId.value != userId) return AppResult.Failure(ConversationError.SessionExpired)
-                try {
-                    remote.reopenMlsDirectConversation(result.conversationId)
-                    if (owner.userId.value != userId) return AppResult.Failure(ConversationError.SessionExpired)
-                    // Do not announce a failed list refresh as a failed reopen: the RPC already
-                    // committed. The pager will retry on Realtime/reconnect, but refresh now so
-                    // a previously deleted local row is back without waiting for a send.
-                    suspendRunCatching { pagers[userId].chatList.refresh() }
-                        .onFailure { error -> log.w(error) { "Refreshing a reopened MLS direct chat failed" } }
-                    if (owner.userId.value != userId) AppResult.Failure(ConversationError.SessionExpired)
-                    else AppResult.Success(ConversationId(result.conversationId))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    log.w(error) { "Reopening this participant's MLS direct chat failed" }
-                    AppResult.Failure(error.toConversationError())
+    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
+        suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
+            onSuccess = { id ->
+                val conversationId = ConversationId(id)
+                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
+                // must persist before we let the composer open: a failed write is not a plaintext
+                // fallback. The peer key is pinned in the background (it needs the network), and
+                // verification is still required before the first send. Existing history is not
+                // converted, which keeps legacy chats exactly as they were.
+                val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
+                    .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
+                if (designation.isFailure) {
+                    // Do not hand a newly created chat to the composer as a plaintext fallback.
+                    AppResult.Failure(ConversationError.Unknown)
+                } else {
+                    pinPeerKey(conversationId)
+                    AppResult.Success(conversationId)
                 }
-            }
-            is MlsCreationOutcome.WaitingForOtherDevices ->
-                AppResult.Failure(ConversationError.EncryptionSetupPending)
-            MlsCreationOutcome.Unavailable, MlsCreationOutcome.UntrustedDirectory,
-            MlsCreationOutcome.RemoteUnavailable ->
-                AppResult.Failure(ConversationError.EncryptionUnavailable)
-            MlsCreationOutcome.NetworkUnavailable -> AppResult.Failure(ConversationError.Network)
-            // ML006 intentionally merges blocked and non-friend peers. Never reveal a block.
-            MlsCreationOutcome.PeerUnavailable -> AppResult.Failure(ConversationError.Unknown)
-            MlsCreationOutcome.SessionChanged -> AppResult.Failure(ConversationError.SessionExpired)
+            },
+            onFailure = { error ->
+                log.w(error) { "Creating a direct conversation failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+
+    /**
+     * Pins the peer key of a freshly created chat when the network allows it.
+     *
+     * Runs in the application scope so the chat opens immediately; the pin is retried on the next
+     * send and whenever a ciphertext arrives in the conversation.
+     */
+    private fun pinPeerKey(conversationId: ConversationId) {
+        applicationScope.launch {
+            suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
+                .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
         }
     }
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
-        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
-        // SQL accepts an MLS message ID as a read boundary. It cannot tell whether THIS device
-        // opened the wire, so only a native-authenticated local message may clear a badge or queue
-        // that ID. An unavailable route/vault is not a legacy read receipt.
-        val boundaryId = when (suspendRunCatching { messageRepository.isNativeMlsConversation(conversationId) }.getOrNull()) {
-            true -> when (val checked = suspendRunCatching {
-                messageRepository.mlsReadBoundary(conversationId, lastMessageId)
-            }.getOrNull()) {
-                is MlsReadBoundary.Ready -> checked.messageId
-                else -> return AppResult.Failure(ConversationError.EncryptionUnavailable)
-            }
-            false -> {
-                // If the server temporarily claims a protected chat is legacy and this device
-                // lost its native group, an MLS ID must not become an unverified legacy receipt.
-                val legacy = suspendRunCatching { messages.get(lastMessageId.value) }.getOrNull()
-                if (legacy?.conversationId != conversationId.value) {
-                    return AppResult.Failure(ConversationError.EncryptionUnavailable)
-                }
-                lastMessageId
-            }
-            null -> return AppResult.Failure(ConversationError.EncryptionUnavailable)
-        }
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
         return suspendRunCatching {
             transactions.write {
-                if (owner.userId.value != userId) return@write false
                 conversations.clearUnread(conversationId.value)
-                pendingReads.upsert(PendingReadEntity(conversationId.value, boundaryId.value))
-                true
+                pendingReads.upsert(PendingReadEntity(conversationId.value, lastMessageId.value))
             }
         }.fold(
-            onSuccess = { written ->
-                if (written) AppResult.Success(Unit) else AppResult.Failure(ConversationError.SessionExpired)
-            },
+            onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
                 log.w(error) { "Storing a read receipt failed" }
                 AppResult.Failure(ConversationError.Unknown)
@@ -612,21 +443,12 @@ internal class OfflineFirstConversationRepository(
     }
 
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
-        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
         // Online only: the server decides what disappears (ADR 0005).
         if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
         return suspendRunCatching {
             remote.deleteConversation(conversationId.value)
-            if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
             clearCachedConversation(conversationId.value)
-            // A first-page request that started BEFORE the server deletion may still apply its
-            // old snapshot after the local delete. Serialize a final refresh behind that fetch,
-            // so no stale row survives until the next Realtime event or app restart.
-            if (owner.userId.value != userId) throw CancellationException("Inbox owner changed")
-            if (network.isOnline.value) for (pager in Pagers.bothLists(pagers[userId])) {
-                suspendRunCatching { pager.refresh() }
-                    .onFailure { error -> log.w(error) { "Refreshing the list after deletion failed" } }
-            }
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
@@ -665,80 +487,18 @@ internal class OfflineFirstConversationRepository(
             .collectLatest { (online, reads) ->
                 val read = reads.firstOrNull()
                 if (!online || read == null) return@collectLatest
-                val userId = owner.userId.value ?: return@collectLatest
-                val conversationId = ConversationId(read.conversationId)
-                val messageId = MessageId(read.lastMessageId)
                 var attempt = 0
                 while (true) {
-                    // A Room receipt survives a process restart, but its native window does not.
-                    // Recheck the protected owner-bound history before every RPC, including on a
-                    // retry after a vault lock or routing outage. Never send an unauthenticated MLS
-                    // boundary just because an ID was queued while the chat was open.
-                    val mode = suspendRunCatching { messageRepository.isNativeMlsConversation(conversationId) }.getOrNull()
-                    val boundary = if (mode == true) suspendRunCatching {
-                        messageRepository.mlsReadBoundary(conversationId, messageId)
-                    }.getOrNull() else null
-                    val legacy = if (mode == false) suspendRunCatching { messages.get(read.lastMessageId) } else null
-                    when {
-                        mode == false && legacy?.isFailure == true -> {
-                            delay(retryDelay(attempt++))
-                            continue
-                        }
-                        mode == false && legacy?.getOrNull()?.conversationId != read.conversationId -> {
-                            pendingReads.delete(read.conversationId, read.lastMessageId)
-                            return@collectLatest
-                        }
-                        mode == true && boundary == MlsReadBoundary.Invalid -> {
-                            pendingReads.delete(read.conversationId, read.lastMessageId)
-                            return@collectLatest
-                        }
-                        mode == null || mode == true && boundary !is MlsReadBoundary.Ready -> {
-                            delay(retryDelay(attempt++))
-                            continue
-                        }
-                    }
-                    if (owner.userId.value != userId) return@collectLatest
-                    val serverBoundary = (boundary as? MlsReadBoundary.Ready)?.messageId?.value ?: read.lastMessageId
-                    val attempted = suspendRunCatching {
-                        if (mode == true) remote.markMlsAsRead(read.conversationId, serverBoundary)
-                        else {
-                            remote.markAsRead(read.conversationId, serverBoundary)
-                            0L
-                        }
-                    }
-                    val error = attempted.exceptionOrNull()
+                    val error = suspendRunCatching { remote.markAsRead(read.conversationId, read.lastMessageId) }.exceptionOrNull()
                     when (error?.toConversationError()) {
                         ConversationError.Network -> {
                             log.w(error) { "Sending a read receipt failed; retrying" }
                             delay(retryDelay(attempt++))
                         }
-                        ConversationError.Unknown -> if (mode == true) {
-                            // A not-yet-deployed MLS confirmation RPC must not make an offline
-                            // native read disappear or fall back to the old void legacy RPC.
-                            log.w(error) { "MLS read confirmation unavailable; retrying" }
-                            delay(retryDelay(attempt++))
-                        } else {
-                            pendingReads.delete(read.conversationId, read.lastMessageId)
-                            return@collectLatest
-                        }
                         // Retried when the session changes.
                         ConversationError.SessionExpired -> return@collectLatest
                         else -> {
-                            if (error != null) {
-                                log.w(error) { "A read receipt was rejected" }
-                            } else if (mode == true && boundary is MlsReadBoundary.Ready) {
-                                // The old void RPC can succeed without moving a revoked/pre-join
-                                // participant's read cursor. Only this exact native position,
-                                // confirmed by the new MLS RPC, may suppress an OS alert.
-                                if (attempted.getOrNull() == boundary.deliveryOrder &&
-                                    owner.userId.value == userId
-                                ) {
-                                    runCatching {
-                                        mlsReadCommitListener?.onReadCommitted(
-                                            userId, read.conversationId, boundary.deliveryOrder)
-                                    }.onFailure { log.w(it) { "Could not update MLS notification read state" } }
-                                }
-                            }
+                            if (error != null) log.w(error) { "A read receipt was rejected" }
                             pendingReads.delete(read.conversationId, read.lastMessageId)
                             return@collectLatest
                         }
@@ -764,9 +524,6 @@ internal class OfflineFirstConversationRepository(
 
         /** Kept on the device while the list is not shown. */
         const val MAX_STORED: Int = 500
-
-        /** Online-only fallback when the peer's inbox broadcast was missed; no background polling. */
-        const val INBOX_FALLBACK_REFRESH_MILLIS: Long = 30_000L
 
         /** A search page asks one row more than it shows, to know whether a next page exists. */
         const val SEARCH_PAGE_SIZE: Int = 30

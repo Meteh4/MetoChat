@@ -18,8 +18,6 @@ kotlin {
             implementation(projects.feature.chat.api)
             // The group chat's header opens the group's info screen (ADR 0029); the api holds the route only.
             implementation(projects.feature.groups.api)
-            // Chat recovery navigates only to the device-list route, not profile implementation.
-            implementation(projects.feature.profile.api)
             // Safety-number verification dialog (ADR 0048).
             implementation(projects.core.crypto)
             implementation(libs.imagekodec.core)

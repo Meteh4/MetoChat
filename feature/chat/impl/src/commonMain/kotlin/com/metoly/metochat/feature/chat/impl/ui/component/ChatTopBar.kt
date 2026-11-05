@@ -47,14 +47,15 @@ import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_encrypted
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_unverified
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_unverified_label
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verified
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_session_not_ready
-import com.metoly.metochat.feature.chat.impl.resources.chat_menu_export_local
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
@@ -148,12 +149,12 @@ internal fun ChatTopBar(
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
     peerPresenceStatus: PresenceStatusLabel? = null,
-    /** A lock describes an active end-to-end cipher, not independently verified identities. */
+    /** This chat is end-to-end encrypted: the pill says so and the menu opens its number. */
     isEncrypted: Boolean = false,
-    /** A native MLS chat awaiting its local Welcome has no encryption badge yet. */
-    isNativeMls: Boolean = false,
-    /** Only a native MLS chat can offer a local, user-consented plaintext transcript. */
-    onExportLocal: (() -> Unit)? = null,
+    /** The user compared the safety number with the peer's: the lock reads as verified. */
+    isVerified: Boolean = false,
+    /** Opens the safety-number dialog; `null` while the chat is not encrypted. */
+    onOpenSecurity: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -179,7 +180,7 @@ internal fun ChatTopBar(
                 isPeerTyping = isPeerTyping,
                 isMuted = isMuted,
                 isEncrypted = isEncrypted,
-                isNativeMls = isNativeMls,
+                isVerified = isVerified,
                 onClick = onOpenPeer,
             )
         }
@@ -192,7 +193,7 @@ internal fun ChatTopBar(
                 onOpenMuteDialog = onOpenMuteDialog,
                 onUnmute = onUnmute,
                 onDeleteChat = onDeleteChat,
-                onExportLocal = onExportLocal,
+                onOpenSecurity = onOpenSecurity,
             )
         }
     }
@@ -286,7 +287,7 @@ private fun PeerPill(
     isPeerTyping: Boolean,
     isMuted: Boolean,
     isEncrypted: Boolean,
-    isNativeMls: Boolean,
+    isVerified: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -330,11 +331,10 @@ private fun PeerPill(
             if (peer?.isGroup == true) {
                 // The group's photo as in the Groups tab; the groups glyph while it has none.
                 MetoAvatar(
-                    imageUrl = peer.groupPhotoInline,
+                    imageUrl = null,
                     contentDescription = null,
                     size = AvatarSize,
-                    imageSource = peer.groupPhotoPath?.takeIf { peer.groupPhotoInline == null }
-                        ?.let(MediaSource::Remote),
+                    imageSource = peer.groupPhotoPath?.let(MediaSource::Remote),
                     groupId = peer.groupId,
                     placeholderPainter = painterResource(MetoIcons.Groups),
                 )
@@ -370,14 +370,30 @@ private fun PeerPill(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (isEncrypted) {
-                            // Encryption is active; no automatic key discovery is claimed to
-                            // independently authenticate the peer or its other installations.
+                            // What the messages are sealed with, and whether the user checked it
+                            // (ADR 0048 §2.2): a verified lock is drawn in the accent colour.
                             Icon(
                                 painter = painterResource(MetoIcons.Lock),
-                                contentDescription = stringResource(Res.string.chat_e2ee_encrypted),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = stringResource(
+                                    if (isVerified) Res.string.chat_e2ee_verified else Res.string.chat_e2ee_unverified,
+                                ),
+                                tint = if (isVerified) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(MutedIconSize),
                             )
+                            if (!isVerified && !peer.isGroup) {
+                                // Colour alone is not a warning: first-use keys need an explicit
+                                // visible label until the safety numbers are compared out of band.
+                                Text(
+                                    text = stringResource(Res.string.chat_e2ee_unverified_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                         if (isMuted) {
                             Icon(
@@ -388,17 +404,7 @@ private fun PeerPill(
                             )
                         }
                     }
-                    if (isNativeMls && !isEncrypted) {
-                        // A server-only MLS birth is never an encryption badge. Give the user a
-                        // visible reason for the missing lock without implying a network outage.
-                        Text(
-                            text = stringResource(Res.string.chat_mls_session_not_ready),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else if (peer.isGroup) {
+                    if (peer.isGroup) {
                         val groupSubtitle = resolveGroupSubtitleState(peer = peer, isPeerTyping = isPeerTyping)
                         Text(
                             text = when (groupSubtitle) {
@@ -448,7 +454,7 @@ private fun ChatOptionsMenu(
     onOpenMuteDialog: () -> Unit,
     onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
-    onExportLocal: (() -> Unit)?,
+    onOpenSecurity: (() -> Unit)?,
 ) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
@@ -461,8 +467,8 @@ private fun ChatOptionsMenu(
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
             item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
-            if (onExportLocal != null) {
-                item(Res.string.chat_menu_export_local, icon = MetoIcons.Download, onClick = onExportLocal)
+            if (onOpenSecurity != null) {
+                item(Res.string.chat_menu_security, icon = MetoIcons.Lock, onClick = onOpenSecurity)
             }
             if (isMuted) {
                 item(Res.string.chat_menu_unmute, icon = MetoIcons.Notifications, onClick = onUnmute)

@@ -11,8 +11,7 @@ import com.metoly.metochat.core.model.message.isDeleted
  *
  * Server search matches the message body/caption and unfurled link metadata. An encrypted chat
  * cannot ask the server to match ciphertext, so its device search uses this same text after the
- * timeline or protected MLS history has been opened locally. A row that is still sealed, deleted,
- * unsupported or has no
+ * timeline has been opened locally. A row that is still sealed, deleted, unsupported or has no
  * readable text never matches.
  */
 public object MessageSearchText {

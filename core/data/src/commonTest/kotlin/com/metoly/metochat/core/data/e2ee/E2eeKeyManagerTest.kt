@@ -9,10 +9,12 @@ import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -27,8 +29,9 @@ import kotlinx.coroutines.test.runTest
  * (ADR 0048 §2.2, §2.3).
  *
  * These are the paths where a mistake is silent rather than loud: a pin that never happens leaves a
- * chat in the clear, a replaced pin trusts a new server key, and a stale pin must never authorize
- * an outgoing message. Old ciphertext remains readable with this installation's original key.
+ * chat in the clear, an overwritten pin trusts whatever key the directory handed over, and a stale
+ * pin kills a conversation with nothing on screen to say why. The key-change part is the one the
+ * user has to be able to trust, so it is the one that is spelled out here.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class E2eeKeyManagerTest {
@@ -80,6 +83,7 @@ class E2eeKeyManagerTest {
         // The pin does not retrospectively prove that the first directory answer was authentic.
         deviceKeys.peerKeys.value = mapOf(PEER to realKey)
         assertEquals(maliciousKey, manager.stateFor(ConversationId(CHAT)).peerKey)
+        assertEquals(realKey, manager.refreshPeerKey(ConversationId(CHAT)))
         assertEquals(maliciousKey, manager.pinnedPeerKey(ConversationId(CHAT)))
     }
 
@@ -140,6 +144,85 @@ class E2eeKeyManagerTest {
     }
 
     @Test
+    fun explicitKeyPublicationSurfacesFailureAndCanBeRetried() = runTest {
+        val manager = manager()
+        manager.prepare(ME)
+        deviceKeys.offline = true
+
+        assertFailsWith<IllegalStateException> { manager.publishDeviceKey() }
+
+        deviceKeys.offline = false
+        manager.publishDeviceKey()
+        val identity = requireNotNull(crypto.identityOrNull())
+        assertEquals(identity.publicKey, deviceKeys.published[identity.deviceId])
+    }
+
+    @Test
+    fun aPeerWhoReinstalledIsKeptAsideUntilTheUserAcceptsIt() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+
+        // The peer reinstalled: the directory now publishes a key this chat has never seen.
+        deviceKeys.peerKeys.value = mapOf(PEER to NEW_PEER_KEY)
+        assertEquals(NEW_PEER_KEY, manager.refreshPeerKey(ConversationId(CHAT)))
+
+        // Once a pin exists, a changed server key stays a candidate until verification.
+        assertEquals(NEW_PEER_KEY, manager.pendingPeerKey(ConversationId(CHAT)))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = PEER_KEY))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertEquals(NEW_PEER_KEY, manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
+        assertEquals(NEW_PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun replacingTheDirectoryCandidateWhileTheDialogIsOpenCannotChangeThePin() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        deviceKeys.peerKeys.value = mapOf(PEER to NEW_PEER_KEY)
+        assertEquals(NEW_PEER_KEY, manager.refreshPeerKey(ConversationId(CHAT)))
+
+        // A second directory answer races the UI while the user compares the first candidate.
+        metadata.put(MetadataEntity(E2eeKeyManager.CHANGED_PREFIX + CHAT, ANOTHER_PEER_KEY))
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertEquals(ANOTHER_PEER_KEY, manager.pendingPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun aKeyThatStillMatchesLeavesNothingBehindToAccept() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+
+        assertNull(manager.refreshPeerKey(ConversationId(CHAT)))
+        assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), expectedPeerKey = NEW_PEER_KEY))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun anOfflineDirectoryLeavesThePinAlone() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        conversations.store(id = CHAT, activityMicros = 0)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+
+        deviceKeys.offline = true
+
+        assertNull(manager.refreshPeerKey(ConversationId(CHAT)))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertNull(manager.pendingPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
     fun sendingRequiresAnAccountBoundComparisonAndSurvivesRestart() = runTest {
         val store = InMemoryCryptoKeyStore()
         val firstCrypto = CryptoPlatform(store)
@@ -149,7 +232,7 @@ class E2eeKeyManagerTest {
             FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
         deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
         first.designate(ConversationId(CHAT), PEER)
-        assertEquals(peerKey, first.stateFor(ConversationId(CHAT)).peerKey)
+        assertEquals(peerKey, first.peerKeyForVerification(ConversationId(CHAT)))
         assertEquals(PEER, metadata.get(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CHAT))
         assertFalse(first.isVerifiedForSend(ConversationId(CHAT), peerKey))
 
@@ -167,9 +250,7 @@ class E2eeKeyManagerTest {
 
         val replacement = CryptoPlatform().ensureIdentity().publicKey
         deviceKeys.peerKeys.value = mapOf(PEER to replacement)
-        assertFalse(restarted.matchesVerifiedDirectoryKey(ConversationId(CHAT), peerKey),
-            "a changed directory signer cannot authorize an old legacy send")
-        assertEquals(replacement, restarted.pendingPeerKey(ConversationId(CHAT)))
+        assertEquals(replacement, restarted.refreshPeerKey(ConversationId(CHAT)))
         assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), peerKey))
         assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), replacement))
     }
@@ -197,7 +278,7 @@ class E2eeKeyManagerTest {
         val peerKey = CryptoPlatform().ensureIdentity().publicKey
         deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
         manager.designate(ConversationId(CHAT), PEER)
-        assertEquals(peerKey, manager.stateFor(ConversationId(CHAT)).peerKey)
+        assertEquals(peerKey, manager.peerKeyForVerification(ConversationId(CHAT)))
         crypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", crypto.safetyNumberOf(peerKey)!!), true)
         assertTrue(manager.isVerifiedForSend(ConversationId(CHAT), peerKey))
 
@@ -214,5 +295,7 @@ class E2eeKeyManagerTest {
         /** The peer [FakeConversationDao.store] puts on a seeded row. */
         const val PEER = "peer-chat"
         const val PEER_KEY = "a peer key"
+        const val NEW_PEER_KEY = "the key of the reinstalled peer"
+        const val ANOTHER_PEER_KEY = "a different directory candidate"
     }
 }

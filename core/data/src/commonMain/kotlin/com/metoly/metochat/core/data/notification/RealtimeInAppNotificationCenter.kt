@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -14,11 +15,9 @@ import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.notification.InAppNotification
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
-import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -39,10 +38,9 @@ import kotlinx.coroutines.launch
  * Announces new messages inside the running app.
  *
  * It follows the **same inbox signal** the chat list does — the database tells the client that a
- * conversation changed — and refetches recent direct and group conversations whenever it rings.
- * An announcement uses the SAME native MLS preview opener as the lists: server metadata alone is
- * never a decrypted message or proof of a signer. No second realtime channel is needed. On mobile
- * nothing is fetched while the app is in the background (the OS
+ * conversation changed — and refetches the newest conversations whenever it rings. An announcement
+ * therefore never needs a second realtime channel and can never disagree with the list the user
+ * sees behind the banner. On mobile nothing is fetched while the app is in the background (the OS
  * push covers that); on desktop, which has no OS push channel, the center keeps listening so the
  * shell can post a native notification.
  *
@@ -51,15 +49,17 @@ import kotlinx.coroutines.launch
  */
 internal class RealtimeInAppNotificationCenter(
     private val remote: ConversationRemoteDataSource,
-    private val groups: GroupRemoteDataSource,
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val liveUpdates: LiveUpdatesRepository,
     preferences: NotificationRepository,
     private val decider: InAppNotificationDecider,
-    /** Use the same owner-bound native MLS/explicit-legacy route as the chat lists. A locked
-     * vault or an unknown route must NEVER turn a server-supplied preview into a banner. */
-    private val openPreview: suspend (ConversationPreview) -> ConversationPreview,
+    /**
+     * Opens the newest message of an E2EE conversation (ADR 0048 §2.10). The server holds only
+     * ciphertext, so without this the banner and the desktop notification would be the one place
+     * in the app where a sealed message has no text — while the chat list right behind it does.
+     */
+    private val sealedPreviews: SealedPreviewOpener,
     private val clock: Clock,
     private val messaging: PushMessaging,
     applicationScope: CoroutineScope,
@@ -129,8 +129,11 @@ internal class RealtimeInAppNotificationCenter(
     }
 
     private suspend fun announce(userId: String) {
-        val fresh = snapshotFor(userId) ?: return
-        if (owner.userId.value != userId) return
+        val snapshot = suspendRunCatching { remote.fetchMyConversations(before = null, limit = SNAPSHOT_SIZE) }
+            .onFailure { error -> log.w(error) { "Fetching the chats for an in-app notification failed" } }
+            .getOrNull()
+            ?: return
+        val fresh = snapshot.map { row -> sealedPreviews.open(row.toDomain()) }
         val announcements = decider.decide(
             snapshot = fresh,
             userId = userId,
@@ -138,45 +141,11 @@ internal class RealtimeInAppNotificationCenter(
             preferences = currentPreferences.value,
             now = clock.now(),
         )
-        for (announcement in announcements) {
-            if (owner.userId.value != userId) return
-            this.announcements.emit(announcement)
-        }
-    }
-
-    /** A server list is only a routing hint. Both list types use the same owner-bound native
-     * history opener as their screens, so an MLS body/title cannot come from the relay.
-     * One unopenable chat cannot prevent the others from announcing their newest message. */
-    internal suspend fun snapshotFor(userId: String): List<ConversationPreview>? {
-        if (owner.userId.value != userId) return null
-        val directs = suspendRunCatching { remote.fetchMyConversations(before = null, limit = SNAPSHOT_SIZE) }
-            .onFailure { log.w { "Fetching direct notification candidates failed" } }
-            .getOrNull()
-        if (owner.userId.value != userId) return null
-        val groupRows = suspendRunCatching { groups.fetchMyGroups(before = null, limit = SNAPSHOT_SIZE) }
-            .onFailure { log.w { "Fetching group notification candidates failed" } }
-            .getOrNull()
-        if (owner.userId.value != userId || directs == null && groupRows == null) return null
-        val seen = mutableSetOf<String>()
-        val opened = mutableListOf<ConversationPreview>()
-        val now = clock.now()
-        for (row in directs.orEmpty() + groupRows.orEmpty()) {
-            if (owner.userId.value != userId) return null
-            if (!seen.add(row.conversationId)) continue
-            // Old list rows cannot announce themselves even if they have local history. Avoid
-            // a remote MLS catch-up for every old chat on every signal; this is NOT content proof.
-            if (!decider.mayHaveFreshMessage(row.lastMessageAt ?: row.createdAt, now)) continue
-            val preview = suspendRunCatching { openPreview(row.toDomain()) }
-                .onFailure { log.w { "Opening a notification preview failed" } }
-                .getOrNull() ?: continue
-            if (owner.userId.value != userId) return null
-            opened += preview
-        }
-        return opened
+        announcements.forEach { announcement -> this.announcements.emit(announcement) }
     }
 
     private companion object {
-        /** Each list keeps its own most recent page, including MLS-only chats with no legacy row. */
+        /** Only the top of the chat list can hold a message that just arrived. */
         const val SNAPSHOT_SIZE: Int = 30
 
         const val ANNOUNCEMENT_BUFFER: Int = 8

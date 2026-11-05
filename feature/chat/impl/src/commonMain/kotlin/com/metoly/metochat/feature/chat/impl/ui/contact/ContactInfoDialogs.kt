@@ -2,11 +2,17 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.contact
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,9 +23,11 @@ import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,20 +35,31 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_avatar_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_block_confirm
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_block_dialog_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_block_dialog_title
@@ -62,8 +81,11 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_contact_unblock_dial
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_unblock_dialog_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSheetHeader
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Asks before the relationship is changed (R-FB-7): block, unblock or part with a friend. */
@@ -211,4 +233,41 @@ private fun ReportReason.label(): StringResource = when (this) {
     ReportReason.Inappropriate -> Res.string.chat_contact_report_reason_inappropriate
     ReportReason.Impersonation -> Res.string.chat_contact_report_reason_impersonation
     ReportReason.Other -> Res.string.chat_contact_report_reason_other
+}
+
+/** The profile photo full screen over black, zoomable (R-VIEW-3); a tap outside it or the glass button closes it. */
+@Composable
+internal fun ContactAvatarViewer(url: String, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val backdrop = rememberMetoBackdropState()
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            // The photo is the backdrop of the glass button over it (R-COMP-42).
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .metoBackdropSource(backdrop)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClose,
+                    )
+                    .zoomable(rememberZoomableState()),
+            )
+            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                MetoGlassIconButton(
+                    onClick = onClose,
+                    tint = MetoGlassDefaults.chromeTint,
+                    modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(MetoSpacing.sm),
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Close),
+                        contentDescription = stringResource(Res.string.chat_contact_avatar_close),
+                    )
+                }
+            }
+        }
+    }
 }

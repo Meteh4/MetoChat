@@ -13,7 +13,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,11 +23,9 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.core.model.media.MlsMediaPath
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_video
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
-import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -44,9 +41,8 @@ private const val BADGE_ALPHA = 0.55f
  * it is here — the video itself plays in the media viewer ([onOpen]). Both controls are the chat's
  * glass over the poster, so a video reads as ready or as waiting without a word.
  *
- * [overlay] replaces the control: the upload progress of a message that is still being sent. An
- * own confirmed MLS video opens through the verified local playback-copy path rather than streaming
- * its ciphertext as video. Its optional poster likewise waits for a locally opened image.
+ * [overlay] replaces the control: the upload progress of a message that is still being sent. A
+ * video of the user's own ([isOwn]) needs no download: it plays from the network as it always did.
  */
 @Composable
 internal fun VideoPreview(
@@ -55,19 +51,11 @@ internal fun VideoPreview(
     enabled: Boolean,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
-    downloads: MediaDownloads,
-    onDownloadPoster: (MediaSource.Remote) -> Unit,
     isOwn: Boolean,
     modifier: Modifier = Modifier,
     overlay: (@Composable () -> Unit)? = null,
 ) {
     val ratio = (video.aspectRatio ?: DEFAULT_RATIO).coerceIn(MIN_RATIO, MAX_RATIO)
-    val mlsPoster = (video.thumbnail as? MediaSource.Remote)
-        ?.takeIf { it.path.startsWith(MlsMediaPath.PREFIX) }
-    val posterState = mlsPoster?.let(downloads::stateOf)
-    LaunchedEffect(mlsPoster, posterState) {
-        if (mlsPoster != null && posterState == MediaDownloadUi.NotDownloaded) onDownloadPoster(mlsPoster)
-    }
     val isReady = isOwn || download is MediaDownloadUi.Downloaded
     val showsControl = overlay == null
 
@@ -82,7 +70,7 @@ internal fun VideoPreview(
         PictureWithGlassControl(
             hasControl = showsControl,
             modifier = Modifier.fillMaxSize(),
-            picture = { VideoPoster(posterForDisplay(video.thumbnail, posterState)) },
+            picture = { VideoPoster(video.thumbnail) },
         ) {
             if (isReady) {
                 MetoGlassIconButton(
@@ -116,12 +104,6 @@ internal fun VideoPreview(
         }
     }
 }
-
-/** Never give Coil an MLS ciphertext URL; only the locally opened poster is renderable. */
-internal fun posterForDisplay(poster: MediaSource?, download: MediaDownloadUi?): MediaSource? =
-    if ((poster as? MediaSource.Remote)?.path?.startsWith(MlsMediaPath.PREFIX) == true) {
-        (download as? MediaDownloadUi.Downloaded)?.localPath?.let(MediaSource::Local)
-    } else poster
 
 /** The poster frame; a video whose sending device made none shows the black behind it. */
 @Composable
