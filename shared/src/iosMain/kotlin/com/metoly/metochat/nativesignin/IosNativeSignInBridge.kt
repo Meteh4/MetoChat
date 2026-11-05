@@ -17,7 +17,7 @@ interface IosNativeSignInBridge {
     /** `true` when the GoogleSignIn SDK is configured (`GIDClientID` in Info.plist). */
     fun isGoogleSignInAvailable(): Boolean
 
-    /** `true` when the "Sign in with Apple" capability is enabled for this build. */
+    /** `true` when native Apple sign-in is requested and its build capability is selected. */
     fun isAppleSignInAvailable(): Boolean
 
     fun signInWithGoogle(callback: IosNativeSignInCallback)

@@ -140,8 +140,10 @@ Then create three OAuth clients under **Clients** (APIs & Services > Credentials
    `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`
    (or `./gradlew :androidApp:signingReport`). Add the release / Play App Signing SHA-1 later as well.
    This client is not referenced in code; Google uses it to verify the app that asks for a token.
-3. **iOS**: bundle ID of the iOS app (`com.metoly.metochat.MetoChat` + `TEAM_ID` if you set one).
-   Copy `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
+3. **iOS**: the exact iOS app bundle ID, `com.metoly.metochat` (the default
+   `METO_IOS_BUNDLE_ID`, independent of the signing `TEAM_ID`). Only override this in
+   `Local.xcconfig` if intentionally using a different registered App ID. Copy
+   `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
    `GOOGLE_IOS_CLIENT_ID_PREFIX` to the part of the client ID before `.apps.googleusercontent.com`.
    This also registers the reversed client ID URL scheme in Info.plist.
 
@@ -158,15 +160,48 @@ Until a paid membership is available, keep the provider disabled; the button the
 "This sign-in method is not available right now."
 
 With a membership:
-1. Certificates, Identifiers & Profiles > Identifiers > the app ID: enable **Sign in with Apple**.
-2. In `Local.xcconfig` set `METO_NATIVE_APPLE_SIGN_IN=YES` (adds the entitlement in
-   `Configuration/MetoChat.entitlements`) and your `TEAM_ID`.
+1. Certificates, Identifiers & Profiles > Identifiers > the app's **exact bundle ID**: enable
+   **Sign in with Apple** for the same paid team used to sign the app. The native auth log's
+   `AKClientBundleID` is the bundle ID actually requesting authorization. For example,
+   `com.metoly.metochat.MetoChatVWF4AZ4734` is **not** the registered
+   `com.metoly.metochat`. The default is now exactly `com.metoly.metochat`; `TEAM_ID` selects
+   the signing team, not part of the App ID. If an older build used a suffixed identifier, the
+   corrected build is a separate installation, with a different native token audience and APNs
+   topic. Provision `com.metoly.metochat` and its Share/Widget extension IDs for this team.
+2. In `Local.xcconfig` set `TEAM_ID`, `METO_NATIVE_APPLE_SIGN_IN=YES` and
+   `METO_APPLE_CAPABILITIES=YES` (Debug uses `Configuration/MetoChat.entitlements`; Release uses
+   `MetoChatProduction.entitlements`). Both flags must be YES for the native sheet. Enable the
+   capability on the exact App ID in the portal and refresh the provisioning profile; a local
+   entitlement file alone does not grant authorization.
 3. For the browser flow on Android / desktop: create a **Services ID** with return URL
    `https://<project-ref>.supabase.co/auth/v1/callback`, a Sign in with Apple **key**, and generate the
    client secret (JWT) as described in the [Supabase Apple guide](https://supabase.com/docs/guides/auth/social-login/auth-apple).
    The secret expires every 6 months; set a reminder to rotate it.
 4. Supabase > Authentication > Sign In / Providers > **Apple**: enable; **Client IDs**:
-   `<services id>,<ios bundle id>` (the bundle ID is the audience of native iOS tokens); secret from step 3.
+   `<services id>,com.metoly.metochat` (the **built** bundle ID is the audience of native iOS tokens);
+   secret from step 3. Supabase is reached only **after** Apple returns a credential. A native
+   `AKAuthenticationError -7003` with `ASAuthorizationError 1001` at the Apple sheet is not fixed by
+   changing Supabase provider settings: first compare the built bundle ID, paid signing team,
+   portal App ID/capability, embedded profile and signed entitlements. Apple DTS notes this pair
+   can also reflect a propagation delay after enabling the capability or regenerating a profile.
+   A `1001` callback is not proof that the person intentionally cancelled.
+
+On the Mac, inspect the **installed build**, not just the source `.entitlements` file:
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -configuration Debug -showBuildSettings \
+  | grep -E ' (DEVELOPMENT_TEAM|PRODUCT_BUNDLE_IDENTIFIER|CODE_SIGN_ENTITLEMENTS) = '
+codesign -d --entitlements :- /path/to/MetoChat.app
+# On a provisioned device build (not a Simulator build):
+security cms -D -i /path/to/MetoChat.app/embedded.mobileprovision \
+  | plutil -extract Entitlements xml1 -o - -
+```
+
+The bundle ID must match the explicit Apple Developer App ID; both the signed app **and** its
+provisioning profile must include `com.apple.developer.applesignin = [Default]`. Refresh the profile
+and rebuild after changing portal capabilities. A Simulator does not supply a device provisioning
+profile and cannot establish whether the Apple service accepts that App ID on a signed device.
+Do not enter an Apple ID password into the app, this repository or a support chat.
 
 Apple shares the user's name only on the first authorization; the app stores it in
 `user_metadata.display_name` immediately.
@@ -441,7 +476,7 @@ none of which are shared between Android and iOS.
 | `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
 | `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
 | `APNS_TEAM_ID` | Apple Developer > Account > **Membership details** (10 characters); the same value as `TEAM_ID` in `iosApp/Configuration/Local.xcconfig`, which the project embeds into `DEVELOPMENT_TEAM`. |
-| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* (it builds `MetoChat.app`) > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
+| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* > General > Bundle Identifier (`PRODUCT_BUNDLE_IDENTIFIER` uses `METO_IOS_BUNDLE_ID`, default `com.metoly.metochat` regardless of `TEAM_ID`). APNs uses the built value as its `apns-topic`; replacing a previously suffixed bundle ID requires updating this secret. |
 | `APNS_ENVIRONMENT` | `sandbox` for signed Debug builds (`Configuration/MetoChat.entitlements` has `development`), `production` for TestFlight/App Store (`Configuration/MetoChatProduction.entitlements` has `production`). The main app Release target selects the production file automatically; no manual edit before Archive. Unset defaults to `production`, so sandbox tokens are rejected and the stored device row can be removed if this secret is omitted. One function deployment sends to **one** environment at a time, even when the `.p8` key permits both. |
 | `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` | The Android app's `google-services.json` (Firebase console > Project settings > Your apps > the Android app): `client.client_info.mobilesdk_app_id`, `project_info.project_id`, `client.api_key[0].current_key`, `project_info.project_number`. These are app build values (`local.properties`), not function secrets. |
 
@@ -618,6 +653,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | No email arrives at all | The built-in mail service only delivers to members of your Supabase organization | Use an address of a team member for testing, or set up custom SMTP. |
 | Android Google sign-in fails, Logcat shows `[28444] Developer console is not set up correctly` or `[10]` | The Android OAuth client is missing or its package name / SHA-1 does not match the installed build, or `GOOGLE_WEB_CLIENT_ID` holds the Android client ID instead of the Web one | Create the Android client with the SHA-1 of the key that signed this build (section 3.1) and use the **Web** client ID in `local.properties`. Changes can take a few minutes to propagate. |
 | Google sign-in on Android opens the browser instead of the bottom sheet | `GOOGLE_WEB_CLIENT_ID` is empty, the device has no Google Play services, or no Google account could be used | Expected fallback. Set the client ID and rebuild; on emulators use a "Google Play" system image signed in with a Google account. |
+| Apple native sheet stalls after password entry; logs show `AKAuthenticationError -7003` and `AuthorizationError 1001` | Apple did not issue a credential. The built bundle ID may not be enabled for Sign in with Apple on the signing team, the installed profile may be stale/missing the capability, or Apple may not yet have propagated a recent change. `1001` can be a system cancellation, not necessarily a user action. | Match `AKClientBundleID` to the **exact** App ID in the Apple Developer portal, then check the signed app and provisioning profile as in §3.2. Fix/refresh the App ID and profile rather than changing Supabase or the user's password. With a Simulator-only build, signing and Apple-service acceptance cannot be proven. |
 | Native sign-in fails with `Unacceptable audience in id_token` (Logs > Auth) | The client ID that issued the token is not in the provider's **Client IDs** list | Add the Web and iOS client IDs (Google) or the bundle ID (Apple) as described in section 3. |
 | Native sign-in fails with `Nonces mismatch` | "Skip nonce checks" was combined with a token without nonce, or a stale build | Keep "Skip nonce checks" off and rebuild; the app always hashes the nonce correctly. |
 
