@@ -1,8 +1,12 @@
 // Copyright MetoChat contributors.
 TEAM_ID=
 
+// Explicit Apple App ID. Do not append the team ID: TEAM_ID is for signing, not part of
+// the bundle identifier. Local.xcconfig can override this without changing the signing
+// team or the App Group entitlement.
+METO_IOS_BUNDLE_ID=com.metoly.metochat
 PRODUCT_NAME=MetoChat
-PRODUCT_BUNDLE_IDENTIFIER=com.metoly.metochat.MetoChat$(TEAM_ID)
+PRODUCT_BUNDLE_IDENTIFIER=$(METO_IOS_BUNDLE_ID)
 
 CURRENT_PROJECT_VERSION=1
 MARKETING_VERSION=1.0
@@ -15,7 +19,7 @@ GOOGLE_IOS_CLIENT_ID_PREFIX=
 GOOGLE_IOS_CLIENT_ID=$(GOOGLE_IOS_CLIENT_ID_PREFIX).apps.googleusercontent.com
 GOOGLE_IOS_URL_SCHEME=com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
 
-// Apple: YES shows the "Sign in with Apple" button, which needs the entitlement below.
+// Apple: YES permits the native sheet only when METO_APPLE_CAPABILITIES is also YES.
 METO_NATIVE_APPLE_SIGN_IN=NO
 
 // Apple capabilities this build is signed with: "Sign in with Apple" and "Push Notifications"
@@ -27,13 +31,17 @@ METO_NATIVE_APPLE_SIGN_IN=NO
 // By default the capabilities follow the sign-in flag above; set NO / YES to decide on their own —
 // YES is what enables iOS push notifications.
 METO_APPLE_CAPABILITIES=$(METO_NATIVE_APPLE_SIGN_IN)
+// Debug signs the APNs sandbox entitlement; the iosApp Release target selects the matching
+// production file via METO_ENTITLEMENTS_RELEASE_*. Both preserve the app's Keychain/App Group IDs.
 METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
 METO_ENTITLEMENTS_NO=Configuration/MetoChatShare.entitlements
+METO_ENTITLEMENTS_RELEASE_YES=Configuration/MetoChatProduction.entitlements
+METO_ENTITLEMENTS_RELEASE_NO=Configuration/MetoChatShare.entitlements
 CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
 
-// The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
-// Xcode debug build talks to. TestFlight and App Store builds talk to the production gateway:
-// change that value to `production` before archiving, and set the function secret
-// APNS_ENVIRONMENT to match (supabase/README.md §5.1).
+// Debug signs `aps-environment = development` (APNs sandbox). The iosApp Release target
+// signs `MetoChatProduction.entitlements` (APNs production) for TestFlight/App Store Connect.
+// Set the server's APNS_ENVIRONMENT to sandbox or production to match the signed build.
+// The same .p8 key can authenticate both gateways; tokens cannot cross between them.
 
 #include? "Local.xcconfig"

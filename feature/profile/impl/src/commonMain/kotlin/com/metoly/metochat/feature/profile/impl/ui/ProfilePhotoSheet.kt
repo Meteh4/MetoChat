@@ -18,7 +18,6 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_photo_choose
@@ -57,7 +56,7 @@ internal fun ProfilePhotoSheet(onAction: (ProfileAction) -> Unit) {
                 title = stringResource(Res.string.profile_photo_choose),
                 onClick = { onAction(ProfileAction.ChoosePhotoClicked) },
                 icon = MetoIcons.PhotoLibrary,
-                tint = MetoSettingColors.Storage,
+                tint = ProfileSectionColors.Account,
             )
             MetoSettingTile(
                 title = stringResource(Res.string.profile_photo_remove),

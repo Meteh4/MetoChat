@@ -84,6 +84,22 @@ private fun MetoSettingTilePreviewContent(modifier: Modifier = Modifier) {
                     role = Role.RadioButton,
                 )
             }
+            MetoSettingTile(
+                title = "Storage preference",
+                onClick = { choice = 2 },
+                icon = MetoIcons.Storage,
+                tint = MetoSettingColors.Storage,
+                selected = choice == 2,
+                selectedColor = MetoSettingColors.Storage,
+                role = Role.RadioButton,
+                trailing = {
+                    MetoRadioButton(
+                        selected = choice == 2,
+                        onClick = null,
+                        colors = MetoRadioButtonDefaults.colors(selectedColor = MetoSettingColors.Storage),
+                    )
+                },
+            )
         }
     }
 }

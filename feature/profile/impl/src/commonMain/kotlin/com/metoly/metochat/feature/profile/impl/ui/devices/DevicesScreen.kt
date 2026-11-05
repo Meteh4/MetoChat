@@ -62,7 +62,6 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -114,6 +113,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overvi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_hint
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_count
 import com.metoly.metochat.feature.profile.impl.resources.storage_back
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -258,6 +258,7 @@ private fun NoDevices(modifier: Modifier = Modifier) {
             icon = MetoIcons.Devices,
             title = stringResource(Res.string.profile_devices_empty_title),
             body = stringResource(Res.string.profile_devices_empty_body),
+            tint = ProfileSectionColors.Security,
         )
     }
 }
@@ -375,7 +376,7 @@ private fun DevicesList(
 /** A summary of the returned session list, including sessions marked inactive. */
 @Composable
 private fun DevicesOverview(count: Int) {
-    val tint = MetoSettingColors.Sessions
+    val tint = ProfileSectionColors.Security
     MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = tint.copy(alpha = 0.07f)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
@@ -490,7 +491,7 @@ private fun DeviceTile(
     isRevoking: Boolean = false,
 ) {
     val displayName = device.displayName()
-    val tint = MetoSettingColors.Sessions
+    val tint = ProfileSectionColors.Security
     MetoGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         tint = tint.copy(alpha = if (device.isCurrent) 0.08f else 0.035f),
@@ -559,13 +560,13 @@ private fun CurrentDeviceBadge() {
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = BADGE_FILL_ALPHA))
+            .background(ProfileSectionColors.Security.copy(alpha = BADGE_FILL_ALPHA))
             .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
     ) {
         Text(
             text = stringResource(Res.string.profile_devices_current_badge),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security),
         )
     }
 }

@@ -3,11 +3,14 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.map
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoError
 import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -20,9 +23,9 @@ import kotlinx.coroutines.withContext
  * Decrypts an [MessageContent.Encrypted] message into plaintext [MessageContent.Text].
  *
  * Runs off the main thread ([dispatcher]): opening a message is ECDH + HKDF + AES-GCM.
- * Returns [MessageError.DecryptionFailed] when the ciphertext is corrupt, was sealed for another
- * device, or this device has no identity key yet, and [MessageError.KeyUntrusted] when the sender's
- * device key is not the one the conversation is pinned to.
+ * Returns [MessageError.KeyUnavailable] while trusted participants, a peer pin, or the local
+ * identity are unavailable; [MessageError.KeyUntrusted] for an incompatible sender key or role;
+ * and [MessageError.DecryptionFailed] for ciphertext this device cannot open or authenticate.
  */
 public class DecryptMessageUseCase(
     private val crypto: CryptoPlatform,
@@ -30,17 +33,33 @@ public class DecryptMessageUseCase(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
+    /** Only local, trust-scoped facts; no remote key lookup and no private key leaves crypto. */
+    public suspend fun openingKeyState(conversationId: ConversationId): OpeningKeyState {
+        val participants = repository.directMessageParticipants(conversationId)
+        return OpeningKeyState(
+            localIdentityKeyId = crypto.identityOrNull()?.keyId,
+            pinnedPeerKey = repository.pinnedPeerKeyForOpening(conversationId),
+            isPinUntrusted = repository.isPeerKeyUntrusted(conversationId),
+            localAccountId = participants?.self?.value,
+            peerAccountId = participants?.peer?.value,
+        )
+    }
+
     /**
      * Decrypts [messageId] when it carries E2EE ciphertext; returns the stored content unchanged
      * when it is not encrypted.
      */
-    public suspend operator fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> {
+    public suspend operator fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> =
+        openWithReply(messageId).map { it.content }
+
+    /** Opens the same payload together with its authenticated, optional reply snapshot. */
+    public suspend fun openWithReply(messageId: MessageId): AppResult<SealedContent.Opened.Content, MessageError> {
         val stored = repository.storedMessage(messageId)
             ?: return AppResult.Failure(MessageError.MessageNotFound)
 
         val content = stored.content
         if (content !is MessageContent.Encrypted) {
-            return AppResult.Success(content)
+            return AppResult.Success(SealedContent.Opened.Content(content))
         }
 
         // Group ciphertext (ADR 0057) carries its epoch and signature; it is opened with the
@@ -48,14 +67,31 @@ public class DecryptMessageUseCase(
         // markers is not a group message, and a group message is never opened by the direct path.
         val groupEpoch = content.groupEpoch
         if (groupEpoch != null) {
-            val opened = runCatching { repository.openGroupContent(stored) }.getOrNull()
+            val opened = runCatching { repository.openGroupMessage(stored) }.getOrNull()
                 ?: return AppResult.Failure(MessageError.DecryptionFailed)
             return AppResult.Success(opened)
         }
 
-        // The keys this conversation is pinned to: a message sealed by any other key is refused
-        // with KeyUntrusted instead of being displayed as the peer's text (ADR 0048).
-        val peerKeys = runCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
+        // `sender_id` comes from the server; the conversation's participants come from local
+        // account/conversation state. A relabelled self-copy must never become a peer message, nor
+        // may a peer ciphertext be shown as our own. If the peer/account cannot be resolved, show
+        // no plaintext rather than trusting a server-authored row label (ADR 0048 §2.3.1).
+        val participants = suspendRunCatching { repository.directMessageParticipants(stored.conversationId) }
+            .getOrNull() ?: return AppResult.Failure(MessageError.KeyUnavailable)
+        if (participants.self == participants.peer) return AppResult.Failure(MessageError.KeyUntrusted)
+        val expectedSelfCopy = when (stored.senderId) {
+            participants.self -> true
+            participants.peer -> false
+            else -> return AppResult.Failure(MessageError.KeyUntrusted)
+        }
+
+        // No pin (or a failed lookup) is an empty allowed-key list, never an unrestricted sender.
+        // Own copies remain readable, but only when the locally resolved sender really is us.
+        val peerKeys = suspendRunCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
+        if (!expectedSelfCopy && peerKeys.isEmpty()) {
+            val untrusted = suspendRunCatching { repository.isPeerKeyUntrusted(stored.conversationId) }.getOrDefault(false)
+            return AppResult.Failure(if (untrusted) MessageError.KeyUntrusted else MessageError.KeyUnavailable)
+        }
 
         val plaintext = withContext(dispatcher) {
             runCatching {
@@ -66,6 +102,7 @@ public class DecryptMessageUseCase(
                         senderKeyId = content.senderKeyId,
                     ),
                     expectedSenderKeys = peerKeys,
+                    expectedSelfCopy = expectedSelfCopy,
                 )
             }
         }
@@ -83,8 +120,10 @@ public class DecryptMessageUseCase(
                 // A sealed message carries the whole content (text, caption, location, sticker) in
                 // a versioned envelope; a payload without it is raw text from an earlier build.
                 when (val opened = SealedContent.open(bytes, context)) {
-                    is SealedContent.Opened.Content -> AppResult.Success(opened.content)
-                    is SealedContent.Opened.RawText -> AppResult.Success(MessageContent.Text(opened.text))
+                    is SealedContent.Opened.Content -> AppResult.Success(opened)
+                    is SealedContent.Opened.RawText -> AppResult.Success(
+                        SealedContent.Opened.Content(MessageContent.Text(opened.text)),
+                    )
                     is SealedContent.Opened.Refused -> AppResult.Failure(MessageError.DecryptionFailed)
                 }
             },
@@ -97,8 +136,8 @@ public class DecryptMessageUseCase(
 private fun Throwable.toMessageError(): MessageError = when ((this as? CryptoException)?.error) {
     CryptoError.DecryptionFailed,
     CryptoError.SessionMissing,
-    CryptoError.KeyNotFound,
     -> MessageError.DecryptionFailed
+    CryptoError.KeyNotFound -> MessageError.KeyUnavailable
     CryptoError.KeyUntrusted -> MessageError.KeyUntrusted
     CryptoError.EncryptionFailed,
     is CryptoError.Unexpected,

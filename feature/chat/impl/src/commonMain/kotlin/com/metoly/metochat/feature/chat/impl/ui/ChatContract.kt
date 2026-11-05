@@ -98,15 +98,18 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
  *
  * @property safetyNumber the number of this device and the peer's device; both people see the same
  *   one, which is what makes reading it out to each other mean something.
- * @property isVerified the user compared the numbers and the peer's device is no longer merely
- *   trusted on first use.
- * @property isDialogVisible the comparison dialog is open.
- * @property isMismatch what the user entered was not this chat's number.
- * @property canScanSafetyNumber this platform can read the other phone's code with the camera, so
- *   the dialog offers to scan instead of asking for thirty-two characters typed by hand.
+ * @property isVerified a local record that the user reported comparing this exact pair of keys,
+ *   or scanned the other person's matching number; it is not proof of real-world identity.
+ * @property isRejected the user reported this number as a mismatch; sending stays blocked.
+ * @property isPeerIdentified the account shown in the chat still matches the pinned peer account.
+ * @property isDialogVisible the optional security details are open.
+ * @property isMismatch a reported number mismatch or an unreadable/rejected trust record.
+ * @property isKeyChangeMismatch the new number did not match, or the candidate changed again.
+ * @property canScanSafetyNumber this platform can read the other phone's code with the camera;
+ *   optional details can scan it, and exceptional key checks can avoid typing the full number.
  * @property changedSafetyNumber the number of a key the directory now publishes for the peer, when
- *   it is not the pinned one: the peer reinstalled, and the chat stays sealed until the user reads
- *   the new number to them and accepts it (ADR 0048 §2.2). `null` while the pin is current.
+ *   it is not the pinned one: a reinstall, restore or directory substitution may have occurred.
+ *   The pin stays in place until the user compares the new number independently. `null` when current.
  * @property isKeyChangeDialogVisible the "safety number changed" dialog is open.
  */
 @Immutable
@@ -114,12 +117,25 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 internal data class ChatSecurityUi(
     val safetyNumber: String,
     val isVerified: Boolean = false,
+    val isRejected: Boolean = false,
+    val isPeerIdentified: Boolean = false,
     val isDialogVisible: Boolean = false,
     val isMismatch: Boolean = false,
+    val isKeyChangeMismatch: Boolean = false,
     val changedSafetyNumber: String? = null,
     val isKeyChangeDialogVisible: Boolean = false,
     val canScanSafetyNumber: Boolean = false,
 )
+
+/** Only actual security exceptions interrupt an otherwise encrypted chat. */
+internal enum class ChatSecurityAttention { KeyChanged, NumberRejected, PeerMismatch }
+
+internal fun ChatSecurityUi.attention(): ChatSecurityAttention? = when {
+    changedSafetyNumber != null -> ChatSecurityAttention.KeyChanged
+    isRejected || isMismatch || isKeyChangeMismatch -> ChatSecurityAttention.NumberRejected
+    !isPeerIdentified -> ChatSecurityAttention.PeerMismatch
+    else -> null
+}
 
 /**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
@@ -470,16 +486,19 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissSecurityDialog : ChatAction
 
-    /** The number the user read off the peer's screen; trusted when it matches. */
+    data object ReportSafetyNumberMismatch : ChatAction
+
+    /** Explicit local attestation after comparing the shown number outside this chat. */
+    @Serializable
+    data class RecordManualComparison(val shownSafetyNumber: String) : ChatAction
+
+    /** The number from the peer's screen: a scan, or typed only after a reported mismatch. */
     @Serializable
     data class VerifySafetyNumber(val entered: String) : ChatAction
 
-    /**
-     * The peer published a new key (a reinstall on their side) and the user read the new safety
-     * number off their screen: pin it, and open the rows that were sealed against the old one.
-     */
+    /** The peer's number and the exact candidate number displayed when comparison began. */
     @Serializable
-    data object AcceptPeerKeyChange : ChatAction
+    data class AcceptPeerKeyChange(val entered: String, val shownSafetyNumber: String) : ChatAction
 
     /** Leaves the pin as it is: the chat stays sealed until the change is accepted. */
     @Serializable
@@ -495,6 +514,8 @@ internal sealed interface ChatAction {
         val title: String,
         val subtitle: String,
         val cancelLabel: String,
+        /** The candidate displayed when scanning started; `null` for the current pin. */
+        val changedKeyNumber: String? = null,
     ) : ChatAction
 
     /** Silences notifications of this chat for [duration]. */
@@ -562,9 +583,13 @@ internal sealed interface ChatEffect {
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
 
-    /** E2EE: at least one ciphertext in this chat could not be decrypted. */
+    /** The first peer key is not ready: keep the draft, then retry without a QR prompt. */
     @Serializable
-    data object ShowDecryptionError : ChatEffect
+    data object EncryptionKeyPending : ChatEffect
+
+    /** E2EE: one aggregate explanation for ciphertext this device could not open. */
+    @Serializable
+    data class ShowDecryptionError(val reason: MessageError) : ChatEffect
 
     /** E2EE: the sender's device key is not yet trusted. */
     @Serializable
@@ -572,7 +597,8 @@ internal sealed interface ChatEffect {
 
     /**
      * E2EE: the camera could not be used to read the peer's safety number — no permission, no
-     * camera, or no scanner on this platform. The comparison can still be typed.
+     * camera, or no scanner on this platform. First-contact comparison can be recorded manually;
+     * after an explicit mismatch or key change the peer's complete number can still be typed.
      */
     @Serializable
     data object SafetyNumberScanUnavailable : ChatEffect

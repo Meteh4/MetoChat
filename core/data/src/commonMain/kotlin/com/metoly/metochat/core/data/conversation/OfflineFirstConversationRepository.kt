@@ -182,6 +182,7 @@ internal class OfflineFirstConversationRepository(
                 pagers[userId]
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
                         // Written out instead of `toResult`: opening a sealed preview suspends, and
                         // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
@@ -305,30 +306,36 @@ internal class OfflineFirstConversationRepository(
                     }
             }
         }
-        combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
-            .collect { (row, isMissing) ->
-                when {
-                    row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
-                    isMissing -> send(AppResult.Success(null))
-                    // Unknown yet: nothing stored and not fetched.
-                    else -> Unit
-                }
+        combine(conversations.observe(id.value), missing, e2ee.observeReadiness(id)) { row, isMissing, _ ->
+            row to isMissing
+        }.collect { (row, isMissing) ->
+            when {
+                row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
+                isMissing -> send(AppResult.Success(null))
+                // Unknown yet: nothing stored and not fetched.
+                else -> Unit
             }
+        }
     }.distinctUntilChanged()
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
         suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
             onSuccess = { id ->
                 val conversationId = ConversationId(id)
-                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited, so a
-                // message sent the instant the chat opens is already sealed; the peer key is pinned
-                // in the background (it needs the network), and the next send retries when that
-                // failed — the chat never falls back to plaintext. A conversation that already has
+                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
+                // must persist before we let the composer open: a failed write is not a plaintext
+                // fallback. The peer key is pinned in the background when available; its first
+                // use can seal messages without a QR scan, but stays visibly unverified. Existing
                 // history is not converted, which keeps legacy chats exactly as they were.
-                suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
+                val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
                     .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
-                pinPeerKey(conversationId)
-                AppResult.Success(conversationId)
+                if (designation.isFailure) {
+                    // Do not hand a newly created chat to the composer as a plaintext fallback.
+                    AppResult.Failure(ConversationError.Unknown)
+                } else {
+                    pinPeerKey(conversationId)
+                    AppResult.Success(conversationId)
+                }
             },
             onFailure = { error ->
                 log.w(error) { "Creating a direct conversation failed" }

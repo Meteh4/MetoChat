@@ -121,6 +121,7 @@ internal class SupabaseMessageRemoteDataSource(
                     put("p_nonce", request.nonce)
                     put("p_sender_key_id", request.senderKeyId)
                     put("p_kind", request.kind)
+                    put("p_reply_to_id", request.replyToId)
                 },
             )
             .decodeAs<JsonElement>()
@@ -144,6 +145,7 @@ internal class SupabaseMessageRemoteDataSource(
                     put("p_signature", request.signature)
                     put("p_epoch", request.epoch)
                     put("p_kind", request.kind)
+                    put("p_reply_to_id", request.replyToId)
                 },
             )
             .decodeAs<JsonElement>()

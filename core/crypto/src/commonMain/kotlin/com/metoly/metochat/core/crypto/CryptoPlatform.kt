@@ -31,10 +31,10 @@ import kotlinx.serialization.serializer
  *    key = HKDF-SHA256(ss₁ ‖ ss₂, salt = iv, info = "MetoChat E2EE v1 message")
  *    ```
  *
- *    The ephemeral key pair is used for exactly one message and then dropped, so someone who later
- *    steals the **sender's** identity key still cannot open a message that was already sent: `ss₂`
- *    needs the ephemeral private half, which no longer exists. The static term is what makes the
- *    message *authenticated* — only the holder of the claimed identity key can compute `ss₁`.
+ *    The ephemeral pair is used for one message and dropped. A later thief of the sender's key
+ *    cannot recompute `ss₂` for the *recipient payload*, but can open the stored **self-copy** with
+ *    that same stolen key (below): the complete message is **not** forward secret. The static term
+ *    authenticates the header *to its key*, not to the human behind an unverified directory key.
  *
  * 3. **Opening a message** mirrors it: the ephemeral and sender public keys travel inside the
  *    ciphertext header, and the receiver recomputes the same secret with its own identity key.
@@ -54,11 +54,11 @@ import kotlinx.serialization.serializer
  *    may describe the conversation as forward secret. ADR 0048 §2.1 records the trade-off and the
  *    alternative that was rejected.
  *
- * 5. **Authenticity is enforced by the caller's pin.** [decryptSession] takes the peer key(s) that
- *    the conversation is pinned to and refuses a message whose sender key is not one of them
- *    ([CryptoError.KeyUntrusted]); a server that swaps in a key of its own cannot make the client
- *    display attacker-chosen plaintext as the peer's message. The first key a conversation sees is
- *    trusted on first use (TOFU) and shown as unverified until the safety number is compared.
+ * 5. **Authenticity depends on the caller's pin.** [decryptSession] refuses a peer message whose
+ *    sender key is not pinned ([CryptoError.KeyUntrusted]), even when the allowed-key list is empty.
+ *    The first key comes from the server directory (TOFU), however: pinning detects later changes,
+ *    not a substitution at first contact. Until users compare the safety number independently, the
+ *    encrypted chat is unverified and the server could have supplied the wrong first key.
  *
  * The wire format of one [EncryptedMessage]:
  *
@@ -89,8 +89,17 @@ public class CryptoPlatform(
     @Volatile
     private var cachedIdentity: DeviceIdentity? = null
 
+    /** Versioned, peer-scoped verification records; legacy unscoped numbers are never trusted. */
     @Volatile
     private var trustedFingerprints: Set<String> = emptySet()
+
+    /** Explicit mismatches persist alongside verified keys; a failed write still blocks this process. */
+    @Volatile
+    private var rejectedFingerprints: Set<String> = emptySet()
+
+    /** A damaged trust record must never turn a previously rejected key into a first-contact key. */
+    @Volatile
+    private var trustStoreHealthy: Boolean = false
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -114,15 +123,24 @@ public class CryptoPlatform(
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), fresh))
         }
 
-        // An unreadable trust list is *not* an error: trust is user state, and a damaged value must
-        // degrade to "nothing verified yet" rather than to "everything trusted".
-        trustedFingerprints = keyStore.read(TRUSTED_KEY)
-            ?.let { value -> runCatching { json.decodeFromString(TRUSTED_LIST, value) }.getOrNull() }
-            .orEmpty()
-            .toSet()
-
+        loadTrustRecords()
         cachedIdentity = identity
         identity
+    }
+
+    /** Load trust on both normal sign-in and key import, never treating a damaged record as TOFU. */
+    private suspend fun loadTrustRecords() {
+        // An unreadable trust list may contain an explicit rejection. Keep the identity readable,
+        // but block sends until a comparison repairs the record.
+        val rawTrust = keyStore.read(TRUSTED_KEY)
+        val records = rawTrust?.let { value -> runCatching { json.decodeFromString(TRUSTED_LIST, value) }.getOrNull() }
+        trustStoreHealthy = rawTrust == null || records != null
+        // Unscoped old numbers are not verification; a malformed store must not look like TOFU.
+        trustedFingerprints = records.orEmpty().filter { it.startsWith(TRUST_RECORD_PREFIX) }.toSet()
+        rejectedFingerprints = records.orEmpty()
+            .filter { it.startsWith(REJECTED_RECORD_PREFIX + TRUST_RECORD_PREFIX) }
+            .map { it.removePrefix(REJECTED_RECORD_PREFIX) }
+            .toSet()
     }
 
     /**
@@ -133,6 +151,8 @@ public class CryptoPlatform(
         identityMutex.withLock {
             cachedIdentity = null
             trustedFingerprints = emptySet()
+            rejectedFingerprints = emptySet()
+            trustStoreHealthy = false
             keyStore.delete(IDENTITY_KEY)
             keyStore.delete(TRUSTED_KEY)
         }
@@ -211,12 +231,21 @@ public class CryptoPlatform(
     /**
      * Opens [ciphertext], which [encryptSession] on the sender's device produced.
      *
-     * [expectedSenderKeys] are the peer keys the conversation is pinned to (Base64). When it is
-     * `null` nothing is checked (first contact); when it is a non-empty list and the message was
-     * sealed by any other key, the message is refused with [CryptoError.KeyUntrusted] — that is the
-     * check that stops a server from substituting a key of its own.
+     * [expectedSenderKeys] are the peer keys the conversation is pinned to (Base64). `null` opts
+     * out of peer authentication for non-chat uses (e.g. an independently checked device-link
+     * envelope); an empty list fails closed for peer messages while the pin cannot be fetched.
+     * A different sender key is refused with [CryptoError.KeyUntrusted]. [expectedSelfCopy] binds
+     * the authenticated header key to the row's locally resolved sender role: `true` requires this
+     * device's key; `false` requires the peer's. Chat readers must set it so the server cannot
+     * relabel a self-copy as a peer message (or vice versa). `null` is for non-chat envelopes that
+     * have their own independent sender authentication. Pinning alone only detects a substitution
+     * *after* the initial directory answer, not one made at first contact.
      */
-    public fun decryptSession(ciphertext: EncryptedMessage, expectedSenderKeys: List<String>? = null): ByteArray {
+    public fun decryptSession(
+        ciphertext: EncryptedMessage,
+        expectedSenderKeys: List<String>? = null,
+        expectedSelfCopy: Boolean? = null,
+    ): ByteArray {
         val identity = cachedIdentity ?: throw CryptoException(CryptoError.KeyNotFound)
 
         val opened = try {
@@ -230,7 +259,10 @@ public class CryptoPlatform(
             // A message this device sealed itself is not "somebody else's key": the sender reads
             // its own copy, so the pin of the conversation does not apply to it.
             val mine = publicKeyOf(identity).contentEquals(senderPublic)
-            if (!mine && expectedSenderKeys != null && expectedSenderKeys.isNotEmpty() &&
+            if (expectedSelfCopy != null && mine != expectedSelfCopy) {
+                throw CryptoException(CryptoError.KeyUntrusted)
+            }
+            if (!mine && expectedSenderKeys != null &&
                 expectedSenderKeys.none { expected -> isSameKey(expected, senderPublic) }
             ) {
                 throw CryptoException(CryptoError.KeyUntrusted)
@@ -276,30 +308,42 @@ public class CryptoPlatform(
     }
 
     /**
-     * The trust state of [deviceFingerprint]: [TrustDecision.Trusted] after the user compared its
-     * safety number (or for this very device), [TrustDecision.Untrusted] for an empty fingerprint,
-     * [TrustDecision.Unknown] otherwise — trust on first use.
+     * [TrustDecision.Trusted] only for the peer account and safety number the user compared;
+     * [TrustDecision.Unknown] for a first contact or another account; [TrustDecision.Untrusted]
+     * for an explicit rejection or unreadable trust store. Even this device's own key id is not
+     * proof of another person's identity. Unscoped records from older clients are ignored.
      */
     public fun trustDevice(deviceFingerprint: DeviceFingerprint): TrustDecision = when {
         deviceFingerprint.fingerprint.isBlank() -> TrustDecision.Untrusted
-        deviceFingerprint.fingerprint in trustedFingerprints -> TrustDecision.Trusted
-        deviceFingerprint.fingerprint == cachedIdentity?.keyId -> TrustDecision.Trusted
+        deviceFingerprint.userId.value.isBlank() -> TrustDecision.Unknown
+        !trustStoreHealthy -> TrustDecision.Untrusted
+        verificationRecord(deviceFingerprint) in rejectedFingerprints -> TrustDecision.Untrusted
+        verificationRecord(deviceFingerprint) in trustedFingerprints -> TrustDecision.Trusted
         else -> TrustDecision.Unknown
     }
 
-    /** Records (or clears) the user's verification of [deviceFingerprint]. */
+    /** Verifies a peer key, or durably blocks a key whose safety number was rejected. */
     public suspend fun setDeviceTrusted(deviceFingerprint: DeviceFingerprint, trusted: Boolean) {
-        if (deviceFingerprint.fingerprint.isBlank()) return
+        if (deviceFingerprint.fingerprint.isBlank() || deviceFingerprint.userId.value.isBlank()) return
         identityMutex.withLock {
-            val updated = if (trusted) {
-                trustedFingerprints + deviceFingerprint.fingerprint
-            } else {
-                trustedFingerprints - deviceFingerprint.fingerprint
-            }
-            trustedFingerprints = updated
-            keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, updated.toList()))
+            val record = verificationRecord(deviceFingerprint)
+            // Stop using a disproved key even if storage fails; a successful write persists the
+            // refusal across restarts. One atomic record stores both decisions, never a partial
+            // revoke that could turn an explicit mismatch into an acceptable first-use pin.
+            if (!trusted) rejectedFingerprints = rejectedFingerprints + record
+            val updatedTrusted = if (trusted) trustedFingerprints + record else trustedFingerprints - record
+            val updatedRejected = if (trusted) rejectedFingerprints - record else rejectedFingerprints + record
+            val records = updatedTrusted + updatedRejected.map { REJECTED_RECORD_PREFIX + it }
+            keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, records.toList()))
+            trustedFingerprints = updatedTrusted
+            rejectedFingerprints = updatedRejected
+            trustStoreHealthy = true
         }
     }
+
+    /** Length-prefixing the account id avoids ambiguity; the safety number already binds both keys. */
+    private fun verificationRecord(fingerprint: DeviceFingerprint): String =
+        "$TRUST_RECORD_PREFIX${fingerprint.userId.value.length}:${fingerprint.userId.value}:${fingerprint.fingerprint}"
 
     /**
      * The safety number of *this* device and [peerPublicKey]: SHA-256 over both raw keys, 32
@@ -324,6 +368,18 @@ public class CryptoPlatform(
             Bytes.concat(Bytes.lengthPrefixed(first), Bytes.lengthPrefixed(second)),
         )
         return Bytes.hex(digest).uppercase().take(SAFETY_NUMBER_LENGTH)
+    }
+
+    /**
+     * A directory key must be a usable P-256 point, not just decodable Base64. A local ECDH
+     * agreement checks the point before it can become a TOFU or user-approved pin; this does not
+     * establish who controls that key (only an independent safety-number comparison can do that).
+     */
+    public fun isUsablePeerPublicKey(peerPublicKey: String): Boolean {
+        val identity = identityOrNull() ?: return false
+        val bytes = Bytes.decodeOrNull(peerPublicKey) ?: return false
+        if (bytes.size != 65 || bytes[0] != 0x04.toByte()) return false
+        return runCatching { CryptoPrimitives.sharedSecret(privateKeyOf(identity), bytes) }.isSuccess
     }
 
     /**
@@ -389,6 +445,7 @@ public class CryptoPlatform(
             createdAt = decoded.createdAt,
         )
         identityMutex.withLock {
+            loadTrustRecords()
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), identity))
             cachedIdentity = identity
         }
@@ -621,6 +678,8 @@ public class CryptoPlatform(
     private companion object {
         const val IDENTITY_KEY = "e2ee_identity"
         const val TRUSTED_KEY = "e2ee_trusted_devices"
+        const val TRUST_RECORD_PREFIX = "v2:"
+        const val REJECTED_RECORD_PREFIX = "rejected:"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"
         const val BACKUP_INFO = "MetoChat E2EE v1 key backup"
         const val SELF_INFO = "MetoChat E2EE v1 self copy"

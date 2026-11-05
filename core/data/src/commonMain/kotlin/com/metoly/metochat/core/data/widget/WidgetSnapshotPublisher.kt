@@ -6,6 +6,8 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.conversation.toDomain
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -14,6 +16,7 @@ import com.metoly.metochat.core.domain.notification.repository.NotificationRepos
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetContract
@@ -22,19 +25,20 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -48,15 +52,17 @@ import kotlinx.serialization.json.Json
  * - **Signed out** → writes an explicit `signedIn = false` snapshot and deletes every cached
  *   avatar. A missing file is NOT the same state: an app that was never opened must not show "open
  *   the app to sign in" before it has ever had a chance to publish anything.
- * - **Loading / password recovery / owner mismatch** → emits nothing, so a cold start or an
- *   account switch never wipes the last good snapshot (R-OFF-6).
+ * - **Loading / password recovery** → emits nothing while the session is being resolved.
+ * - **Signed in but owner mismatch** → clears the previous account's snapshot and avatars
+ *   immediately; never expose its chat names or messages to the new account.
  * - **Signed in with owned data** → publishes. Preferences start with their defaults so a
- *   repository whose owner is not ready yet can never leave `combine` waiting forever (K1).
+ *   repository whose owner is not ready yet can never leave `combine` waiting forever (K1);
+ *   defaults NEVER authorise message text: a fresh server confirmation is required at publish.
  *
  * A failed write is retried with a short backoff instead of being forgotten until the next chat
  * change; [WidgetReloader] asks the OS to redraw only after the files were written successfully.
  */
-@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class WidgetSnapshotPublisher(
     private val dataSources: WidgetDataSources,
     private val notifications: NotificationRepository,
@@ -69,6 +75,9 @@ internal class WidgetSnapshotPublisher(
     private val ioDispatcher: CoroutineDispatcher,
     private val clock: Clock,
     applicationScope: CoroutineScope,
+    private val previews: WidgetPreviewOpener = WidgetPreviewOpener.None,
+    /** Connectivity invalidates stale opened snapshots and retries when the server returns. */
+    private val network: NetworkMonitor? = null,
 ) {
 
     private val log = Logger.withTag("WidgetSnapshotPublisher")
@@ -76,7 +85,11 @@ internal class WidgetSnapshotPublisher(
 
     init {
         widgetInput()
-            .debounce(WRITE_DEBOUNCE_MILLIS)
+            .transformLatest { input ->
+                // Never debounce revocation of a snapshot owned by a different account.
+                if (input is WidgetInput.Data) delay(WRITE_DEBOUNCE_MILLIS)
+                emit(input)
+            }
             .distinctUntilChanged()
             .onEach { input -> publishWithRetry(input) }
             .launchIn(applicationScope)
@@ -87,38 +100,95 @@ internal class WidgetSnapshotPublisher(
         repeat(MAX_ATTEMPTS) { attempt ->
             suspendRunCatching { write(input) }.onSuccess { return }
                 .onFailure { error -> log.w(error) { "Publishing the widget snapshot failed" } }
-            if (attempt < MAX_ATTEMPTS - 1) delay(RETRY_BACKOFF_MILLIS * (attempt + 1))
+            if (!isCurrent(input)) return
+            if (attempt < MAX_ATTEMPTS - 1) {
+                // A failed old-account write must not hold up erasing its snapshot for the whole
+                // backoff. End the wait immediately when the signed-in identity/owner changes.
+                withTimeoutOrNull(RETRY_BACKOFF_MILLIS * (attempt + 1)) {
+                    combine(sessions.authState, owner.userId) { state, ownerId ->
+                        !isCurrent(input, state, ownerId)
+                    }.first { it }
+                }
+            }
         }
     }
 
-    private suspend fun write(input: WidgetInput) = when (input) {
-        WidgetInput.SignedOut -> {
-            avatars.clear()
-            sink.publishSignedOut(signedOutJson)
-        }
-        is WidgetInput.Data -> {
-            val draft = withContext(ioDispatcher) {
-                buildWidgetDraft(
-                    viewerId = input.viewerId,
-                    conversations = input.conversations,
-                    messages = input.messages,
-                    showPreviews = input.showPreviews,
-                    darkTheme = input.darkTheme,
-                    nowEpochMillis = clock.now().toEpochMilliseconds(),
-                )
+    private suspend fun write(input: WidgetInput) {
+        if (!isCurrent(input)) return
+        when (input) {
+            WidgetInput.SignedOut -> {
+                avatars.clear()
+                if (!isCurrent(input)) return
+                sink.publishSignedOut(signedOutJson)
             }
-            // Standard Base64 text keeps the platform sinks to plain-text file writes; the native
-            // widgets decode the bytes into bitmaps (ADR 0049 §3).
-            val avatarFiles = avatars.load(draft.avatarRefs)
-            val json = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot)
-            sink.publish(json, avatarFiles)
+            is WidgetInput.Data -> {
+                // An in-memory default is NOT a confirmed privacy choice. Ask the server afresh
+                // before opening E2EE for a home-screen surface; offline/errors publish generic
+                // wording, overwriting any previously opened snapshot instead of retaining it.
+                val allowed = input.isOnline && input.showPreviews && suspendRunCatching {
+                    notifications.confirmedPreferences()?.previewEnabled == true
+                }.getOrDefault(false)
+                if (!isCurrent(input)) return
+                val draft = withContext(ioDispatcher) {
+                    val chatTexts = mutableMapOf<String, String>()
+                    val incoming = mutableMapOf<String, MessageContent>()
+                    if (allowed) {
+                        val visible = input.conversations.filter { it.archivedAtMicros == null }
+                        visible.take(WidgetContract.MAX_CHATS).forEach { row ->
+                            if (!row.lastMessageIsEncrypted) return@forEach
+                            val original = row.toDomain()
+                            val opened = previews.conversation(original)
+                            val last = opened.lastMessage
+                            val text = last?.text?.takeIf { it.isNotBlank() }
+                            if (opened != original && last?.id == original.lastMessage?.id &&
+                                last?.sealed == original.lastMessage?.sealed && text != null
+                            ) chatTexts[row.id] = text
+                        }
+                        val visibleIds = visible.mapTo(HashSet()) { it.id }
+                        input.messages.forEach { row ->
+                            if (row.isEncrypted && row.senderId != input.viewerId && row.conversationId in visibleIds) {
+                                previews.incoming(row)?.let { incoming[row.id] = it }
+                            }
+                        }
+                    }
+                    buildWidgetDraft(
+                        viewerId = input.viewerId,
+                        conversations = input.conversations,
+                        messages = input.messages,
+                        showPreviews = allowed,
+                        darkTheme = input.darkTheme,
+                        nowEpochMillis = clock.now().toEpochMilliseconds(),
+                        openedChatTexts = chatTexts,
+                        openedIncoming = incoming,
+                    )
+                }
+                // An owner can change while a widget draft or an avatar is being read.
+                if (!isCurrent(input)) return
+                val avatarFiles = avatars.load(draft.avatarRefs)
+                if (!isCurrent(input)) return
+                val json = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot)
+                sink.publish(json, avatarFiles)
+            }
         }
-    }.also { reloader.reload() }
+        reloader.reload()
+    }
+
+    private fun isCurrent(
+        input: WidgetInput,
+        state: AuthState = sessions.authState.value,
+        ownerId: String? = owner.userId.value,
+    ): Boolean = when (input) {
+        WidgetInput.SignedOut -> state is AuthState.SignedOut ||
+            state is AuthState.SignedIn && ownerId != state.user.id
+        is WidgetInput.Data -> state is AuthState.SignedIn &&
+            state.user.id == input.viewerId && ownerId == input.viewerId
+    }
 
     /**
      * Only publishes while the session is signed in **and** the Room database belongs to that very
      * account ([LocalDataOwner]). A `null` owner id alone cannot distinguish "session restoring"
-     * from "signed out" (R-OFF-6): during session loading and password recovery we emit nothing.
+     * from "signed out" (R-OFF-6): during loading and password recovery we emit nothing. Once a
+     * different signed-in identity is known, however, the previous owner's snapshot must be erased.
      */
     private fun widgetInput(): Flow<WidgetInput> =
         combine(sessions.authState, owner.userId) { state, ownerId -> state to ownerId }
@@ -126,7 +196,8 @@ internal class WidgetSnapshotPublisher(
                 when {
                     state is AuthState.SignedOut -> flowOf<WidgetInput>(WidgetInput.SignedOut)
                     state is AuthState.SignedIn && ownerId != null && ownerId == state.user.id -> signedInInput(ownerId)
-                    // Loading, password recovery, or the database still belongs to someone else.
+                    state is AuthState.SignedIn -> flowOf<WidgetInput>(WidgetInput.SignedOut)
+                    // Loading or password recovery has no trusted current owner yet.
                     else -> emptyFlow()
                 }
             }
@@ -144,13 +215,15 @@ internal class WidgetSnapshotPublisher(
         // soon as the repository is ready (and it is a StateFlow, so that happens immediately).
         preferenceFlow(),
         themePreferences.themePreference.map { it.toWidgetDarkTheme() },
-    ) { chats, recent, showPreviews, darkTheme ->
+        network?.isOnline ?: flowOf(true),
+    ) { chats, recent, showPreviews, darkTheme, isOnline ->
         WidgetInput.Data(
             viewerId = viewerId,
             conversations = chats,
             messages = recent,
             showPreviews = showPreviews,
             darkTheme = darkTheme,
+            isOnline = isOnline,
         )
     }
 
@@ -174,6 +247,7 @@ internal class WidgetSnapshotPublisher(
             val messages: List<MessageEntity>,
             val showPreviews: Boolean,
             val darkTheme: Boolean?,
+            val isOnline: Boolean,
         ) : WidgetInput
     }
 

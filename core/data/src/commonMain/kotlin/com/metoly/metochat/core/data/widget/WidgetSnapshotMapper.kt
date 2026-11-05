@@ -43,9 +43,24 @@ internal fun buildWidgetDraft(
     showPreviews: Boolean,
     darkTheme: Boolean?,
     nowEpochMillis: Long,
+    /** From the app's trusted chat-list opener, never from a snapshot or FCM data. */
+    openedChatTexts: Map<String, String> = emptyMap(),
+    /** From DecryptMessageUseCase after matching this exact Room row. */
+    openedIncoming: Map<String, MessageContent> = emptyMap(),
 ): WidgetDraft {
     val refs = LinkedHashSet<WidgetAvatarRef>()
-    val previews = conversations.map { it.toDomain() }
+    val previews = conversations.map { row ->
+        val preview = row.toDomain()
+        // An encrypted row must never use a plaintext column (even a malformed/old cached row).
+        // Only the device opener may supply its text; with previews off, not even that is used.
+        if (row.lastMessageIsEncrypted) {
+            preview.copy(lastMessage = preview.lastMessage?.copy(
+                text = if (showPreviews) openedChatTexts[row.id].orEmpty() else "",
+            ))
+        } else {
+            preview
+        }
+    }
     val byId = previews.associateBy { it.id.value }
 
     val visible = previews
@@ -64,7 +79,7 @@ internal fun buildWidgetDraft(
             if (conversation.isArchived) return@mapNotNull null
             val seen = perChat[entity.conversationId] ?: 0
             if (seen >= WidgetContract.PER_CHAT_CAP) return@mapNotNull null
-            val mapped = entity.toWidgetMessage(conversation, viewerId, showPreviews, refs)
+            val mapped = entity.toWidgetMessage(conversation, viewerId, showPreviews, openedIncoming, refs)
             if (mapped != null) perChat[entity.conversationId] = seen + 1
             mapped
         }
@@ -108,13 +123,19 @@ private fun MessageEntity.toWidgetMessage(
     conversation: ConversationPreview,
     viewerId: String,
     showPreviews: Boolean,
+    openedIncoming: Map<String, MessageContent>,
     refs: MutableSet<WidgetAvatarRef>,
 ): WidgetMessage? {
-    // The DAO already excludes own messages; keep the guard here so a future query change cannot
-    // make the widget show something the user wrote themselves as "incoming".
-    if (senderId == viewerId || isEncrypted) return null
+    // Own messages are not incoming, even if a future DAO accidentally includes them. An
+    // encrypted row is always generic unless the trusted app opener returned its exact content.
+    if (senderId == viewerId) return null
     val message = toDomain()
-    val body = widgetBodyOf(message.content) ?: return null
+    val body = if (isEncrypted) {
+        (if (showPreviews) openedIncoming[id] else null)?.let(::widgetBodyOf)
+            ?: (null to WidgetContentKind.Encrypted)
+    } else {
+        widgetBodyOf(message.content) ?: return null
+    }
     val (rawText, contentKind) = body
     val chatTitle = conversation.widgetTitle()
     val isGroup = conversation.kind == ConversationKind.Group
@@ -176,7 +197,7 @@ private fun initialsOf(name: String): String = name
     .joinToString(separator = "")
     .ifEmpty { "?" }
 
-/** `null` means "do not show this row" (deleted, sealed, system event). */
+/** `null` means "do not show this row" (deleted or system event). Sealed rows stay generic. */
 private fun widgetBodyOf(content: MessageContent): Pair<String?, WidgetContentKind>? = when (content) {
     is MessageContent.Text -> content.body to WidgetContentKind.Text
     is MessageContent.Image -> content.caption to WidgetContentKind.Photo

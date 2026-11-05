@@ -82,7 +82,7 @@ class WidgetSnapshotMapperTest {
     }
 
     @Test
-    fun ownAndSealedMessagesAreNeverShownAsIncoming() {
+    fun ownMessagesAreExcludedAndUnopenableSealedMessagesStayGeneric() {
         val own = textMessage("own", "mine").copy(senderId = viewer, clientId = "own-client")
         val sealed = textMessage("sealed", "cipher").copy(isEncrypted = true, clientId = "sealed-client")
         val draft = draft(
@@ -91,7 +91,77 @@ class WidgetSnapshotMapperTest {
             showPreviews = true,
         )
 
-        assertEquals(listOf("plain"), draft.snapshot.messages.map { it.messageId })
+        assertEquals(listOf("sealed", "plain"), draft.snapshot.messages.map { it.messageId })
+        assertNull(draft.snapshot.messages.first().text)
+        assertEquals(WidgetContentKind.Encrypted, draft.snapshot.messages.first().contentKind)
+        // A corrupt row claiming encryption must never reuse a plaintext content_json column.
+        assertFalse(WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), draft.snapshot).contains("cipher"))
+    }
+
+    @Test
+    fun authenticatedDirectAndGroupTextCanReachBothWidgetSurfacesOnlyWithPreviewsOn() {
+        val sealed = textMessage("sealed", "not a body").copy(
+            isEncrypted = true,
+            contentJson = LocalJson.encodeToString(
+                serializer<MessageContent>(),
+                MessageContent.Encrypted("ciphertext", "nonce", "pinned-key"),
+            ),
+        )
+        val chat = directChat().copy(
+            lastMessageId = "sealed",
+            lastMessageText = null,
+            lastMessageIsEncrypted = true,
+            lastMessageCiphertext = "ciphertext",
+            lastMessageNonce = "nonce",
+            lastMessageSenderKeyId = "pinned-key",
+        )
+        val group = chat.copy(
+            id = "group-1",
+            kind = "group",
+            title = "Team",
+            peerId = null,
+            peerUsername = null,
+            peerDisplayName = null,
+        )
+        val groupRow = sealed.copy(id = "group-message", conversationId = "group-1")
+        val openedChatTexts = mapOf("c1" to "direct secret", "group-1" to "group secret")
+        val openedIncoming = mapOf(
+            "sealed" to MessageContent.Text("direct secret"),
+            "group-message" to MessageContent.Text("group secret"),
+        )
+        val allowed = draft(
+            conversations = listOf(chat, group.copy(lastMessageId = "group-message")),
+            messages = listOf(sealed, groupRow),
+            showPreviews = true,
+            openedChatTexts = openedChatTexts,
+            openedIncoming = openedIncoming,
+        )
+        assertEquals(listOf("direct secret", "group secret"), allowed.snapshot.chats.map { it.subtitle })
+        assertEquals(setOf("direct secret", "group secret"), allowed.snapshot.messages.mapNotNull { it.text }.toSet())
+
+        val hidden = draft(
+            conversations = listOf(chat, group.copy(lastMessageId = "group-message")),
+            messages = listOf(sealed, groupRow),
+            showPreviews = false,
+            openedChatTexts = openedChatTexts,
+            openedIncoming = openedIncoming,
+        )
+        assertTrue(hidden.snapshot.chats.all { it.subtitle == null })
+        assertTrue(hidden.snapshot.messages.all { it.text == null })
+        val hiddenJson = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), hidden.snapshot)
+        assertFalse(hiddenJson.contains("direct secret"))
+        assertFalse(hiddenJson.contains("group secret"))
+
+        val unopenable = draft(conversations = listOf(chat), messages = listOf(sealed), showPreviews = true)
+        assertNull(unopenable.snapshot.chats.single().subtitle)
+        assertNull(unopenable.snapshot.messages.single().text)
+    }
+
+    @Test
+    fun encryptedChatNeverLeaksAPlaintextColumnFromABadCacheRow() {
+        val chat = directChat().copy(lastMessageIsEncrypted = true, lastMessageText = "do not leak")
+        val draft = draft(conversations = listOf(chat), messages = emptyList(), showPreviews = true)
+        assertNull(draft.snapshot.chats.single().subtitle)
     }
 
     @Test
@@ -171,6 +241,8 @@ class WidgetSnapshotMapperTest {
         messages: List<MessageEntity>,
         showPreviews: Boolean,
         darkTheme: Boolean? = null,
+        openedChatTexts: Map<String, String> = emptyMap(),
+        openedIncoming: Map<String, MessageContent> = emptyMap(),
     ) = buildWidgetDraft(
         viewerId = viewer,
         conversations = conversations,
@@ -178,6 +250,8 @@ class WidgetSnapshotMapperTest {
         showPreviews = showPreviews,
         darkTheme = darkTheme,
         nowEpochMillis = now,
+        openedChatTexts = openedChatTexts,
+        openedIncoming = openedIncoming,
     )
 
     private fun directChat(

@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
@@ -75,7 +75,7 @@ class DataExportRepositoryTest {
             pollInterval = 60.seconds,
         )
 
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("job-1", repository.latestJob.value?.id)
         assertEquals(DataExportStatus.READY, repository.latestJob.value?.status)
     }
@@ -98,7 +98,7 @@ class DataExportRepositoryTest {
         assertTrue(requestResult is AppResult.Success)
         assertEquals("in_app", remote.lastRequestedDeliveryMethod)
 
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("job-1"), remote.triggeredJobIds)
         val latest = repository.latestJob.value
         assertEquals("job-1", latest?.id)
@@ -160,7 +160,7 @@ class DataExportRepositoryTest {
         assertEquals("job-1", repository.latestJob.value?.id)
 
         owner.userId.value = null
-        advanceUntilIdle()
+        runCurrent()
         assertNull(repository.latestJob.value)
     }
 }

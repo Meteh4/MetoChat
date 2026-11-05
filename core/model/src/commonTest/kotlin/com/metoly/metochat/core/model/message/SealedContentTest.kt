@@ -5,6 +5,7 @@ package com.metoly.metochat.core.model.message
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,6 +33,27 @@ class SealedContentTest {
             )
             assertEquals(content, opened.content)
         }
+    }
+
+    @Test
+    fun aReplySnapshotIsBoundToTheMessageWithoutSharingTheQuotedFileKey() {
+        val reply = ReplyPreview(
+            messageId = MessageId("quoted-message"),
+            senderId = UserId("quoted-sender"),
+            kind = MessageKind.Image,
+            text = "A".repeat(250),
+            fileName = "photo.jpg",
+            thumbnail = MediaSource.Remote(path = "private/photo.jpg", key = FILE_KEY),
+        )
+        val encoded = SealedContent.encode(MessageContent.Text("answer"), CONTEXT, reply)
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.open(encoded, CONTEXT))
+
+        assertEquals(MessageContent.Text("answer"), opened.content)
+        assertEquals(reply.copy(text = "A".repeat(ReplyPreviewDefaults.MAX_TEXT_LENGTH), thumbnail = null), opened.replyTo)
+        assertFalse(encoded.decodeToString(startIndex = 1).contains("private/photo.jpg"))
+        assertIs<SealedContent.Opened.Refused>(
+            SealedContent.open(encoded, SealedContent.Context(conversationId = "another-chat", clientId = CLIENT)),
+        )
     }
 
     @Test

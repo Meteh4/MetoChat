@@ -32,7 +32,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -65,7 +64,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto, otherDto) }
         val repository = repository(remote = remote)
 
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(1, remote.registerCalls)
         assertEquals("current", repository.sessions.value?.first()?.id)
@@ -77,12 +76,12 @@ class DeviceSessionRepositoryTest {
     fun `realtime signal refreshes the list`() = runTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, repository.sessions.value?.size)
 
         remote.listResult = listOf(currentDto, otherDto)
         remote.signals.emit(Unit)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(2, repository.sessions.value?.size)
     }
@@ -91,7 +90,7 @@ class DeviceSessionRepositoryTest {
     fun `revoking a device removes its row`() = runTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto, otherDto) }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
 
         val result = repository.revoke("other")
 
@@ -107,7 +106,7 @@ class DeviceSessionRepositoryTest {
             revokeOthersResult = 1
         }
         val repository = repository(remote = remote)
-        advanceUntilIdle()
+        runCurrent()
 
         val result = repository.revokeOthers()
 
@@ -121,11 +120,11 @@ class DeviceSessionRepositoryTest {
         val owner = FakeOwner("user-1")
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val repository = repository(remote = remote, owner = owner)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, repository.sessions.value?.size)
 
         owner.userId.value = null
-        advanceUntilIdle()
+        runCurrent()
 
         assertNull(repository.sessions.value)
     }
@@ -136,32 +135,33 @@ class DeviceSessionRepositoryTest {
         val clock = FakeClock(Instant.parse("2026-10-21T10:00:00Z"))
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, clock = clock, liveUpdates = liveUpdates)
-        advanceUntilIdle()
+        runCurrent()
 
         // Registration just reported in, so an immediate foreground entry stays quiet.
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, remote.touchCalls)
 
         clock.current += 6.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, remote.touchCalls)
 
         clock.current += 2.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, remote.touchCalls)
 
         clock.current += 10.minutes
         liveUpdates.enterForeground()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, remote.touchCalls)
     }
 
     /**
-     * The ticker is off unless a test asks for it: an endless `delay` chain would make
-     * `advanceUntilIdle` run for ever, which is exactly what most tests rely on not happening.
+     * The ticker is off unless a test asks for it. All repository jobs live in backgroundScope,
+     * which advanceUntilIdle deliberately skips; runCurrent drives their immediate work without
+     * accidentally advancing a periodic ticker.
      */
     @Test
     fun `a list that reports the session ended signs this device out`() = runTest {
@@ -172,7 +172,7 @@ class DeviceSessionRepositoryTest {
             sessionRepository = sessionRepository,
             mapError = { DeviceSessionError.SessionEnded },
         )
-        advanceUntilIdle()
+        runCurrent()
 
         // Registration and the launch-time refresh succeeded; the server now says the session died.
         remote.listFailure = IllegalStateException("MC028")
@@ -192,7 +192,7 @@ class DeviceSessionRepositoryTest {
             sessionRepository = sessionRepository,
             mapError = { DeviceSessionError.Network },
         )
-        advanceUntilIdle()
+        runCurrent()
 
         remote.listFailure = IllegalStateException("offline")
         repository.refresh()
@@ -205,7 +205,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, liveUpdates = liveUpdates, heartbeatInterval = 15.minutes)
-        advanceUntilIdle()
+        runCurrent()
 
         // No `advanceUntilIdle` past this point: the ticker is an endless delay chain.
         liveUpdates.enterForeground()
@@ -227,7 +227,7 @@ class DeviceSessionRepositoryTest {
         val remote = FakeDeviceSessionRemote().apply { listResult = listOf(currentDto) }
         val liveUpdates = FakeLiveUpdates()
         repository(remote = remote, liveUpdates = liveUpdates, heartbeatInterval = 15.minutes)
-        advanceUntilIdle()
+        runCurrent()
 
         liveUpdates.enterForeground()
         runCurrent()

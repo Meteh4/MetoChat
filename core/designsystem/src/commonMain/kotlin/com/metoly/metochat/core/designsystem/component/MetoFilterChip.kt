@@ -233,24 +233,41 @@ public class MetoFilterChipColors(
 public object MetoFilterChipDefaults {
 
     /**
-     * The theme's chip: every chip keeps the neutral `surfaceContainerHigh` body; a chosen chip
-     * adds the bottom-bar lens tint in `primary` and takes `primary` content. Disabled chips fade
-     * in place, they do not hide (R-COMP-20), and never show an active lens.
+     * Every chip keeps the neutral `surfaceContainerHigh` body; selection adds the bottom-bar
+     * lens tint and a readable foreground. Both default to `primary`, preserving the navigation
+     * chips. For a section with its own accent, pass [selectedColor] and a [selectedContentColor]
+     * with text contrast on the tinted pill. Disabled chips stay neutral and never show a lens.
      */
     @Composable
     @ReadOnlyComposable
-    public fun colors(): MetoFilterChipColors {
+    public fun colors(
+        selectedColor: Color = MaterialTheme.colorScheme.primary,
+        selectedContentColor: Color = selectedColor,
+    ): MetoFilterChipColors {
         val colors = MaterialTheme.colorScheme
-        return MetoFilterChipColors(
-            containerColor = colors.surfaceContainerHigh,
-            contentColor = colors.onSurfaceVariant,
-            selectedContainerColor = colors.primary.copy(alpha = SELECTION_TINT_ALPHA),
-            selectedContentColor = colors.primary,
-            disabledContainerColor = colors.surfaceContainerHigh.copy(alpha = DISABLED_ALPHA),
-            disabledContentColor = colors.onSurfaceVariant.copy(alpha = DISABLED_ALPHA),
+        return filterChipColors(
+            container = colors.surfaceContainerHigh,
+            content = colors.onSurfaceVariant,
+            selectedColor = selectedColor,
+            selectedContent = selectedContentColor,
         )
     }
 }
+
+/** Pure state palette shared by the theme factory and its section-accent regression tests. */
+internal fun filterChipColors(
+    container: Color,
+    content: Color,
+    selectedColor: Color,
+    selectedContent: Color,
+): MetoFilterChipColors = MetoFilterChipColors(
+    containerColor = container,
+    contentColor = content,
+    selectedContainerColor = selectedColor.copy(alpha = SELECTION_TINT_ALPHA),
+    selectedContentColor = selectedContent,
+    disabledContainerColor = container.copy(alpha = DISABLED_ALPHA),
+    disabledContentColor = content.copy(alpha = DISABLED_ALPHA),
+)
 
 /** The theme's disabled alpha, shared by the menu's pills. */
 private const val DISABLED_ALPHA = 0.38f

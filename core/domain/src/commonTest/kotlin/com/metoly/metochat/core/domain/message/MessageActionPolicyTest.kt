@@ -124,8 +124,9 @@ class MessageActionPolicyTest {
     @Test
     fun reactionValidationEnforcesSingleEmojiGraphemeAndCodePointBounds() {
         val skinTonedFamily = "👨🏽‍👩🏾‍👧🏽‍👦🏾"
-        assertEquals(23, skinTonedFamily.length)
-        assertEquals(15, MessageActionPolicy.codePointCount(skinTonedFamily))
+        // Four supplementary bases + four supplementary modifiers + three ZWJs.
+        assertEquals(19, skinTonedFamily.length)
+        assertEquals(11, MessageActionPolicy.codePointCount(skinTonedFamily))
         assertTrue(MessageActionPolicy.isValidReactionEmoji(skinTonedFamily))
         assertTrue(MessageActionPolicy.isValidReactionEmoji("🇹🇷"))
         assertTrue(MessageActionPolicy.isValidReactionEmoji("🏴󠁧󠁢󠁥󠁮󠁧󠁿"))
@@ -162,8 +163,9 @@ class MessageActionPolicyTest {
     @Test
     fun recentReactionsKeepNewestFirstDeduplicateCanonicalizeAndCapLength() {
         val initial = listOf("👍", "🎉", "🔥")
-        assertEquals(listOf("🔥", "👍", "🎉"), MessageActionPolicy.recordRecentReaction(initial, "🔥"))
-        assertEquals(listOf("❤️", "🔥", "👍", "🎉"), MessageActionPolicy.recordRecentReaction(initial, "❤"))
+        val afterFire = MessageActionPolicy.recordRecentReaction(initial, "🔥")
+        assertEquals(listOf("🔥", "👍", "🎉"), afterFire)
+        assertEquals(listOf("❤️", "🔥", "👍", "🎉"), MessageActionPolicy.recordRecentReaction(afterFire, "❤"))
 
         val thirtySmileys = (0 until 30).map { EmojiGraphemeParser.fromCodePoints(listOf(0x1F600 + it)) }
         val updated = MessageActionPolicy.recordRecentReaction(thirtySmileys, "🚀")

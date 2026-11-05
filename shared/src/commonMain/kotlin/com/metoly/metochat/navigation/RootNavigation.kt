@@ -135,10 +135,10 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
                             if (navigator.isHeroStep) transitions.hero() else transitions.forward()
                         },
                         popTransitionSpec = {
-                            if (navigator.isHeroStep) transitions.hero() else transitions.backward()
+                            if (navigator.isHeroStep) transitions.heroPop() else transitions.backward()
                         },
                         predictivePopTransitionSpec = {
-                            if (navigator.isHeroStep) transitions.hero() else transitions.backward()
+                            if (navigator.isHeroStep) transitions.heroPop() else transitions.backward()
                         },
                         entryProvider = entryProvider,
                     )

@@ -17,12 +17,15 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 
 /** An unconfirmed message as stored in the outbox. */
+@Serializable
 internal data class OutboxRecord(val message: OutgoingMessage, val delivery: Delivery)
 
 /**
@@ -41,9 +44,15 @@ internal class OutboxWriter(
     private sealed interface Operation {
         val userId: String
 
-        data class Save(override val userId: String, val entity: OutboxEntity) : Operation
+        class Save(override val userId: String, val entity: OutboxEntity) : Operation
 
-        data class Remove(override val userId: String, val clientId: String) : Operation
+        class SaveConfirmed(
+            override val userId: String,
+            val entity: OutboxEntity,
+            val confirmed: CompletableDeferred<Boolean>,
+        ) : Operation
+
+        class Remove(override val userId: String, val clientId: String) : Operation
     }
 
     private val log = Logger.withTag("OutboxWriter")
@@ -53,19 +62,31 @@ internal class OutboxWriter(
         scope.launch {
             for (operation in operations) {
                 // Written for an account that is no longer the owner: its data is gone.
-                if (owner.userId.value != operation.userId) continue
-                suspendRunCatching {
+                if (owner.userId.value != operation.userId) {
+                    if (operation is Operation.SaveConfirmed) operation.confirmed.complete(false)
+                    continue
+                }
+                val result = suspendRunCatching {
                     when (operation) {
                         is Operation.Save -> outbox.upsert(operation.entity)
+                        is Operation.SaveConfirmed -> outbox.upsert(operation.entity)
                         is Operation.Remove -> outbox.delete(operation.clientId)
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
+                if (operation is Operation.SaveConfirmed) operation.confirmed.complete(result.isSuccess)
             }
         }
     }
 
     fun save(userId: String, record: OutboxRecord) {
         operations.trySend(Operation.Save(userId, record.toEntity()))
+    }
+
+    /** Wait for the same ordered writer to commit the recipient binding before any E2EE RPC. */
+    suspend fun saveDurably(userId: String, record: OutboxRecord): Boolean {
+        val confirmed = CompletableDeferred<Boolean>()
+        operations.send(Operation.SaveConfirmed(userId, record.toEntity(), confirmed))
+        return confirmed.await()
     }
 
     fun remove(userId: String, clientId: ClientMessageId) {

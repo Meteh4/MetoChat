@@ -114,10 +114,28 @@ private fun ConversationsLoadingPreview() {
     ConversationsPreview(ConversationsUiState(isLoading = true), darkTheme = true)
 }
 
-@Preview
+@Preview(name = "Chats welcome — light")
 @Composable
 private fun ConversationsEmptyPreview() {
-    ConversationsPreview(ConversationsUiState(isLoading = false), darkTheme = false)
+    ConversationsPreview(ConversationsUiState(isLoading = false, isListLoaded = true), darkTheme = false)
+}
+
+@Preview(name = "Chats welcome — dark")
+@Composable
+private fun ConversationsEmptyDarkPreview() {
+    ConversationsPreview(ConversationsUiState(isLoading = false, isListLoaded = true), darkTheme = true)
+}
+
+@Preview(name = "Chats welcome — compact", widthDp = 320, heightDp = 568)
+@Composable
+private fun ConversationsEmptyCompactPreview() {
+    ConversationsPreview(ConversationsUiState(isLoading = false, isListLoaded = true), darkTheme = false)
+}
+
+@Preview(name = "Chats without local data — offline")
+@Composable
+private fun ConversationsOfflineEmptyPreview() {
+    ConversationsPreview(ConversationsUiState(isLoading = false, isOffline = true), darkTheme = false)
 }
 
 @Preview

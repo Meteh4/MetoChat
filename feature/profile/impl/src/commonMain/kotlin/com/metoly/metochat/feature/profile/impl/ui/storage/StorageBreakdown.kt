@@ -3,14 +3,15 @@
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.storage_filter_audio
 import com.metoly.metochat.feature.profile.impl.resources.storage_filter_documents
 import com.metoly.metochat.feature.profile.impl.resources.storage_filter_photos
 import com.metoly.metochat.feature.profile.impl.resources.storage_filter_videos
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 
@@ -37,9 +38,18 @@ internal fun MediaFileKind.storageIcon(): DrawableResource = when (this) {
     MediaFileKind.Document -> MetoIcons.Description
 }
 
-internal fun MediaFileKind.storageColor(): Color = when (this) {
-    MediaFileKind.Image -> MetoAttachmentColors.Gallery
-    MediaFileKind.Video -> MetoAttachmentColors.Camera
-    MediaFileKind.Audio -> MetoAttachmentColors.Audio
-    MediaFileKind.Document -> MetoAttachmentColors.Document
+/**
+ * One blue family for the usage bar and its legend. Four shades still show the proportions;
+ * the category names and byte counts identify each shade without relying on color alone.
+ * Mixing toward the theme's onSurface adapts those shades to light and dark backgrounds.
+ */
+internal fun MediaFileKind.storageColor(onSurface: Color): Color = when (this) {
+    MediaFileKind.Image -> ProfileSectionColors.App
+    MediaFileKind.Video -> lerp(ProfileSectionColors.App, onSurface, VIDEO_SHADE)
+    MediaFileKind.Audio -> lerp(ProfileSectionColors.App, onSurface, AUDIO_SHADE)
+    MediaFileKind.Document -> lerp(ProfileSectionColors.App, onSurface, DOCUMENT_SHADE)
 }
+
+private const val VIDEO_SHADE = 0.16f
+private const val AUDIO_SHADE = 0.32f
+private const val DOCUMENT_SHADE = 0.48f

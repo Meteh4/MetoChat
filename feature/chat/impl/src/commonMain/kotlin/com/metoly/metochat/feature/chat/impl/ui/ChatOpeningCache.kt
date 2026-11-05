@@ -35,11 +35,17 @@ internal class ChatOpeningCache(
     private val openers = MutableStateFlow<OpenerCacheState?>(null)
 
     fun timelineOpener(conversationId: ConversationId, decrypt: DecryptMessageUseCase): SealedTimelineOpener {
-        val owner = ownerOrClear() ?: return SealedTimelineOpener(decryptMessage = { decrypt(it) })
+        val owner = ownerOrClear() ?: return SealedTimelineOpener(
+            decryptMessage = { decrypt.openWithReply(it) },
+            currentKeyState = { decrypt.openingKeyState(conversationId) },
+        )
         var selected: SealedTimelineOpener? = null
         openers.update { current ->
             val entries = LinkedHashMap(current?.takeIf { it.viewerId == owner }?.entries.orEmpty())
-            val opener = entries.remove(conversationId.value) ?: SealedTimelineOpener(decryptMessage = { decrypt(it) })
+            val opener = entries.remove(conversationId.value) ?: SealedTimelineOpener(
+                decryptMessage = { decrypt.openWithReply(it) },
+                currentKeyState = { decrypt.openingKeyState(conversationId) },
+            )
             entries[conversationId.value] = opener
             while (entries.size > maxEntries) entries.remove(entries.keys.first())
             selected = opener

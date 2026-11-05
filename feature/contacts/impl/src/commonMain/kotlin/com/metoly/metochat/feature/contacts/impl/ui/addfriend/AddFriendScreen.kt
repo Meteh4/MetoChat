@@ -4,7 +4,6 @@ package com.metoly.metochat.feature.contacts.impl.ui.addfriend
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,20 +16,17 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
-import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -72,6 +68,7 @@ import com.metoly.metochat.feature.contacts.impl.ui.addfriend.component.FoundUse
 import com.metoly.metochat.feature.contacts.impl.ui.addfriend.component.IncomingRequestItem
 import com.metoly.metochat.feature.contacts.impl.ui.addfriend.component.InviteActionsRow
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSectionHeader
+import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetIntro
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayout
 import com.metoly.metochat.feature.contacts.impl.ui.message.message
 import kotlinx.coroutines.launch
@@ -335,28 +332,14 @@ private fun AddFriendList(
     }
 }
 
-/** The sheet's subject is visible while scrolling, alongside the first action. */
+/** The opening panel now uses the same subject layout as the New chat sheet. */
 @Composable
 private fun AddFriendIntro() {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xs, bottom = MetoSpacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        MetoIconDisc(
-            icon = MetoIcons.PersonAdd,
-            tint = MaterialTheme.colorScheme.primary,
-            size = MetoSpacing.floatingActionButtonSize,
-        )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
-            Text(stringResource(Res.string.add_friend_title), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stringResource(Res.string.add_friend_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    ContactsSheetIntro(
+        icon = MetoIcons.PersonAdd,
+        title = stringResource(Res.string.add_friend_title),
+        subtitle = stringResource(Res.string.add_friend_subtitle),
+    )
 }
 
 /** The incoming requests part of the sheet: empty tiles, the word that there are none, or the tiles. */

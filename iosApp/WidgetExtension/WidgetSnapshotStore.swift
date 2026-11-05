@@ -10,7 +10,7 @@ import UIKit
 enum WidgetSnapshotStore {
 
     // Keep in sync with WidgetContract.APP_GROUP_ID / IosWidgetSnapshotSink (ADR 0049 §2).
-    static let appGroup = "group.com.metoly.metochat"
+    static let appGroup = "group.com.metoly.metochat.Metochat"
     private static let directory = "metochat_widgets"
     private static let snapshotFile = "snapshot.json"
     private static let avatarsDirectory = "avatars"
@@ -35,8 +35,15 @@ enum WidgetSnapshotStore {
     /// `nil` means the app has never published a snapshot; `signedIn == false` is a real state.
     static func load() -> WidgetSnapshot? {
         guard let url = root?.appendingPathComponent(snapshotFile),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+              let data = try? Data(contentsOf: url), data.count <= 2_000_000 else { return nil }
+        if let opened = WidgetSnapshotProtection.open(data) {
+            return try? JSONDecoder().decode(WidgetSnapshot.self, from: opened)
+        }
+        // Migration / sign-out: a plaintext snapshot may only be an EMPTY signed-out marker.
+        // Never show a legacy signed-in App Group file, even if a previous app wrote it there.
+        guard let signedOut = try? JSONDecoder().decode(WidgetSnapshot.self, from: data),
+              !signedOut.signedIn, signedOut.chats.isEmpty, signedOut.messages.isEmpty else { return nil }
+        return signedOut
     }
 
     /// Decodes one Base64 avatar file into a small square image; `nil` falls back to initials.

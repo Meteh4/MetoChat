@@ -73,7 +73,7 @@ internal class MediaPreviewActions(
     val onRemove: (key: String) -> Unit,
     val onMove: (key: String, toIndex: Int) -> Unit,
     val onAddMore: () -> Unit,
-    val onSend: (caption: String) -> Unit,
+    val onSend: (caption: String) -> Boolean,
 )
 
 /**

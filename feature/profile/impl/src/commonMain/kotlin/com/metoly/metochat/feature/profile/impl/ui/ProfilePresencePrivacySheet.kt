@@ -25,11 +25,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
+import com.metoly.metochat.core.designsystem.component.MetoRadioButtonDefaults
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -106,9 +106,12 @@ internal fun ProfilePresencePrivacySheetContent(
                 MetoSettingTile(
                     title = stringResource(option.labelResource()),
                     icon = option.iconResource(),
-                    tint = MetoSettingColors.Privacy,
+                    tint = ProfileSectionColors.Security,
+                    titleColor = if (isSelected) ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security)
+                        else MaterialTheme.colorScheme.onSurface,
                     supportingText = stringResource(option.descriptionResource()),
                     selected = isSelected,
+                    selectedColor = ProfileSectionColors.Security,
                     role = Role.RadioButton,
                     onClick = {
                         if (!isSelected) {
@@ -120,6 +123,10 @@ internal fun ProfilePresencePrivacySheetContent(
                         MetoRadioButton(
                             selected = isSelected,
                             onClick = null,
+                            colors = MetoRadioButtonDefaults.colors(
+                                selectedColor = ProfileSectionColors.Security,
+                                dotColor = ProfileSectionColors.onAccent(ProfileSectionColors.Security),
+                            ),
                         )
                     },
                 )

@@ -1,19 +1,27 @@
-# Release checklist — locally decrypted rich push notifications (ADR 0050, phase 1)
+# Release checklist — locally decrypted rich push notifications (ADR 0050)
 
-Date: 2026-10-27 · Platforms: Android (phase 1). iOS NSE is phase 2 and is **not** covered here.
+Date: 2026-11-05 · Platforms: Android and iOS (Notification Service Extension).
 
-This checklist is for a real toolchain and two physical devices. `scripts/verify-rich-push.sh`
-only performs static checks; it does not compile Kotlin, build Android or send a push.
+This checklist is for a real toolchain and devices. The static script and Node APNs tests **do
+not** compile Kotlin/Swift or exercise physical APNs. No CI/CD was added. The iPhone/APNs items
+are manual gates and remain unchecked until somebody with Apple signing and a device runs them.
 
 ## 0. Server state (must be true before the device tests)
 
-- [ ] `send-push` is ACTIVE, `verify_jwt = false`, and its version is **14 or newer**.
+- [ ] `send-push` is ACTIVE, `verify_jwt = false`, and its deployed source includes the **new**
+      `sealed_message`/`mutable-content` wire (v14 was a previous release, not this one). A git
+      push does **not** deploy an Edge Function: run `scripts/bundle-send-push.sh`, manually
+      deploy `send-push` (for example `supabase functions deploy send-push`) and verify the active
+      function/version afterward. No new SQL migration or `supabase db push` is needed here.
 - [ ] `GET https://<project>.supabase.co/functions/v1/send-push` answers
       `{"error":"Method not allowed"}` — the deployed module boots.
-- [ ] `scripts/bundle-send-push.sh` run from this commit prints the same bundle SHA-256 recorded in
-      ADR 0050 §6 (or a newer one, documented in the ADR).
+- [ ] `scripts/bundle-send-push.sh` run from the release commit prints a recorded bundle SHA-256;
+      confirm the live version contains that exact source. ADR 0050 §6 hashes describe the *old*
+      v14 deploy and are not evidence that the new APNs envelope is live.
 - [ ] Vault has `notification_push_url` / `notification_push_secret`; function secrets include
-      `PUSH_WEBHOOK_SECRET` and `FCM_SERVICE_ACCOUNT`. No `APNS_*` secrets are required for phase 1.
+      `PUSH_WEBHOOK_SECRET`, `FCM_SERVICE_ACCOUNT` and the four existing `APNS_*` values for iOS.
+      Set `APNS_ENVIRONMENT` to match the app entitlement and `APNS_BUNDLE_ID` to
+      `com.metoly.metochat` (not a team-prefixed bundle ID).
 - [ ] The four notification/read triggers are enabled; `net._http_response` shows 200 for a test
       message.
 
@@ -22,6 +30,7 @@ only performs static checks; it does not compile Kotlin, build Android or send a
 - [ ] `./gradlew :core:data:allTests :core:domain:allTests :shared:allTests` — green.
 - [ ] `./gradlew :androidApp:assembleDebug :desktopApp:classes` — green.
 - [ ] `scripts/verify-rich-push.sh` — 0 failures.
+- [ ] `node --experimental-strip-types --test scripts/tests/ios-apns-wire.test.mjs` — green.
 - [ ] `git diff --check` — clean.
 - [ ] `adb logcat -s PushService PushPreview RichPushPreview PushMessageAccess` is attached during
       every device test below; **no message text, conversation id or message id appears in it**.
@@ -33,8 +42,10 @@ only performs static checks; it does not compile Kotlin, build Android or send a
 - [ ] Send a text longer than 140 characters. The notification is one line, ends with an ellipsis,
       and is at most 140 characters.
 - [ ] Send text containing newlines/tabs. The notification is a single collapsed line.
-- [ ] Send an image **with a caption**. The caption appears; no picture is attached.
-- [ ] Send an image **without a caption**. "Photo" appears; no picture is attached.
+- [ ] Send an E2EE image **with a caption**. The caption and the actual image appear in the
+      expanded notification; the FCM data contains **no file key**.
+- [ ] Send an E2EE image **without a caption**. "Photo" and the actual image appear in the
+      expanded notification. More than 5 MiB / missing key / wrong chat => no image.
 - [ ] Send a voice note / sticker / poll. The server's kind wording appears.
 - [ ] Tap the notification. The correct chat opens; the message is there and readable.
 - [ ] Reply from the panel. The reply joins the thread, is sent, and the read receipt is reported.
@@ -56,7 +67,7 @@ only performs static checks; it does not compile Kotlin, build Android or send a
       generic wording appears and `logcat` reports only the typed `MessageError`.
 - [ ] Sign out on the receiver and send: nothing crashes, nothing of the old account is displayed.
 - [ ] Kill Koin's process path: launch the app from a fresh install, force-stop, send immediately —
-      the owner wait either succeeds or falls back within 3 s; the notification is never lost.
+      the owner wait either succeeds or falls back within 8 s; the notification is never lost.
 
 ## 4. Privacy / persistence
 
@@ -65,26 +76,62 @@ only performs static checks; it does not compile Kotlin, build Android or send a
 - [ ] Inspect the Room database (`messages.content`) before and after a rich notification: the
       stored content is still `Encrypted(ciphertext, nonce, senderKeyId)`. No plaintext column was
       written.
-- [ ] No plaintext in `SharedPreferences`, widget `snapshot.json`, `NotificationImages` cache or
-      `adb logcat`.
+- [ ] No plaintext in `SharedPreferences`, widget `snapshot.json` **on disk** (AES-GCM envelope),
+      `NotificationImages` cache or `adb logcat`. Opened notification text must not enter the
+      widget via the push path; only the app's separate, confirmed widget publisher can write it.
 - [ ] Sign-out clears the panel, shortcuts and cached pictures (`PushHousekeeping`) as before.
 
 ## 5. Unchanged surfaces (regression)
 
 - [ ] A plaintext legacy direct chat still shows its real text from the server.
-- [ ] A group message, a group mention, a friend request and a "added you to the group" push look
-      exactly as before.
+- [ ] A signed group E2EE message and a mention with a valid epoch sender signature show the
+      locally opened text; a forged signature, wrong client id or missing epoch key keeps generic
+      wording. The mention's thread line **and** summary both show the opened text and retain its
+      own channel. A friend request and a group invitation remain unchanged.
 - [ ] A silent `conversation_read` push removes the chat's notification on this device.
 - [ ] Desktop in-app banner / tray notification still shows the locally opened preview
       (ADR 0042 / ADR 0048 §2.10).
-- [ ] Widgets still exclude sealed rows and honour the widget's own preview switch (ADR 0049).
+- [ ] Both widgets show authenticated E2EE previews only in device-encrypted snapshots when
+      the fresh server preview preference allows them (ADR 0049); otherwise generic wording.
 
-## 6. Phase 2 gate — do **not** tick for this release
+## 6. iOS background/lock-screen gate (manual; NOT yet verified)
 
-- [ ] `mutable-content: 1` added to APNs message/mention alert payloads and redeployed.
-- [ ] `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` secrets set.
-- [ ] `iosApp/NotificationServiceExtension` target builds in Xcode, embedded and signed.
-- [ ] App Group + shared Keychain access verified on a real device; the private key never leaves
-      the Keychain.
-- [ ] A failed/timed-out NSE call still displays the original generic content.
-- [ ] Real iOS build (`xcodebuild`) and the widget Xcode build (ADR 0049 §9) both succeed.
+- [ ] On a Mac, configure the existing Apple team/provisioning locally for the app,
+      `NotificationServiceExtension`, ShareExtension and WidgetExtension; confirm the *same*
+      `$(AppIdentifierPrefix)com.metoly.metochat.notifications` Keychain group is signed into
+      the app and NSE, but **not** WidgetKit/ShareExtension. Keep the App Group
+      `group.com.metoly.metochat.Metochat` and bundle ID `com.metoly.metochat` unchanged. No
+      development-device UDID or physical iPhone is requested from this workspace.
+- [ ] `xcodebuild` manually builds app + embedded NSE + widget using real provisioning, in both
+      APNs sandbox (Debug) and production (Release/TestFlight) configurations as appropriate.
+      Verify the app's `aps-environment` and signed Keychain groups with `codesign -d --entitlements`
+      on the built products; an entitlement XML file alone is not proof of provisioning.
+- [ ] Live message and mention alerts have `aps.mutable-content == 1`; silent/read/social alerts do
+      not. Oversize ciphertext (>4 KiB **total** APNs JSON) falls back to the original generic
+      alert. The APNs topic is the app bundle ID, not the extension bundle ID.
+- [ ] On a real provisioned iPhone, sign in and open a direct E2EE chat once to pin the sender key.
+      Background/lock the app, send text, then a captioned and captionless sealed photo: locally
+      opened one-line text and **actual photo attachment** appear in the panel. No plaintext/media
+      key occurs in APNs, Storage metadata or widget App Group files.
+- [ ] After a first-unlock reboot, enabled previews work when locked; **before** first unlock,
+      Keychain access fails and the original generic alert remains. Check OS show-preview policy.
+- [ ] Disable previews on a second signed-in device while the receiving app is suspended: the
+      extension's fresh server read must keep the generic alert; expired token/offline/3-second
+      timeout must also keep it. Re-enable and test the next push.
+- [ ] Sign out or switch accounts: the snapshot Keychain item disappears; ciphertext for the old
+      account never opens in the new account's panel. Check wrong peer pin, explicit rejected
+      safety number, tampered nonce, wrong conversation/client ID, invalid group signature and
+      unseen group epoch: all stay generic. Do not auto-accept changed keys.
+- [ ] Disconnect private Storage or interrupt a photo download / NSE time window: show the **one**
+      original generic alert, with no partial caption and no stale attachment. Test oversized
+      and missing-size images the same way.
+- [ ] Verify foreground banners, group mentions, silent read removal, widget previews, QR/security
+      numbers and normal chat decryption still work. Widgets cannot read the NSE Keychain group.
+
+## 7. Login permission regression (Android and iOS)
+
+- [ ] Fresh install: no permission dialog on the login screen; after successful sign-in the OS
+      dialog appears exactly once. Allow it: the existing APNs/FCM registration creates a token
+      for this installation and push delivery works. Deny it: no automatic prompt on next login.
+- [ ] A manual request in Profile counts toward that one-time attempt; OS Settings can still be
+      opened after a denial. Confirm `device_tokens` separately for Android and iOS.

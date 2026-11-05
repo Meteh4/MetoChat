@@ -24,6 +24,7 @@ import com.metoly.metochat.core.domain.media.video.NoVideoCompressor
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -46,11 +47,14 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
+import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
@@ -67,6 +71,7 @@ import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
@@ -94,6 +99,7 @@ import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.sticker.StickerBackupDelayReason
@@ -127,6 +133,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
@@ -136,6 +143,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -145,6 +153,8 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -234,6 +244,22 @@ class ChatViewModelTest {
         MessageTimeline(viewerId = UserId("me"), messages = items.toList(), hasOlderMessages = hasOlder, isLoaded = true),
     )
 
+    private suspend fun sealedIncoming(): Pair<Message, String> {
+        val recipient = cryptoPlatform.ensureIdentity()
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val message = message(1)
+        val sealed = sender.encryptSession(
+            recipient.publicKey,
+            SealedContent.encode(
+                MessageContent.Text("hello without a QR scan"),
+                SealedContent.Context(conversationId.value, message.clientId.value),
+            ),
+        )
+        val row = message.copy(content = MessageContent.Encrypted(sealed.ciphertext, sealed.nonce, sealed.senderKeyId))
+        messages.stored[row.id] = row
+        return row to sender.identityOrNull()!!.publicKey
+    }
+
     private fun videoFile() = MediaFileUi(
         fileName = "clip.mp4",
         kind = MediaFileKind.Video,
@@ -264,9 +290,11 @@ class ChatViewModelTest {
         compressor: VideoCompressor = NoVideoCompressor,
         openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
         encrypted: Boolean = false,
+        deviceKeys: FakeChatDeviceKeys = FakeChatDeviceKeys(),
+        qrCodeScanner: QrCodeScanner = NoQrCodeScanner,
     ): Pair<ChatViewModel, List<ChatEffect>> {
         val security = if (encrypted) {
-            ConversationSecurityUseCase(FakeChatDeviceKeys(), DeviceTrustUseCase(cryptoPlatform))
+            ConversationSecurityUseCase(deviceKeys, DeviceTrustUseCase(cryptoPlatform))
         } else {
             null
         }
@@ -336,6 +364,7 @@ class ChatViewModelTest {
                 unfurlLink = UnfurlLinkUseCase(messages),
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
                 security = security,
+                verifySafetyNumber = if (encrypted) VerifySafetyNumberUseCase(cryptoPlatform) else null,
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -345,6 +374,7 @@ class ChatViewModelTest {
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
             openingCache = openingCache,
+            qrCodeScanner = qrCodeScanner,
         )
         val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
         val effects = mutableListOf<ChatEffect>()
@@ -430,7 +460,77 @@ class ChatViewModelTest {
         messages.timeline.emit(timeline(*sealed.toTypedArray()))
         advanceUntilIdle()
 
-        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError), effects)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
+    }
+
+    @Test
+    fun aLatePeerRowOpensTheFirstCiphertextEvenWhenTheReadCursorStaysNull() = runTest(dispatcher) {
+        val (row, key) = sealedIncoming()
+        messages.peerKeys = listOf(key)
+        conversations.conversation.value = AppResult.Success(preview().copy(peer = null, peerLastReadAt = null))
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(row))
+        runCurrent()
+
+        assertEquals(MessageBodyUi.Encrypted, (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single()).body)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
+
+        messages.participants = DirectMessageParticipants(UserId("me"), jane.id)
+        conversations.conversation.value = AppResult.Success(preview().copy(peerLastReadAt = null))
+        runCurrent()
+
+        assertEquals(
+            "hello without a QR scan",
+            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+        )
+        assertEquals(1, effects.size)
+    }
+
+    @Test
+    fun aVisibleChatRetriesAMissingFirstPinButPausesWhileOffline() = runTest(dispatcher) {
+        val (row, key) = sealedIncoming()
+        messages.participants = DirectMessageParticipants(UserId("me"), jane.id)
+        conversations.conversation.value = AppResult.Success(preview())
+        connectivity.isOnline.value = false
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(row))
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        runCurrent()
+        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+
+        messages.peerKeys = listOf(key)
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+
+        connectivity.isOnline.value = true
+        runCurrent()
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(
+            "hello without a QR scan",
+            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+        )
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
+    }
+
+    @Test
+    fun aMismatchedSenderKeyDoesNotBecomeTrustedThroughTimedRetries() = runTest(dispatcher) {
+        val (row, _) = sealedIncoming()
+        messages.participants = DirectMessageParticipants(UserId("me"), jane.id)
+        messages.peerKeys = listOf(CryptoPlatform().ensureIdentity().publicKey)
+        conversations.conversation.value = AppResult.Success(preview())
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(row))
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        runCurrent()
+
+        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUntrusted)), effects)
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        assertEquals(1, effects.size)
     }
 
     @Test
@@ -907,6 +1007,39 @@ class ChatViewModelTest {
 
         assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
         assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+
+    @Test
+    fun retryOfAnUnconfirmedEncryptedAttemptExplainsWhyItCannotBeSentAgain() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(
+            AppResult.Success(
+                MessageTimeline(
+                    viewerId = UserId("me"),
+                    messages = emptyList(),
+                    outgoing = listOf(
+                        OutgoingMessage(
+                            clientId = ClientMessageId("uncertain-id"),
+                            conversationId = conversationId,
+                            content = MessageContent.Text("Maybe delivered"),
+                            createdAt = now,
+                            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+                        ),
+                    ),
+                    isLoaded = true,
+                ),
+            ),
+        )
+        runCurrent()
+
+        viewModel.onAction(ChatAction.RetryMessage("uncertain-id"))
+        runCurrent()
+
+        assertTrue(messages.retried.isEmpty())
+        assertEquals(
+            listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown)),
+            effects.filterIsInstance<ChatEffect.ShowMessageError>(),
+        )
     }
 
     @Test
@@ -1649,7 +1782,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
         advanceUntilIdle()
-        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
 
         // When the message carries the viewer's custom emoji, opening actions surfaces it on the strip.
         val withCustom = target.copy(reactions = listOf(MessageReaction(UserId("me"), "🎉")))
@@ -1685,11 +1818,11 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
         runCurrent()
-        assertEquals(emptyList(), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(emptyList(), messages.reactions)
 
         firstCallGate.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
     }
 
     @Test
@@ -1748,6 +1881,39 @@ class ChatViewModelTest {
 
         assertEquals(listOf(listOf(stored.id)), messages.deletedForMe)
         assertEquals(listOf(failedClientId), messages.discarded)
+    }
+
+    @Test
+    fun discardingADisputedOutboxBubbleDoesNotDeleteItsCollidingStoredRow() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val stored = message(1, sender = "me")
+        val failed = OutgoingMessage(
+            clientId = stored.clientId,
+            conversationId = conversationId,
+            content = MessageContent.Text("Unconfirmed secure attempt"),
+            createdAt = now,
+            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+        )
+        messages.timeline.emit(AppResult.Success(MessageTimeline(
+            viewerId = UserId("me"),
+            messages = listOf(stored),
+            outgoing = listOf(failed),
+            isLoaded = true,
+        )))
+        advanceUntilIdle()
+        val outboxKey = "outbox:me:${stored.clientId.value}"
+
+        viewModel.onAction(ChatAction.OpenMessageActions(outboxKey))
+        runCurrent()
+        val actions = assertNotNull(viewModel.state.value.messageActions)
+        assertNull(actions.messageId)
+        assertTrue(actions.canDelete)
+        viewModel.onAction(ChatAction.RequestMessageDeletion(outboxKey))
+        runCurrent()
+
+        assertEquals(listOf(stored.clientId), messages.discarded)
+        assertTrue(messages.deletedForMe.isEmpty())
+        assertTrue(messages.deletedForEveryone.isEmpty())
     }
 
     @Test
@@ -2069,14 +2235,313 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertNull(viewModel.state.value.peerPresenceStatus)
     }
+
+    @Test
+    fun changedPeerKeyNeedsTheOtherPersonsNumberBeforeTheChatCanRepin() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val original = CryptoPlatform().ensureIdentity()
+        val replacement = CryptoPlatform().ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = original.publicKey, pendingKey = replacement.publicKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        val changed = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.state.value.security?.isKeyChangeDialogVisible == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        viewModel.onAction(ChatAction.RecordManualComparison(changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange("not-the-number", changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+
+        // A directory update before the user confirms cannot accept the *new* candidate on the
+        // strength of the old dialog's number, even when the entered number matched that dialog.
+        val unexpected = CryptoPlatform().ensureIdentity()
+        keys.pendingKey = unexpected.publicKey
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange(changed, changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertNotEquals(changed, current)
+
+        viewModel.onAction(ChatAction.AcceptPeerKeyChange(current, current))
+        advanceUntilIdle()
+        assertEquals(unexpected.publicKey, keys.pinnedKey)
+        assertNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun scanningThePeersQrInOptionalDetailsVerifiesOnlyTheFullMatchingNumber() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        val scanner = ManualQrCodeScanner()
+        val (viewModel, _) = createViewModel(
+            encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = key),
+            qrCodeScanner = scanner,
+        )
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel")
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(action)
+        scanner.deliver(number.take(16))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(action)
+        scanner.deliver(number)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun scanningAChangedKeyUsesTheSameComparisonAndTheDisplayedCandidate() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val original = CryptoPlatform().ensureIdentity()
+        val replacement = CryptoPlatform().ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = original.publicKey, pendingKey = replacement.publicKey)
+        val scanner = ManualQrCodeScanner()
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys, qrCodeScanner = scanner)
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        val shown = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+
+        val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel", changedKeyNumber = shown)
+        viewModel.onAction(action)
+        scanner.deliver("https://example.invalid/$shown")
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+
+        viewModel.onAction(action)
+        val another = CryptoPlatform().ensureIdentity()
+        keys.pendingKey = another.publicKey
+        scanner.deliver(shown)
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+
+        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        viewModel.onAction(action.copy(changedKeyNumber = current))
+        scanner.deliver(current)
+        advanceUntilIdle()
+        assertEquals(another.publicKey, keys.pinnedKey)
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun aLateFirstPinRefreshesOptionalSecurityDetailsWithoutAConversationChange() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val keys = FakeChatDeviceKeys()
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        runCurrent()
+        assertNull(viewModel.state.value.security)
+        assertTrue(viewModel.state.value.isEncrypted)
+
+        keys.pinnedKey = CryptoPlatform().ensureIdentity().publicKey
+        keys.notifyKeyChanged()
+        runCurrent()
+
+        assertNotNull(viewModel.state.value.security)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
+    }
+
+    @Test
+    fun firstEncryptedSendDoesNotRequireQrButOptionalComparisonStillWorks() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        val keys = FakeChatDeviceKeys(pinnedKey = peerKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
+
+        viewModel.onAction(ChatAction.SendMessage("First encrypted message"))
+        advanceUntilIdle()
+        assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("First encrypted message")), messages.sent)
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true, "sending is not identity verification")
+
+        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        // The old self-entry action cannot create a verification outside an exceptional flow.
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog) // The user opts to compare later.
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        viewModel.onAction(ChatAction.RecordManualComparison(number.take(16)))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        viewModel.onAction(ChatAction.RecordManualComparison(number))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        viewModel.onAction(ChatAction.DismissSecurityDialog)
+        viewModel.onAction(ChatAction.SendMessage("not after a reported mismatch"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.RecordManualComparison(number))
+        viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertEquals(1, messages.sent.size, "comparison never releases an old or blocked draft")
+        viewModel.onAction(ChatAction.SendMessage("After comparison"))
+        advanceUntilIdle()
+        assertEquals(2, messages.sent.size)
+    }
+
+    @Test
+    fun missingFirstKeyDoesNotOpenMandatoryVerificationOrSend() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val (viewModel, effects) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys())
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.security)
+
+        viewModel.onAction(ChatAction.SendMessage("wait for an encryption key"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertTrue(ChatEffect.EncryptionKeyPending in effects)
+        assertFalse(ChatEffect.ShowMessageError(MessageError.VerificationRequired) in effects)
+    }
+
+    @Test
+    fun rejectingASafetyNumberClearsPreviouslyOpenedPlaintextFromTheCache() = runTest(dispatcher) {
+        val (row, key) = sealedIncoming()
+        messages.participants = DirectMessageParticipants(UserId("me"), jane.id)
+        messages.peerKeys = listOf(key)
+        conversations.conversation.value = AppResult.Success(preview())
+        val (viewModel, effects) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys(pinnedKey = key))
+        messages.timeline.emit(timeline(row))
+        advanceUntilIdle()
+        assertEquals(
+            "hello without a QR scan",
+            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+        )
+
+        messages.peerKeys = emptyList()
+        messages.peerKeyUntrusted = true
+        viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
+        advanceUntilIdle()
+
+        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        assertTrue(ChatEffect.ShowDecryptionError(MessageError.KeyUntrusted) in effects)
+    }
+
+    @Test
+    fun reportingAMismatchRevokesPriorTrustAndBlocksAnotherSend() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        val number = cryptoPlatform.safetyNumberOf(key)!!
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(jane.id, "", number), trusted = true)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys(pinnedKey = key))
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.state.value.security?.isMismatch == true)
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        viewModel.onAction(ChatAction.DismissSecurityDialog)
+        viewModel.onAction(ChatAction.SendMessage("do not send"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+    }
 }
 
-/** Local-only E2EE flag for chat tests: no pinned key, but the chat is meant to be encrypted. */
-internal class FakeChatDeviceKeys(private val encrypted: Boolean = true) : E2eeDeviceKeys {
+/** Local-only E2EE state for chat tests; optionally supplies a pinned and changed peer key. */
+private object NoQrCodeScanner : QrCodeScanner {
+    override val isAvailable: Boolean = false
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) {
+        error("The scanner is unavailable")
+    }
+}
+
+private class ManualQrCodeScanner : QrCodeScanner {
+    override val isAvailable: Boolean = true
+    private var pending: QrCodeScannerCallback? = null
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) {
+        pending = callback
+    }
+
+    fun deliver(code: String) {
+        val callback = requireNotNull(pending)
+        pending = null
+        callback.onCode(code)
+    }
+}
+
+internal class FakeChatDeviceKeys(
+    private val encrypted: Boolean = true,
+    var pinnedKey: String? = null,
+    var pendingKey: String? = null,
+) : E2eeDeviceKeys {
+    private val keyRevision = MutableStateFlow(0)
+    override fun observeKeyChanges(conversationId: ConversationId) = keyRevision.map { Unit }
+    fun notifyKeyChanged() { keyRevision.value++ }
+
     override suspend fun publishDeviceKey() = Unit
-    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? = null
+    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? = pinnedKey
+    override suspend fun peerAccountOf(conversationId: ConversationId): UserId? = UserId("jane")
     override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = encrypted
-    override suspend fun pendingPeerKey(conversationId: ConversationId): String? = null
-    override suspend fun refreshPeerKey(conversationId: ConversationId): String? = null
-    override suspend fun acceptPeerKeyChange(conversationId: ConversationId): String? = null
+    override suspend fun pendingPeerKey(conversationId: ConversationId): String? = pendingKey
+    override suspend fun refreshPeerKey(conversationId: ConversationId): String? = pendingKey
+    override suspend fun acceptPeerKeyChange(conversationId: ConversationId, expectedPeerKey: String): String? {
+        if (pendingKey != expectedPeerKey) return null
+        pinnedKey = expectedPeerKey
+        pendingKey = null
+        notifyKeyChanged()
+        return expectedPeerKey
+    }
 }

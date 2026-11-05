@@ -44,11 +44,15 @@ import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
 import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.model.notification.DesktopNotification
 import com.metoly.metochat.core.model.notification.InAppNotification
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
+import com.metoly.metochat.core.ui.permission.AppPermission
+import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
 import com.metoly.metochat.core.ui.notification.toChatDeepLink
 import com.metoly.metochat.core.ui.notification.toDesktopNotification
@@ -82,6 +86,7 @@ fun App() {
             appViewModel.onForegroundChanged(isInForeground = true)
             onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
         }
+        AutomaticNotificationPermission(uiState.root)
         AppToastLayer {
             AppNotificationLayer(appViewModel) {
                 Crossfade(targetState = uiState.root, label = "RootState") { root ->
@@ -92,6 +97,26 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+/** Ask on the first signed-in screen, not while loading or on the login form (ADR 0013).
+ * The existing eager registration watches permission/target; the explicit sync handles a callback
+ * that arrives after the session became ready. A refusal is never reprompted automatically.
+ */
+@Composable
+private fun AutomaticNotificationPermission(root: RootState) {
+    val push = koinInject<PushMessaging>()
+    if (!push.isSupported || push.platform == PushPlatform.Desktop) return
+
+    val prompt = koinInject<NotificationPermissionPrompt>()
+    val sync = koinInject<SyncPushRegistrationUseCase>()
+    val scope = rememberCoroutineScope()
+    val request = rememberPermissionRequest(AppPermission.Notifications) { granted ->
+        if (granted) scope.launch { sync() }
+    }
+    LaunchedEffect(root) {
+        if (root == RootState.Main && prompt.claimAutomaticRequest()) request()
     }
 }
 
@@ -158,46 +183,47 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
  * Either way a tap opens the conversation through the very deep link a push carries (R-NAV-13), so
  * the back stack behind the chat is the app's own.
  *
- * Android and iOS keep to their own OS push channels: two surfaces answering one message is worse
- * than either alone.
+ * On Android and iOS, the OS owns background pushes but suppresses foreground alerts. The
+ * in-app banner therefore announces messages while a phone is on screen; Desktop shows that same
+ * banner while focused and a native notification while behind other windows (ADR 0013/0042).
  */
 @Composable
 private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composable () -> Unit) {
-    if (koinInject<PushMessaging>().platform != PushPlatform.Desktop) {
-        content()
-        return
-    }
-
+    val platform = koinInject<PushMessaging>().platform
     val bannerState = rememberMetoNotificationBannerState()
     val scope = rememberCoroutineScope()
     val notifications = remember(appViewModel) { appViewModel.inAppNotifications }
-    val desktopNotifications = koinInject<DesktopNotificationService>()
-    // Whether the window is focused decides which surface the announcement takes; it starts
-    // focused, because the window that just opened is the one the user is looking at.
-    val isWindowFocused = remember { observeDesktopWindowFocus() }.collectAsStateWithLifecycle(initialValue = true)
-    // The announcement waiting for the notification area. Only one waits at a time: a newer
-    // announcement replaces an older one, the way banners replace each other.
+    val desktopNotifications = if (platform == PushPlatform.Desktop) {
+        koinInject<DesktopNotificationService>()
+    } else {
+        null
+    }
+    // Only Desktop chooses between a focused window and the OS notification area. On phones the
+    // UI is composed in the foreground; background delivery belongs to FCM/APNs, not this collector.
+    val isWindowFocused = if (platform == PushPlatform.Desktop) {
+        remember { observeDesktopWindowFocus() }.collectAsStateWithLifecycle(initialValue = true)
+    } else {
+        null
+    }
+    // The announcement waiting for the desktop notification area. Only one waits at a time.
     var pendingDesktopNotification by remember { mutableStateOf<InAppNotification?>(null) }
 
-    LaunchedEffect(notifications) {
-        // Announcements replace each other instead of queueing: the newest message is the
-        // interesting one, and a stack of system notifications for one chat is noise.
+    LaunchedEffect(notifications, platform) {
+        // A new banner replaces the old one rather than waiting for its five-second timer.
         notifications.collect { notification ->
-            when (notificationSurfaceOf(isAppFocused = isWindowFocused.value)) {
+            when (notificationSurfaceOf(platform, isAppFocused = isWindowFocused?.value ?: true)) {
                 NotificationSurface.Banner -> scope.launch { bannerState.show(notification) }
                 NotificationSurface.NativeNotification -> pendingDesktopNotification = notification
             }
         }
     }
 
-    // The wording of an announcement comes from compose resources, which only a composable can
-    // read: the pending one is therefore worded here, not in the collector above.
+    // The wording of a desktop announcement comes from compose resources, which only a composable
+    // can read: the pending one is therefore worded here, not in the collector above.
     val pending = pendingDesktopNotification
-    if (pending != null) {
+    if (pending != null && desktopNotifications != null) {
         val desktopNotification = pending.toSystemNotification()
-        // Keyed on the announced message, not on the notification: two messages with the same words
-        // are equal field by field, and an announcement that arrives before this effect has run must
-        // still be announced instead of being mistaken for the one already on screen.
+        // Keyed on the announced message, not on its text: a second identical line must still post.
         LaunchedEffect(desktopNotification.id) {
             desktopNotifications.show(desktopNotification)
             pendingDesktopNotification = null
@@ -207,6 +233,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     // A tap on a desktop notification raised the window and left its deep link: open it, exactly as
     // the banner's tap does.
     LaunchedEffect(desktopNotifications) {
+        if (desktopNotifications == null) return@LaunchedEffect
         desktopNotifications.pendingDeepLink.filterNotNull().collect { link ->
             desktopNotifications.takePendingDeepLink()
             handleDeepLink(link)

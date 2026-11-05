@@ -7,6 +7,7 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.withOpenedContent
 import kotlin.time.Instant
 
 /**
@@ -29,8 +30,8 @@ public class LoadStarredMessagesUseCase(
 
     private suspend fun opened(message: Message): Message {
         if (message.content !is MessageContent.Encrypted) return message
-        return when (val result = decryptMessage(message.id)) {
-            is AppResult.Success -> message.copy(content = result.data)
+        return when (val result = decryptMessage.openWithReply(message.id)) {
+            is AppResult.Success -> message.withOpenedContent(result.data)
             is AppResult.Failure -> message
         }
     }

@@ -13,15 +13,20 @@ root = pathlib.Path("feature/chat/impl/src/commonMain")
 ui = root / "kotlin/com/metoly/metochat/feature/chat/impl/ui"
 screen = (ui / "ChatScreen.kt").read_text(encoding="utf-8")
 top_bar = (ui / "component/ChatTopBar.kt").read_text(encoding="utf-8")
+view_model = (ui / "ChatViewModel.kt").read_text(encoding="utf-8")
+normal_details = (ui / "SafetyNumberVerificationDialog.kt").read_text(encoding="utf-8")
+changed_key = (ui / "PeerKeyChangedDialog.kt").read_text(encoding="utf-8")
 
 
 class ChatEncryptionUiTest(unittest.TestCase):
-    def test_no_persistent_plaintext_notice(self):
-        # The composer sits directly in the normal-chat branch, for encrypted and legacy chats.
+    def test_no_persistent_plaintext_or_optional_verification_notice(self):
         self.assertRegex(
             screen,
-            r"else if \(!state\.isUnavailable && !state\.search\.isActive\) \{\s*ChatComposer\(",
+            r"else if \(!state\.isUnavailable\) \{\s*if \(securityAttention != null\)",
         )
+        self.assertIn("directSecurity?.attention()", screen)
+        self.assertNotIn("chat_e2ee_optional_verify", screen)
+        self.assertIn("ChatComposer(", screen)
         for source in ui.rglob("*.kt"):
             with self.subTest(source=source):
                 text = source.read_text(encoding="utf-8")
@@ -31,17 +36,29 @@ class ChatEncryptionUiTest(unittest.TestCase):
             with self.subTest(resource=resource):
                 strings = ET.parse(resource).getroot().findall("string")
                 self.assertFalse(any(item.get("name") == "chat_plaintext_notice" for item in strings))
+                self.assertFalse(any(item.get("name") == "chat_e2ee_optional_verify" for item in strings))
                 self.assertFalse(any("Not end-to-end encrypted" in "".join(item.itertext()) for item in strings))
 
-    def test_lock_remains_conditional_on_chat_encryption(self):
+    def test_lock_depends_on_encryption_not_the_local_verification_record(self):
         self.assertIn("isEncrypted = state.isEncrypted", screen)
-        self.assertIn("isVerified = state.security?.isVerified == true", screen)
+        self.assertNotIn("isVerified = state.security?.isVerified == true", screen)
         self.assertRegex(
             top_bar,
             r"if\s*\(isEncrypted\)\s*\{[\s\S]*?painter\s*=\s*painterResource\(MetoIcons\.Lock\)",
         )
-        self.assertIn("Res.string.chat_e2ee_verified", top_bar)
-        self.assertIn("Res.string.chat_e2ee_unverified", top_bar)
+        self.assertIn("Res.string.chat_e2ee_encrypted", top_bar)
+        self.assertNotIn("Res.string.chat_e2ee_unverified", top_bar)
+        self.assertNotIn("if (!isVerified", top_bar)
+
+    def test_normal_details_do_not_require_typing_the_local_number(self):
+        self.assertIn("onCompared(safetyNumber)", normal_details)
+        self.assertIn("if (isMismatch && isPeerIdentified)", normal_details)
+        self.assertIn("PeerSafetyNumberField(", normal_details)
+        self.assertIn("security.recordManualComparison(", view_model)
+        self.assertIn("ChatAction.RecordManualComparison", screen)
+        self.assertIn("PeerSafetyNumberField(", changed_key)
+        self.assertIn("isCompletePeerNumber(newSafetyNumber, peerNumber)", changed_key)
+        self.assertIn("ChatEffect.EncryptionKeyPending", view_model)
 
     def test_message_list_still_reserves_the_composer_height(self):
         self.assertIn("bottomInset = composerInset", screen)

@@ -49,6 +49,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.repository.BackupState
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
 import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
 import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_deleted_toast
@@ -56,6 +57,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_ba
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
+import com.metoly.metochat.core.ui.avatar.MetoAvatarViewer
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.file.rememberSaveFileAs
 import com.metoly.metochat.core.ui.permission.AppPermission
@@ -76,6 +78,7 @@ import com.metoly.metochat.feature.profile.impl.ui.devices.DeviceLinkCompletion
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
+import com.metoly.metochat.feature.profile.impl.resources.profile_avatar_close
 import com.metoly.metochat.feature.profile.impl.resources.profile_photo_pick_failed
 import com.metoly.metochat.feature.profile.impl.resources.profile_title
 import com.metoly.metochat.feature.profile.impl.ui.blocked.BlockedUsersViewModel
@@ -119,6 +122,8 @@ internal fun ProfileDestination(
     ) {
         keyBackupStatus().collect { state -> value = state }
     }
+    // A manual prompt also counts toward the one-time automatic request after sign-in.
+    val permissionPrompt = koinInject<NotificationPermissionPrompt>()
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
     val requestNotifications = rememberPermissionRequest(AppPermission.Notifications) { granted ->
         viewModel.onAction(ProfileAction.NotificationPermissionAnswered(granted))
@@ -214,6 +219,7 @@ internal fun ProfileDestination(
             onAction = viewModel::onAction,
             onRequestNotificationPermission = {
                 hasAnsweredThePrompt = true
+                permissionPrompt.markRequested()
                 requestNotifications()
             },
             onOpenNotificationSettings = openNotificationSettings,
@@ -458,7 +464,7 @@ private fun ProfilePage(
     }
 }
 
-/** The glass sheet that is open, if any; each one is composed only while it is (ADR 0017). */
+/** Only the current profile overlay is composed (glass sheet or full-screen photo). */
 @Composable
 private fun ProfileSheets(
     state: ProfileUiState,
@@ -470,6 +476,13 @@ private fun ProfileSheets(
 ) {
     when (val sheet = state.sheet) {
         ProfileSheet.Photo -> ProfilePhotoSheet(onAction = onAction)
+        is ProfileSheet.PhotoPreview -> if (sheet.matchesCurrentPhoto(state)) {
+            MetoAvatarViewer(
+                url = sheet.url,
+                closeContentDescription = stringResource(Res.string.profile_avatar_close),
+                onClose = { onAction(ProfileAction.SheetDismissed) },
+            )
+        }
         is ProfileSheet.Details -> ProfileDetailsSheet(
             sheet = sheet,
             firstName = state.firstName,
@@ -514,3 +527,9 @@ private fun ProfileSheets(
         null -> Unit
     }
 }
+
+/** A saved or delayed photo dialog must never display another account's or a replaced photo. */
+internal fun ProfileSheet.PhotoPreview.matchesCurrentPhoto(state: ProfileUiState): Boolean =
+    ownerId.isNotBlank() && url.isNotBlank() &&
+        state.userId == ownerId && state.avatarUrl == url &&
+        !state.isSigningOut && !state.isDeletingAccount

@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,7 +38,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoEmptyState
 import com.metoly.metochat.core.designsystem.component.MetoFilterChip
+import com.metoly.metochat.core.designsystem.component.MetoFilterChipDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
@@ -72,6 +73,7 @@ import com.metoly.metochat.feature.profile.impl.resources.storage_select_all
 import com.metoly.metochat.feature.profile.impl.resources.storage_selected_count
 import com.metoly.metochat.feature.profile.impl.resources.storage_selection_hint
 import com.metoly.metochat.feature.profile.impl.resources.storage_title
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -213,14 +215,23 @@ private fun StorageList(
 
 @Composable
 private fun StorageFilters(selectedKind: MediaFileKind?, onFilter: (MediaFileKind?) -> Unit) {
+    val filterColors = MetoFilterChipDefaults.colors(
+        selectedColor = ProfileSectionColors.App,
+        selectedContentColor = ProfileSectionColors.readableOnSurface(ProfileSectionColors.App),
+    )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
         item(key = "all") {
-            MetoFilterChip(selected = selectedKind == null, onClick = { onFilter(null) }) {
+            MetoFilterChip(selected = selectedKind == null, onClick = { onFilter(null) }, colors = filterColors) {
                 Text(stringResource(Res.string.storage_filter_all))
             }
         }
         items(MediaFileKind.entries, key = { it.name }) { kind ->
-            MetoFilterChip(selected = selectedKind == kind, onClick = { onFilter(kind) }, icon = kind.storageIcon()) {
+            MetoFilterChip(
+                selected = selectedKind == kind,
+                onClick = { onFilter(kind) },
+                icon = kind.storageIcon(),
+                colors = filterColors,
+            ) {
                 Text(stringResource(kind.storageLabel()))
             }
         }
@@ -229,22 +240,13 @@ private fun StorageFilters(selectedKind: MediaFileKind?, onFilter: (MediaFileKin
 
 @Composable
 private fun EmptyStorage(modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Column(
+    MetoEmptyState(
+        icon = MetoIcons.Storage,
+        title = stringResource(Res.string.storage_empty_title),
+        body = stringResource(Res.string.storage_empty_body),
+        tint = ProfileSectionColors.App,
         modifier = modifier.padding(MetoSpacing.xxl).widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = colors.secondaryContainer) {
-            Box(Modifier.size(MetoSpacing.xxxl), contentAlignment = Alignment.Center) {
-                Icon(painterResource(MetoIcons.Storage), contentDescription = null,
-                    tint = colors.onSecondaryContainer, modifier = Modifier.size(MetoSpacing.xl))
-            }
-        }
-        Text(stringResource(Res.string.storage_empty_title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(stringResource(Res.string.storage_empty_body), style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-    }
+    )
 }
 
 /** The navigation and destructive controls remain visible above the scrolling list. */

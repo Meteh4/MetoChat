@@ -3,29 +3,22 @@
 package com.metoly.metochat.feature.contacts.impl.ui.createchat
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
+import com.metoly.metochat.core.designsystem.component.MetoEmptyState
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
@@ -40,31 +33,37 @@ import com.metoly.metochat.feature.contacts.impl.resources.create_chat_empty
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_friends_title
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_results_hint
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_results_message
+import com.metoly.metochat.feature.contacts.impl.resources.create_chat_search_section_title
+import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_friends
+import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_results
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_subtitle
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
-import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetHeader
+import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSectionHeader
+import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetIntro
 import com.metoly.metochat.feature.contacts.impl.ui.createchat.component.FriendOptionItem
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val PLACEHOLDER_COUNT = 5
-private const val CONTENT_TYPE_SHEET_HEADER = "sheet_header"
+private const val CONTENT_TYPE_INTRO = "intro"
+private const val CONTENT_TYPE_CAPTION = "caption"
 private const val CONTENT_TYPE_SEARCH_FIELD = "search_field"
-private const val CONTENT_TYPE_LIST_HEADER = "list_header"
+private const val CONTENT_TYPE_ACTION = "action"
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_EMPTY = "empty"
 private const val CONTENT_TYPE_FRIEND = "friend"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
-private const val KEY_SHEET_HEADER = "create_chat_sheet_header"
+private const val KEY_INTRO = "create_chat_intro"
+private const val KEY_SEARCH_CAPTION = "create_chat_search_caption"
 private const val KEY_SEARCH_FIELD = "create_chat_search_field"
-private const val KEY_LIST_HEADER = "create_chat_list_header"
+private const val KEY_ADD_FRIEND = "create_chat_add_friend"
+private const val KEY_FRIENDS_CAPTION = "create_chat_friends_caption"
 private const val KEY_EMPTY = "create_chat_empty"
 private const val KEY_LOAD_MORE = "load_more"
 
 /**
- * The scrollable body of the new-chat sheet: the sheet header, search box, "Add a friend" tile,
- * section header, and the friend tiles (or empty/no-results states) all share one [LazyColumn] so
- * the header parts scroll out of the way when browsing a large friend list.
+ * The scrollable body of New chat follows Add friend's cadence: an icon-led introduction,
+ * search caption and glass field, an optional Add friend tile, then a counted friends section.
+ * All items share one [LazyColumn] so none of the chrome crowds a longer friend list.
  */
 @Composable
 internal fun CreateChatContent(
@@ -100,20 +99,40 @@ internal fun CreateChatContent(
         contentPadding = PaddingValues(bottom = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        item(key = KEY_SHEET_HEADER, contentType = CONTENT_TYPE_SHEET_HEADER) {
-            ContactsSheetHeader(
+        item(key = KEY_INTRO, contentType = CONTENT_TYPE_INTRO) {
+            ContactsSheetIntro(
+                icon = MetoIcons.ChatBubble,
                 title = stringResource(Res.string.create_chat_title),
                 subtitle = stringResource(Res.string.create_chat_subtitle),
             )
         }
-        // The device knowing friends is what keeps the search box: a search without matches must
-        // not take away the way to change or clear the query.
+        // Keep search when a query has no matches; only a genuinely friendless account can skip it.
         if (state.isLoading || state.hasFriends) {
-            item(key = KEY_SEARCH_FIELD, contentType = CONTENT_TYPE_SEARCH_FIELD) {
-                CreateChatSearchField(state = searchState, onSearch = onSearch)
+            item(key = KEY_SEARCH_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
+                ContactsSectionHeader(stringResource(Res.string.create_chat_search_section_title))
             }
-            item(key = KEY_LIST_HEADER, contentType = CONTENT_TYPE_LIST_HEADER) {
-                CreateChatListHeader(state = state, onAddFriend = onAddFriend)
+            item(key = KEY_SEARCH_FIELD, contentType = CONTENT_TYPE_SEARCH_FIELD) {
+                MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    CreateChatSearchField(
+                        state = searchState,
+                        onSearch = onSearch,
+                        modifier = Modifier.padding(MetoSpacing.lg),
+                    )
+                }
+            }
+            if (state.searchQuery.isBlank()) {
+                item(key = KEY_ADD_FRIEND, contentType = CONTENT_TYPE_ACTION) {
+                    CreateChatAddFriendRow(isCreating = state.isCreating, onAddFriend = onAddFriend)
+                }
+            }
+            item(key = KEY_FRIENDS_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
+                ContactsSectionHeader(
+                    title = stringResource(
+                        if (state.searchQuery.isBlank()) Res.string.create_chat_section_friends
+                        else Res.string.create_chat_section_results,
+                    ),
+                    count = state.friends.size.takeUnless { state.isLoading },
+                )
             }
         }
         createChatBodyItems(
@@ -182,31 +201,12 @@ private fun LazyListScope.createChatBodyItems(
 
 @Composable
 private fun NoFriendsState(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
-    ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-            Box(modifier = Modifier.size(MetoSpacing.xxxl), contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(MetoIcons.PersonAdd),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(MetoSpacing.xl),
-                )
-            }
-        }
-        Text(
-            text = stringResource(Res.string.create_chat_no_friends_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(Res.string.create_chat_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+    MetoGlassSurface(modifier = modifier.fillMaxWidth()) {
+        MetoEmptyState(
+            icon = MetoIcons.PersonAdd,
+            title = stringResource(Res.string.create_chat_no_friends_title),
+            body = stringResource(Res.string.create_chat_empty),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
         )
     }
 }
@@ -221,38 +221,22 @@ private fun NoMatchingFriends(
     onClearSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.Search),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(MetoSpacing.xl),
+    MetoGlassSurface(modifier = modifier.fillMaxWidth()) {
+        MetoEmptyState(
+            icon = MetoIcons.Search,
+            title = stringResource(Res.string.create_chat_no_results_message, query),
+            body = stringResource(Res.string.create_chat_no_results_hint),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+            action = {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    if (loadMoreStatus != LoadMoreStatus.Idle) {
+                        LoadMoreFooter(status = loadMoreStatus, onRetry = onRetryLoadMore)
+                    } else if (canLoadMore) {
+                        MetoSecondaryButton(text = stringResource(Res.string.create_chat_action_search_more), onClick = onLoadMore)
+                    }
+                    MetoSecondaryButton(text = stringResource(Res.string.create_chat_action_clear_search), onClick = onClearSearch)
+                }
+            },
         )
-        Text(
-            text = stringResource(Res.string.create_chat_no_results_message, query),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = stringResource(Res.string.create_chat_no_results_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (loadMoreStatus != LoadMoreStatus.Idle) {
-            LoadMoreFooter(status = loadMoreStatus, onRetry = onRetryLoadMore)
-        } else if (canLoadMore) {
-            TextButton(onClick = onLoadMore) {
-                Text(stringResource(Res.string.create_chat_action_search_more))
-            }
-        }
-        TextButton(onClick = onClearSearch) {
-            Text(stringResource(Res.string.create_chat_action_clear_search))
-        }
     }
 }

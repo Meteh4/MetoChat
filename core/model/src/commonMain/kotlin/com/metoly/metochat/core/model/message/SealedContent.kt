@@ -13,7 +13,9 @@ import kotlinx.serialization.json.Json
  * The server stores one opaque `ciphertext` per message and never learns what is in it, so the
  * *shape* of the message — a text, a caption, a shared location, a sticker — has to travel inside
  * the ciphertext too. This object is that envelope: a one-byte format version followed by the JSON
- * of the whole [MessageContent], sealed by `CryptoPlatform.encryptSession`.
+ * of the whole [MessageContent], sealed by `CryptoPlatform.encryptSession`. A reply also carries
+ * its quoted preview in the envelope. Only the quoted id is server-visible; neither its text nor
+ * a media key is exposed in the reply metadata.
  *
  * **The envelope also says which message it is.** Version 2 carries the conversation and the
  * client id it was sealed for, and [open] refuses a payload that names a different one. The
@@ -61,7 +63,7 @@ public object SealedContent {
     public sealed interface Opened {
 
         /** The content the sender sealed. */
-        public data class Content(public val content: MessageContent) : Opened
+        public data class Content(public val content: MessageContent, public val replyTo: ReplyPreview? = null) : Opened
 
         /**
          * Not an envelope at all: raw text, sealed by a build from before the envelope existed. The
@@ -80,10 +82,21 @@ public object SealedContent {
      * [content] as the plaintext bytes to seal, bound to [context] so it can only ever be used for
      * that message in that conversation.
      */
-    public fun encode(content: MessageContent, context: Context): ByteArray {
+    public fun encode(content: MessageContent, context: Context, replyTo: ReplyPreview? = null): ByteArray {
         val body = json.encodeToString(
             Bound.serializer(),
-            Bound(conversationId = context.conversationId, clientId = context.clientId, content = content),
+            Bound(
+                conversationId = context.conversationId,
+                clientId = context.clientId,
+                content = content,
+                // Quoting a photo must not grant recipients access to the old file key just to
+                // show a thumbnail. Its text and file name are safe *inside* this ciphertext.
+                replyTo = replyTo?.copy(
+                    text = replyTo.text.take(ReplyPreviewDefaults.MAX_TEXT_LENGTH),
+                    fileName = replyTo.fileName?.take(ReplyPreviewDefaults.MAX_TEXT_LENGTH),
+                    thumbnail = null,
+                ),
+            ),
         ).encodeToByteArray()
         return ByteArray(body.size + 1).also { enveloped ->
             enveloped[0] = VERSION_BOUND
@@ -116,7 +129,7 @@ public object SealedContent {
         if (context.clientId != null && bound.clientId != null && bound.clientId != context.clientId) {
             return Opened.Refused("sealed for another message")
         }
-        return Opened.Content(bound.content)
+        return Opened.Content(bound.content, bound.replyTo)
     }
 
     /**
@@ -136,13 +149,32 @@ public object SealedContent {
         return Opened.Content(content)
     }
 
-    /** Version 2: the message this payload belongs to, and what it carries. */
+    /** Version 2: the bound message, its content, and an optional encrypted quote snapshot. */
     @Serializable
     private data class Bound(
         val conversationId: String,
         val clientId: String? = null,
         val content: MessageContent,
+        val replyTo: ReplyPreview? = null,
     )
+}
+
+/**
+ * Applies an authenticated opening to a server row. The link is server metadata; a sealed quote
+ * may replace its generic preview only if the target id and sender still agree. A mismatched link
+ * is hidden rather than attributing the reply to an unrelated message. A server deletion wins over
+ * an older sealed snapshot, and a missing link never becomes a fabricated reply.
+ */
+public fun Message.withOpenedContent(opening: SealedContent.Opened.Content): Message {
+    val current = replyTo
+    val sealed = opening.replyTo
+    val quote = when {
+        current == null || sealed == null -> current
+        sealed.messageId != current.messageId || sealed.senderId != current.senderId -> null
+        current.kind == MessageKind.Deleted -> current
+        else -> sealed
+    }
+    return copy(content = opening.content, replyTo = quote)
 }
 
 /**

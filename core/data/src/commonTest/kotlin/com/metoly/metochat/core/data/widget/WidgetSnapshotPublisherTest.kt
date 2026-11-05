@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.widget
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -19,6 +20,7 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -62,15 +65,99 @@ class WidgetSnapshotPublisherTest {
     }
 
     @Test
-    fun loadingAndAccountSwitchPublishNothing() = runTest {
+    fun loadingDoesNotPublishButAccountMismatchClearsThePreviousSnapshot() = runTest {
         val sink = FakeSink()
         val reloader = FakeReloader()
+        val avatars = FakeAvatars()
         harness(authState = AuthState.Loading, ownerId = null, sink = sink, reloader = reloader)
-        harness(authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me", sink = sink, reloader = reloader)
-
         assertTrue(sink.publishes.isEmpty())
         assertTrue(sink.signedOut.isEmpty())
-        assertEquals(0, reloader.count)
+        harness(
+            authState = AuthState.SignedIn(AuthUser("other")), ownerId = "me",
+            sink = sink, reloader = reloader, avatars = avatars,
+        )
+
+        assertTrue(sink.publishes.isEmpty())
+        val cleared = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.signedOut.single())
+        assertFalse(cleared.signedIn)
+        assertEquals(1, reloader.count)
+        assertTrue(avatars.cleared)
+    }
+
+    @Test
+    fun switchingAccountsWhileAvatarsLoadCannotPublishTheOldOwnersSnapshot() = runTest {
+        val sink = FakeSink()
+        val reloader = FakeReloader()
+        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
+        val owner = FakeOwner("me")
+        val avatars = FakeAvatars()
+        val gate = CompletableDeferred<Unit>()
+        avatars.loadGate = gate
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = sessions,
+            owner = owner,
+            sink = sink,
+            avatars = avatars,
+            reloader = reloader,
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(sink.publishes.isEmpty(), "The old account's avatar read is still in flight")
+
+        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(sink.publishes.isEmpty(), "An old draft cannot race with the new account's widget")
+        assertEquals(1, sink.signedOut.size)
+        assertTrue(avatars.cleared)
+        assertEquals(1, reloader.count)
+        owner.current.value = "other"
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(1, sink.publishes.size)
+        assertEquals(2, reloader.count)
+    }
+
+    @Test
+    fun aFailedOldOwnerWriteIsNotRetriedIntoTheNewAccount() = runTest {
+        val sink = FakeSink(failures = 1)
+        val sessions = FakeSessions(AuthState.SignedIn(AuthUser("me")))
+        val owner = FakeOwner("me")
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = sessions,
+            owner = owner,
+            sink = sink,
+            avatars = FakeAvatars(),
+            reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertEquals(1, sink.attempts)
+        sessions.state.value = AuthState.SignedIn(AuthUser("other"))
+        runCurrent()
+        assertEquals(1, sink.signedOut.size, "A failed write must not delay account revocation")
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(1, sink.attempts, "The stale data write must not be retried")
+        assertTrue(sink.publishes.isEmpty())
+        assertEquals(1, sink.signedOut.size)
     }
 
     @Test
@@ -81,6 +168,7 @@ class WidgetSnapshotPublisherTest {
             authState = AuthState.SignedIn(AuthUser("me")),
             ownerId = "me",
             preferences = emptyFlow(),
+            confirmed = null,
             sink = sink,
             reloader = reloader,
         )
@@ -89,8 +177,62 @@ class WidgetSnapshotPublisherTest {
         assertEquals(1, sink.publishes.size)
         val decoded = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
         assertTrue(decoded.signedIn)
-        assertTrue(decoded.showPreviews)
+        assertFalse(decoded.showPreviews, "Unconfirmed defaults must not publish E2EE plaintext")
         assertEquals(1, reloader.count)
+    }
+
+    @Test
+    fun aCachedOnPreferenceNeverOverridesAFreshServerOffAnswer() = runTest {
+        val sink = FakeSink()
+        harness(
+            authState = AuthState.SignedIn(AuthUser("me")),
+            ownerId = "me",
+            preferences = flowOf(AppResult.Success(NotificationPreferences(previewEnabled = true))),
+            confirmed = NotificationPreferences(previewEnabled = false),
+            sink = sink,
+        )
+        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
+        assertFalse(snapshot.showPreviews)
+    }
+
+    @Test
+    fun connectionLossScrubsOpenPreviewsAndReconnectionRetriesConfirmation() = runTest {
+        val sink = FakeSink()
+        val online = MutableStateFlow(true)
+        val network = object : NetworkMonitor {
+            override val isOnline: StateFlow<Boolean> = online
+        }
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = FakeSessions(AuthState.SignedIn(AuthUser("me"))),
+            owner = FakeOwner("me"),
+            sink = sink,
+            avatars = FakeAvatars(),
+            reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+            network = network,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+
+        online.value = false
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertFalse(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+
+        online.value = true
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+        assertEquals(3, sink.publishes.size)
     }
 
     @Test
@@ -145,13 +287,14 @@ class WidgetSnapshotPublisherTest {
         preferences: Flow<AppResult<NotificationPreferences, NotificationError>> =
             flowOf(AppResult.Success(NotificationPreferences.Default)),
         theme: ThemePreference = ThemePreference.System,
+        confirmed: NotificationPreferences? = NotificationPreferences.Default,
         sink: FakeSink = FakeSink(),
         reloader: FakeReloader = FakeReloader(),
         avatars: FakeAvatars = FakeAvatars(),
     ) {
         WidgetSnapshotPublisher(
             dataSources = EmptyDataSources,
-            notifications = FakeNotificationRepository(preferences),
+            notifications = FakeNotificationRepository(preferences, confirmed),
             themePreferences = FakeThemePreferences(theme),
             sessions = FakeSessions(authState),
             owner = FakeOwner(ownerId),
@@ -162,7 +305,13 @@ class WidgetSnapshotPublisherTest {
             clock = Clock.System,
             applicationScope = backgroundScope,
         )
-        advanceUntilIdle()
+        // backgroundScope work is intentionally skipped by advanceUntilIdle. Drive the publisher's
+        // debounce and the first retry explicitly so every assertion observes a completed write.
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
     }
 
     private object EmptyDataSources : WidgetDataSources {
@@ -172,13 +321,15 @@ class WidgetSnapshotPublisherTest {
     }
 
     private class FakeSessions(initial: AuthState) : SessionRepository {
-        override val authState: StateFlow<AuthState> = MutableStateFlow(initial)
+        val state = MutableStateFlow(initial)
+        override val authState: StateFlow<AuthState> = state
         override suspend fun signOut(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
         override suspend fun sendReauthenticationCode(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
     }
 
     private class FakeOwner(initial: String?) : LocalDataOwner {
-        override val userId: StateFlow<String?> = MutableStateFlow(initial)
+        val current = MutableStateFlow(initial)
+        override val userId: StateFlow<String?> = current
     }
 
     private class FakeThemePreferences(initial: ThemePreference) : ThemePreferencesRepository {
@@ -188,8 +339,10 @@ class WidgetSnapshotPublisherTest {
 
     private class FakeNotificationRepository(
         private val flow: Flow<AppResult<NotificationPreferences, NotificationError>>,
+        private val confirmed: NotificationPreferences? = NotificationPreferences.Default,
     ) : NotificationRepository {
         override fun observePreferences(): Flow<AppResult<NotificationPreferences, NotificationError>> = flow
+        override suspend fun confirmedPreferences(): NotificationPreferences? = confirmed
         override suspend fun updatePreferences(
             preferences: NotificationPreferences,
         ): AppResult<Unit, NotificationError> = AppResult.Success(Unit)
@@ -202,7 +355,11 @@ class WidgetSnapshotPublisherTest {
 
     private class FakeAvatars : WidgetAvatarProvider {
         var cleared = false
-        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> = emptyMap()
+        var loadGate: CompletableDeferred<Unit>? = null
+        override suspend fun load(refs: Set<WidgetAvatarRef>): Map<String, String> {
+            loadGate?.await()
+            return emptyMap()
+        }
         override suspend fun clear() { cleared = true }
     }
 

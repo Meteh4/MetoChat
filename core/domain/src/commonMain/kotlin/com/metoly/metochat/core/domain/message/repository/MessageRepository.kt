@@ -15,6 +15,7 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.paging.SearchPage
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +94,19 @@ public interface MessageRepository {
      */
     public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
 
+    /** The locally pinned public key, without contacting the directory; scopes opened caches. */
+    public suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = null
+
+    /** A rejected or otherwise untrustworthy saved pin is not a missing first-contact key. */
+    public suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = false
+
+    /**
+     * Locally known participants of a direct conversation, not the sender claimed by a message
+     * row. `null` fails closed when ownership/peer identity is not available. Decryption checks the
+     * authenticated header key against this role before attributing plaintext to a user.
+     */
+    public suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = null
+
     /**
      * Opens the group ciphertext of [message] (ADR 0057): the sender's epoch key must be pinned,
      * its independent signature must verify and its epoch must be one this device holds.
@@ -102,6 +116,10 @@ public interface MessageRepository {
      * returns `null`, so an implementation without group support refuses instead of guessing.
      */
     public suspend fun openGroupContent(message: Message): MessageContent? = null
+
+    /** The authenticated group content and its optional sealed reply snapshot, when available. */
+    public suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? =
+        openGroupContent(message)?.let { SealedContent.Opened.Content(it) }
 
     /**
      * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).

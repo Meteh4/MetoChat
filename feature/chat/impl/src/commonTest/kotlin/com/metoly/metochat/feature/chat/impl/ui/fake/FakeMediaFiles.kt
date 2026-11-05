@@ -48,6 +48,7 @@ class FakeMediaFileRepository : MediaFileRepository {
         key: FileKey?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> {
+        localCopies[path]?.let { return AppResult.Success(it) }
         downloads += path
         downloadNames += fileName
         downloadKinds += kind
@@ -55,6 +56,19 @@ class FakeMediaFileRepository : MediaFileRepository {
         val result = downloadResult
         if (result is AppResult.Success) {
             localCopies[path] = result.data
+            // The real download also writes a database row; gallery saves update that same row.
+            stored.value = listOf(
+                StoredMediaFile(
+                    path = path,
+                    localPath = result.data,
+                    fileName = fileName,
+                    kind = kind,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes ?: 0L,
+                    downloadedAtMicros = 0L,
+                    savedToDevice = false,
+                ),
+            ) + stored.value.filterNot { it.path == path }
             onProgress(1f)
         }
         return result

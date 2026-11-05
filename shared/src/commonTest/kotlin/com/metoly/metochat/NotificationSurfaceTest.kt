@@ -2,31 +2,43 @@
 
 package com.metoly.metochat
 
+import com.metoly.metochat.core.model.notification.PushPlatform
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/**
- * Which surface one announcement takes on Desktop (ADR 0042, R-NOTIF-1).
- *
- * The rule is deliberately a pure function: the shell only adds "is this a desktop at all", and
- * nothing about the decision needs a window, a composition or an operating system to be verified.
- */
+/** The OS suppresses foreground mobile alerts, so the app must show the banner instead. */
 class NotificationSurfaceTest {
 
     @Test
-    fun anAnnouncementForAWindowInFrontIsTheInAppBanner() {
-        assertEquals(NotificationSurface.Banner, notificationSurfaceOf(isAppFocused = true))
+    fun aFocusedDesktopShowsTheInAppBanner() {
+        assertEquals(NotificationSurface.Banner, notificationSurfaceOf(PushPlatform.Desktop, isAppFocused = true))
     }
 
     @Test
-    fun anAnnouncementForAWindowBehindOthersIsTheNativeNotification() {
-        assertEquals(NotificationSurface.NativeNotification, notificationSurfaceOf(isAppFocused = false))
+    fun aDesktopBehindOtherWindowsShowsTheNativeNotification() {
+        assertEquals(
+            NotificationSurface.NativeNotification,
+            notificationSurfaceOf(PushPlatform.Desktop, isAppFocused = false),
+        )
     }
 
     @Test
-    fun theTwoSurfacesAreNeverChosenTogether() {
-        // One message, one surface: the function has exactly one answer for every state.
-        val surfaces = listOf(true, false).map(::notificationSurfaceOf)
-        assertEquals(surfaces.toSet().size, surfaces.size)
+    fun anOnScreenAndroidOrIosAppShowsTheBannerInsteadOfDroppingTheAnnouncement() {
+        for (platform in listOf(PushPlatform.Android, PushPlatform.Ios)) {
+            assertEquals(NotificationSurface.Banner, notificationSurfaceOf(platform, isAppFocused = true))
+        }
+    }
+
+    @Test
+    fun onlyDesktopCanSendAnAnnouncementToTheNativeDesktopNotificationArea() {
+        for (platform in PushPlatform.entries) {
+            val surface = notificationSurfaceOf(platform, isAppFocused = false)
+            val expected = if (platform == PushPlatform.Desktop) {
+                NotificationSurface.NativeNotification
+            } else {
+                NotificationSurface.Banner
+            }
+            assertEquals(expected, surface)
+        }
     }
 }

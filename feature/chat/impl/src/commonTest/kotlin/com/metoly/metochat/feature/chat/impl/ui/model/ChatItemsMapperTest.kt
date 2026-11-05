@@ -224,6 +224,28 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun aDisputedSendAndTheOlderStoredRowRemainSeparateActionableBubbles() {
+        val stored = message(1, "me", "2026-10-08T10:00:00Z")
+        val failed = OutgoingMessage(
+            clientId = stored.clientId,
+            conversationId = conversation,
+            content = MessageContent.Text("a different encrypted attempt"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+        )
+        val timeline = MessageTimeline(viewerId = UserId("me"), messages = listOf(stored), outgoing = listOf(failed))
+
+        val items = build(listOf(stored), listOf(failed)).filterIsInstance<MessageItemUi>()
+
+        assertEquals(2, items.size)
+        assertEquals(listOf("outbox:me:client-1", "me:client-1"), items.map { it.key })
+        assertEquals(listOf(MessageStatusUi.Failed, MessageStatusUi.Sent), items.map { it.status })
+        assertEquals(items.first().key, timeline.outgoingItemKey(failed))
+        assertNotNull(items.last().messageId)
+        assertNull(items.first().messageId)
+    }
+
+    @Test
     fun uploadProgressIsShownOnTheSendingMessage() {
         val outgoing = OutgoingMessage(
             clientId = ClientMessageId("client-9"),

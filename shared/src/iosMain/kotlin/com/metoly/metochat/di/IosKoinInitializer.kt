@@ -5,6 +5,9 @@ package com.metoly.metochat.di
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
+import com.metoly.metochat.core.data.notification.IosNotificationSnapshotBridge as DataNotificationSnapshotBridge
+import com.metoly.metochat.push.IosNotificationSnapshotBridge
+import com.metoly.metochat.core.data.widget.IosWidgetSnapshotProtector
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.widget.WidgetReloader
@@ -32,6 +35,7 @@ fun initKoin(
     push: IosPushBridge,
     qrScanner: IosQrCodeScannerBridge,
     widget: IosWidgetBridge,
+    notificationSnapshot: IosNotificationSnapshotBridge,
 ) {
     // Before the database is opened: what the device backup may copy is decided per path, and the
     // key that opens every E2EE message lives in one of them (ADR 0048 §2.5).
@@ -42,10 +46,22 @@ fun initKoin(
                 single<NativeIdTokenSource> { IosNativeIdTokenSource(nativeSignIn) }
                 single<DeviceLocationProvider> { IosDeviceLocationProvider(location) }
                 single<PushMessaging> { IosPushMessaging(push) }
+                single<DataNotificationSnapshotBridge> {
+                    object : DataNotificationSnapshotBridge {
+                        override fun publishSnapshot(json: String): Boolean = notificationSnapshot.publishSnapshot(json)
+                        override fun forgetSnapshot(): Boolean = notificationSnapshot.forgetSnapshot()
+                    }
+                }
                 // QR invites: AVFoundation scanner sheet implemented in Swift (ADR 0047).
                 single<QrCodeScanner> { IosQrCodeScanner(qrScanner) }
                 // WidgetKit timeline reloads are requested after every snapshot write (ADR 0049 §2).
                 single<WidgetReloader> { IosWidgetReloader(widget) }
+                single<IosWidgetSnapshotProtector> {
+                    object : IosWidgetSnapshotProtector {
+                        override fun protect(json: String): String? = widget.protectSnapshot(json)
+                        override fun forget(): Boolean = widget.forgetSnapshotKey()
+                    }
+                }
             },
         )
     }

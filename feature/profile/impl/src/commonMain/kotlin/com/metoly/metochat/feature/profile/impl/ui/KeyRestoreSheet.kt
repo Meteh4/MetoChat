@@ -140,6 +140,8 @@ internal fun KeyRestoreSheetContent(
             state = passwordState,
             label = stringResource(Res.string.profile_e2ee_restore_password_label),
             enabled = !isRestoring,
+            focusedColor = ProfileSectionColors.Security,
+            focusedContentColor = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Security),
             isNewPassword = false,
             imeAction = ImeAction.Done,
             onKeyboardAction = { onSubmit() },

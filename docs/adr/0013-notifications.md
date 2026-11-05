@@ -151,7 +151,8 @@ older than two minutes, nothing muted, nothing switched off, nothing for the con
 
 The announcement carries **data, not a sentence** (`InAppNotification`: sender, group title, kind,
 text, attachment count) and the UI words it (R-LANG-3) — the same way the chat list words a
-`LastMessagePreview`. Desktop shows exactly this banner and no OS notification.
+`LastMessagePreview`. The foreground uses this banner; Desktop also uses a native notification
+while its window is unfocused (ADR 0042).
 
 **Amendment (2026-10-14): the banner is drawn on Desktop only, for now.** Android and iOS suspend it.
 Both already answer a message through a surface of their own, and two surfaces answering one message
@@ -175,6 +176,18 @@ banner in an unfocused window is a message nobody sees. Desktop therefore gains 
 through the system tray (`SystemTray`/`TrayIcon`), shown while the window is not focused and never at
 the same time as the banner. The banner, the decider, the wording and the deep link are unchanged —
 see **ADR 0042**.
+
+**Amendment (2026-11-05): restore the foreground banner on phones.** The 2026-10-14 change left
+Android and iOS silent while the app was visible: Android's `MetoFirebaseMessagingService` returns
+without posting a system notification in the foreground, and iOS `PushBridge.willPresent` returns
+no presentation options, but `AppNotificationLayer` no longer collected the banner. Now Android and
+iOS collect and display the existing locally worded in-app banner while on screen. The notification
+center still stops listening in the background on phones, where FCM/APNs owns the OS alert; Desktop
+still chooses between its banner and its native notification. The decider still suppresses messages
+of the current chat, muted conversations and disabled switches. No message text is sent to the push
+provider by this change. This does **not** register a missing Android push target or replace an iOS
+lock-screen "New message" alert: background delivery still requires device registration, and rich
+iOS OS alerts still require the separate Notification Service Extension in ADR 0050 phase 2.
 
 ### 6. Mute is an instant, preferences are rows, and both belong to the server
 

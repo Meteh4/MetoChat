@@ -12,6 +12,7 @@
     <string name="notification_channel_friend_requests">Friend requests</string>
     <string name="notification_channel_friend_requests_description">People who want to add you.</string>
     <string name="notification_mention_line">Mentioned you: %1$s</string>
+    <string name="notification_mention_summary">%1$s mentioned you: %2$s</string>
 
     <!-- Conversation notifications. -->
     <string name="notification_you">You</string>
@@ -60,7 +61,7 @@
     <string name="widget_kind_location">Location</string>
     <string name="widget_kind_poll">Poll</string>
     <string name="widget_kind_sticker">Sticker</string>
-    <string name="widget_kind_encrypted">Encrypted message</string>
+    <string name="widget_kind_encrypted">New message</string>
     <string name="widget_kind_no_messages">No messages yet</string>
 
     <!-- Per-instance widget configuration (ADR 0049 §7). -->

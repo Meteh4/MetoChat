@@ -2,6 +2,9 @@
 
 package com.metoly.metochat.push
 
+import com.metoly.metochat.core.domain.notification.RichPushContent
+import com.metoly.metochat.core.model.media.MediaSource
+
 /**
  * The data of one FCM message, as the `send-push` function builds it
  * (`supabase/functions/_shared/fcm.ts`, `send-push/index.ts`).
@@ -10,7 +13,13 @@ package com.metoly.metochat.push
  * back to the plain [title] and [body] it always had. Empty values are never sent (the function
  * leaves them out), so a blank string means "absent" here too.
  */
-internal class PushPayload(private val data: Map<String, String>) {
+internal class PushPayload(
+    private val data: Map<String, String>,
+    /** Set only after opening authenticated ciphertext on this device; never supplied by FCM. */
+    val locallyOpened: Boolean = false,
+    /** A sealed file source and key from authenticated content, never from FCM metadata. */
+    val sealedPicture: MediaSource.Remote? = null,
+) {
 
     val type: String? get() = text(KEY_TYPE)
     val title: String get() = text(KEY_TITLE).orEmpty()
@@ -55,7 +64,14 @@ internal class PushPayload(private val data: Map<String, String>) {
      * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
      * database, the shortcut or the notification extras are written with plaintext.
      */
-    fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
+    fun withPreview(text: String): PushPayload = withLocalContent(RichPushContent(text = text))
+
+    /** No decrypted bytes or file key are written into the provider's data map. */
+    fun withLocalContent(content: RichPushContent): PushPayload = PushPayload(
+        data = content.text?.let { data + (KEY_PREVIEW to it) } ?: data,
+        locallyOpened = !content.text.isNullOrBlank(),
+        sealedPicture = content.picture,
+    )
 
     /**
      * When the message was sent, in epoch milliseconds; now, when the function did not say — read

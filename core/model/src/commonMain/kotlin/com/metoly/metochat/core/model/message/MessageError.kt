@@ -79,15 +79,34 @@ public sealed interface MessageError {
     @Serializable
     public data object Unknown : MessageError
 
+    /** E2EE: no usable pin, a changed key, or an explicitly rejected safety number blocks sending. */
+    @Serializable
+    public data object VerificationRequired : MessageError
+
+    /**
+     * A prior attempt might have succeeded but its ciphertext was lost, or the server returned a
+     * row that does not match the attempted send. Never retry this client id.
+     */
+    @Serializable
+    public data object ConfirmationUnknown : MessageError
+
+    /** E2EE: a prior attempt under this client id used a different identity/recipient key. */
+    @Serializable
+    public data object KeyChangedDuringSend : MessageError
+
     /** E2EE: the content could not be encrypted, so nothing was sent (never send plaintext). */
     @Serializable
     public data object EncryptionFailed : MessageError
 
-    /** E2EE: the ciphertext could not be decrypted (corrupt, wrong key, or missing session). */
+    /** E2EE: participant details, a usable peer pin, or the local identity are unavailable. */
+    @Serializable
+    public data object KeyUnavailable : MessageError
+
+    /** E2EE: the ciphertext could not be decrypted (corrupt or sealed for another device). */
     @Serializable
     public data object DecryptionFailed : MessageError
 
-    /** E2EE: the sender's device key is not trusted (unverified device). */
+    /** E2EE: the sender's key or claimed role conflicts with locally trusted chat state. */
     @Serializable
     public data object KeyUntrusted : MessageError
 }

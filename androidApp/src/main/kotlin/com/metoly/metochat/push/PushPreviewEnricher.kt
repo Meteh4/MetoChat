@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.mp.KoinPlatform
 
 /**
- * The last metre of an E2EE push on Android (ADR 0050, phase 1).
+ * The last metre of a direct, group or mention E2EE push on Android (ADR 0050).
  *
  * `send-push` has no plaintext to put in a notification, so a sealed message arrives with a generic
  * "New message" line. FCM delivers it as **data**, which means this app — not Firebase — builds the
@@ -38,17 +38,15 @@ internal object PushPreviewEnricher {
     } catch (error: Exception) {
         // A push must survive a missing Koin definition or a failed database read. The generic
         // wording is always the honest fallback; the exception carries no message text.
-        log.w(error) { "Opening a pushed sealed message failed; the generic wording stays." }
+        log.w { "Opening a pushed sealed message failed (${error::class.simpleName}); the generic wording stays." }
         payload
     }
 
     private suspend fun enrichOrKeep(payload: PushPayload): PushPayload {
-        // Mentions are group pushes; groups are still plaintext (ADR 0048 §4), and their wording has
-        // a "mentioned you" prefix the server owns. Only an ordinary direct-chat message is opened.
-        if (payload.type != PushPayload.TYPE_MESSAGE || payload.isMention) return payload
-        // Groups are still plaintext (ADR 0048 §4), so their push already carries the real text.
-        // Revisit this when group E2EE lands; its sender keys are a separate, inert schema today.
-        if (payload.isGroup) return payload
+        // All three message routes can carry sealed text. The same resolver checks the stored
+        // conversation/message binding, trusted direct peer key or group signature + epoch, and a
+        // fresh server-confirmed preview preference. Never infer trust from the FCM data itself.
+        if (payload.type != PushPayload.TYPE_MESSAGE && payload.type != PushPayload.TYPE_MENTION) return payload
         val conversationId = payload.conversationId ?: return payload
         val messageId = payload.messageId ?: return payload
 
@@ -58,15 +56,14 @@ internal object PushPreviewEnricher {
             if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) return@withTimeoutOrNull null
             val resolver = KoinPlatform.getKoinOrNull()?.getOrNull<RichPushPreview>()
                 ?: return@withTimeoutOrNull null
-            resolver.open(ConversationId(conversationId), MessageId(messageId))
-        }
-        if (opened.isNullOrBlank()) return payload
-        // Only that a message was opened: never its text, its id or the conversation id.
+            resolver.openRich(ConversationId(conversationId), MessageId(messageId))
+        } ?: return payload
+        // Only that a message was opened: never its text, file key, id or conversation id.
         log.i { "A sealed push was opened on the device; its notification shows the message." }
-        return payload.withPreview(opened)
+        return payload.withLocalContent(opened)
     }
 
-    /** Bounds the total FCM work added by phase 1 (the fast path is a Room read, not a network call). */
-    private val RESOLVE_TIMEOUT = 3.seconds
-    private val OWNER_TIMEOUT = 2.seconds
+    /** Allows a cold session and one ordinary sync without exceeding FCM's short work window. */
+    private val RESOLVE_TIMEOUT = 8.seconds
+    private val OWNER_TIMEOUT = 3.seconds
 }

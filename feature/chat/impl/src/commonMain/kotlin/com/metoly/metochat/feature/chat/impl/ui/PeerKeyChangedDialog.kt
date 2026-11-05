@@ -1,5 +1,3 @@
-@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
-
 package com.metoly.metochat.feature.chat.impl.ui
 
 import androidx.compose.runtime.Composable
@@ -14,24 +12,29 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_bod
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_caption
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_later
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_report_mismatch
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_scan
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The peer published a new device key — they reinstalled MetoChat, or restored a backup of a
- * different key (ADR 0048 §2.2) — and this chat still pins the retired one, so nothing they send
- * opens and nothing sent reaches them.
- *
- * The dialog is the moment that becomes visible: it shows the number the **new** key produces, asks
- * the user to read it off the peer's screen, and pins it only when they say the two match. A number
- * taken on the server's word would undo the pin the chat is built on, so the safe answer ("Not now")
- * leaves the chat sealed instead of silently trusting a key nobody compared.
+ * A changed directory key is never accepted by the optional first-contact attestation. The old
+ * pin stays in place until the full number from the other person's screen is entered or scanned;
+ * the domain also checks that this is still the candidate displayed here before re-pinning.
  */
 @Composable
 internal fun PeerKeyChangedDialog(
     newSafetyNumber: String,
-    onAccept: () -> Unit,
+    isMismatch: Boolean,
+    onAccept: (String) -> Unit,
     onDismiss: () -> Unit,
+    onMismatch: () -> Unit,
+    canScan: Boolean,
+    onScan: () -> Unit,
 ) {
+    val peerNumber = rememberPeerNumber(newSafetyNumber)
+    val confirm = {
+        if (isCompletePeerNumber(newSafetyNumber, peerNumber)) onAccept(peerNumber.text.toString())
+    }
     MetoAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.chat_e2ee_key_changed_title),
@@ -40,17 +43,32 @@ internal fun PeerKeyChangedDialog(
         tint = MetoSettingColors.Privacy,
         confirm = MetoDialogAction(
             text = stringResource(Res.string.chat_e2ee_key_changed_accept),
-            onClick = onAccept,
+            onClick = confirm,
+            enabled = isCompletePeerNumber(newSafetyNumber, peerNumber),
         ),
         dismiss = MetoDialogAction(
             text = stringResource(Res.string.chat_e2ee_key_changed_later),
             onClick = onDismiss,
         ),
+        alternatives = listOfNotNull(
+            MetoDialogAction(
+                text = stringResource(Res.string.chat_e2ee_verify_report_mismatch),
+                onClick = onMismatch,
+            ),
+            if (canScan) MetoDialogAction(
+                text = stringResource(Res.string.chat_e2ee_verify_scan),
+                onClick = onScan,
+            ) else null,
+        ),
     ) {
         MetoSectionCaption(title = stringResource(Res.string.chat_e2ee_key_changed_caption))
-        SafetyNumberBlock(safetyNumber = newSafetyNumber)
-        // The same number as a code: the peer's device shows it too, so the two screens can be
-        // compared by pointing one at the other instead of reading thirty-two characters aloud.
-        SafetyNumberQr(safetyNumber = newSafetyNumber)
+        SafetyNumberBlock(newSafetyNumber)
+        SafetyNumberQr(newSafetyNumber)
+        PeerSafetyNumberField(
+            state = peerNumber,
+            safetyNumber = newSafetyNumber,
+            isMismatch = isMismatch,
+            onConfirm = confirm,
+        )
     }
 }

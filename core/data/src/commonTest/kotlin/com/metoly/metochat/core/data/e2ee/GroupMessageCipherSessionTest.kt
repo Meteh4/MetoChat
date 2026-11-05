@@ -5,6 +5,12 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
@@ -13,6 +19,7 @@ import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -27,10 +34,10 @@ import kotlinx.coroutines.test.runTest
  */
 class GroupMessageCipherSessionTest {
 
-    private val alice = CryptoPlatform().also { it.ensureIdentity() }
-    private val bob = CryptoPlatform().also { it.ensureIdentity() }
-    private val aliceKey = assertNotNull(alice.identityOrNull()).publicKey
-    private val bobKey = assertNotNull(bob.identityOrNull()).publicKey
+    private val alice = CryptoPlatform()
+    private val bob = CryptoPlatform()
+    private lateinit var aliceKey: String
+    private lateinit var bobKey: String
     private val remote = FakeGroupKeyRemote()
     private val alicePins = PersistentGroupMemberKeyPins(InMemoryCryptoKeyStore())
     private val bobPins = PersistentGroupMemberKeyPins(InMemoryCryptoKeyStore())
@@ -51,7 +58,10 @@ class GroupMessageCipherSessionTest {
             selfUserId = { userId },
         )
 
-    init {
+    /** Identity storage is suspending; initialize the fixture inside each test coroutine. */
+    private suspend fun setUp() {
+        aliceKey = alice.ensureIdentity().publicKey
+        bobKey = bob.ensureIdentity().publicKey
         remote.snapshot = listOf(
             GroupKeySnapshotMemberDto(EPOCH, ALICE, aliceKey),
             GroupKeySnapshotMemberDto(EPOCH, BOB, bobKey),
@@ -71,7 +81,25 @@ class GroupMessageCipherSessionTest {
     }
 
     @Test
+    fun aSignedReplySnapshotOpensForAnotherMemberButNotWithATamperedSignature() = runTest {
+        setUp()
+        val reply = ReplyPreview(MessageId("quoted"), UserId(BOB), MessageKind.Text, "Private group quote")
+        val context = SealedContent.Context(GROUP, CLIENT)
+        val payload = SealedContent.encode(MessageContent.Text("Group answer"), context, reply)
+        val sealed = remote.asViewer(ALICE) { aliceSession.seal(GROUP, CLIENT, payload) } as GroupMessageSeal.Sealed
+        bobPins.pinFirstSeen(GROUP, ALICE, aliceKey)
+        val wire = SealedMessage(sealed.message.ciphertext, sealed.message.nonce, sealed.message.signature)
+
+        val bytes = assertNotNull(openAsBob(sealed.epoch, ALICE, CLIENT, wire))
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.open(bytes, context))
+        assertEquals(MessageContent.Text("Group answer"), opened.content)
+        assertEquals(reply, opened.replyTo)
+        assertNull(openAsBob(sealed.epoch, ALICE, CLIENT, wire.copy(signature = "wrong-signature")))
+    }
+
+    @Test
     fun aMessageSealedForTheGroupOpensForAnotherMember() = runTest {
+        setUp()
         val sealed = sealAsAlice(text = "hello group") as GroupMessageSeal.Sealed
         assertEquals(EPOCH.toLong(), sealed.epoch)
         // Bob met Alice when she joined, and pinned her identity key then.
@@ -84,6 +112,7 @@ class GroupMessageCipherSessionTest {
 
     @Test
     fun theSenderCanReopenItsOwnMessage() = runTest {
+        setUp()
         val sealed = sealAsAlice(text = "mine") as GroupMessageSeal.Sealed
         val opened = assertNotNull(
             remote.asViewer(ALICE) {
@@ -95,6 +124,7 @@ class GroupMessageCipherSessionTest {
 
     @Test
     fun epochClientIdSenderAndCiphertextAreAllBound() = runTest {
+        setUp()
         val sealed = sealAsAlice(text = "bound") as GroupMessageSeal.Sealed
         val message = SealedMessage(sealed.message.ciphertext, sealed.message.nonce, sealed.message.signature)
         bobPins.pinFirstSeen(GROUP, ALICE, aliceKey)
@@ -112,6 +142,7 @@ class GroupMessageCipherSessionTest {
 
     @Test
     fun anUnknownEpochIsUnreadableRatherThanGuessed() = runTest {
+        setUp()
         val sealed = sealAsAlice(text = "later") as GroupMessageSeal.Sealed
         bobPins.pinFirstSeen(GROUP, ALICE, aliceKey)
         remote.renameEpoch(EPOCH, EPOCH + 1)
@@ -121,6 +152,7 @@ class GroupMessageCipherSessionTest {
 
     @Test
     fun aNonMemberOrEmptyMessageIsRefused() = runTest {
+        setUp()
         remote.snapshot = listOf(GroupKeySnapshotMemberDto(EPOCH, BOB, bobKey))
         val refused = sealAsAlice(text = "not a member") as GroupMessageSeal.Refused
         assertEquals(GroupMessageRefusal.NOT_A_MEMBER, refused.reason)
@@ -142,6 +174,7 @@ class GroupMessageCipherSessionTest {
 
     @Test
     fun aStaleEpochRefusesWithoutSending() = runTest {
+        setUp()
         remote.publishFailure = Refusal("EG011")
         val refused = sealAsAlice(text = "stale") as GroupMessageSeal.Refused
         assertEquals(GroupMessageRefusal.STALE_EPOCH, refused.reason)
@@ -171,8 +204,8 @@ class GroupMessageCipherSessionTest {
             snapshot.map { it.copy(epoch = it.epoch + epochOffset) }
 
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) {
-            publishCount++
             publishFailure?.let { throw it }
+            publishCount++
             deliveries.forEach {
                 this.deliveries += it.recipientId to GroupKeyDeliveryDto(ALICE, it.ciphertext, it.nonce, it.senderKeyId)
             }

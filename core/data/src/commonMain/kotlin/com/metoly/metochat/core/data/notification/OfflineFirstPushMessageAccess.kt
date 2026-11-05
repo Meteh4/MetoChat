@@ -53,6 +53,6 @@ internal class OfflineFirstPushMessageAccess(
 
     private companion object {
         /** A push has seconds, not minutes: after this the generic wording is shown. */
-        val SYNC_TIMEOUT = 2.seconds
+        val SYNC_TIMEOUT = 3.seconds
     }
 }

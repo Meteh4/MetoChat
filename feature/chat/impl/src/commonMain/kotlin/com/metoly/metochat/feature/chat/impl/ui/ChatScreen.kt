@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -87,6 +89,7 @@ import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -139,12 +142,15 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_changed_warning
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_first_key_pending
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_identity_warning
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_mismatch_warning
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
@@ -153,6 +159,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_fail
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_permission
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_short
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
@@ -304,9 +311,14 @@ internal fun ChatDestination(
             ChatEffect.StickerRemoved -> scope.launch {
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
-            // E2EE: decryption failure or untrusted device key.
-            ChatEffect.ShowDecryptionError -> scope.launch {
-                toastState.show(getString(Res.string.chat_error_decryption_failed_some), MetoToastKind.Error)
+            // A missing first key is a retryable preparation issue, not a verification task.
+            ChatEffect.EncryptionKeyPending -> scope.launch {
+                toastState.show(getString(Res.string.chat_e2ee_first_key_pending), MetoToastKind.Info)
+            }
+            // E2EE: explain missing preparation separately from a mismatched or unusable key.
+            is ChatEffect.ShowDecryptionError -> scope.launch {
+                val kind = if (effect.reason == MessageError.KeyUnavailable) MetoToastKind.Info else MetoToastKind.Error
+                toastState.show(messageErrorText(effect.reason), kind)
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
@@ -562,9 +574,19 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
+    val directSecurity = state.security
+    val securityAttention = if (state.isEncrypted && state.peer?.isGroup != true) {
+        directSecurity?.attention()
+    } else null
+    val sendIsBlocked = (state.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
+        (directSecurity == null || directSecurity.isRejected || !directSecurity.isPeerIdentified ||
+            directSecurity.changedSafetyNumber != null || directSecurity.isMismatch || directSecurity.isKeyChangeMismatch)
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, sendIsBlocked) {
         ComposerActions(
-            onSend = { text -> onAction(ChatAction.SendMessage(text)) },
+            onSend = { text ->
+                onAction(ChatAction.SendMessage(text))
+                !sendIsBlocked
+            },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
             onOpenAttachment = { key -> onAction(ChatAction.OpenMediaEditor(key)) },
@@ -759,10 +781,9 @@ internal fun ChatScreen(
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
-                                isVerified = state.security?.isVerified == true,
-                                onOpenSecurity = state.security?.let {
+                                onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
                                     { onAction(ChatAction.OpenSecurityDialog) }
-                                },
+                                } else null,
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -811,6 +832,27 @@ internal fun ChatScreen(
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
                             } else if (!state.isUnavailable) {
+                                if (securityAttention != null) {
+                                    // Only a changed/rejected/misattributed key interrupts an
+                                    // encrypted chat. An untouched TOFU key never asks for codes.
+                                    Text(
+                                        text = stringResource(
+                                            when (securityAttention) {
+                                                ChatSecurityAttention.KeyChanged -> Res.string.chat_e2ee_changed_warning
+                                                ChatSecurityAttention.NumberRejected -> Res.string.chat_e2ee_mismatch_warning
+                                                ChatSecurityAttention.PeerMismatch -> Res.string.chat_e2ee_identity_warning
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = stringResource(Res.string.chat_menu_security),
+                                            ) { onAction(ChatAction.OpenSecurityDialog) }
+                                            .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
+                                    )
+                                }
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -857,6 +899,7 @@ internal fun ChatScreen(
                 canEditVideos = state.canEditVideos,
                 canCompressVideos = state.canCompressVideos,
                 captionState = composerState,
+                isSendBlocked = sendIsBlocked,
                 toastState = mediaToastState,
                 onAction = onAction,
                 onAddMore = pickers.pickMedia,
@@ -889,7 +932,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                isPollSheetOpen = false
+                if (!sendIsBlocked) isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
@@ -952,46 +995,54 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
         )
     }
-    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
-        // The native camera sheet lives outside Compose: the theme and the copy cross into it.
-        val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
-        val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
-        val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
-        val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
-        val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
-            {
-                onAction(
-                    ChatAction.ScanSafetyNumber(
-                        accentArgb = accentArgb,
-                        title = scanTitle,
-                        subtitle = scanSubtitle,
-                        cancelLabel = scanCancel,
-                    ),
-                )
-            }
+    // The native camera sheet lives outside Compose: resolve its copy before opening either
+    // safety-number dialog, and carry the number shown when the scan started for key changes.
+    val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
+    val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
+    val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
+    val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+    val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
+        { changedKeyNumber: String? ->
+            onAction(
+                ChatAction.ScanSafetyNumber(
+                    accentArgb = accentArgb,
+                    title = scanTitle,
+                    subtitle = scanSubtitle,
+                    cancelLabel = scanCancel,
+                    changedKeyNumber = changedKeyNumber,
+                ),
+            )
         }
-        // The number and the comparison are the ViewModel's (ChatSecurityUi); verifying a wrong
-        // one keeps this open with the mismatch under the field.
-        SafetyNumberVerificationDialog(
-            safetyNumber = security.safetyNumber,
-            isMismatch = security.isMismatch,
-            onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
-            onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
-            canScan = security.canScanSafetyNumber,
-            onScan = onScanSafetyNumber,
-        )
     }
-    // The peer reinstalled: the new number is shown, and nothing is pinned until the user says the
-    // two screens match (ADR 0048 §2.2).
-    val changedSafetyNumber = state.security
-        ?.takeIf { security -> security.isKeyChangeDialogVisible }
-        ?.changedSafetyNumber
-    if (changedSafetyNumber != null) {
-        PeerKeyChangedDialog(
-            newSafetyNumber = changedSafetyNumber,
-            onAccept = { onAction(ChatAction.AcceptPeerKeyChange) },
-            onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
-        )
+    state.security?.takeIf { security -> security.isDialogVisible && security.changedSafetyNumber == null }
+        ?.let { security ->
+            SafetyNumberVerificationDialog(
+                safetyNumber = security.safetyNumber,
+                isMismatch = security.isMismatch,
+                isVerified = security.isVerified,
+                isPeerIdentified = security.isPeerIdentified,
+                onCompared = { shown -> onAction(ChatAction.RecordManualComparison(shown)) },
+                onPeerNumber = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
+                onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
+                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
+                canScan = security.canScanSafetyNumber,
+                onScan = { onScanSafetyNumber(null) },
+            )
+        }
+    // A reinstall, restore or directory substitution: a different key stays pending until the
+    // number on the peer's screen is entered/scanned, not merely accepted with a tap.
+    state.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
+        security.changedSafetyNumber?.let { changedSafetyNumber ->
+            PeerKeyChangedDialog(
+                newSafetyNumber = changedSafetyNumber,
+                isMismatch = security.isKeyChangeMismatch,
+                onAccept = { entered -> onAction(ChatAction.AcceptPeerKeyChange(entered, changedSafetyNumber)) },
+                onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
+                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
+                canScan = security.canScanSafetyNumber,
+                onScan = { onScanSafetyNumber(changedSafetyNumber) },
+            )
+        }
     }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(
@@ -1220,7 +1271,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
-    // The camera could not be used to read their code; typing it in still works.
+    // Camera failures still allow an optional manual comparison or exception-only peer entry.
     ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
@@ -1228,7 +1279,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch,
     // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
-    ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
+    is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted, ChatEffect.EncryptionKeyPending,
     -> ""
 }
 

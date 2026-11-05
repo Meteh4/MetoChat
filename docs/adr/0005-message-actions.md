@@ -40,11 +40,36 @@ deletes from `storage.objects`.
 - `conversation_participants.hidden_at`: the chat leaves that user's list until a newer message
   arrives. Deleting a chat sets both, so it comes back empty when the peer writes again.
 
+**Retention amendment (2026-10-31):** `20261129120000_preserve_message_hidden.sql` removes the
+90-day expiry for `message_hidden`. A delete-for-me marker must remain while its message exists,
+regardless of age, so an older message cannot reappear on another device, in search, or in an
+export. The marker's foreign keys already cascade when the underlying message or user account is
+actually deleted; deleting a chat can also replace individual markers with the participant's
+`cleared_at` cutoff. This never deletes the shared message for other participants. The old
+`retention_hidden_ttl_days` setting is removed; `hidden_deleted` remains in the retention audit
+schema and RPC for compatibility but is zero for new runs. The original migration remains intact
+for projects where it has already been applied.
+
+**Existing deployments:** An older retention job may already have deleted markers. That lost
+per-user intent cannot be reconstructed safely from the surviving message rows. Inspect historical
+`retention_run_log.hidden_deleted` as an initial signal, then have privacy/product owners assess
+affected accounts and appropriate remediation before claiming historical deletes remain hidden.
+
 ### 4. Replies carry a snapshot of the quoted message
 `message_details.reply_to` holds the quoted message's id, sender, kind, a text excerpt (200
 characters) and a thumbnail path. Editing or deleting the quoted message refreshes the quotes of
 it. The outbox stores the reply preview with the queued message, so a reply written offline shows
 its quote at once.
+
+**Sealed direct/group replies:** The server stores and validates only `reply_to_id` (same
+conversation, not deleted, not a system event). This exposes the reply graph as metadata, but the
+quoted text, file name and preview are inside the authenticated ciphertext, not in an RPC body or a
+plaintext column. No thumbnail or file key is copied into that snapshot: a reply must not grant
+access to media from an earlier group epoch. Recipients prefer the snapshot only when its id and
+sender match the server's link; a deleted target hides it. If the quoted message is also opened on
+the device, its latest content supplies the preview instead. A mismatched link is hidden rather
+than misattributed. Editing the reply preserves its sealed snapshot. Old E2EE sends that never
+stored a reply id cannot be reliably reconstructed after the fact.
 
 ### 5. Change sync for stored messages
 Every change of a message (edit, deletion, reaction, a quoted message changing) bumps

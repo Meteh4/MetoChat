@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.fake
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -29,6 +30,8 @@ internal class FakeMessageRepository : MessageRepository {
     var stored: Message? = null
     var timeline: Flow<AppResult<MessageTimeline, MessageError>> = emptyFlow()
     var peerKeys: List<String> = emptyList()
+    var peerKeyUntrusted: Boolean = false
+    var participants: DirectMessageParticipants? = null
     var observeCalls: Int = 0
         private set
 
@@ -40,6 +43,12 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun storedMessage(messageId: MessageId): Message? = stored?.takeIf { it.id == messageId }
 
     override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = peerKeys
+
+    override suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = peerKeys.firstOrNull()
+
+    override suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = peerKeyUntrusted
+
+    override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = participants
 
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> =
         AppResult.Success(Unit)

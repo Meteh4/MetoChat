@@ -8,61 +8,77 @@ import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
-/**
- * The rollout switch (ADR 0057): a group is encrypted only when the server says so, and a failed
- * or missing answer must never be remembered as "plaintext is fine".
- */
+/** An unknown server answer never means "plaintext is fine". */
 class GroupEncryptionGateTest {
 
     private val remote = FakeRemote()
-    private val gate = GroupEncryptionGate(remote)
+    private var kind: String? = "group"
+    private val gate = GroupEncryptionGate(remote, conversationKind = { kind })
 
     @Test
-    fun onlyADefiniteAnswerIsCached() = runTest {
+    fun anEnabledGroupIsCachedForTheSession() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 4)
-        assertTrue(gate.isEnabled(GROUP))
-        assertTrue(gate.isEnabled(GROUP))
-        assertTrue(remote.calls == 1)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
+        assertEquals(1, remote.calls)
     }
 
     @Test
-    fun aDisabledGroupStaysOnTheLegacyPath() = runTest {
+    fun aDisabledGroupIsRefusedAndNotCachedAcrossRollout() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 1)
-        assertFalse(gate.isEnabled(GROUP))
-        assertTrue(remote.calls == 1)
-    }
-
-    @Test
-    fun aNetworkFailureIsNotRememberedAndNeverEnables() = runTest {
-        remote.failure = IllegalStateException("offline")
-        assertFalse(gate.isEnabled(GROUP))
-        remote.failure = null
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
-        assertTrue(gate.isEnabled(GROUP))
-        assertTrue(remote.calls == 2)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
+        assertEquals(2, remote.calls)
     }
 
     @Test
-    fun aGroupTheCallerCannotSeeIsNotEnabled() = runTest {
+    fun aFailedOrMissingGroupStateIsUnknownAndRetried() = runTest {
+        remote.failure = IllegalStateException("offline")
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
+        remote.failure = null
         remote.state = null
-        assertFalse(gate.isEnabled(GROUP))
-        assertNull(gate.state(GROUP))
-        assertFalse(gate.isEnabled(""))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
+        remote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
+        assertEquals(3, remote.calls)
     }
 
     @Test
-    fun forgettingAnAnswerAsksAgain() = runTest {
+    fun onlyAKnownDirectChatCanSkipAGroupStateLookup() = runTest {
+        kind = "direct"
+        assertEquals(GroupSendMode.Direct, gate.sendMode(GROUP))
+        assertEquals(0, remote.calls)
+        kind = null // Missing local row: could be a group, so fail closed.
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
+        kind = "future-kind"
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
+        assertEquals(0, remote.calls)
+    }
+
+    @Test
+    fun aCancelledLookupPropagatesInsteadOfBecomingAnUnknownAnswer() = runTest {
+        remote.failure = CancellationException("cancelled")
+        try {
+            gate.sendMode(GROUP)
+            throw AssertionError("Cancellation must propagate")
+        } catch (cancelled: CancellationException) {
+            assertEquals("cancelled", cancelled.message)
+        }
+    }
+
+    @Test
+    fun forgettingAnEnabledAnswerAsksAgain() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 1)
-        assertTrue(gate.isEnabled(GROUP))
+        assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 2)
         gate.forget(GROUP)
-        assertFalse(gate.isEnabled(GROUP))
-        assertTrue(remote.calls == 2)
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
+        assertEquals(2, remote.calls)
     }
 
     private class FakeRemote : GroupKeyRemoteDataSource {

@@ -27,6 +27,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
@@ -149,6 +150,13 @@ class FakeMessageRepository : MessageRepository {
 
     /** The messages this device holds, which is where a forward reads what it copies. */
     val stored = mutableMapOf<MessageId, Message>()
+    var peerKeys: List<String> = emptyList()
+    var peerKeyUntrusted: Boolean = false
+    var participants: DirectMessageParticipants? = null
+    override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = peerKeys
+    override suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = peerKeys.firstOrNull()
+    override suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = peerKeyUntrusted
+    override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = participants
 
     /** Held while set, so a test can tap twice before the first forward answers. */
     var forwardGate: CompletableDeferred<Unit>? = null

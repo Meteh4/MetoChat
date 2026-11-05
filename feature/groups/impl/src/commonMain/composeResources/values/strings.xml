@@ -10,8 +10,10 @@
     <string name="groups_navigate_back">Back</string>
     <string name="groups_member_open">Open contact info</string>
     <string name="groups_create_group">Create group</string>
-    <string name="groups_empty_title">No groups yet</string>
-    <string name="groups_empty_body">Create a group with friends to start a conversation together.</string>
+    <string name="groups_empty_headline">Make room for your people</string>
+    <string name="groups_empty_body">Create a group for plans, photos, and everything you share.</string>
+    <string name="groups_empty_offline_title">No groups saved on this device</string>
+    <string name="groups_empty_offline_body">Reconnect to check for groups.</string>
     <string name="groups_group_untitled">Untitled group</string>
     <string name="groups_member_count_one">1 member</string>
     <string name="groups_member_count_many">%1$d members</string>

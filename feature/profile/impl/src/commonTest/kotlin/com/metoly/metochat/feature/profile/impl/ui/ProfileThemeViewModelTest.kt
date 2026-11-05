@@ -74,6 +74,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -186,6 +187,74 @@ class ProfileThemeViewModelTest {
         }
 
     @Test
+    fun `tapping the profile photo opens a full screen viewer while the pencil still edits`() = runTest(dispatcher) {
+        val url = "https://example.com/current-photo.jpg"
+        val viewModel = createViewModel(FakeThemePreferencesStore(), avatarUrl = url)
+        advanceUntilIdle()
+
+        viewModel.onAction(ProfileAction.OpenPhotoPreviewClicked)
+        advanceUntilIdle()
+        val preview = ProfileSheet.PhotoPreview(ownerId = "user-1", url = url)
+        assertEquals(preview, viewModel.state.value.sheet)
+        assertTrue(preview.matchesCurrentPhoto(viewModel.state.value))
+        assertEquals(preview, Json.decodeFromString<ProfileSheet>(Json.encodeToString<ProfileSheet>(preview)))
+
+        viewModel.onAction(ProfileAction.SheetDismissed)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        viewModel.onAction(ProfileAction.EditPhotoClicked)
+        advanceUntilIdle()
+        assertEquals(ProfileSheet.Photo, viewModel.state.value.sheet)
+    }
+
+    @Test
+    fun `profile viewer rejects a missing photo a replaced photo and an old account`() = runTest(dispatcher) {
+        val empty = createViewModel(FakeThemePreferencesStore())
+        advanceUntilIdle()
+        empty.onAction(ProfileAction.OpenPhotoPreviewClicked)
+        advanceUntilIdle()
+        assertNull(empty.state.value.sheet)
+
+        val first = "https://example.com/first.jpg"
+        val session = MutableStateFlow<AuthState>(AuthState.SignedIn(AuthUser(
+            id = "user-1", email = "user@example.com", avatarUrl = first,
+        )))
+        // The profile repository can still be emitting user 1 when the auth session changes.
+        val profile = MutableStateFlow<UserProfile?>(UserProfile(
+            id = UserId("user-1"), username = "first", avatarUrl = first,
+        ))
+        val viewModel = createViewModel(FakeThemePreferencesStore(), session = session, profileState = profile)
+        advanceUntilIdle()
+        viewModel.onAction(ProfileAction.OpenPhotoPreviewClicked)
+        advanceUntilIdle()
+        val preview = viewModel.state.value.sheet as ProfileSheet.PhotoPreview
+        assertTrue(preview.matchesCurrentPhoto(viewModel.state.value))
+
+        profile.value = profile.value?.copy(avatarUrl = "https://example.com/new.jpg")
+        advanceUntilIdle()
+        assertFalse(preview.matchesCurrentPhoto(viewModel.state.value))
+
+        session.value = AuthState.SignedIn(AuthUser(
+            id = "user-2", email = "another@example.com", avatarUrl = "https://example.com/other.jpg",
+        ))
+        advanceUntilIdle()
+        assertEquals("user-2", viewModel.state.value.userId)
+        assertEquals("https://example.com/other.jpg", viewModel.state.value.avatarUrl)
+        assertFalse(preview.matchesCurrentPhoto(viewModel.state.value))
+        viewModel.onAction(ProfileAction.OpenPhotoPreviewClicked)
+        advanceUntilIdle()
+        val newOwnerPreview = viewModel.state.value.sheet as ProfileSheet.PhotoPreview
+        assertEquals("user-2", newOwnerPreview.ownerId)
+        assertTrue(newOwnerPreview.matchesCurrentPhoto(viewModel.state.value))
+
+        session.value = AuthState.SignedOut
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.userId)
+        assertNull(viewModel.state.value.avatarUrl)
+        assertFalse(newOwnerPreview.matchesCurrentPhoto(viewModel.state.value))
+    }
+
+    @Test
     fun `signing out leaves the device theme preference untouched`() = runTest(dispatcher) {
         val themeStore = FakeThemePreferencesStore(initial = ThemePreference.Dark)
         val viewModel = createViewModel(themeStore = themeStore)
@@ -224,16 +293,19 @@ class ProfileThemeViewModelTest {
     private fun TestScope.createViewModel(
         themeStore: FakeThemePreferencesStore,
         collectState: Boolean = true,
+        avatarUrl: String? = null,
+        session: StateFlow<AuthState> = MutableStateFlow(AuthState.SignedIn(AuthUser(
+            id = "user-1", email = "user@example.com", avatarUrl = avatarUrl,
+        ))),
+        profileState: Flow<UserProfile?> = flowOf(null),
     ): ProfileViewModel {
         val sessionRepository = object : SessionRepository {
-            override val authState: StateFlow<AuthState> = MutableStateFlow(
-                AuthState.SignedIn(AuthUser(id = "user-1", email = "user@example.com")),
-            )
+            override val authState: StateFlow<AuthState> = session
             override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
             override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
         }
         val userRepository = object : UserRepository {
-            override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
+            override fun observeCurrentUserProfile(): Flow<UserProfile?> = profileState
             override suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError> =
                 AppResult.Success(null)
             override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =

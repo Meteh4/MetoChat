@@ -16,6 +16,8 @@ internal class FakeDeviceKeyRemoteDataSource : DeviceKeyRemoteDataSource {
 
     /** When set, the next calls fail like a lost connection does. */
     var offline: Boolean = false
+    var fetchCalls: Int = 0
+        private set
 
     override suspend fun publishDeviceKey(deviceId: String, publicKey: String, fingerprint: String) {
         if (offline) throw IllegalStateException("offline")
@@ -23,6 +25,7 @@ internal class FakeDeviceKeyRemoteDataSource : DeviceKeyRemoteDataSource {
     }
 
     override suspend fun fetchDeviceKey(userId: String): String? {
+        fetchCalls++
         if (offline) throw IllegalStateException("offline")
         return peerKeys.value[userId]
     }

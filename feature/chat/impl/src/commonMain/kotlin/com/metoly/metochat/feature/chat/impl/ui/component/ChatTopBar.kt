@@ -47,8 +47,8 @@ import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_unverified
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verified
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_encrypted
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_encrypted_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
@@ -148,11 +148,9 @@ internal fun ChatTopBar(
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
     peerPresenceStatus: PresenceStatusLabel? = null,
-    /** This chat is end-to-end encrypted: the pill says so and the menu opens its number. */
+    /** This chat uses end-to-end encryption, regardless of optional identity comparison. */
     isEncrypted: Boolean = false,
-    /** The user compared the safety number with the peer's: the lock reads as verified. */
-    isVerified: Boolean = false,
-    /** Opens the safety-number dialog; `null` while the chat is not encrypted. */
+    /** Opens security details; `null` while the chat is not encrypted. */
     onOpenSecurity: (() -> Unit)? = null,
 ) {
     Row(
@@ -179,7 +177,6 @@ internal fun ChatTopBar(
                 isPeerTyping = isPeerTyping,
                 isMuted = isMuted,
                 isEncrypted = isEncrypted,
-                isVerified = isVerified,
                 onClick = onOpenPeer,
             )
         }
@@ -286,7 +283,6 @@ private fun PeerPill(
     isPeerTyping: Boolean,
     isMuted: Boolean,
     isEncrypted: Boolean,
-    isVerified: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -369,19 +365,20 @@ private fun PeerPill(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (isEncrypted) {
-                            // What the messages are sealed with, and whether the user checked it
-                            // (ADR 0048 §2.2): a verified lock is drawn in the accent colour.
+                            // Encryption is the everyday state; a local comparison record is
+                            // available in Security, not a warning or badge in the chat header.
                             Icon(
                                 painter = painterResource(MetoIcons.Lock),
-                                contentDescription = stringResource(
-                                    if (isVerified) Res.string.chat_e2ee_verified else Res.string.chat_e2ee_unverified,
-                                ),
-                                tint = if (isVerified) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                contentDescription = stringResource(Res.string.chat_e2ee_encrypted),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(MutedIconSize),
+                            )
+                            Text(
+                                text = stringResource(Res.string.chat_e2ee_encrypted_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (isMuted) {

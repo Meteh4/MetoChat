@@ -13,6 +13,7 @@ import com.metoly.metochat.core.data.media.IosVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
+import com.metoly.metochat.core.data.notification.IosNotificationSnapshotPublisher
 import com.metoly.metochat.core.data.notification.UnsupportedDesktopNotificationService
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.IosDevicePreferencesDataSource
@@ -48,8 +49,14 @@ internal actual val platformDataModule: Module = module {
     single<DeviceIdentity> { IosDeviceIdentity(preferences = get()) }
     // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
     single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
+    single(createdAtStart = true) {
+        IosNotificationSnapshotPublisher(
+            bridge = get(), owner = get(), metadata = get(), preferences = get(), auth = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
     // Home-screen widgets (ADR 0049): the snapshot is written into the App Group container that
     // the WidgetKit extension reads. The WidgetReloader is bound in IosKoinInitializer because its
     // Swift bridge lives in the app target, not in this module.
-    single<WidgetSnapshotSink> { IosWidgetSnapshotSink() }
+    single<WidgetSnapshotSink> { IosWidgetSnapshotSink(protector = get()) }
 }

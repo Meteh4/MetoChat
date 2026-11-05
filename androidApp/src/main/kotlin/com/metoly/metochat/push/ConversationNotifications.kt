@@ -145,6 +145,11 @@ internal class ConversationNotifications(private val context: Context) {
             .setContentTitle(thread.title ?: parts.senderName)
             .setContentText(
                 when {
+                    payload.isMention && payload.locallyOpened -> context.getString(
+                        R.string.notification_mention_summary,
+                        parts.senderName,
+                        payload.preview,
+                    )
                     payload.isMention -> payload.body
                     thread.isGroup -> "${parts.senderName}: ${payload.preview}"
                     else -> payload.preview

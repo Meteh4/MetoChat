@@ -15,7 +15,7 @@ release evidence. `scripts/verify-widgets.sh` is a toolchain-free structural che
 - [ ] `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64`
 - [ ] `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 16' build`
 - [ ] Archive the signed iOS app **including the `WidgetExtension.appex`** and confirm the App Group
-      entitlement (`group.com.metoly.metochat`) is present on both the app and the extension.
+      entitlement (`group.com.metoly.metochat.Metochat`) is present on both the app and the extension.
 - [ ] `bash scripts/verify-widgets.sh` passes.
 - [ ] `git diff --check` is clean.
 
@@ -91,8 +91,16 @@ release evidence. `scripts/verify-widgets.sh` is a toolchain-free structural che
       any point; the signed-out state is shown until the new snapshot is published.
 - [ ] Cold start / session restore does not wipe the last good snapshot (K1): the widget is never
       briefly empty while the session is loading.
-- [ ] With notification previews off, inspect `snapshot.json` on-device (`adb shell run-as` or the
-      Xcode Devices container): it contains no plaintext message bodies, only kind labels.
+- [ ] Inspect `snapshot.json` on-device (`adb shell run-as` or the Xcode Devices App Group
+      container): while signed in it begins with `mcw1:` and contains **no JSON or message text**.
+      When signed out it is the empty JSON marker and the widget-only key is deleted.
+- [ ] Direct and group E2EE incoming text appears on the Chats and Latest messages widgets after
+      the app has the ciphertext, a trusted key and a freshly confirmed preview preference.
+      With previews off, missing trust/epoch key, no connection or a failed Keychain/Keystore
+      read, the widget shows only generic wording and never guesses at plaintext.
+- [ ] Upgrading from a legacy plaintext signed-in snapshot never displays its content before
+      the app publishes a new encrypted snapshot. Sign out and switch accounts to verify no
+      old preview survives. Verify iOS app + WidgetKit signed Keychain groups on a real device.
 - [ ] A malformed/truncated `snapshot.json` or a corrupt avatar file shows an empty state or
       initials; neither crashes the widget process.
 - [ ] A crafted `avatarFileName` such as `../../databases/metochat.db` is rejected by both native

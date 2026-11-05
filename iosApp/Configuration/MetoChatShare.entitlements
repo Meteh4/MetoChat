@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0//EN">
 <plist version="1.0"><dict>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <string>$(AppIdentifierPrefix)com.metoly.metochat.widgets</string>
+        <string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
+    </array>
     <key>com.apple.security.application-groups</key>
-    <array><string>group.com.metoly.metochat</string></array>
+    <array><string>group.com.metoly.metochat.Metochat</string></array>
 </dict></plist>

@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -37,6 +38,9 @@ import org.jetbrains.compose.resources.stringResource
  * Secure password field with a show/hide toggle and autofill hints.
  *
  * @param isNewPassword `true` on sign-up / reset so password managers offer to generate and save.
+ * @param focusedColor Optional section accent for the focus glow; `null` keeps the theme primary.
+ * @param focusedContentColor Contrast-safe focus outline, label, caret and icon color; defaults
+ *   to [focusedColor] when the accent is already readable. Errors remain red.
  */
 @Composable
 public fun MetoPasswordField(
@@ -49,12 +53,16 @@ public fun MetoPasswordField(
     isNewPassword: Boolean = false,
     imeAction: ImeAction = ImeAction.Done,
     onKeyboardAction: KeyboardActionHandler? = null,
+    focusedColor: Color? = null,
+    focusedContentColor: Color? = focusedColor,
 ) {
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.large
     val isError = errorText != null
-    val glow = rememberFieldGlowModifier(interactionSource = interactionSource, shape = shape, isError = isError)
+    val glow = rememberFieldGlowModifier(
+        interactionSource = interactionSource, shape = shape, isError = isError, focusedColor = focusedColor,
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         OutlinedSecureTextField(
@@ -86,6 +94,7 @@ public fun MetoPasswordField(
             onKeyboardAction = onKeyboardAction,
             shape = shape,
             interactionSource = interactionSource,
+            colors = metoOutlinedFieldColors(focusedContentColor),
         )
         MetoFieldSupportingText(errorText = errorText, supportingText = supportingText)
     }

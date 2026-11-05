@@ -2,51 +2,67 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Whether the server has switched a group to encrypted messaging (ADR 0057).
+ * The server's group encryption flag (ADR 0057). Only a definite `true` permits group sends.
+ * A disabled group, a missing local conversation or server row, and a failed lookup are all
+ * unavailable, never permission to upload plaintext media or send plaintext content.
  *
- * The answer comes from `get_group_e2ee_state` and is cached per group for the session. Only a
- * definite answer is cached: a network failure returns "not enabled" without remembering it, so a
- * transient error cannot permanently keep a group in the legacy path. A missing row (not a group,
- * not a member, or an older server) also means "not enabled": the server-side guard refuses
- * plaintext in an enabled group, so the worst case is a visibly failed message, never a silent
- * downgrade.
- *
- * This class only reports the flag. Sealing, publishing keys and refusing are done by
- * [GroupMessageCipherSession]; nothing here sends or stores a message.
+ * An enabled flag is cached for this session: a server rollback can reject a sealed send, but it
+ * cannot make it plaintext. A disabled flag is never cached, so enabling a group on the server
+ * can make a previously blocked draft eligible for an encrypted retry.
  */
+internal enum class GroupSendMode {
+    Direct,
+    SealedGroup,
+    Unavailable,
+}
+
 internal class GroupEncryptionGate(
     private val remote: GroupKeyRemoteDataSource,
+    private val conversationKind: suspend (String) -> String?,
 ) {
 
     private val mutex = Mutex()
-    private val known = mutableMapOf<String, GroupEncryptionStateDto>()
+    private val enabled = mutableMapOf<String, GroupEncryptionStateDto>()
 
-    /** True only when the server said the group is encrypted. Never inferred from local state. */
-    suspend fun isEnabled(groupId: String): Boolean = state(groupId)?.enabled == true
+    /**
+     * A disabled group is distinct from a known direct chat. Neither may authorize a plaintext
+     * content send; the direct-chat E2EE designation and QR verification are checked separately.
+     */
+    suspend fun sendMode(conversationId: String): GroupSendMode = when (conversationKind(conversationId)) {
+        ConversationKind.Direct.value -> GroupSendMode.Direct
+        ConversationKind.Group.value -> when (state(conversationId)?.enabled) {
+            true -> GroupSendMode.SealedGroup
+            false, null -> GroupSendMode.Unavailable
+        }
+        else -> GroupSendMode.Unavailable
+    }
 
-    /** The cached or freshly read state, or `null` when the server did not answer usefully. */
+    /** The cached enabled flag or a fresh answer. A failed/missing answer is never cached. */
     suspend fun state(groupId: String): GroupEncryptionStateDto? {
         if (groupId.isBlank()) return null
-        val cached = mutex.withLock { known[groupId] }
+        val cached = mutex.withLock { enabled[groupId] }
         if (cached != null) return cached
         val fetched = try {
             remote.fetchState(groupId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            // Not cached: the next send asks again instead of waiting for a restart.
             return null
         } ?: return null
-        mutex.withLock { known[groupId] = fetched }
+        if (fetched.enabled) mutex.withLock { enabled[groupId] = fetched }
         return fetched
     }
 
-    /** Drops a cached answer, e.g. after the server refused a send with a stale or changed flag. */
+    /** Drop a cached flag when the server explicitly refuses an encrypted send. */
     suspend fun forget(groupId: String) {
-        mutex.withLock { known.remove(groupId) }
+        mutex.withLock { enabled.remove(groupId) }
     }
 }

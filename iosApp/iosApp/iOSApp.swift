@@ -18,7 +18,8 @@ struct iOSApp: App {
             location: LocationBridge(),
             push: PushBridge.shared,
             qrScanner: QrCodeScannerBridge(),
-            widget: WidgetBridge()
+            widget: WidgetBridge(),
+            notificationSnapshot: NotificationSnapshotBridge()
         )
     }
 
@@ -55,7 +56,7 @@ struct iOSApp: App {
     }
 
     private func consumePendingShare() {
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.metoly.metochat") else { return }
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.metoly.metochat.Metochat") else { return }
         let manifests = (try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)) ?? []
         for pending in manifests.filter({ $0.lastPathComponent.hasPrefix("pending-") && $0.pathExtension == "json" }).sorted(by: {
             let a = (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast

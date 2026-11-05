@@ -6,8 +6,9 @@ import Shared
 ///
 /// - Google: GoogleSignIn SDK (Swift Package `GoogleSignIn-iOS`), configured by `GIDClientID`
 ///   in Info.plist, which comes from `GOOGLE_IOS_CLIENT_ID_PREFIX` in `Configuration/Local.xcconfig`.
-/// - Apple: AuthenticationServices, enabled by `METO_NATIVE_APPLE_SIGN_IN = YES` (adds the
-///   "Sign in with Apple" entitlement; requires a paid Apple Developer Program team).
+/// - Apple: AuthenticationServices, enabled only when `METO_NATIVE_APPLE_SIGN_IN` and
+///   `METO_APPLE_CAPABILITIES` are YES. The latter selects the signing entitlements; the
+///   exact App ID must also have the capability on the paid Apple Developer team.
 ///
 /// When a provider is not configured, Kotlin falls back to the browser OAuth flow automatically.
 final class NativeSignInBridge: NSObject, IosNativeSignInBridge {
@@ -25,7 +26,11 @@ final class NativeSignInBridge: NSObject, IosNativeSignInBridge {
 
     func isAppleSignInAvailable() -> Bool {
         let flag = Bundle.main.object(forInfoDictionaryKey: "MetoNativeAppleSignIn") as? String
-        return flag?.uppercased() == "YES"
+        let capabilities = Bundle.main.object(forInfoDictionaryKey: "MetoAppleCapabilities") as? String
+        // A visible Apple button with the share-only entitlements opens a broken native sheet.
+        // Keep the browser fallback when the signed build did not request Apple capabilities.
+        // This does not prove that the provisioning profile or Apple App ID is configured.
+        return flag?.uppercased() == "YES" && capabilities?.uppercased() == "YES"
     }
 
     func signInWithGoogle(callback: IosNativeSignInCallback) {
@@ -62,6 +67,10 @@ final class NativeSignInBridge: NSObject, IosNativeSignInBridge {
     }
 
     func signInWithApple(callback: IosNativeSignInCallback) {
+        guard isAppleSignInAvailable() else {
+            callback.onUnavailable(reason: "Native Apple Sign-In is not configured for this build")
+            return
+        }
         let coordinator = AppleSignInCoordinator(callback: callback) { [weak self] in
             self?.appleCoordinator = nil
         }

@@ -22,6 +22,11 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
+# Local Python tool and test bytecode.
+.venv/
+__pycache__/
+*.py[cod]
+
 # iOS per-developer build settings (Google client ID, team ID)
 iosApp/Configuration/Local.xcconfig
 

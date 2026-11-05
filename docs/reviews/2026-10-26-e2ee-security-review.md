@@ -1,5 +1,23 @@
 # Security & Architecture Review — End-to-End Encryption (E2EE)
 
+> **2026-11-05 policy update:** The verify-before-send follow-up described below is historical.
+> Direct chats now permit an encrypted first send to a pinned but unverified key, with optional
+> comparison; changes and reported mismatches still block sending. This adds a first-contact
+> substitution risk. See [ADR 0048](../adr/0048-e2ee-messaging.md) for the current policy.
+>
+> **2026-10-31 correction:** This is a historical review snapshot, not a current security sign-off.
+> The table below incorrectly says that TOFU prevents a server from substituting a key. It does
+> **not** prevent substitution on first contact; confidentiality and account identity there depend
+> on independently comparing the safety number. The table also treats the ephemeral recipient
+> payload as though it protects the *whole message* after sender-key theft; the stored self-copy
+> does not have that property. The row's `sender_id` is likewise not authenticated by the header.
+> Follow-up implementation on `arena/d7b6ed64-metochat` adopts **verify before send** for direct
+> E2EE, checks the locally resolved sender role on receipt and protects a durably attempted outbox
+> id against recipient/identity retargeting. These changes do not retroactively validate this
+> review or the historical table below. Kotlin/device suites and independent AppSec/cryptography
+> sign-off are still required. See [ADR 0048 §2.1–2.3, §4](../adr/0048-e2ee-messaging.md) for
+> the corrected threat model and remaining release conditions.
+
 > **Follow-up:** the remediation of every finding below is tracked in
 > [`2026-10-26-e2ee-remediation.md`](2026-10-26-e2ee-remediation.md) — what changed per finding, and
 > what still needs a device or a live project to close.

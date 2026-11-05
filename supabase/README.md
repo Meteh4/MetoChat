@@ -140,8 +140,10 @@ Then create three OAuth clients under **Clients** (APIs & Services > Credentials
    `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`
    (or `./gradlew :androidApp:signingReport`). Add the release / Play App Signing SHA-1 later as well.
    This client is not referenced in code; Google uses it to verify the app that asks for a token.
-3. **iOS**: bundle ID of the iOS app (`com.metoly.metochat.MetoChat` + `TEAM_ID` if you set one).
-   Copy `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
+3. **iOS**: the exact iOS app bundle ID, `com.metoly.metochat` (the default
+   `METO_IOS_BUNDLE_ID`, independent of the signing `TEAM_ID`). Only override this in
+   `Local.xcconfig` if intentionally using a different registered App ID. Copy
+   `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
    `GOOGLE_IOS_CLIENT_ID_PREFIX` to the part of the client ID before `.apps.googleusercontent.com`.
    This also registers the reversed client ID URL scheme in Info.plist.
 
@@ -158,15 +160,48 @@ Until a paid membership is available, keep the provider disabled; the button the
 "This sign-in method is not available right now."
 
 With a membership:
-1. Certificates, Identifiers & Profiles > Identifiers > the app ID: enable **Sign in with Apple**.
-2. In `Local.xcconfig` set `METO_NATIVE_APPLE_SIGN_IN=YES` (adds the entitlement in
-   `Configuration/MetoChat.entitlements`) and your `TEAM_ID`.
+1. Certificates, Identifiers & Profiles > Identifiers > the app's **exact bundle ID**: enable
+   **Sign in with Apple** for the same paid team used to sign the app. The native auth log's
+   `AKClientBundleID` is the bundle ID actually requesting authorization. For example,
+   `com.metoly.metochat.MetoChatVWF4AZ4734` is **not** the registered
+   `com.metoly.metochat`. The default is now exactly `com.metoly.metochat`; `TEAM_ID` selects
+   the signing team, not part of the App ID. If an older build used a suffixed identifier, the
+   corrected build is a separate installation, with a different native token audience and APNs
+   topic. Provision `com.metoly.metochat` and its Share/Widget extension IDs for this team.
+2. In `Local.xcconfig` set `TEAM_ID`, `METO_NATIVE_APPLE_SIGN_IN=YES` and
+   `METO_APPLE_CAPABILITIES=YES` (Debug uses `Configuration/MetoChat.entitlements`; Release uses
+   `MetoChatProduction.entitlements`). Both flags must be YES for the native sheet. Enable the
+   capability on the exact App ID in the portal and refresh the provisioning profile; a local
+   entitlement file alone does not grant authorization.
 3. For the browser flow on Android / desktop: create a **Services ID** with return URL
    `https://<project-ref>.supabase.co/auth/v1/callback`, a Sign in with Apple **key**, and generate the
    client secret (JWT) as described in the [Supabase Apple guide](https://supabase.com/docs/guides/auth/social-login/auth-apple).
    The secret expires every 6 months; set a reminder to rotate it.
 4. Supabase > Authentication > Sign In / Providers > **Apple**: enable; **Client IDs**:
-   `<services id>,<ios bundle id>` (the bundle ID is the audience of native iOS tokens); secret from step 3.
+   `<services id>,com.metoly.metochat` (the **built** bundle ID is the audience of native iOS tokens);
+   secret from step 3. Supabase is reached only **after** Apple returns a credential. A native
+   `AKAuthenticationError -7003` with `ASAuthorizationError 1001` at the Apple sheet is not fixed by
+   changing Supabase provider settings: first compare the built bundle ID, paid signing team,
+   portal App ID/capability, embedded profile and signed entitlements. Apple DTS notes this pair
+   can also reflect a propagation delay after enabling the capability or regenerating a profile.
+   A `1001` callback is not proof that the person intentionally cancelled.
+
+On the Mac, inspect the **installed build**, not just the source `.entitlements` file:
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -configuration Debug -showBuildSettings \
+  | grep -E ' (DEVELOPMENT_TEAM|PRODUCT_BUNDLE_IDENTIFIER|CODE_SIGN_ENTITLEMENTS) = '
+codesign -d --entitlements :- /path/to/MetoChat.app
+# On a provisioned device build (not a Simulator build):
+security cms -D -i /path/to/MetoChat.app/embedded.mobileprovision \
+  | plutil -extract Entitlements xml1 -o - -
+```
+
+The bundle ID must match the explicit Apple Developer App ID; both the signed app **and** its
+provisioning profile must include `com.apple.developer.applesignin = [Default]`. Refresh the profile
+and rebuild after changing portal capabilities. A Simulator does not supply a device provisioning
+profile and cannot establish whether the Apple service accepts that App ID on a signed device.
+Do not enter an Apple ID password into the app, this repository or a support chat.
 
 Apple shares the user's name only on the first authorization; the app stores it in
 `user_metadata.display_name` immediately.
@@ -197,6 +232,23 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `user_presence_leases` | Per-client/per-session active leases (`(user_id, client_key)`, `auth_session_id`, `lease_expires_at`) so locking one device or revoking one session never drops another open device offline ([ADR 0039](../docs/adr/0039-last-seen-and-presence-privacy.md)). | No direct client grants; managed solely by `heartbeat_presence`, `disconnect_presence`, device-revocation triggers, and `reconcile_expired_user_presence`. |
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
+
+**Pre-release message write guard:** `20261130120000_message_security_write_guard.sql` guards
+UPDATEs of previously sealed rows against plaintext downgrades and refuses new plaintext content
+in edits to legacy user rows inside enabled groups. Message identity and encryption markers are
+immutable across UPDATEs, preventing direct-to-group row moves or retroactive sealing. It also locks
+group INSERTs against the rollout
+switch and rejects signed rows that carry cleartext location coordinates or link previews. Metadata
+refresh, content-clearing deletes, quote scrubbing and server-authored membership events remain
+possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
+replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
+
+**Encrypted location shape:** `20261201120000_encrypted_location_shape.sql` permits `location`
+messages whose coordinates and label are only in the sealed envelope and requires public location
+columns to be null for every encrypted row, including direct chats. Plaintext locations retain
+mandatory coordinates. The atomic constraint change refuses to apply if existing sealed rows have
+public coordinates: inspect them in staging and do not silently erase data. Isolated SQL and client
+fixture tests are not a protocol/security review, nor evidence this migration is live.
 
 | RPC | Used by |
 | --- | --- |
@@ -286,6 +338,33 @@ so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-ed
 | `inbox:<user_id>` | `conversations_changed` (new message, new chat, read cursor moved) | That user only |
 
 Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
+
+### Delete-for-me retention
+
+Apply migrations in order with the Supabase CLI, but review the pending migration list before
+`supabase db push`: it may include other future-dated features in this repository. The
+`20261108120000_retention_job.sql` migration originally expired per-user hidden markers after
+90 days; `20261129120000_preserve_message_hidden.sql` replaces that behavior without rewriting
+migration history. A hidden marker now remains while
+its message exists; deleting the message or account cascades the marker. The deprecated
+`retention_hidden_ttl_days` setting is removed, while the legacy `hidden_deleted` response/log
+field remains zero for new runs. The scheduled job still cleans tombstones and orphaned media.
+The migration adds a `message_id` index for cascading deletions; measure its build/lock time on a
+production-sized staging copy before deployment. Do not roll back to the old expiry function: a
+subsequent run could reveal still-existing messages again.
+
+Before rollout, an authorized database operator should inspect the historical audit trail:
+
+```sql
+select count(*) filter (where hidden_deleted > 0) as runs_with_expired_markers,
+       coalesce(sum(hidden_deleted), 0) as expired_markers
+from public.retention_run_log;
+```
+
+A positive count means previous jobs erased some delete-for-me markers; it does **not** identify
+affected users or allow those markers to be reconstructed. Coordinate any historical impact
+review with privacy and product owners. The isolated PostgreSQL fixture and its limits are in
+[`tools/retention-tests`](../tools/retention-tests/README.md).
 
 ## 5. Push notifications (Android and iOS)
 
@@ -397,8 +476,8 @@ none of which are shared between Android and iOS.
 | `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
 | `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
 | `APNS_TEAM_ID` | Apple Developer > Account > **Membership details** (10 characters); the same value as `TEAM_ID` in `iosApp/Configuration/Local.xcconfig`, which the project embeds into `DEVELOPMENT_TEAM`. |
-| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* (it builds `MetoChat.app`) > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
-| `APNS_ENVIRONMENT` | `sandbox` for Xcode debug runs, `production` for TestFlight/App Store builds — it has to match the signed `aps-environment` entitlement in `Configuration/MetoChat.entitlements` (which says `development` for the development gateway). Unset means `production`, so an Xcode build without this secret gets its device token rejected by APNs and the app's device row is then removed. |
+| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* > General > Bundle Identifier (`PRODUCT_BUNDLE_IDENTIFIER` uses `METO_IOS_BUNDLE_ID`, default `com.metoly.metochat` regardless of `TEAM_ID`). APNs uses the built value as its `apns-topic`; replacing a previously suffixed bundle ID requires updating this secret. |
+| `APNS_ENVIRONMENT` | `sandbox` for signed Debug builds (`Configuration/MetoChat.entitlements` has `development`), `production` for TestFlight/App Store (`Configuration/MetoChatProduction.entitlements` has `production`). The main app Release target selects the production file automatically; no manual edit before Archive. Unset defaults to `production`, so sandbox tokens are rejected and the stored device row can be removed if this secret is omitted. One function deployment sends to **one** environment at a time, even when the `.p8` key permits both. |
 | `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` | The Android app's `google-services.json` (Firebase console > Project settings > Your apps > the Android app): `client.client_info.mobilesdk_app_id`, `project_info.project_id`, `client.api_key[0].current_key`, `project_info.project_number`. These are app build values (`local.properties`), not function secrets. |
 
 ### 5.2 macOS: the whole setup as commands
@@ -487,6 +566,16 @@ Run it: `./gradlew :androidApp:installDebug` (Android), ⌘R in Xcode on a real 
 never receives a real push), `./gradlew :desktopApp:run` (desktop, in-app banners only). The suites:
 `./gradlew allTests` and `deno test supabase/functions`.
 
+Before deploying `send-push`, type-check the Edge entrypoint and run its local JWT regression tests:
+
+```bash
+deno check supabase/functions/send-push/index.ts
+deno test supabase/functions/_shared/jwt_test.ts
+```
+
+These tests cover WebCrypto PKCS#8 key import and RS256 signing. EC key import alone does not verify
+ES256 JWT signature formatting; neither local test replaces a real APNs/FCM device delivery test.
+
 Check the state with SQL from the terminal, and read the log in the dashboard — the CLI no longer ships
 a `functions logs` command:
 
@@ -540,15 +629,16 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | A GIF sticker is imported but its backup fails with a `check constraint` / `mime type not supported` error, or sending it fails in `send_message` | The `20261022120000_gif_stickers.sql` migration has not been applied | Run `supabase db push`. The sticker stays in the device library and is backed up on the next sync once the migration is in. |
 | Groups fail to refresh with `PGRST202` for `get_my_group_conversations` even though `20261015120400_group_conversations.sql` is listed as applied | The group RPCs may be missing from the database or PostgREST's schema cache | Run `supabase db push` to apply `20261015120600_restore_group_conversations.sql`, which idempotently restores the group SQL objects and refreshes the schema cache. |
 | Group photos cannot be saved or membership activity is not shown in chat | The `20261015120700_group_photos_and_membership_events.sql` or `20261015120800_group_photos_and_membership_events.sql` migration has not been applied | Run `supabase db push` and confirm both migrations are applied in order. |
-| The in-app banner announces messages, but the notification panel stays empty — with the app in the background or closed | Either FCM delivered nothing (no registered device, the permission denied, wrong project/key, the app was force-stopped, an emulator without Google Play services), or it delivered and the notification was not shown (the user hides notifications / silenced the "Messages" channel). While the app is **on screen** the panel stays empty by design: the banner replaces the OS notification (ADR 0013) | Read the device log first: `adb logcat -s PushService` says *"registered this installation"* once FCM handed over an installation id — but only `PushRegistration` *"Registered this installation for android push."* proves the row was written; *"Removed this installation's push registration: notifications are not allowed (Denied)"* makes the permission the culprit, and only *"FCM delivered a …"* proves the message itself arrived. Then `adb shell cmd appops get com.metoly.metochat POST_NOTIFICATION` (Android 13+; `deny` means blocked) and `select * from public.device_tokens;` (no `android` row ⇒ nothing to send to), the function log (Dashboard > Edge Functions > `send-push` > Logs) for `FCM_SERVICE_ACCOUNT`/`SENDER_ID_MISMATCH`, and `select * from net._http_response order by created desc limit 5;` for the webhook. |
+| The in-app banner announces messages, but the notification panel stays empty — with the app in the background or closed | Either FCM delivered nothing (no registered device, the permission denied, wrong project/key, the app was force-stopped, an emulator without Google Play services), or it delivered and the notification was not shown (the user hides notifications / silenced the "Messages" channel). While the app is **on screen** the panel stays empty by design: the banner replaces the OS notification (ADR 0013) | Read the device log first: `adb logcat -s PushService` says *"registered this installation"* once FCM handed over an installation id — but only `PushRegistration` *"Registered this installation for android push."* proves the row was written; *"Removed this installation's push registration: notifications are not allowed (Denied)"* makes the permission the culprit, and only *"FCM delivered a …"* proves the message itself arrived. Then `adb shell cmd appops get com.metoly.metochat POST_NOTIFICATION` (Android 13+; `deny` means blocked) and `select platform, count(*) from public.device_tokens group by platform;` (no `android` row ⇒ nothing to send to), the function log (Dashboard > Edge Functions > `send-push` > Logs) for `FCM_SERVICE_ACCOUNT`/`SENDER_ID_MISMATCH`, and `select * from net._http_response order by created desc limit 5;` for the webhook. |
+| iOS receives messages, but Android has signed-in sessions and no `android` row in `device_tokens` | The Android installation never registered a push target; the presence of `FCM_SERVICE_ACCOUNT` in the function does not register a phone. A `200` webhook response with `delivered=0` only means the function handled the event, not that FCM was called. | In Profile > Notifications, grant the device permission; if push is unavailable in this build, put all four `FIREBASE_*` values from the **same Android Firebase app** into the root `local.properties` and rebuild (§5). Open the Android app online. Check `adb logcat -s AndroidFirebase AndroidPushMessaging PushService PushRegistration` for Firebase initialization, FCM registration and *"Registered this installation for android push."* If FCM registered but the row is still absent, inspect the `PushRegistration` RPC error. Use `select platform, count(*) from public.device_tokens group by platform;` to check registration **without reading or sharing device tokens**. Only after an Android row exists should you investigate FCM send errors. The foreground in-app banner does not require that row; background OS push does. |
 | The Gradle console warns *Android push is half configured … empty* | Some of the four `FIREBASE_*` values are missing, so the build registers no Android device at all (the app then reports that notifications are unavailable) | Fill in all four from the same app's `google-services.json` (§5.1) and run Build > Sync Project with Gradle Files: values are read from `local.properties` in the **repository root** or from environment variables of the Gradle process (Android Studio launched from the Dock does not see shell exports). |
 | `device_tokens` holds the device, but the Edge Function log stays empty, FCM shows nothing and `net._http_response` has no row | The chain broke **before** the function: the message trigger, `pg_net` or the Vault secrets. A dispatch without `notification_push_url` / `notification_push_secret` returns immediately (by design, so the write never fails) and only warns — which the database now writes, see the log | Walk the links: `select tgname from pg_trigger where tgrelid = 'public.messages'::regclass and not tgisinternal;` (trigger), `select extname from pg_extension where extname = 'pg_net';`, `select name from vault.decrypted_secrets where name like 'notification_push%';` (both, step 4), then `select * from net._http_response order by created desc limit 5;` (the answer of the function). Dashboard > Logs also prints *"push: notification_push_url / notification_push_secret are missing in Vault"* for every event since `20261017120000_push_configuration_warning.sql`. |
 | **Reply** from an Android notification ends with *"Your reply could not be sent"*, "Mark as read" does nothing, or the notification shows no avatar, no photo and no sticker although the push arrived | The app's session was not usable when the button or the push arrived: a build from before `AuthConfig.android.kt` turned supabase-kt's lifecycle callbacks off (they put the session back to `Initializing` whenever the app left the screen, so every background action waited in vain), or the process slept past its token's end and the refresh failed (offline), or `send-push` is an old deploy that sends no `attachment_path` | `adb logcat -s PushService PushActions PushSession` says which: `PushSession` logs *"The signed-in account was not ready within 5s (auth state …, session …, token …, database owner …)"* — `session Initializing` with the app merely in the background means the old build; `token expired` means the refresh did not go through (check the network, then the Auth logs); `PushService` logs *"Fetching a notification picture failed: …"* when the download itself failed, and nothing about a picture at all when the push carried no `attachment_path` (redeploy `send-push`; `preview_enabled` must be true in `notification_preferences`). |
-| No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then the function log (Dashboard > Edge Functions > `send-push` > Logs) and `select * from public.device_tokens` (no row → the app never registered; `adb logcat -s PushRegistration` names the reason: the permission, or `FIREBASE_*` empty in the build). |
+| No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then the function log (Dashboard > Edge Functions > `send-push` > Logs) and `select platform, count(*) from public.device_tokens group by platform;` (no row → the app never registered; `adb logcat -s PushRegistration` names the reason: the permission, or `FIREBASE_*` empty in the build). |
 | Every start logs *"Default FirebaseApp failed to initialize because no default options were found … google-services was not applied"* | A build from before `AndroidFirebaseApp`: the SDK's startup provider reads the `google_app_id` resource, which only the Google Services plugin generates, so it left the process without a default app until the app built one | Pull and rebuild. The provider is removed from the merged manifest and the app shell initializes Firebase before any component of the process can run — the process a push starts, which has no screen and no registration sync, is the one that needed it. The message alone never blocked FCM (the app initialized Firebase when it first registered); it only made a process without a default app look normal. |
 | Push works on Android but not on iOS (or the other way around) | The other provider's secrets are missing; `send-push` skips a provider without configuration | Set the `FCM_SERVICE_ACCOUNT` or the `APNS_*` secrets (step 3). APNs `BadDeviceToken` for a simulator build is expected: an iOS Simulator cannot receive real pushes. |
 | Xcode says *"Personal development teams, including …, do not support the Push Notifications capability"* | The build is signed by a free (personal) Apple ID; only a paid Apple Developer Program team can sign the push entitlement (`aps-environment`) and create APNs keys, so a free team can never receive a real push | Either enroll in the Apple Developer Program, or — to keep working without it — set `METO_APPLE_CAPABILITIES=NO` in `iosApp/Configuration/Local.xcconfig`: the build then signs without the entitlement, runs on a device, and simply registers no device for push (banners, deep links and everything else keep working). A Simulator build needs no account at all and can be fed a simulated notification (`xcrun simctl push`), which exercises the app-side path — the system notification opens its `deep_link` — but never the APNs/device-token chain. |
-| iOS pushes arrive in a debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signing: Xcode debug builds use the **sandbox** (`api.sandbox.push.apple.com`), TestFlight and App Store builds the production gateway — and the signed `aps-environment` entitlement has to say the same (`Configuration/MetoChat.entitlements` ships `development`) | `APNS_ENVIRONMENT=sandbox` while developing with Xcode; for TestFlight/App Store set `APNS_ENVIRONMENT=production` **and** change the entitlement value to `production` before archiving. |
+| iOS pushes arrive in a signed Debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signed app: Debug uses the **sandbox** (`api.sandbox.push.apple.com`) with `development` entitlement, while Release/TestFlight uses the production gateway with `production` entitlement | Use `APNS_ENVIRONMENT=sandbox` for Debug or `APNS_ENVIRONMENT=production` for TestFlight/App Store. The iosApp Release target selects `Configuration/MetoChatProduction.entitlements` automatically; do not manually flip the Debug entitlement or reuse a sandbox token for production. Inspect the actual signed archive entitlements and app registration if this still fails. |
 | A device registered once and then silently stopped receiving push, with an APNs `BadDeviceToken`/`410` or FCM `UNREGISTERED` in the log | The token was rejected for this environment or installation, so the function deleted the device row (by design) | Fix the cause (APNs environment, Firebase project), then bring the app to the foreground: the registration sync runs again and re-registers the device. |
 | The function log says `Unauthorized` and `net._http_response` shows `401` | `PUSH_WEBHOOK_SECRET` and the Vault secret `notification_push_secret` differ (or one is missing) | Set both to the same value: `supabase secrets set PUSH_WEBHOOK_SECRET=…` and `select vault.update_secret((select id from vault.secrets where name = 'notification_push_secret'), '<same value>');` |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
@@ -564,6 +654,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | No email arrives at all | The built-in mail service only delivers to members of your Supabase organization | Use an address of a team member for testing, or set up custom SMTP. |
 | Android Google sign-in fails, Logcat shows `[28444] Developer console is not set up correctly` or `[10]` | The Android OAuth client is missing or its package name / SHA-1 does not match the installed build, or `GOOGLE_WEB_CLIENT_ID` holds the Android client ID instead of the Web one | Create the Android client with the SHA-1 of the key that signed this build (section 3.1) and use the **Web** client ID in `local.properties`. Changes can take a few minutes to propagate. |
 | Google sign-in on Android opens the browser instead of the bottom sheet | `GOOGLE_WEB_CLIENT_ID` is empty, the device has no Google Play services, or no Google account could be used | Expected fallback. Set the client ID and rebuild; on emulators use a "Google Play" system image signed in with a Google account. |
+| Apple native sheet stalls after password entry; logs show `AKAuthenticationError -7003` and `AuthorizationError 1001` | Apple did not issue a credential. The built bundle ID may not be enabled for Sign in with Apple on the signing team, the installed profile may be stale/missing the capability, or Apple may not yet have propagated a recent change. `1001` can be a system cancellation, not necessarily a user action. | Match `AKClientBundleID` to the **exact** App ID in the Apple Developer portal, then check the signed app and provisioning profile as in §3.2. Fix/refresh the App ID and profile rather than changing Supabase or the user's password. With a Simulator-only build, signing and Apple-service acceptance cannot be proven. |
 | Native sign-in fails with `Unacceptable audience in id_token` (Logs > Auth) | The client ID that issued the token is not in the provider's **Client IDs** list | Add the Web and iOS client IDs (Google) or the bundle ID (Apple) as described in section 3. |
 | Native sign-in fails with `Nonces mismatch` | "Skip nonce checks" was combined with a token without nonce, or a stale build | Keep "Skip nonce checks" off and rebuild; the app always hashes the nonce correctly. |
 

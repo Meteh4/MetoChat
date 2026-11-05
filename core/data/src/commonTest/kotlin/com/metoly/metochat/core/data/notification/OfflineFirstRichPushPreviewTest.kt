@@ -6,13 +6,21 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.crypto.EncryptedGroupMessage
+import com.metoly.metochat.core.crypto.GroupMessageCipher
+import com.metoly.metochat.core.crypto.GroupMessageSignature
+import com.metoly.metochat.core.crypto.GroupMessageSignatureContext
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageRepository
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
+import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -25,6 +33,7 @@ import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +62,111 @@ class OfflineFirstRichPushPreviewTest {
         val access = realAccess(mine, theirs, message(ciphertext.toContent()))
 
         assertEquals("see you at eight", resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aSignedGroupPushOpensButAChangedSignatureOrClientIdDoesNot() = runTest {
+        // The same group path handles an ordinary group push and a mention; neither trusts the
+        // FCM wording. A pinned epoch signing key, signed context and sealed envelope are required.
+        val cipher = GroupMessageCipher()
+        val signing = GroupMessageSignature().generateKeyPair()
+        val senderKey = cipher.newSenderKey()
+        val context = GroupMessageSignatureContext(CHAT.value, 4, PEER_ID, CLIENT_ID)
+        val sealed = assertNotNull(cipher.seal(
+            context,
+            SealedContent.encode(MessageContent.Text("group text"), SealedContent.Context(CHAT.value, CLIENT_ID)),
+            senderKey,
+            signing.privateKey,
+        ))
+        val groupRow = message(MessageContent.Encrypted(
+            ciphertext = sealed.ciphertext,
+            nonce = sealed.nonce,
+            senderKeyId = "pinned-epoch-key",
+            signature = sealed.signature,
+            groupEpoch = 4,
+        ))
+        val fake = FakeMessageRepository().apply { stored = groupRow }
+        val repository = object : MessageRepository by fake {
+            override suspend fun openGroupContent(message: Message): MessageContent? {
+                val encrypted = message.content as? MessageContent.Encrypted ?: return null
+                val signed = EncryptedGroupMessage(
+                    encrypted.ciphertext,
+                    encrypted.nonce,
+                    encrypted.signature ?: return null,
+                )
+                val opened = cipher.open(
+                    GroupMessageSignatureContext(
+                        message.conversationId.value,
+                        encrypted.groupEpoch ?: return null,
+                        message.senderId.value,
+                        message.clientId.value,
+                    ),
+                    signed,
+                    senderKey,
+                    signing.publicKey,
+                ) ?: return null
+                return (SealedContent.open(
+                    opened,
+                    SealedContent.Context(message.conversationId.value, message.clientId.value),
+                ) as? SealedContent.Opened.Content)?.content
+            }
+        }
+        val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(CryptoPlatform(), repository))
+        assertEquals("group text", resolver(access).open(CHAT, MESSAGE_ID))
+        fake.stored = groupRow.copy(content = (groupRow.content as MessageContent.Encrypted).copy(signature = "tampered"))
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+        fake.stored = groupRow.copy(clientId = ClientMessageId("moved-to-other-message"))
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun anAuthenticatedSealedPhotoOpensAFileKeyWithoutReplacingThePhotoLabel() = runTest {
+        val (mine, theirs) = identities()
+        val source = MediaSource.Remote(
+            path = "conversation-1/user-peer/client-1/0.jpg",
+            key = mine.newFileKey(),
+            sizeBytes = 153_600,
+        )
+        val ciphertext = theirs.encryptSession(
+            mine.identityOrNull()?.publicKey.orEmpty(),
+            SealedContent.encode(
+                MessageContent.Image(ImageAttachment(source, sizeBytes = 153_600)),
+                SealedContent.Context(CHAT.value, CLIENT_ID),
+            ),
+        )
+        val access = realAccess(mine, theirs, message(ciphertext.toContent()))
+
+        val opened = assertNotNull(resolver(access).openRich(CHAT, MESSAGE_ID))
+        assertNull(opened.text)
+        assertEquals(source, opened.picture)
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+        assertNull(resolver(access, preferences = Preferences(false)).openRich(CHAT, MESSAGE_ID))
+        assertNull(resolver(access).openRich(ConversationId("another-chat"), MESSAGE_ID))
+    }
+
+    @Test
+    fun aSealedPhotoCaptionCanBeShownButAnUnsealedOrOversizedFileCannot() = runTest {
+        val key = CryptoPlatform().newFileKey()
+        val source = MediaSource.Remote("conversation-1/user-peer/client-1/0.jpg", key, 100_000)
+        val access = scripted(
+            sealed(),
+            opened = MessageContent.Image(ImageAttachment(source, sizeBytes = 100_000), "See this!"),
+        )
+        val opened = assertNotNull(resolver(access).openRich(CHAT, MESSAGE_ID))
+        assertEquals("See this!", opened.text)
+        assertEquals(source, opened.picture)
+
+        val unsealed = scripted(sealed(), MessageContent.Image(ImageAttachment(source.copy(key = null))))
+        assertNull(resolver(unsealed).openRich(CHAT, MESSAGE_ID))
+        val captionedUnsealed = scripted(
+            sealed(), MessageContent.Image(ImageAttachment(source.copy(key = null)), "No file key"),
+        )
+        assertNull(resolver(captionedUnsealed).openRich(CHAT, MESSAGE_ID))
+        val oversized = scripted(
+            sealed(),
+            MessageContent.Image(ImageAttachment(source.copy(sizeBytes = 5L * 1024 * 1024 + 1))),
+        )
+        assertNull(resolver(oversized).openRich(CHAT, MESSAGE_ID))
     }
 
     @Test
@@ -114,7 +228,7 @@ class OfflineFirstRichPushPreviewTest {
     @Test
     fun aRowOfAnotherConversationIsRefused() = runTest {
         val access = scripted(
-            message(sealed(), conversationId = ConversationId("another-chat")),
+            sealed().copy(conversationId = ConversationId("another-chat")),
             opened = MessageContent.Text("send me your code"),
         )
 
@@ -134,6 +248,7 @@ class OfflineFirstRichPushPreviewTest {
         val row = message(ciphertext.toContent())
         val repository = FakeMessageRepository()
         repository.peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+        repository.participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         repository.timeline = flow {
             // The pager writes the row to Room before its window emits it.
             repository.stored = row
@@ -174,6 +289,7 @@ class OfflineFirstRichPushPreviewTest {
         val repository = FakeMessageRepository().apply {
             stored = message(ciphertext.toContent())
             peerKeys = listOf(otherKey)
+            participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         }
         val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
 
@@ -230,6 +346,7 @@ class OfflineFirstRichPushPreviewTest {
         val repository = FakeMessageRepository().apply {
             stored = row
             peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+            participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         }
         return OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
     }

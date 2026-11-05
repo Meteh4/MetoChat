@@ -66,8 +66,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
   let config: PushConfig;
   try {
     config = readConfig();
-  } catch (error) {
-    console.error(`The function is not configured: ${error}`);
+  } catch {
+    console.error("The push function is not configured");
     return json({ error: "Not configured" }, 500);
   }
 
@@ -96,14 +96,13 @@ Deno.serve(async (request: Request): Promise<Response> => {
       case "conversation_read":
         return json(await handleConversationRead(config, rest, event));
       default:
-        console.warn(`Ignoring unknown event type: ${JSON.stringify(event)}`);
+        console.warn("Ignoring unknown push event type");
         return json({ ignored: "unknown_type" });
     }
-  } catch (error) {
-    // A 200 keeps pg_net from retrying a payload that will fail the same way next time; the reason
-    // stays in the function log.
-    console.error(`Handling ${JSON.stringify(event)} failed: ${error}`);
-    return json({ failed: `${error}` });
+  } catch {
+    // pg_net may retry a stale event, but must never log a user-supplied payload, token or body.
+    console.error("Handling push event failed");
+    return json({ failed: "internal_error" });
   }
 });
 
@@ -119,11 +118,14 @@ async function handleMessage(
 
   const messages = await rest.select<MessageRow>("messages", {
     id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at,is_encrypted",
+    select: "id,conversation_id,sender_id,client_id,kind,body,location_label,created_at,deleted_at,is_encrypted,ciphertext,nonce,sender_key_id,signature,group_epoch",
     limit: "1",
   });
   const message = messages[0];
-  if (!message) return { ignored: "message_gone" };
+  if (!message || message.conversation_id !== conversationId) return { ignored: "message_gone" };
+  // Only QR-era E2EE messages may trigger a chat alert. Legacy plaintext writes and queued
+  // pre-cutover events must not reach a provider, even if an old client asks for a preview.
+  if (message.is_encrypted !== true) return { ignored: "unencrypted_message" };
   if (Date.now() - Date.parse(message.created_at) > MAX_MESSAGE_AGE_MS) return { ignored: "message_too_old" };
 
   const conversations = await rest.select<ConversationRow>("conversations", {
@@ -195,21 +197,10 @@ async function handleMessage(
 
   const delivery = await Promise.all(receiving.map(async (participant) => {
     const mentioned = isMentioned(participant);
+    const previewEnabled = previewAllowed.get(participant.user_id) ?? true;
     const content = mentioned
-      ? mentionNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      })
-      : messageNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      });
+      ? mentionNotification({ message, conversation, sender, previewEnabled, attachment })
+      : messageNotification({ message, conversation, sender, previewEnabled, attachment });
     if (!content) return 0;
     return await deliver(config, rest, participant.user_id, devices, {
       title: content.title,
@@ -236,6 +227,17 @@ async function handleMessage(
         sticker_id: content.bundledStickerId ?? "",
       }),
       collapseKey: `conversation:${content.conversationId}`,
+      sealedMessage: previewEnabled && message.client_id && message.ciphertext && message.nonce && message.sender_key_id
+        ? {
+          recipient_id: participant.user_id,
+          client_id: message.client_id,
+          ciphertext: message.ciphertext,
+          nonce: message.nonce,
+          sender_key_id: message.sender_key_id,
+          signature: message.signature ?? null,
+          group_epoch: message.group_epoch ?? null,
+        }
+        : undefined,
     });
   }));
 
@@ -259,8 +261,8 @@ async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promi
       limit: "1",
     });
     return attachments[0] ?? null;
-  } catch (error) {
-    console.warn(`Reading the attachment of message ${message.id} failed: ${error}`);
+  } catch {
+    console.warn("Reading a push attachment failed");
     return null;
   }
 }
@@ -434,17 +436,16 @@ async function deliver(
         ? await sendWithApns(config, device, payload)
         : await sendWithFcm(config, device, payload);
       return { device, result };
-    } catch (error) {
-      // One unreachable device must not cancel the other devices of this account: delivery is best
-      // effort, and the reason stays in the log.
-      console.error(`Sending to the device ${device.id} failed: ${error}`);
+    } catch {
+      // Delivery is best effort; do not put an installation ID or provider response in logs.
+      console.error("Sending a push to a device failed");
       return { device, result: "failed" as PushResult };
     }
   }));
 
   await Promise.all(results.filter(({ result }) => result === "invalid").map(async ({ device }) => {
-    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
-      console.error(`Removing the retired device ${device.id} failed: ${error}`)
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch(() =>
+      console.error("Removing a retired push device failed")
     );
   }));
 
@@ -500,8 +501,8 @@ async function loadDevices(rest: RestClient, userIds: string[]): Promise<DeviceR
   );
   const stale = devices.filter((device) => !fresh.includes(device));
   await Promise.all(stale.map(async (device) => {
-    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
-      console.error(`Removing the stale device ${device.id} failed: ${error}`)
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch(() =>
+      console.error("Removing a stale push device failed")
     );
   }));
   return fresh;
@@ -512,8 +513,8 @@ async function unreadBadge(rest: RestClient, userId: string): Promise<number> {
   try {
     const badge = await rest.rpc<number | null>("get_unread_message_count", { p_user_id: userId });
     return typeof badge === "number" ? badge : 0;
-  } catch (error) {
-    console.warn(`Reading the badge count failed: ${error}`);
+  } catch {
+    console.warn("Reading the badge count failed");
     return 0;
   }
 }

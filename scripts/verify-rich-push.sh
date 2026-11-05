@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Toolchain-free structural verification of ADR 0050 phase 1 (locally decrypted rich push).
-#
-# This does NOT compile Kotlin, build Android or send a push. It catches the drift a static review
-# can catch without a JDK/Gradle/Xcode: a missing Koin binding, an enrichment call that happens
-# after the first post, a second copy of the preview-text mapping, plaintext leaking into a log or
-# a persisted field, a preview bound that no longer matches the server, and an iOS phase-2 header
-# sneaking into the phase-1 server source. Run the Gradle commands in
-# docs/qa/rich-notifications-release-checklist.md on a real toolchain as well.
+# Toolchain-free structural verification of ADR 0050 (Android + iOS rich notifications).
+# This is NOT a Kotlin/Swift build, cryptographic test or APNs/device test. It checks wiring,
+# trust boundaries and fallback markers before manual builds and real-device QA.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,6 +9,7 @@ python3 - <<'PY'
 from __future__ import annotations
 
 import pathlib
+import plistlib
 import re
 import sys
 
@@ -144,15 +140,22 @@ check("CancellationException" not in enricher or "throw cancellation" in enriche
       "a caught CancellationException must be rethrown")
 check("catch (error: Exception)" in enricher,
       "an unexpected Koin/database failure must fall back to the generic wording")
-check("payload.type != PushPayload.TYPE_MESSAGE || payload.isMention" in enricher,
-      "the enricher must skip non-message and mention pushes")
-check("if (payload.isGroup) return payload" in enricher,
-      "plaintext group pushes must not pay for a preference request or a sync")
+check("payload.type != PushPayload.TYPE_MESSAGE && payload.type != PushPayload.TYPE_MENTION" in enricher,
+      "the enricher must accept direct, group and mention message pushes only")
+check("if (payload.isGroup) return payload" not in enricher,
+      "group E2EE must not be skipped")
+check("payload.locallyOpened" in text("androidApp/src/main/kotlin/com/metoly/metochat/push/ConversationNotifications.kt"),
+      "a locally opened mention must update the visible summary as well as its message line")
 check(re.search(r"log\.[a-z]+ \{[^}]*\$opened", enricher) is None,
       "the enricher must not log the opened text")
 check("fun withPreview(text: String): PushPayload" in payload,
       "PushPayload.withPreview() is missing")
 check("KEY_PREVIEW" in payload, "the preview key must be a named constant")
+check("withLocalContent(opened)" in enricher and "sealedPicture = content.picture" in payload,
+      "the verified image source must reach Android only in memory")
+check("RichPushContent" in preview and "notificationPicture()" in preview,
+      "the common resolver must return authenticated image sources")
+check("5L * 1024 * 1024" in preview, "the Android E2EE image limit is missing")
 
 # --- 6. No forbidden Kotlin patterns in the new sources ----------------------------
 for path in new_kotlin:
@@ -162,23 +165,82 @@ for path in new_kotlin:
     check("catch (error: CancellationException)" not in source,
           f"{path}: never swallow CancellationException")
 
-# --- 7. Server stays generic and phase 2 stays out of phase 1 ----------------------
+# --- 7. APNs carries ciphertext only; FCM stays free of keys -----------------------
 content = text(CONTENT_TS)
 apns = text(APNS_TS)
 send_push = text(SEND_PUSH)
 check("const MAX_PREVIEW_LENGTH = 140" in content, "the server preview bound changed")
 check("MAX_PREVIEW_LENGTH = 140" in preview, "the device preview bound no longer matches the server")
 check("if (message.is_encrypted) return null" in content,
-      "content.ts must keep refusing attachments for sealed rows")
-check("is_encrypted" in send_push, "send-push no longer selects is_encrypted")
+      "the server must never attach a sealed Storage object as a plaintext picture")
 check("if (message.is_encrypted) return null" in send_push,
-      "send-push no longer skips the attachment lookup for sealed rows")
-check("mutable-content" not in apns,
-      "phase 2 (iOS NSE) must not land in the phase-1 server source")
-check("mutable-content" not in send_push,
-      "phase 2 (iOS NSE) must not land in the phase-1 server source")
+      "send-push must not look up sealed attachment paths")
+check('"mutable-content": 1' in apns and "sealed_message" in apns,
+      "APNs must wake the NSE for messages and carry only a bounded ciphertext envelope")
+check("<= 4096" in apns and "? rich : base" in apns,
+      "oversized APNs payloads must keep the original generic alert")
+check("notification.silent" in apns and "if (!isMessage || !notification.sealedMessage)" in apns,
+      "read/social pushes and disabled previews must not carry ciphertext")
+check("sealedMessage: previewEnabled" in send_push and "recipient_id: participant.user_id" in send_push,
+      "send-push must scope ciphertext to a preview-enabled recipient")
+check("ciphertext: message.ciphertext" in send_push and "nonce: message.nonce" in send_push,
+      "the APNs envelope must contain sealed fields, not plaintext")
+check("sealedMessage" not in text("supabase/functions/_shared/fcm.ts"),
+      "FCM must not receive the iOS ciphertext envelope")
 
-# --- 8. Reproducible deployment and documentation ---------------------------------
+# --- 8. iOS Keychain and extension wiring (static only) ----------------------------
+APP_ENTITLEMENT = "iosApp/Configuration/MetoChat.entitlements"
+RELEASE_ENTITLEMENT = "iosApp/Configuration/MetoChatProduction.entitlements"
+SHARE_ENTITLEMENT = "iosApp/Configuration/MetoChatShare.entitlements"
+NSE_ENTITLEMENT = "iosApp/NotificationServiceExtension/NotificationServiceExtension.entitlements"
+WIDGET_ENTITLEMENT = "iosApp/WidgetExtension/WidgetExtension.entitlements"
+for file in (APP_ENTITLEMENT, RELEASE_ENTITLEMENT, SHARE_ENTITLEMENT, NSE_ENTITLEMENT, WIDGET_ENTITLEMENT):
+    check(exists(file), f"missing entitlement: {file}")
+notification_group = "$(AppIdentifierPrefix)com.metoly.metochat.notifications"
+for file in (APP_ENTITLEMENT, RELEASE_ENTITLEMENT, SHARE_ENTITLEMENT, NSE_ENTITLEMENT):
+    groups = plistlib.loads((root / file).read_bytes()).get("keychain-access-groups", [])
+    check(notification_group in groups, f"{file} does not join the notification Keychain group")
+for file in (WIDGET_ENTITLEMENT, "iosApp/ShareExtension/ShareExtension.entitlements"):
+    check(notification_group not in text(file), f"{file} must not read the notification identity")
+for file in ("iosApp/iosApp/Info.plist", "iosApp/NotificationServiceExtension/Info.plist"):
+    check(plistlib.loads((root / file).read_bytes()).get("MetoNotificationKeychainGroup") == notification_group,
+          f"{file} has the wrong Keychain group name")
+project = text("iosApp/iosApp.xcodeproj/project.pbxproj")
+check("NotificationServiceExtension.appex in Embed App Extensions" in project and
+      "C10500000000000000000001 /* NotificationServiceExtension */" in project,
+      "the NSE is not embedded in the app target")
+check('NotificationShared */' in project and 'fileSystemSynchronizedGroups' in project,
+      "the Keychain store must compile into the app and the NSE")
+for file in ("iosApp/NotificationShared/NotificationSnapshotStore.swift",
+             "iosApp/NotificationServiceExtension/NotificationPreviewCrypto.swift",
+             "iosApp/NotificationServiceExtension/NotificationPhoto.swift",
+             "iosApp/NotificationServiceExtension/NotificationPreviewPermission.swift",
+             "iosApp/NotificationServiceExtension/NotificationService.swift",
+             "iosApp/iosApp/Push/NotificationSnapshotBridge.swift"):
+    check(exists(file), f"missing iOS source: {file}")
+bridge = text("shared/src/iosMain/kotlin/com/metoly/metochat/di/IosKoinInitializer.kt")
+publisher = text("core/data/src/iosMain/kotlin/com/metoly/metochat/core/data/notification/IosNotificationSnapshotPublisher.kt")
+service_swift = text("iosApp/NotificationServiceExtension/NotificationService.swift")
+crypto_swift = text("iosApp/NotificationServiceExtension/NotificationPreviewCrypto.swift")
+check("single<DataNotificationSnapshotBridge>" in bridge and
+      "IosNotificationSnapshotPublisher(" in text("core/data/src/iosMain/kotlin/com/metoly/metochat/core/data/di/PlatformDataModule.ios.kt") and
+      exists("shared/src/iosMain/kotlin/com/metoly/metochat/push/IosNotificationSnapshotBridge.kt"),
+      "the Swift-visible snapshot bridge must adapt into the iOS data publisher")
+check("forgetSnapshot()" in publisher and "confirmedPreferences()" in publisher and
+      "crypto:e2ee_identity" in publisher and "sanitizeGroupSession" in publisher,
+      "the account-bound Keychain publisher must remove stale keys and private signing material")
+check("NotificationPreviewPermission.confirmed(snapshot)" in service_swift and
+      "NotificationSnapshotStore.read()" in service_swift and "self.finish()" in service_swift,
+      "the NSE must check fresh preference + local keys and keep the original alert on failure")
+check('payload["conversationId"] as? String == conversationId' in crypto_swift and
+      'payload["clientId"] as? String == wire.client_id' in crypto_swift and
+      "isRejected" in crypto_swift and "isValidSignature" in crypto_swift,
+      "the NSE must bind authenticated content to the chat/client and enforce pinned trust")
+check('source["key"]' in crypto_swift and "5 * 1024 * 1024" in crypto_swift and
+      "AES.GCM.open" in text("iosApp/NotificationServiceExtension/NotificationPhoto.swift"),
+      "sealed iOS photos must use the authenticated source/key and verify encrypted chunks")
+
+# --- 9. Reproducible deployment and documentation ---------------------------------
 bundle = text(BUNDLE_SCRIPT)
 adr = text(ADR)
 qa = text(QA)
@@ -186,7 +248,8 @@ check('ESBUILD_VERSION="0.28.2"' in bundle, "the bundle script must pin esbuild"
 check("--bundle --format=esm --platform=neutral --target=es2022 --minify" in bundle,
       "the bundle flags drifted from the deployed build")
 check("version **14**" in adr, "the ADR does not record the deployed function version")
-check("Phase 2" in adr and "separate" in adr, "the ADR must keep iOS NSE in a separate phase")
+check("## 13. 2026-11-05" in adr and "Keychain" in adr,
+      "the ADR must document the current iOS trust boundary and manual release gate")
 check("adb logcat" in qa and "previews off" in qa, "the QA checklist is incomplete")
 check("@Test" in text(TEST), "there are no unit tests for the resolver")
 check("@Test" in text(REPOSITORY_TEST), "there are no unit tests for the fresh preference answer")

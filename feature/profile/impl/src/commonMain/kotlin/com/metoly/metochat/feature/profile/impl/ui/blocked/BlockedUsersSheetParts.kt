@@ -15,7 +15,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,8 +23,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
@@ -39,6 +38,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_empty_
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_empty_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_error_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_retry
+import com.metoly.metochat.feature.profile.impl.ui.ProfileSectionColors
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -124,12 +124,10 @@ private fun BlockedUsersError(error: FriendError, onRetry: () -> Unit) {
         icon = MetoIcons.Block,
         title = stringResource(Res.string.profile_blocked_error_body),
         body = stringResource(error.message()),
-        tint = MetoSettingColors.Privacy,
+        tint = ProfileSectionColors.Security,
         modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xl),
         action = {
-            TextButton(onClick = onRetry) {
-                Text(stringResource(Res.string.profile_blocked_retry))
-            }
+            MetoSecondaryButton(text = stringResource(Res.string.profile_blocked_retry), onClick = onRetry)
         },
     )
 }
@@ -140,7 +138,7 @@ private fun BlockedUsersEmpty() {
         icon = MetoIcons.Block,
         title = stringResource(Res.string.profile_blocked_empty_title),
         body = stringResource(Res.string.profile_blocked_empty_body),
-        tint = MetoSettingColors.Privacy,
+        tint = ProfileSectionColors.Security,
         modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xl),
     )
 }
@@ -168,6 +166,7 @@ private fun BlockedUserRow(
                     CircularProgressIndicator(
                         modifier = Modifier.size(ProgressSize),
                         strokeWidth = MetoSpacing.xxs,
+                        color = ProfileSectionColors.Security,
                     )
                 } else {
                     val description = stringResource(Res.string.profile_blocked_action_unblock_cd, user.name)
@@ -179,7 +178,7 @@ private fun BlockedUserRow(
                         Icon(
                             painter = painterResource(MetoIcons.LockOpen),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = ProfileSectionColors.Security,
                         )
                     }
                 }

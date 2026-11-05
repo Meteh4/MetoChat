@@ -203,8 +203,9 @@ internal fun ChatComposer(
         hasUnsendableVideo = hasUnsendableVideo,
     )
     val send = {
-        actions.onSend(state.text.toString())
-        state.clearText()
+        // An unverified E2EE chat opens the safety-number dialog instead of accepting the send.
+        // Keep the text until the person verifies and explicitly presses Send again.
+        if (actions.onSend(state.text.toString())) state.clearText()
     }
 
     val motion = MaterialTheme.motionScheme
@@ -441,7 +442,8 @@ private fun AnimatedContentTransitionScope<*>.iconSwap(motion: MotionScheme): Co
 /** What the composer reports; one stable instance per screen (R-PERF-9). */
 @Immutable
 internal class ComposerActions(
-    val onSend: (text: String) -> Unit,
+    /** `false` when verification is required; the text must stay in the field. */
+    val onSend: (text: String) -> Boolean,
     /** The field's text as it changed: the typing indicator and the chat's stored draft follow it. */
     val onTextChanged: (text: String) -> Unit,
     val onRemoveAttachment: (key: String) -> Unit,

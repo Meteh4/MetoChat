@@ -6,15 +6,17 @@ import kotlinx.serialization.Serializable
 
 /**
  * The complete, self-contained payload a home-screen widget renders (ADR 0049 §2). Written as JSON
- * to a shared app-private file by `WidgetSnapshotPublisher` and read, offline, by the Android and
- * iOS widgets. It carries no domain objects and no secrets: only what is already drawn in the chat
- * list, plus file names of locally cached avatars.
+ * by `WidgetSnapshotPublisher` and read, offline, by the Android and iOS widgets. A signed-in
+ * snapshot may contain locally opened E2EE preview text; platform sinks MUST encrypt the entire
+ * JSON with a device-only widget key before writing it to disk (especially the iOS App Group).
+ * It carries no E2EE identity/group key, token or Room entity.
  *
  * @property signedIn `false` for the explicit signed-out snapshot the app writes on sign-out;
  *   `null` is never used — a missing/corrupt file is a separate state on the native side.
  * @property showPreviews the notification "show previews" switch. When `false`, [WidgetMessage.text]
  *   and [WidgetChat.subtitle] are `null` everywhere and only [WidgetContentKind] labels are shown —
- *   the plaintext is never written to the shared file at all.
+ *   message text is not in the payload at all. When true, the entire signed-in payload remains
+ *   AES-GCM encrypted on disk.
  * @property darkTheme the device appearance preference (ADR 0035): `true`/`false` for a forced
  *   dark/light widget, `null` to follow the OS. Native widgets use it instead of only the system
  *   `uiMode`, so a widget never disagrees with the app's own theme setting.

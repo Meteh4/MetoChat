@@ -1,12 +1,16 @@
-# ADR 0050: Locally decrypted rich push notifications (Android first, iOS NSE separate)
+# ADR 0050: Locally decrypted rich push notifications (Android and iOS)
 
-- Status: Accepted — **phase 1 (Android) implemented**; phase 2 (iOS Notification Service
-  Extension) is a separate, explicitly deferred change
+- Status: Accepted — Android text/photo path and iOS NSE implementation added; iOS signing,
+  Xcode compilation and live APNs/photo verification remain **unverified** (manual gate).
 - Date: 2026-10-27
-- Platforms: Android (phase 1), iOS (phase 2), Desktop (already local, unchanged)
+- Platforms: Android, iOS (NSE), Desktop (already local, unchanged)
 - Related: ADR 0013 (notifications), ADR 0023 (conversation notifications), ADR 0040 (mentions),
   ADR 0042 (desktop OS notifications), ADR 0048 (E2EE), ADR 0049 (widgets),
   R-OFF-1, R-LANG-3, R-NAV-13, section 17 (privacy)
+
+The phase-1 narrative in §§1–11 records the earlier Android decision; **§13 supersedes its
+iOS-deferral, no-photo and unchanged-server statements.** The 2026-10-27 deploy history is not a
+claim that the new APNs wire is live.
 
 ## 1. Context
 
@@ -52,15 +56,17 @@ Two phases:
 Desktop needs no change: `RealtimeInAppNotificationCenter` already opens sealed rows locally
 through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (ADR 0042).
 
-## 3. Non-goals
+## 3. Scope and non-goals
 
 - No server-side decryption, no plaintext in the FCM/APNs payload, no new Edge Function secret.
 - No change to `send-push`'s SQL, triggers, preference/mute/mention decisions, badge counts,
   channels, shortcuts, deep links, read receipts or the two-phase avatar/picture enrichment.
 - No pictures for sealed rows. A sealed photo's file is encrypted; showing it would mean
   downloading and decrypting media inside the FCM window, which is a different, larger change.
-- No group E2EE. Groups stay plaintext (ADR 0048 §4), so their pushes already carry real text.
-- No change to widgets: `WidgetSnapshotMapper` still excludes sealed rows on purpose (ADR 0049).
+- Group/mention E2EE is now handled by the same resolver; it verifies the signed group epoch
+  using the normal timeline decryption path (ADR 0057). A failed verification stays generic.
+- Widget E2EE previews are covered separately by the 2026-11-05 addendum in ADR 0049;
+  they are AES-GCM encrypted on disk, unlike notification text, which is never persisted.
 - No iOS NSE target, no `mutable-content` header, no App Group entitlement in this change.
 
 ## 4. Phase 1 — Android, step by step
@@ -71,11 +77,11 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
 2. **Enrich first.** `PushPreviewEnricher.enrich(payload)` runs before `AppNotifications.show`, so
    the quick post and the silent avatar/picture re-post carry **the same line**; the
    `MessagingStyle` de-duplication by message id keeps one row in the thread.
-   It only considers `type == "message"` and **not** a mention (mentions are group pushes with
-   their own "mentioned you" wording, owned by the server), and it skips group pushes altogether
-   because groups are still plaintext (ADR 0048 §4). A `conversation_read`, a friend request or a
-   group invitation is returned untouched.
-3. **Wait for the account.** `AndroidPushSession.awaitOwner(2 s)` — the identity key, Room and a
+   It considers `type == "message"` **or** `type == "mention"`, including encrypted groups.
+   `conversation_read`, friend requests and group invitations are returned untouched. A mention
+   keeps its own channel and prefix; after local opening both its thread line and summary use
+   the decrypted text.
+3. **Wait for the account.** `AndroidPushSession.awaitOwner(3 s)` — the identity key, Room and a
    usable access token all belong to the signed-in user. A push-only process is still restoring
    its session; waiting is what makes the first read correct.
 4. **Resolve.** `RichPushPreview.open(conversationId, messageId)` in `core:data`:
@@ -88,20 +94,20 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
      `NotificationPreferences.Default` (everything on) before its first refresh, and a long-running
      process could hold a value changed on another device hours ago. `OfflineFirstNotificationRepository`
      therefore fetches the preference row again here (one small REST call, also refreshing the
-     settings mirror) instead of trusting the cache. The read has a 500 ms budget; offline, a
+     settings mirror) instead of trusting the cache. The read has a 2 s budget; offline, a
      failed request, a failed mapping or a timeout means **off**;
    - if the row was not cached, `sync(...)` briefly collects
      `MessageRepository.observeMessages(conversationId)`. That is the ordinary keyset pager: it
      refreshes the newest page on subscription and writes it in one transaction (R-OFF-1).
      `firstOrNull` cancels the subscription as soon as one emission contains the pushed id, so no
-     pager watcher or Realtime channel is left behind. The whole wait is capped at 2 s; offline it
+     pager watcher or Realtime channel is left behind. The whole wait is capped at 3 s; offline it
      is skipped entirely;
    - the resulting row's `conversationId` must equal the one in the push — a row of another chat is
      refused before any decryption — and it must be `MessageContent.Encrypted`;
    - `DecryptMessageUseCase` opens the row: `CryptoPlatform.decryptSession` with the conversation's
-     pinned peer keys, then `SealedContent.open` with the v2 envelope's conversation **and client
-     id** binding. This is the exact path the chat timeline uses — no new crypto, no new trust
-     decision;
+     pinned peer keys for direct chats, or the pinned epoch key plus independent sender signature
+     for groups, then `SealedContent.open` with the envelope's conversation **and client id**
+     binding. This is the exact path the chat timeline uses — no new crypto or trust decision;
    - `MessageContent.previewText()` (extracted from `SealedPreviews.kt` into
      `MessagePreviewText.kt`, shared with the chat list) yields the body, a caption or a place
      name. Whitespace is collapsed, and the result is capped at **140 characters with an
@@ -109,10 +115,10 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
      (a captionless image, a voice note, a sticker, a poll, a deleted row) keep the server's kind
      wording.
 5. **Replace only the text.** `PushPayload.withPreview(text)` returns a copy of the in-memory FCM
-   map; `ConversationNotifications.post` uses `payload.preview` for both `setContentText` and the
-   `MessagingStyle.Message`. `body`, `title`, `message_kind`, `attachment_path`, badge, deep link
-   and all extras are unchanged. `PushPreviewEnricher` has a **total 3 s** budget (including the
-   owner wait); on any miss the original payload is posted.
+   map; `ConversationNotifications.post` uses `payload.preview` for its chat line and the
+   `MessagingStyle.Message`; a locally opened mention also updates its visible summary. The FCM
+   payload, badge, deep link and extras are unchanged. `PushPreviewEnricher` has a **total 8 s**
+   budget (including the owner wait); on any miss the original payload is posted.
 
 `PushMessageAccess` is deliberately narrow: a process FCM started has no screen, so it may read
 Room, request one normal refresh and open one row — never send, edit, delete or react.
@@ -141,7 +147,8 @@ Room, request one normal refresh and open one row — never send, edit, delete o
   analytics event and no log line contains the opened text. The only place it exists is the
   `String` returned to the notification poster.
 - **R-PUSH-2.** Plaintext is never persisted. It is not written back to Room, to a file, to a
-  `PendingIntent` extra, to a shortcut or to a `Bundle`; sign-out and dismissal keep the existing
+  `PendingIntent` extra, to a shortcut or to an app-owned `Bundle`; the OS notification itself
+  displays the text while present. Sign-out and dismissal keep the existing
   `PushHousekeeping` / `ConversationNotifications.cancelAll` behaviour.
 - **R-PUSH-3.** `preview_enabled` is honoured **twice**: the server builds a generic push when it
   is off, and the device refuses to replace that line unless the preference was **confirmed by the
@@ -186,7 +193,7 @@ No SQL, trigger, Vault value or function secret was changed by this redeploy. `P
 and `FCM_SERVICE_ACCOUNT` are still present; the `APNS_*` secrets are still **absent**, which is
 one of the reasons phase 2 is a separate piece of work.
 
-## 7. Phase 2 — iOS Notification Service Extension (separate, not implemented here)
+## 7. Original phase-2 proposal (historical; implemented differently in §13)
 
 iOS APNs alert pushes currently carry `aps.alert` built by the server, so the generic line is
 shown by the OS before the app is launched. To replace it, iOS needs an extension, not a code path
@@ -239,7 +246,9 @@ this Android change would make a partially working iOS surface look finished.
 | Sealed image without a caption, voice note, sticker, poll | "Photo", "Voice message", … (server wording) |
 | `preview_enabled = false` or preference unconfirmed/failed | generic wording, no decryption attempted |
 | Wrong/replaced peer key, corrupt envelope, other chat's row | generic wording |
-| Mention, friend request, group invitation, `conversation_read` | unchanged |
+| Signed group message / mention with valid epoch signature and previews on | locally opened text; mention retains its prefix/channel |
+| Group message with invalid signature or missing epoch key | generic wording |
+| Friend request, group invitation, `conversation_read` | unchanged |
 | iOS / Desktop | unchanged by this phase (Desktop already local) |
 
 ## 10. Verification
@@ -267,7 +276,7 @@ notification dump (`adb shell dumpsys notification --noredact`).
 ## 11. Consequences and open items
 
 - A push-only process may now do one Room read plus (rarely) one pager refresh before posting.
-  The added FCM time is bounded by 3 s; the fast path is a local read. It also spends up to 500 ms
+  The added FCM time is bounded by 8 s; the fast path is a local read. It also spends up to 2 s
   on one small preferences RPC, which is what makes the "previews off" choice authoritative even
   when it was made on another device minutes earlier. An E2EE rich preview therefore needs a
   working connection — acceptable, because the message row itself may need one too.
@@ -283,8 +292,103 @@ notification dump (`adb shell dumpsys notification --noredact`).
   that boolean in the FCM/APNs data map (metadata, not content) would let the client skip those
   two steps with certainty. It needs its own redeploy and is deliberately a follow-up, not part of
   this phase.
-- When group E2EE (ADR 0048 §4) lands, remove the `isGroup` skip in `PushPreviewEnricher` and give
-  encrypted group rows their sender-key treatment; today the group tables are inert.
 - Open: sealed **media** in the notification panel; iOS NSE (§7); a security sign-off of the shared
   `previewText` surface by the security-architect and security-appsec-engineer before this reaches
   `main`.
+
+## 12. 2026-11-05 rollout note: Android and iOS
+
+The sections above describing plaintext groups and skipping mentions are superseded by the
+updated Android steps. A fresh installation asks for notification permission on its first
+signed-in screen (Android and iOS); an allowed answer triggers the existing device registration.
+It is recorded per installation so a refusal never becomes a login loop; Profile offers the
+manual Settings path. This addresses a previously observed Android account with no registered
+`device_tokens` row, but actual delivery still requires testing on that phone.
+
+**iOS foreground:** the app's existing in-app banner opens E2EE previews locally while visible.
+**iOS background/lock screen (at the time of this rollout note):** APNs alert still contained
+server-generic text. WidgetKit's
+widget-only shared key cannot decrypt a newly received E2EE ciphertext; supplying a plaintext
+APNs payload or copying the Room private identity to an App Group file would violate R-PUSH-1/2.
+The 2026-11-05 implementation in §13 adds the NSE and the ciphertext APNs wire; Xcode/APNs
+verification remains a prerequisite before claiming a working iOS background notification.
+
+The historic live-function version and missing-APNs-secret figures in §6 were observations from
+2026-10-27, not current status. The §13 change alters the APNs payload **in source** but does not
+deploy `send-push`; the new wire requires a separate manual deploy.
+
+
+## 13. 2026-11-05: sealed photos and iOS NSE (supersedes phase-1 limitations)
+
+The user chose the full secure path: an E2EE photo as well as text should reach the OS panel
+without giving Supabase, Firebase or APNs any plaintext or media key. The phased design in §§2–7
+was a release boundary, **not** an acceptable permanent limit. No CI/CD, migration or plaintext
+fallback is added by this change.
+
+**Android.** `RichPushPreview.openRich` returns text plus a `MediaSource.Remote` *only* after the
+normal timeline decryption has authenticated the sender, the v2 conversation/client-id binding
+and the image's sealed `FileKey`. The image must be at most 5 MiB; the Android enrichment carries
+that source **in memory**, not in the FCM data map. `NotificationMedia` reads and decrypts the
+private object's ciphertext through the existing media use case, creates a small panel image and
+keeps its notification cache under the existing sign-out cleanup. A missing key, wrong sender,
+wrong conversation, disabled preference or oversize image stays generic/no image.
+
+**APNs.** `send-push` still creates the generic title/body and unchanged routing data. For an
+E2EE message/mention *only when the recipient's server preference permits previews*, it adds
+`sealed_message` with the recipient id, client id, ciphertext, nonce, sender key id, optional
+group signature and epoch. It never adds a media key, bearer token or plaintext; FCM does not get
+the ciphertext envelope. `_shared/apns.ts` adds `mutable-content: 1` for message/mention alerts,
+not for silent/read/social pushes. If the complete APNs JSON would exceed **4096 bytes**, the
+sealed envelope is omitted and the original generic alert survives. The Node APNs payload tests
+are transport tests, not a device test. The new Edge Function **is not deployed by a git push**:
+manual `send-push` deployment and APNs environment/topic verification are release steps. No SQL
+migration is needed for this change. The 2026-11-05 offline esbuild 0.28.2 bundle built from this
+source had raw SHA-256 `caaf83eb3489a55b206104161a15beac7fff448146161ff7feff0640da8afff8`
+(deploy-body SHA-256 `e03b63e1414da64aee66fb41d880825d74129c91020c1fb555c47e43ec90654e`);
+**these are build hashes, not evidence of a live deploy**.
+
+**iOS keys and trust.** The app publishes a max-256-KiB, account-bound snapshot into the
+*separate* `$(AppIdentifierPrefix)com.metoly.metochat.notifications` Keychain access group. Only
+the app and Notification Service Extension have that entitlement; WidgetKit and ShareExtension do
+not. The snapshot contains the local E2EE identity, peer/group pins, rejection records, already
+opened group epoch **encryption** keys + **public** signing keys, and an access token for the
+private bucket/preference check. Group signing **private** keys are removed. It is not in the
+App Group filesystem or widget snapshot. Keychain accessibility is
+`AfterFirstUnlockThisDeviceOnly`: rich previews are unavailable before first unlock after reboot,
+and the setting deliberately allows them on a locked screen thereafter. LocalDataOwner erases the
+account's database on sign-out/switch; the publisher invalidates the shared Keychain snapshot on
+owner/preference/key changes and requires a freshly server-confirmed `preview_enabled` before
+republishing. Missing entitlements, oversized snapshots and failed updates never create a less
+secure fallback. Users must understand that enabling lock-screen previews exposes the message
+to whoever can view their unlocked-notification policy.
+
+**iOS alert opening.** The NSE first fetches `notification_preferences.preview_enabled` for the
+snapshot's user with RLS (HTTPS + bearer token, no redirects, 3 s budget). This recheck matters
+if another device disabled previews since the app last ran; offline/expired auth/missing row means
+*generic*. It then checks the recipient, sender, direct/group role and locally pinned key; direct
+rows use the existing P-256 ECDH + HKDF + AES-GCM header/self-copy wire, group rows require a
+locally authenticated epoch sender key and valid P-256 DER signature. Explicitly rejected safety
+numbers and key substitutions fail closed. Only v2 `SealedContent` whose **authenticated**
+conversation and client id match the APNs routing becomes visible. An unseen group epoch whose
+key is not already pinned/locally cached remains generic until the app opens it; NSE never
+accepts a server-provided replacement key. There is no assertion that a matching safety number
+proves the peer's real-world identity; independent QR comparison remains optional for first
+contact and required after a detected change.
+
+**iOS photo.** The image source is parsed *inside the authenticated v2 content*, not from an
+untrusted `attachment_path`; its sealed file key stays in the Keychain/extension process. The
+extension fetches a file capped at 5 MiB of plaintext plus per-chunk authentication tags
+from authenticated `chat-media` (no redirects, 8 s timeout), verifies each AES-GCM chunk and
+the authenticated plaintext length, then
+creates a bounded JPEG `UNNotificationAttachment`. The original plaintext photo is never written
+to a file/App Group/cache; only the small JPEG for the OS panel is temporary. If decryption,
+server preference check, photo fetch, Keychain read or NSE time budget fails, the original
+generic APNs alert is delivered exactly once, with no partial caption. The app's in-foreground
+banner and both widgets remain on their existing local E2EE paths. Native-only NSE wording uses
+English Swift literals (same native-only exception as WidgetKit in R-LANG-3).
+
+**Release gate.** Manual `xcodebuild` for app/NSE/widget with valid development or distribution
+provisioning, capability-matched APNs credentials, and real-device lock-screen tests (including
+negative key/preference/photo cases) are still required. The Linux workspace cannot compile
+Kotlin/Swift or contact APNs. See `docs/qa/rich-notifications-release-checklist.md`; do not mark
+this gate passed based on static checks.

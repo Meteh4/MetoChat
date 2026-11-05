@@ -6,9 +6,32 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.message.withOpenedContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+
+/** Local trust/identity state that determines whether cached plaintext may still be displayed. */
+@Serializable
+public data class OpeningKeyState(
+    val localIdentityKeyId: String?,
+    val pinnedPeerKey: String?,
+    val isPinUntrusted: Boolean,
+    val localAccountId: String? = null,
+    val peerAccountId: String? = null,
+)
+
+/** One opening pass: ciphertext stays sealed, and only failure categories (never keys) reach UI. */
+@Serializable
+public data class OpenedTimeline(
+    val timeline: MessageTimeline,
+    val failures: Map<MessageId, MessageError>,
+)
 
 /**
  * The timeline with every sealed row this device can open replaced by its plaintext (ADR 0048).
@@ -16,8 +39,8 @@ import kotlinx.coroutines.sync.withLock
  * Two screens need exactly this — the chat and the media gallery — and both need it on *every*
  * emission of the timeline, which happens on each reaction, read cursor and send. Opening an
  * unchanged message again is pure cost, so what was opened once is remembered by message id and
- * ciphertext ([MessageContent.Encrypted.ciphertext]): an edited row has new ciphertext and is
- * opened again, so a replaced message can never show its previous plaintext.
+ * its complete sealed content ([MessageContent.Encrypted]): an edited row or a changed group
+ * signature, epoch, nonce or sender key must be opened again, never reused from cache.
  *
  * Both kinds of hit are *the same result*: an opened message. A cache hit is therefore as much of
  * a change as a fresh decryption — returning the sealed timeline when only hits happened used to
@@ -25,18 +48,25 @@ import kotlinx.coroutines.sync.withLock
  * version") for as long as a send was in flight.
  *
  * A row that cannot be opened (another device's key, a damaged payload, no peer key yet) is left
- * sealed, and [onFailure] is called once per ciphertext rather than once per emission.
+ * sealed, and [onFailure] is called once per sealed payload rather than once per emission.
  */
 public class SealedTimelineOpener(
-    private val decryptMessage: suspend (MessageId) -> AppResult<MessageContent, MessageError>,
+    private val decryptMessage: suspend (MessageId) -> AppResult<SealedContent.Opened.Content, MessageError>,
     private val onFailure: (messageId: MessageId, error: MessageError) -> Unit = { _, _ -> },
+    private val currentKeyState: suspend () -> OpeningKeyState = { OpeningKeyState(null, null, false) },
 ) {
 
-    /** Message id → (ciphertext it was opened from, plaintext). */
-    private val opened = mutableMapOf<String, Pair<String, MessageContent>>()
+    private data class CachedOpening(
+        val sealedContent: MessageContent.Encrypted,
+        val keyState: OpeningKeyState,
+        val content: SealedContent.Opened.Content,
+    )
+
+    /** Message id → complete sealed row, local trust state, and authenticated plaintext. */
+    private val opened = mutableMapOf<String, CachedOpening>()
 
     /** Failures already reported, keyed like [opened], so an emission is not a new alarm. */
-    private val reported = mutableSetOf<Pair<String, String>>()
+    private val reported = mutableSetOf<Pair<String, MessageContent.Encrypted>>()
 
     /** One opening at a time: the cache is shared, and two passes over it would duplicate work. */
     private val mutex = Mutex()
@@ -51,34 +81,68 @@ public class SealedTimelineOpener(
         reported.clear()
     }
 
-    public suspend fun open(timeline: MessageTimeline): MessageTimeline = mutex.withLock {
-        if (timeline.messages.none { it.content is MessageContent.Encrypted }) return@withLock timeline
+    public suspend fun open(timeline: MessageTimeline): MessageTimeline = openWithFailures(timeline).timeline
+
+    /** Returns current failure reasons on every pass, even after the one-time [onFailure] report. */
+    public suspend fun openWithFailures(timeline: MessageTimeline): OpenedTimeline = mutex.withLock {
+        if (timeline.messages.none { it.content is MessageContent.Encrypted }) {
+            return@withLock OpenedTimeline(timeline, emptyMap())
+        }
+        val keyState = try {
+            currentKeyState()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A failed local trust read must not authorize an earlier cached plaintext result.
+            val failures = timeline.messages
+                .filter { it.content is MessageContent.Encrypted }
+                .associate { it.id to MessageError.KeyUnavailable }
+            return@withLock OpenedTimeline(timeline, failures)
+        }
         var anyOpened = false
+        val failures = mutableMapOf<MessageId, MessageError>()
         val messages = timeline.messages.map { message ->
             val content = message.content
             if (content !is MessageContent.Encrypted) return@map message
 
             val remembered = opened[message.id.value]
-            if (remembered != null && remembered.first == content.ciphertext) {
+            if (remembered != null && remembered.sealedContent == content && remembered.keyState == keyState) {
                 anyOpened = true
-                return@map message.copy(content = remembered.second)
+                return@map message.withOpenedContent(remembered.content)
             }
 
             when (val result = decryptMessage(message.id)) {
                 is AppResult.Success -> {
                     anyOpened = true
-                    opened[message.id.value] = content.ciphertext to result.data
-                    message.copy(content = result.data)
+                    opened[message.id.value] = CachedOpening(content, keyState, result.data)
+                    message.withOpenedContent(result.data)
                 }
                 is AppResult.Failure -> {
                     opened.remove(message.id.value)
-                    if (reported.add(message.id.value to content.ciphertext)) {
+                    failures[message.id] = result.error
+                    if (reported.add(message.id.value to content)) {
                         onFailure(message.id, result.error)
                     }
                     message
                 }
             }
         }
-        if (anyOpened) timeline.copy(messages = messages) else timeline
+        if (!anyOpened) return@withLock OpenedTimeline(timeline, failures)
+
+        // A quote of a message on this page can show its latest *locally opened* content (for
+        // example after an edit). When the quoted row is outside the page, the authenticated
+        // snapshot in the reply remains available; the server never has its plaintext.
+        val byId = messages.associateBy { it.id }
+        val withQuotes = messages.map { message ->
+            val reply = message.replyTo ?: return@map message
+            if (reply.kind == MessageKind.Deleted || message.content is MessageContent.Encrypted) return@map message
+            val quoted = byId[reply.messageId] ?: return@map message
+            if (quoted.conversationId != message.conversationId || quoted.senderId != reply.senderId ||
+                quoted.content is MessageContent.Encrypted || quoted.content == MessageContent.Unsupported
+            ) return@map message
+            message.copy(replyTo = quoted.toReplyPreview())
+        }
+        OpenedTimeline(timeline.copy(messages = withQuotes), failures)
     }
+
 }

@@ -31,6 +31,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -70,7 +71,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             remote = remote,
             media = media,
             crypto = cryptoPlatform,
-            e2ee = e2eeManager(scope),
+            e2ee = e2eeManager(backgroundScope),
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = PassThroughImageCompressor,

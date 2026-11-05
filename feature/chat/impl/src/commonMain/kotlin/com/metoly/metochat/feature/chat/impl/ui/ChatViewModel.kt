@@ -9,6 +9,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
@@ -74,6 +75,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
+import com.metoly.metochat.feature.chat.impl.ui.model.outgoingItemKey
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
@@ -98,6 +100,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -180,6 +183,7 @@ private data class LocalState(
     val isSafetyNumberMismatch: Boolean = false,
     /** The "safety number changed" dialog is open (a new peer key is waiting for an answer). */
     val isPeerKeyChangeDialogVisible: Boolean = false,
+    val isPeerKeyChangeMismatch: Boolean = false,
     /** The changed number the user already answered "not now" to, so it does not reopen. */
     val dismissedPeerKeyChange: String? = null,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
@@ -283,6 +287,7 @@ internal class ChatViewModel(
 
     /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
     private var scanActive: Boolean = false
+    private var resolvingSendKey: Boolean = false
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -414,8 +419,12 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerLastReadAt = conversation
-        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
+    // The read cursor can stay null while a peer row goes from missing to ready. Observe the
+    // locally resolved peer as well, or the first ciphertext never gets another opening pass.
+    private val peerReadState = conversation
+        .map { state ->
+            (state as? ConversationState.Loaded)?.preview?.let { it.peer?.id to it.peerLastReadAt }
+        }
         .distinctUntilChanged()
     private val groupSenderNames: StateFlow<Map<String, String>> = conversation
         .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
@@ -445,8 +454,11 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
-    /** One aggregate warning per chat, however many sealed rows cannot be opened. */
-    private var decryptionFailureReported = false
+    /** One warning per chat; only a more serious newly discovered reason may supersede it. */
+    private var reportedDecryptionReason: MessageError? = null
+
+    /** Retry only missing first-contact state, not changed keys or wrong-device ciphertext. */
+    private val hasPendingDecryption = MutableStateFlow(false)
 
     /**
      * Opens the sealed rows of this chat (ADR 0048 §2.3). Decryption is stateless and repeatable
@@ -472,27 +484,37 @@ internal class ChatViewModel(
     private val messages: StateFlow<MessagesState> = timeline
         .flatMapLatest { timeline ->
             combine(
-                peerLastReadAt,
+                peerReadState,
                 groupSenderNames,
                 groupMentionNames,
                 groupMembers,
-                // Bumped when the key a chat decrypts with changes: the rows that were sealed
-                // before have to be opened again (ADR 0048 §2.2).
+                // Bumped when a previously unavailable local key/participant may be ready.
                 refreshTicks,
-            ) { readAt, senderNames, mentionNames, members, _ ->
+            ) { peerState, senderNames, mentionNames, members, _ ->
                 val zone = timeZone()
-                // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
-                // the chat draws plaintext, and a row nobody can open stays visibly sealed.
-                val decrypted = sealedTimeline.open(timeline)
-                if (!decryptionFailureReported && decrypted.messages.any { it.content is MessageContent.Encrypted }) {
-                    decryptionFailureReported = true
-                    _effects.trySend(ChatEffect.ShowDecryptionError)
+                // Each failure stays sealed. A new local pin, a peer row or one bounded retry
+                // reopens it; successful rows continue to use the account-scoped plaintext cache.
+                val opening = sealedTimeline.openWithFailures(timeline)
+                val decrypted = opening.timeline
+                hasPendingDecryption.value = MessageError.KeyUnavailable in opening.failures.values
+                val reason = when {
+                    MessageError.KeyUntrusted in opening.failures.values -> MessageError.KeyUntrusted
+                    MessageError.DecryptionFailed in opening.failures.values -> MessageError.DecryptionFailed
+                    MessageError.KeyUnavailable in opening.failures.values -> MessageError.KeyUnavailable
+                    opening.failures.isNotEmpty() -> MessageError.DecryptionFailed
+                    else -> null
+                }
+                if (reason != null && reason != reportedDecryptionReason &&
+                    (reportedDecryptionReason == null || reportedDecryptionReason == MessageError.KeyUnavailable)
+                ) {
+                    reportedDecryptionReason = reason
+                    _effects.trySend(ChatEffect.ShowDecryptionError(reason))
                 }
                 val opened = MessagesState(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
                         timeline = decrypted,
-                        peerLastReadAt = readAt,
+                        peerLastReadAt = peerState?.second,
                         timeZone = zone,
                         today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                         senderNames = senderNames,
@@ -602,11 +624,14 @@ internal class ChatViewModel(
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
-            security = local.security?.copy(
-                isDialogVisible = local.isSecurityDialogVisible,
-                isMismatch = local.isSafetyNumberMismatch,
-                isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
-            ),
+            security = local.security?.let { security ->
+                security.copy(
+                    isDialogVisible = local.isSecurityDialogVisible,
+                    isMismatch = local.isSafetyNumberMismatch || security.isRejected,
+                    isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
+                    isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
+                )
+            },
         )
     }.stateIn(
         viewModelScope,
@@ -628,10 +653,32 @@ internal class ChatViewModel(
         publishDownloadedFiles()
         followPeerRelationship()
         followEncryption()
+        retrySealedFirstContact()
         restoreComposerDraft()
         answerOpenIntents()
         writeDraftWhileTyping()
         observeComposerLinks()
+    }
+
+    /**
+     * Only a visible, online chat with a missing key/participant gets a few delayed reopening
+     * passes. A recovered row cancels the timer; hiding the screen or losing connectivity stops it.
+     * Pinning itself is separately throttled in the key manager, so many sealed rows cannot fan
+     * out into many directory requests. No retry can accept a changed or rejected key.
+     */
+    private fun retrySealedFirstContact() {
+        viewModelScope.launch {
+            combine(isVisible, isOnline, hasPendingDecryption) { visible, online, pending ->
+                visible && online && pending
+            }.distinctUntilChanged().flatMapLatest { shouldRetry ->
+                if (!shouldRetry) emptyFlow() else flow {
+                    for (waitMillis in FIRST_CONTACT_RETRY_DELAYS_MILLIS) {
+                        delay(waitMillis)
+                        emit(Unit)
+                    }
+                }
+            }.collect { refreshTicks.update { it + 1 } }
+        }
     }
 
     /**
@@ -914,15 +961,14 @@ internal class ChatViewModel(
      */
     private fun followEncryption() {
         viewModelScope.launch {
-            conversation
-                .map { state ->
+            combine(
+                conversation.map { state ->
                     val preview = (state as? ConversationState.Loaded)?.preview
-                    // The newest message is watched too: a new chat pins its peer key on its first
-                    // send, and this is what makes the lock appear right after that send instead of
-                    // on the next visit.
                     Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
-                }
-                .distinctUntilChanged()
+                }.distinctUntilChanged(),
+                isOnline,
+                useCases.security?.observeKeyChanges(conversationId) ?: flowOf(Unit),
+            ) { chat, _, _ -> chat }
                 .collect { (peerId, _, _) ->
                     val security = securityOf(peerId)
                     // Answered separately: a chat created as E2EE has no safety number until its
@@ -935,6 +981,9 @@ internal class ChatViewModel(
                         local.copy(
                             security = security,
                             isEncrypted = isEncrypted,
+                            isSecurityDialogVisible = local.isSecurityDialogVisible && security != null && changed == null,
+                            isPeerKeyChangeMismatch = local.isPeerKeyChangeMismatch &&
+                                changed == local.security?.changedSafetyNumber,
                             // A new key opens the dialog by itself — the chat cannot be read until
                             // the user decides — but answering "not now" is remembered for it.
                             isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible ||
@@ -957,25 +1006,184 @@ internal class ChatViewModel(
         return ChatSecurityUi(
             safetyNumber = state.safetyNumber,
             isVerified = state.isVerified,
+            isRejected = state.isRejected,
+            isPeerIdentified = state.isPeerIdentified,
             changedSafetyNumber = state.changedSafetyNumber,
             canScanSafetyNumber = qrCodeScanner.isAvailable,
         )
     }
 
-    /**
-     * Compares what the user typed with this chat's safety number and, when it matches, records
-     * that they checked it: the peer's device becomes verified instead of merely trusted on first
-     * use (ADR 0048 §2.2). A number that does not match leaves the dialog open, saying so.
-     */
-    private fun verifySafetyNumber(entered: String) {
+    /** Open optional details or the separate changed-key gate; an absent first key needs no QR. */
+    private fun openSecurityDialog() {
+        val current = localState.value.security
+        if (current != null) {
+            localState.update { local ->
+                if (current.changedSafetyNumber != null) {
+                    local.copy(isSecurityDialogVisible = false, isPeerKeyChangeDialogVisible = true)
+                } else {
+                    local.copy(isSecurityDialogVisible = true)
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val resolved = suspendRunCatching { securityOf(peerId) }.getOrElse { error ->
+                log.w(error) { "Loading the first safety number failed" }
+                null
+            }
+            if (resolved == null) {
+                emit(ChatEffect.EncryptionKeyPending)
+            } else {
+                localState.update { local ->
+                    if (resolved.changedSafetyNumber != null) {
+                        local.copy(security = resolved, isSecurityDialogVisible = false, isPeerKeyChangeDialogVisible = true)
+                    } else {
+                        local.copy(security = resolved, isSecurityDialogVisible = true)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Hold the draft only when there is no pinned key, a mismatch, or a detected rotation. */
+    private fun canSendWithPinnedKey(): Boolean {
+        val local = localState.value
+        val kind = (conversation.value as? ConversationState.Loaded)?.preview?.kind
+        if ((!local.isEncrypted && local.security == null) || kind == ConversationKind.Group) return true
+        val security = local.security
+        if (security == null) {
+            // A brand-new chat may still be fetching the peer's first key. Resolve it without
+            // opening a mandatory QR dialog; a second tap is needed only if the key was not ready.
+            if (!resolvingSendKey) {
+                resolvingSendKey = true
+                viewModelScope.launch {
+                    try {
+                        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+                        val resolved = suspendRunCatching { securityOf(peerId) }.getOrNull()
+                        if (resolved == null) emit(ChatEffect.EncryptionKeyPending)
+                        else localState.update { it.copy(security = resolved) }
+                    } finally {
+                        resolvingSendKey = false
+                    }
+                }
+            }
+            return false
+        }
+        if (security.changedSafetyNumber != null) {
+            localState.update { it.copy(isSecurityDialogVisible = false, isPeerKeyChangeDialogVisible = true) }
+            return false
+        }
+        if (!security.isPeerIdentified) {
+            emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            return false
+        }
+        if (security.isRejected || local.isSafetyNumberMismatch) {
+            openSecurityDialog()
+            return false
+        }
+        // The first pinned directory key can be used for ciphertext without a comparison.
+        // Security details explain TOFU; the repository checks the current key before each send.
+        return true
+    }
+
+    /** A reported or typed mismatch also revokes an earlier verification, across restarts. */
+    private fun reportSafetyNumberMismatch(changedKey: Boolean) {
+        // Block the UI synchronously: a second Send tap must not race the durable trust write.
+        localState.update { local ->
+            local.copy(
+                security = local.security?.copy(isVerified = false, isRejected = true),
+                isSafetyNumberMismatch = !changedKey,
+                isPeerKeyChangeMismatch = changedKey,
+            )
+        }
+        viewModelScope.launch {
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val security = useCases.security ?: return@launch
+            val revoked = suspendRunCatching { security.reportMismatch(conversationId, peerId) }.getOrElse { error ->
+                log.w(error) { "Revoking a mismatched safety number failed" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                false
+            }
+            if (!revoked) {
+                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            } else {
+                // Recheck previously opened rows against the rejected trust record; a cached
+                // plaintext result must not bypass a safety-number rejection.
+                sealedTimeline.invalidate()
+                openingCache.remove(conversationId)
+                refreshTicks.update { it + 1 }
+            }
+            val refreshed = suspendRunCatching { securityOf(peerId) }.getOrNull()
+            localState.update { local ->
+                local.copy(security = (refreshed ?: local.security)?.copy(isVerified = false, isRejected = true))
+            }
+        }
+    }
+
+    /** The only one-tap comparison is an explicit assertion in optional security details. */
+    private fun recordManualComparison(shownSafetyNumber: String) {
+        val local = localState.value
+        val displayed = local.security ?: return
+        if (!local.isSecurityDialogVisible || local.isSafetyNumberMismatch || displayed.isVerified ||
+            displayed.isRejected || !displayed.isPeerIdentified || displayed.changedSafetyNumber != null ||
+            displayed.safetyNumber != shownSafetyNumber
+        ) return
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val saved = suspendRunCatching {
+                security.recordManualComparison(conversationId, peerId, shownSafetyNumber)
+            }.getOrElse { error ->
+                log.w(error) { "Recording the user's safety-number comparison failed" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                return@launch
+            }
+            val refreshed = suspendRunCatching { securityOf(peerId) }.getOrNull()
+            localState.update { state ->
+                state.copy(
+                    security = refreshed ?: state.security,
+                    isSecurityDialogVisible = !saved && state.isSecurityDialogVisible && refreshed?.changedSafetyNumber == null,
+                    isPeerKeyChangeDialogVisible = state.isPeerKeyChangeDialogVisible || refreshed?.changedSafetyNumber != null,
+                )
+            }
+            if (!saved) emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+        }
+    }
+
+    /** Scan the peer's screen, or enter their number only after a reported mismatch. */
+    private fun verifySafetyNumber(entered: String, fromScanner: Boolean = false) {
+        val local = localState.value
+        val displayed = local.security ?: return
+        if (!local.isSecurityDialogVisible || displayed.changedSafetyNumber != null ||
+            !displayed.isPeerIdentified ||
+            (!fromScanner && !local.isSafetyNumberMismatch && !displayed.isRejected)
+        ) return
         viewModelScope.launch {
             val security = useCases.security ?: return@launch
             val verify = useCases.verifySafetyNumber ?: return@launch
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val current = suspendRunCatching { security.stateOf(conversationId, peerId) }.getOrElse { error ->
+                log.w(error) { "Refreshing the safety number before a peer comparison failed" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                return@launch
+            } ?: return@launch
+            if (!current.isPeerIdentified || current.changedSafetyNumber != null ||
+                current.safetyNumber != displayed.safetyNumber
+            ) {
+                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+                return@launch
+            }
             val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return@launch
+            if (fingerprint.fingerprint != displayed.safetyNumber) return@launch
             when (verify.verify(fingerprint, entered)) {
                 TrustDecision.Trusted -> {
-                    security.verify(fingerprint)
+                    val saved = suspendRunCatching { verify.trustDevice(fingerprint, entered) }.getOrElse { error ->
+                        log.w(error) { "Saving safety-number verification failed" }
+                        emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                        return@launch
+                    }
+                    if (saved != TrustDecision.Trusted) return@launch
                     val refreshed = securityOf(peerId)
                     localState.update { local ->
                         local.copy(
@@ -985,9 +1193,8 @@ internal class ChatViewModel(
                         )
                     }
                 }
-                // Anything else is a number that did not match: the dialog says so and stays open.
-                TrustDecision.Untrusted, TrustDecision.Unknown ->
-                    localState.update { local -> local.copy(isSafetyNumberMismatch = true) }
+                // A mismatch is security-relevant even if this key was verified in the past.
+                TrustDecision.Untrusted, TrustDecision.Unknown -> reportSafetyNumberMismatch(changedKey = false)
             }
         }
     }
@@ -1020,7 +1227,11 @@ internal class ChatViewModel(
                 block()
             }
 
-            override fun onCode(value: String) = finish { verifySafetyNumber(value) }
+            override fun onCode(value: String) = finish {
+                val changedNumber = action.changedKeyNumber
+                if (changedNumber != null) acceptPeerKeyChange(value, changedNumber)
+                else verifySafetyNumber(value, fromScanner = true)
+            }
 
             override fun onCancelled() = finish()
 
@@ -1049,15 +1260,36 @@ internal class ChatViewModel(
     }
 
     /**
-     * Pins the new peer key and opens the chat again: the rows that were sealed against the retired
-     * key are retried, and the safety number on screen becomes the new one, unverified until the
-     * user compares it (ADR 0048 §2.2).
+     * Re-pins only the candidate whose number was compared out of band. A mismatch or a directory
+     * update leaves the previous key in place; a successful comparison also marks the new key as
+     * verified for this peer (ADR 0048 §2.2).
      */
-    private fun acceptPeerKeyChange() {
+    private fun acceptPeerKeyChange(entered: String, shownSafetyNumber: String) {
         viewModelScope.launch {
             val security = useCases.security ?: return@launch
-            if (!security.acceptKeyChange(conversationId)) {
-                localState.update { it.copy(isPeerKeyChangeDialogVisible = false) }
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val accepted = suspendRunCatching {
+                security.acceptKeyChange(conversationId, peerId, shownSafetyNumber, entered)
+            }.getOrElse { error ->
+                log.w(error) { "Saving the verified peer key failed; keeping the comparison open" }
+                emit(ChatEffect.ShowMessageError(MessageError.Unknown))
+                return@launch
+            }
+            if (!accepted) {
+                val refreshed = securityOf(peerId)
+                if (refreshed?.isRejected == true) {
+                    // A failed comparison may have persisted an explicit rejection internally.
+                    sealedTimeline.invalidate()
+                    openingCache.remove(conversationId)
+                    refreshTicks.update { it + 1 }
+                }
+                localState.update { local ->
+                    local.copy(
+                        security = refreshed,
+                        isPeerKeyChangeDialogVisible = refreshed?.changedSafetyNumber != null,
+                        isPeerKeyChangeMismatch = refreshed?.changedSafetyNumber != null,
+                    )
+                }
                 return@launch
             }
             sealedTimeline.invalidate()
@@ -1065,11 +1297,11 @@ internal class ChatViewModel(
             localState.update { local ->
                 local.copy(
                     isPeerKeyChangeDialogVisible = false,
+                    isPeerKeyChangeMismatch = false,
                     dismissedPeerKeyChange = null,
                     isSafetyNumberMismatch = false,
                 )
             }
-            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val refreshed = securityOf(peerId)
             localState.update { local -> local.copy(security = refreshed) }
             // Everything that was sealed is opened again with the key just pinned.
@@ -1178,7 +1410,18 @@ internal class ChatViewModel(
             ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
             ChatAction.LoadOlderMessages -> olderMessages.loadMore()
             ChatAction.RetryLoadOlderMessages -> olderMessages.retry()
-            is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
+            is ChatAction.RetryMessage -> {
+                val failure = timeline.replayCache.lastOrNull()?.outgoing
+                    ?.firstOrNull { it.clientId.value == action.clientId }
+                    ?.status as? OutgoingMessageStatus.Failed
+                if (failure?.error == MessageError.ConfirmationUnknown) {
+                    // The original ciphertext may be lost, or the returned row may not match the
+                    // send. Explain why this id stays stopped instead of flashing a spinner.
+                    emit(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown))
+                } else if (canSendWithPinnedKey()) {
+                    useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
+                }
+            }
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
             is ChatAction.DeleteSelectedMessages -> deleteSelectedMessages(action.keys)
@@ -1204,18 +1447,20 @@ internal class ChatViewModel(
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
-            ChatAction.OpenSecurityDialog -> localState.update {
-                it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false)
-            }
+            ChatAction.OpenSecurityDialog -> openSecurityDialog()
             ChatAction.DismissSecurityDialog -> localState.update {
                 it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
             }
+            ChatAction.ReportSafetyNumberMismatch ->
+                reportSafetyNumberMismatch(changedKey = localState.value.isPeerKeyChangeDialogVisible)
+            is ChatAction.RecordManualComparison -> recordManualComparison(action.shownSafetyNumber)
             is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
             is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
-            ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange()
+            is ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange(action.entered, action.shownSafetyNumber)
             ChatAction.DismissPeerKeyChange -> localState.update { local ->
                 local.copy(
                     isPeerKeyChangeDialogVisible = false,
+                    isPeerKeyChangeMismatch = false,
                     dismissedPeerKeyChange = local.security?.changedSafetyNumber,
                 )
             }
@@ -1249,6 +1494,7 @@ internal class ChatViewModel(
 
     /** Sends one message that is not staged (a sticker or a poll), validated like any message; the reply it quotes is used up. */
     private fun sendOne(draft: MessageDraft) {
+        if (!canSendWithPinnedKey()) return
         val normalized = MessageDraftValidator.normalize(draft)
         MessageDraftValidator.validate(normalized)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
@@ -1502,6 +1748,7 @@ internal class ChatViewModel(
      * so a message never goes out half-sent.
      */
     private fun send(text: String) {
+        if (!canSendWithPinnedKey()) return
         val local = localState.value
         (local.composerMode as? ComposerModeUi.Editing)?.let { editing ->
             saveEdit(editing, text)
@@ -1652,7 +1899,7 @@ internal class ChatViewModel(
             )
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
-            val outgoing = current.outgoing.firstOrNull { "${current.viewerId.value}:${it.clientId.value}" == key } ?: return
+            val outgoing = current.outgoing.firstOrNull { current.outgoingItemKey(it) == key } ?: return
             val primaryLink = outgoing.linkPreview?.url
                 ?: (outgoing.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
             MessageActionsUi(
@@ -1695,6 +1942,7 @@ internal class ChatViewModel(
      * the server. The answer shows at once either way (the repository stores it before asking).
      */
     private fun votePoll(messageId: String, optionIds: List<String>) {
+        if (!canSendWithPinnedKey()) return
         if (messageId in localState.value.votingPollIds) {
             waitingVotes[messageId] = optionIds
             return
@@ -1838,7 +2086,7 @@ internal class ChatViewModel(
         val stored = current.messages.filter { it.itemKey() in selectedKeys }
         val failedOutgoing = current.outgoing.filter { outgoing ->
             outgoing.status is OutgoingMessageStatus.Failed &&
-                "${current.viewerId.value}:${outgoing.clientId.value}" in selectedKeys
+                current.outgoingItemKey(outgoing) in selectedKeys
         }
         if (stored.isEmpty() && failedOutgoing.isEmpty()) return
 
@@ -2091,6 +2339,7 @@ internal class ChatViewModel(
     }
 
     private fun startRecording() {
+        if (!canSendWithPinnedKey()) return
         if (recordingJob?.isActive == true) return
         recordingJob = viewModelScope.launch {
             useCases.media.startVoiceRecording().onFailure { error ->
@@ -2118,6 +2367,10 @@ internal class ChatViewModel(
         viewModelScope.launch {
             // Stops reading levels; when called from the level collector itself, it ends there.
             job.cancelAndJoin()
+            if (send && !canSendWithPinnedKey()) {
+                useCases.media.cancelVoiceRecording()
+                return@launch
+            }
             if (send) {
                 val replyTo = localState.value.replyTo
                 localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
@@ -2266,6 +2519,7 @@ internal class ChatViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
+        private val FIRST_CONTACT_RETRY_DELAYS_MILLIS = listOf(1_000L, 2_000L, 4_000L)
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L

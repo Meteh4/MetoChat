@@ -119,8 +119,24 @@ check(f'static let chatPrefix = "{prefix}"' in text("iosApp/WidgetExtension/Widg
 check(f'private static let messageParam = "{const("MESSAGE_PARAM")}"' in
       text("iosApp/WidgetExtension/WidgetSnapshotStore.swift"),
       "iOS messageParam does not mirror WidgetContract.MESSAGE_PARAM")
-check(f'<string>{const("APP_GROUP_ID")}</string>' in text("iosApp/WidgetExtension/WidgetExtension.entitlements"),
-      "WidgetExtension entitlements do not match WidgetContract.APP_GROUP_ID")
+app_group = const("APP_GROUP_ID")
+check(app_group.startswith("group."), "iOS App Group identifier must start with group.")
+for path in (
+    "iosApp/Configuration/MetoChat.entitlements",
+    "iosApp/Configuration/MetoChatShare.entitlements",
+    "iosApp/ShareExtension/ShareExtension.entitlements",
+    "iosApp/WidgetExtension/WidgetExtension.entitlements",
+):
+    with (root / path).open("rb") as handle:
+        groups = plistlib.load(handle).get("com.apple.security.application-groups")
+    check(groups == [app_group], f"{path}: entitlements do not match WidgetContract.APP_GROUP_ID")
+for path in (
+    "iosApp/iosApp/iOSApp.swift",
+    "iosApp/ShareExtension/ShareViewController.swift",
+    "iosApp/WidgetExtension/WidgetSnapshotStore.swift",
+    "shared/src/iosMain/kotlin/com/metoly/metochat/NativeShareReceipt.ios.kt",
+):
+    check(f'"{app_group}"' in text(path), f"{path}: App Group access does not match WidgetContract.APP_GROUP_ID")
 check(f'action android:name="{const("REFRESH_ACTION")}"' in android_manifest,
       "AndroidManifest.xml refresh action does not match WidgetContract.REFRESH_ACTION")
 check(f'const val REFRESH_RECEIVER: String = "com.metoly.metochat.widget.WidgetRefreshReceiver"' in contract,
@@ -141,6 +157,49 @@ check("publishSignedOut" in text("core/data/src/commonMain/kotlin/com/metoly/met
       "WidgetSnapshotSink has no explicit signed-out publish (K2 regression)")
 check("darkTheme" in text("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/widget/WidgetSnapshotPublisher.kt"),
       "Publisher does not carry the app theme preference (Y1 regression)")
+
+# A signed-in widget snapshot can now carry locally opened E2EE text. A clear App Group
+# JSON or an unconfirmed default is therefore a privacy regression, not an old-format fallback.
+publisher = text("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/widget/WidgetSnapshotPublisher.kt")
+android_sink = text("core/data/src/androidMain/kotlin/com/metoly/metochat/core/data/widget/AndroidWidgetSnapshotSink.kt")
+ios_sink = text("core/data/src/iosMain/kotlin/com/metoly/metochat/core/data/widget/IosWidgetSnapshotSink.kt")
+check("confirmedPreferences()" in publisher and "showPreviews = allowed" in publisher,
+      "E2EE widget text must require a fresh server-confirmed preview choice")
+check("network?.isOnline ?: flowOf(true)" in publisher,
+      "the widget must scrub on disconnect and retry on reconnect")
+check("m.is_encrypted = 0" not in text("core/database/src/commonMain/kotlin/com/metoly/metochat/core/database/dao/MessageDao.kt"),
+      "the widget DAO still drops encrypted incoming rows")
+check("AndroidWidgetSnapshotProtection.protect(snapshotJson)" in android_sink and
+      "writeAtomically(snapshotFile, protected)" in android_sink,
+      "Android must persist an encrypted signed-in snapshot")
+check("protector.protect(snapshotJson)" in ios_sink and
+      'writeText("$root/${WidgetContract.SNAPSHOT_FILE}", protected)' in ios_sink,
+      "iOS must persist an encrypted signed-in snapshot")
+check("AES/GCM/NoPadding" in text("core/data/src/androidMain/kotlin/com/metoly/metochat/core/data/widget/AndroidWidgetSnapshotProtection.kt"),
+      "Android widget protection must use authenticated encryption")
+for path in (
+    "iosApp/Configuration/MetoChat.entitlements",
+    "iosApp/Configuration/MetoChatProduction.entitlements",
+    "iosApp/Configuration/MetoChatShare.entitlements",
+    "iosApp/WidgetExtension/WidgetExtension.entitlements",
+):
+    with (root / path).open("rb") as handle:
+        groups = plistlib.load(handle).get("keychain-access-groups", [])
+    check("$(AppIdentifierPrefix)com.metoly.metochat.widgets" in groups,
+          f"{path}: widget-only shared Keychain group missing")
+for path in (
+    "iosApp/iosApp/Widget/WidgetSnapshotProtection.swift",
+    "iosApp/WidgetExtension/WidgetSnapshotProtection.swift",
+):
+    source = text(path)
+    check("AES.GCM" in source and f'let aad = Data("{const("SNAPSHOT_ENVELOPE_AAD")}".utf8)' in source,
+          f"{path}: widget encryption/AAD contract drift")
+    check(f'let prefix = "{const("SNAPSHOT_ENVELOPE_PREFIX")}"' in source,
+          f"{path}: widget envelope version drift")
+android_crypto = text("core/data/src/androidMain/kotlin/com/metoly/metochat/core/data/widget/AndroidWidgetSnapshotProtection.kt")
+check("WidgetContract.SNAPSHOT_ENVELOPE_PREFIX" in android_crypto and
+      "WidgetContract.SNAPSHOT_ENVELOPE_AAD" in android_crypto,
+      "Android snapshot encryption must use the common envelope contract")
 
 # --- 5. Swift / pbxproj structural sanity ------------------------------------------
 pbxproj = text("iosApp/iosApp.xcodeproj/project.pbxproj")
