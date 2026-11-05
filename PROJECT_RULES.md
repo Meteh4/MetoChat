@@ -1055,6 +1055,21 @@ Runs on every PR, in order; if any step fails, merging is blocked:
 tasks (`spotlessCheck`, `detekt`, `koverVerify`) that this build does not apply yet; wiring the
 pipeline is repository-level work, not part of any one feature.
 
+**When a build dies with `Java heap space`,** the fix is decided by *which* JVM ran out — the three
+are configured separately in `gradle.properties` and raising the wrong one changes nothing:
+
+| Failing task | JVM that ran out | Property |
+| --- | --- | --- |
+| `:shared:linkDebug/ReleaseFrameworkIos*`, `linkPod*`, `embedAndSignAppleFrameworkForXcode` (the stack shows `org.jetbrains.kotlin.backend.konan…`, `DevirtualizationAnalysis`, `CallGraphBuilder`, LTO) | Kotlin/Native (`konan`) compiler — forked, or inside the Gradle daemon when it is not | `kotlin.native.jvmArgs`, otherwise `org.gradle.jvmargs` |
+| `compile*Kotlin…`, `ksp*` | Kotlin compile daemon | `kotlin.daemon.jvmargs` |
+| Gradle itself, e.g. configuration or a `--no-daemon` run | Gradle daemon | `org.gradle.jvmargs` |
+
+A max heap is a ceiling, not a reservation, so a larger `-Xmx` costs nothing on a machine with free
+RAM; on 8 GB or less, lower `org.gradle.workers.max` instead of taking heap away. Release links are
+the expensive case (LTO optimizes every module together) — link Debug while developing.
+`-XX:+HeapDumpOnOutOfMemoryError` MUST NOT be committed: E2EE plaintext lives only in memory
+(ADR 0048) and a heap dump writes it to disk.
+
 ### 16.4 Versioning & releases
 
 - **Semantic Versioning** (`MAJOR.MINOR.PATCH`); `versionCode` is incremented automatically by CI.

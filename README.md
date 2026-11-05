@@ -138,6 +138,23 @@ docs/adr                           Architecture decision records
 ./gradlew iosSimulatorArm64Test      # all modules, iOS simulator
 ```
 
+### If a build fails with `Java heap space`
+
+The three JVMs in the build (Gradle daemon, Kotlin compile daemon, Kotlin/Native compiler) each have
+their own ceiling in [`gradle.properties`](./gradle.properties), so raising the wrong one changes
+nothing. The failing task in the stack trace names the JVM:
+
+- a `link*FrameworkIos*` task with `org.jetbrains.kotlin.backend.konan…` frames — the
+  Kotlin/Native compiler (`kotlin.native.jvmArgs`, or `org.gradle.jvmargs` when it runs in the Gradle
+  daemon);
+- `compile*Kotlin…` / `ksp*` — `kotlin.daemon.jvmargs`;
+- Gradle itself — `org.gradle.jvmargs`.
+
+A `-Xmx` value is a ceiling, not a reservation. On a machine with 8 GB or less, prefer
+`--max-workers=2` over a second build running at the same time, and link Debug rather than Release
+while developing (release links use LTO over every module). See
+[`PROJECT_RULES.md`](./PROJECT_RULES.md) §16.3 for the full table.
+
 ## Deep links
 
 The app handles these URLs of the `metochat` scheme:
