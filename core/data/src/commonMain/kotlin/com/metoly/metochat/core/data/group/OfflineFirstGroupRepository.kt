@@ -7,11 +7,13 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -21,9 +23,9 @@ import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
 import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.PagerEvent
 import com.metoly.metochat.core.data.paging.StoredKey
 import com.metoly.metochat.core.data.paging.TimeKey
-import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
@@ -54,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -64,6 +67,8 @@ import kotlinx.io.buffered
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstGroupRepository(
     private val remote: GroupRemoteDataSource,
+    private val e2ee: E2eeKeyManager,
+    private val sealedPreviews: SealedPreviewOpener,
     private val media: MediaRemoteDataSource,
     private val files: LocalFileStore,
     private val imageCompressor: ImageCompressor,
@@ -126,8 +131,22 @@ internal class OfflineFirstGroupRepository(
                         isOnline = network.isOnline,
                         isFatal = ::isFatal,
                     )
+                    // A restored identity or newly pinned key can open a row that was sealed
+                    // before the first list emission, without requiring another server message.
+                    .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
-                        event.toResult(Throwable::toGroupError, ConversationEntity::toDomain)
+                        when (event) {
+                            is PagerEvent.Loaded -> AppResult.Success(
+                                PagedList(
+                                    // Keep the stored row sealed. Only the emitted list gets a
+                                    // locally authenticated, in-memory preview (ADR 0057).
+                                    items = event.list.items.map { entity -> sealedPreviews.open(entity.toDomain()) },
+                                    hasMore = event.list.hasMore,
+                                    isLoaded = event.list.isLoaded,
+                                ),
+                            )
+                            is PagerEvent.RefreshFailed -> AppResult.Failure(event.error.toGroupError())
+                        }
                     }
             }
         }
@@ -150,7 +169,7 @@ internal class OfflineFirstGroupRepository(
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
         return suspendRunCatching {
             val rows = remote.searchMyGroups(term, after?.toCursorDto(), PAGE_SIZE + 1)
-            val page = rows.take(PAGE_SIZE).map { it.toDomain() }
+            val page = rows.take(PAGE_SIZE).map { row -> sealedPreviews.open(row.toDomain()) }
             SearchPage(
                 items = page,
                 nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },

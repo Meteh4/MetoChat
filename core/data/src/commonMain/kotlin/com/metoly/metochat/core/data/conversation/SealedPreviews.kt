@@ -63,6 +63,8 @@ internal class SealedPreviewOpener(
     suspend fun open(conversation: ConversationPreview): ConversationPreview {
         val last = conversation.lastMessage ?: return conversation
         val sealed = last.sealed ?: return conversation
+        // A sealed group row must not be relabelled as a direct conversation (or vice versa).
+        if (sealed.groupEpoch != null && conversation.kind != ConversationKind.Group) return conversation
         if (sealed.groupEpoch == null) {
             // A preview also names the peer in its list header. Do not show content under a
             // different server-supplied profile when the locally pinned account is someone else.

@@ -462,7 +462,8 @@ last line is not usable. The preview is therefore opened on the device:
   row) still renders as the "encrypted message" label, which is now the fallback rather than the
   normal state.
 
-Groups keep the plaintext-only list shape: they are not E2EE yet (§2.4).
+Group chats use the signed sender-key path instead of a direct peer pin; their sealed list
+previews follow the same in-memory/fail-closed rule (ADR 0057).
 
 ### 2.11 While a sealed row is being opened
 

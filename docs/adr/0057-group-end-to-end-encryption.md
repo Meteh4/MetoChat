@@ -118,10 +118,12 @@ A forward into a group that seals its messages is re-sent from the device instea
 by the server (`requiresSealedSend`), so a plaintext message forwarded into such a group cannot land
 there in the clear.
 
-The chat list opens a group's newest message on the device: `get_my_group_conversations` carries the
-ciphertext, nonce, sender key id, client id, signature and epoch of the newest row, and
-`SealedPreviewOpener` opens it with the sender's pinned epoch key after verifying the signature, the
-same way the timeline already did. A preview that cannot be opened — no key for that epoch, a
+The Groups tab opens each sealed newest message after reading the paged Room row: the stored row
+stays ciphertext, while `SealedPreviewOpener` authenticates the signature and epoch key and fills
+only the emitted in-memory preview (including messages sent by this account). Identity readiness
+retries a cached row after sign-in. `get_my_group_conversations` and, after the group-search sealed
+preview migration, `search_my_group_conversations` carry the ciphertext, nonce, sender key id,
+client id, signature and epoch. A preview that cannot be opened — no key for that epoch, a
 signature that does not verify, a row that predates the switch — shows the generic "encrypted
 message" label instead, never the ciphertext. Search in such a group runs on the device
 (`SearchMessagesUseCase.isLocalOnly`), because the encrypted columns the server sees cannot be
