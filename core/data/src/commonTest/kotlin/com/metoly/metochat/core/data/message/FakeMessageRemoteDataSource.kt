@@ -20,6 +20,7 @@ import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
+import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
@@ -46,6 +47,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val changes = MutableSharedFlow<Unit>()
     val sentClientIds = mutableListOf<String>()
     val sentRequests = mutableListOf<SendMessageRequestDto>()
+    val sentDirectRequests = mutableListOf<SendEncryptedMessageRequestDto>()
     var fetchCount = 0
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
@@ -100,13 +102,16 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         sendGate?.await()
         sendError?.let { throw it }
         sentClientIds += clientId
+        sentDirectRequests += request
         stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        checkReply(conversationId, request.replyToId)
         return MessageDto(
             id = uuid(stored.size + 1),
             conversationId = conversationId,
             senderId = ME,
             clientId = clientId,
             kind = request.kind,
+            replyToId = request.replyToId,
             ciphertext = request.ciphertext,
             nonce = request.nonce,
             senderKeyId = request.senderKeyId,
@@ -128,6 +133,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         sentClientIds += clientId
         sentGroupRequests += request
         stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        checkReply(conversationId, request.replyToId)
         return MessageDto(
             id = uuid(stored.size + 1),
             conversationId = conversationId,
@@ -140,6 +146,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             isEncrypted = true,
             signature = request.signature,
             groupEpoch = request.epoch.toInt(),
+            replyToId = request.replyToId,
             createdAt = Instant.fromEpochSeconds(clock++),
         ).also { stored += it }
     }
@@ -157,6 +164,26 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
             .filter { before == null || it.createdAt < before.createdAt || (it.createdAt == before.createdAt && it.id < before.id) }
             .take(limit)
+            .map(::withReplyDetails)
+    }
+
+    /** Like `message_details`: a sealed target contributes metadata, not plaintext. */
+    private fun withReplyDetails(message: MessageDto): MessageDto = message.copy(
+        replyTo = message.replyToId?.let { id -> stored.firstOrNull { it.id == id } }?.let { target ->
+            ReplyPreviewDto(
+                id = target.id,
+                senderId = target.senderId,
+                kind = target.kind,
+                body = target.body?.take(200),
+                deleted = target.deletedAt != null,
+            )
+        },
+    )
+
+    private fun checkReply(conversationId: String, replyToId: String?) {
+        if (replyToId != null) require(stored.any { it.id == replyToId && it.conversationId == conversationId &&
+            it.deletedAt == null && it.kind != MessageKindDto.SYSTEM
+        }) { "invalid_message" }
     }
 
     override suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto {
@@ -165,6 +192,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         sentClientIds += clientId
         sentRequests += request
         stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        checkReply(conversationId, request.replyToId)
         return MessageDto(
             id = uuid(stored.size + 1),
             conversationId = conversationId,
@@ -172,6 +200,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             clientId = clientId,
             kind = request.kind,
             body = request.body,
+            replyToId = request.replyToId,
             latitude = request.location?.latitude,
             longitude = request.location?.longitude,
             locationLabel = request.location?.label,
@@ -216,14 +245,14 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     ): MessageDto {
         actionError?.let { throw it }
         editedCiphertexts += ciphertext
-        return update(messageId) {
+        return withReplyDetails(update(messageId) {
             it.copy(
                 ciphertext = ciphertext,
                 nonce = nonce,
                 senderKeyId = senderKeyId,
                 editedAt = Instant.fromEpochSeconds(clock++),
             )
-        }
+        })
     }
 
     override suspend fun editGroupEncryptedMessage(
@@ -236,7 +265,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     ): MessageDto {
         actionError?.let { throw it }
         editedCiphertexts += ciphertext
-        return update(messageId) {
+        return withReplyDetails(update(messageId) {
             it.copy(
                 ciphertext = ciphertext,
                 nonce = nonce,
@@ -246,7 +275,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
                 isEncrypted = true,
                 editedAt = Instant.fromEpochSeconds(clock++),
             )
-        }
+        })
     }
 
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {

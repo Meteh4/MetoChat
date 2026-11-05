@@ -15,6 +15,7 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.paging.SearchPage
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -115,6 +116,10 @@ public interface MessageRepository {
      * returns `null`, so an implementation without group support refuses instead of guessing.
      */
     public suspend fun openGroupContent(message: Message): MessageContent? = null
+
+    /** The authenticated group content and its optional sealed reply snapshot, when available. */
+    public suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? =
+        openGroupContent(message)?.let { SealedContent.Opened.Content(it) }
 
     /**
      * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).

@@ -61,6 +61,16 @@ characters) and a thumbnail path. Editing or deleting the quoted message refresh
 it. The outbox stores the reply preview with the queued message, so a reply written offline shows
 its quote at once.
 
+**Sealed direct/group replies:** The server stores and validates only `reply_to_id` (same
+conversation, not deleted, not a system event). This exposes the reply graph as metadata, but the
+quoted text, file name and preview are inside the authenticated ciphertext, not in an RPC body or a
+plaintext column. No thumbnail or file key is copied into that snapshot: a reply must not grant
+access to media from an earlier group epoch. Recipients prefer the snapshot only when its id and
+sender match the server's link; a deleted target hides it. If the quoted message is also opened on
+the device, its latest content supplies the preview instead. A mismatched link is hidden rather
+than misattributed. Editing the reply preserves its sealed snapshot. Old E2EE sends that never
+stored a reply id cannot be reliably reconstructed after the fact.
+
 ### 5. Change sync for stored messages
 Every change of a message (edit, deletion, reaction, a quoted message changing) bumps
 `messages.updated_at`. After each refresh of a conversation's newest page the repository calls

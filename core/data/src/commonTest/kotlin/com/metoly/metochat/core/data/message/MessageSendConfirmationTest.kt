@@ -4,6 +4,10 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import kotlin.test.Test
@@ -83,6 +87,27 @@ class MessageSendConfirmationTest {
         assertFalse(confirms(matching.copy(conversationId = "another-chat"), delivery))
         assertFalse(confirms(matching.copy(senderId = "another-account"), delivery))
         assertFalse(confirms(matching.copy(kind = MessageKindDto.IMAGE), delivery))
+    }
+
+    @Test
+    fun directAndGroupConfirmationsRequireTheDurableReplyTarget() {
+        val quote = ReplyPreview(MessageId("quoted-id"), UserId("other-account"), MessageKind.Text, "Question?")
+        for (sealed in listOf(groupCiphertext, groupCiphertext.copy(signature = null, groupEpoch = null))) {
+            val delivery = Delivery(draft = MessageDraft.Text("answer"), sealedContent = sealed, replyTo = quote)
+            val matching = row.copy(
+                isEncrypted = true,
+                ciphertext = sealed.ciphertext,
+                nonce = sealed.nonce,
+                senderKeyId = sealed.senderKeyId,
+                signature = sealed.signature,
+                groupEpoch = sealed.groupEpoch?.toInt(),
+                replyToId = quote.messageId.value,
+            )
+            assertTrue(confirms(matching, delivery))
+            assertFalse(confirms(matching.copy(replyToId = null), delivery))
+            assertFalse(confirms(matching.copy(replyToId = "another-quoted-id"), delivery))
+            assertFalse(confirms(matching, delivery.copy(replyTo = null)))
+        }
     }
 
     @Test

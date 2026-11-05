@@ -20,7 +20,8 @@ internal fun MessageDto.confirmsDelivery(
     delivery: Delivery,
 ): Boolean {
     if (this.conversationId != conversationId || this.senderId != senderId ||
-        clientId != clientMessageId || this.kind != kind
+        clientId != clientMessageId || this.kind != kind ||
+        replyToId != delivery.replyTo?.messageId?.value
     ) return false
 
     val sealed = delivery.sealedContent ?: return !isEncrypted

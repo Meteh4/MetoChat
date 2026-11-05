@@ -36,14 +36,14 @@ internal class ChatOpeningCache(
 
     fun timelineOpener(conversationId: ConversationId, decrypt: DecryptMessageUseCase): SealedTimelineOpener {
         val owner = ownerOrClear() ?: return SealedTimelineOpener(
-            decryptMessage = { decrypt(it) },
+            decryptMessage = { decrypt.openWithReply(it) },
             currentKeyState = { decrypt.openingKeyState(conversationId) },
         )
         var selected: SealedTimelineOpener? = null
         openers.update { current ->
             val entries = LinkedHashMap(current?.takeIf { it.viewerId == owner }?.entries.orEmpty())
             val opener = entries.remove(conversationId.value) ?: SealedTimelineOpener(
-                decryptMessage = { decrypt(it) },
+                decryptMessage = { decrypt.openWithReply(it) },
                 currentKeyState = { decrypt.openingKeyState(conversationId) },
             )
             entries[conversationId.value] = opener

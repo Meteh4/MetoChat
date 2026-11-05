@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.map
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoError
 import com.metoly.metochat.core.crypto.CryptoException
@@ -48,13 +49,17 @@ public class DecryptMessageUseCase(
      * Decrypts [messageId] when it carries E2EE ciphertext; returns the stored content unchanged
      * when it is not encrypted.
      */
-    public suspend operator fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> {
+    public suspend operator fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> =
+        openWithReply(messageId).map { it.content }
+
+    /** Opens the same payload together with its authenticated, optional reply snapshot. */
+    public suspend fun openWithReply(messageId: MessageId): AppResult<SealedContent.Opened.Content, MessageError> {
         val stored = repository.storedMessage(messageId)
             ?: return AppResult.Failure(MessageError.MessageNotFound)
 
         val content = stored.content
         if (content !is MessageContent.Encrypted) {
-            return AppResult.Success(content)
+            return AppResult.Success(SealedContent.Opened.Content(content))
         }
 
         // Group ciphertext (ADR 0057) carries its epoch and signature; it is opened with the
@@ -62,7 +67,7 @@ public class DecryptMessageUseCase(
         // markers is not a group message, and a group message is never opened by the direct path.
         val groupEpoch = content.groupEpoch
         if (groupEpoch != null) {
-            val opened = runCatching { repository.openGroupContent(stored) }.getOrNull()
+            val opened = runCatching { repository.openGroupMessage(stored) }.getOrNull()
                 ?: return AppResult.Failure(MessageError.DecryptionFailed)
             return AppResult.Success(opened)
         }
@@ -115,8 +120,10 @@ public class DecryptMessageUseCase(
                 // A sealed message carries the whole content (text, caption, location, sticker) in
                 // a versioned envelope; a payload without it is raw text from an earlier build.
                 when (val opened = SealedContent.open(bytes, context)) {
-                    is SealedContent.Opened.Content -> AppResult.Success(opened.content)
-                    is SealedContent.Opened.RawText -> AppResult.Success(MessageContent.Text(opened.text))
+                    is SealedContent.Opened.Content -> AppResult.Success(opened)
+                    is SealedContent.Opened.RawText -> AppResult.Success(
+                        SealedContent.Opened.Content(MessageContent.Text(opened.text)),
+                    )
                     is SealedContent.Opened.Refused -> AppResult.Failure(MessageError.DecryptionFailed)
                 }
             },

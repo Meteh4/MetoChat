@@ -15,6 +15,8 @@ import kotlinx.serialization.Serializable
  *
  * @property kind the same content shape a plaintext send would carry; a sealed row is otherwise
  *   invisible to the chat list and to notifications.
+ * @property replyToId the server-visible id of the quoted message; the preview is sealed inside
+ *   the signed ciphertext and never travels in this RPC as plaintext.
  */
 @Serializable
 public data class SendGroupEncryptedMessageRequestDto(
@@ -24,4 +26,5 @@ public data class SendGroupEncryptedMessageRequestDto(
     @SerialName("signature") val signature: String,
     @SerialName("epoch") val epoch: Long,
     @SerialName("kind") val kind: String = MessageKindDto.TEXT,
+    @SerialName("reply_to_id") val replyToId: String? = null,
 )

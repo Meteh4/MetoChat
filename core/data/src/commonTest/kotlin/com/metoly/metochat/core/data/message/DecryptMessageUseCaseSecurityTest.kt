@@ -11,6 +11,8 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
@@ -38,6 +40,41 @@ class DecryptMessageUseCaseSecurityTest {
 
         repository.peerKeys = listOf(sender.identityOrNull()!!.publicKey)
         assertEquals(AppResult.Success(MessageContent.Text("hello")), decrypt(row.id))
+    }
+
+    @Test
+    fun aRecipientOpensTheQuotedSnapshotWithoutTrustingTheServersPlaintextPreview() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val reply = ReplyPreview(MessageId("original"), UserId("me"), MessageKind.Text, "Private question?")
+        val context = SealedContent.Context(CHAT.value, CLIENT_ID.value)
+        val cipher = sender.encryptSession(
+            requireNotNull(receiver.identityOrNull()).publicKey,
+            SealedContent.encode(MessageContent.Text("Private answer"), context, reply),
+        )
+        val row = Message(
+            id = MESSAGE_ID,
+            clientId = CLIENT_ID,
+            conversationId = CHAT,
+            senderId = UserId("peer"),
+            content = MessageContent.Encrypted(cipher.ciphertext, cipher.nonce, cipher.senderKeyId),
+            sentAt = Instant.parse("2026-10-31T12:00:00Z"),
+            replyTo = reply.copy(text = ""),
+        )
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeys = listOf(requireNotNull(sender.identityOrNull()).publicKey)
+        }
+        val decrypt = DecryptMessageUseCase(receiver, repository)
+
+        assertEquals(
+            AppResult.Success(SealedContent.Opened.Content(MessageContent.Text("Private answer"), reply)),
+            decrypt.openWithReply(row.id),
+        )
+        assertEquals(AppResult.Success(MessageContent.Text("Private answer")), decrypt(row.id))
+        repository.peerKeys = emptyList()
+        assertEquals(AppResult.Failure(MessageError.KeyUnavailable), decrypt.openWithReply(row.id))
     }
 
     @Test

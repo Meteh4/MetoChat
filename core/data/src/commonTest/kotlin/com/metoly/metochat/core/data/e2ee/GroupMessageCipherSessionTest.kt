@@ -5,6 +5,12 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
@@ -13,6 +19,7 @@ import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -71,6 +78,23 @@ class GroupMessageCipherSessionTest {
         message: SealedMessage,
     ) = remote.asViewer(BOB) {
         bobSession.open(GROUP, epoch, senderId, clientId, message.ciphertext, message.nonce, message.signature)
+    }
+
+    @Test
+    fun aSignedReplySnapshotOpensForAnotherMemberButNotWithATamperedSignature() = runTest {
+        setUp()
+        val reply = ReplyPreview(MessageId("quoted"), UserId(BOB), MessageKind.Text, "Private group quote")
+        val context = SealedContent.Context(GROUP, CLIENT)
+        val payload = SealedContent.encode(MessageContent.Text("Group answer"), context, reply)
+        val sealed = remote.asViewer(ALICE) { aliceSession.seal(GROUP, CLIENT, payload) } as GroupMessageSeal.Sealed
+        bobPins.pinFirstSeen(GROUP, ALICE, aliceKey)
+        val wire = SealedMessage(sealed.message.ciphertext, sealed.message.nonce, sealed.message.signature)
+
+        val bytes = assertNotNull(openAsBob(sealed.epoch, ALICE, CLIENT, wire))
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.open(bytes, context))
+        assertEquals(MessageContent.Text("Group answer"), opened.content)
+        assertEquals(reply, opened.replyTo)
+        assertNull(openAsBob(sealed.epoch, ALICE, CLIENT, wire.copy(signature = "wrong-signature")))
     }
 
     @Test

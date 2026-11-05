@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.user.UserId
@@ -14,6 +15,7 @@ import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -47,6 +49,28 @@ class MessageMapperTest {
     @Test
     fun textMessage() {
         assertEquals(MessageContent.Text("Hi"), dto(MessageKindDto.TEXT, body = "Hi").toContent())
+    }
+
+    @Test
+    fun aSealedReplyFromAnotherDeviceKeepsItsLinkAcrossRoomStorage() {
+        val sealed = dto(MessageKindDto.TEXT).copy(
+            isEncrypted = true,
+            ciphertext = "opaque",
+            nonce = "nonce",
+            senderKeyId = "sender-key",
+            replyToId = "quoted-id",
+            replyTo = ReplyPreviewDto(
+                id = "quoted-id",
+                senderId = "other-person",
+                kind = MessageKindDto.TEXT,
+                body = null,
+            ),
+        ).toDomain()
+
+        assertEquals(MessageId("quoted-id"), sealed.replyTo?.messageId)
+        assertEquals(MessageKind.Text, sealed.replyTo?.kind)
+        assertEquals("", sealed.replyTo?.text)
+        assertEquals(sealed, sealed.toEntity().toDomain())
     }
 
     @Test

@@ -32,7 +32,7 @@ public class ObserveConversationMediaUseCase(
     public operator fun invoke(conversationId: ConversationId): Flow<AppResult<ConversationMedia, MessageError>> {
         // Gallery caches are per conversation and must recheck a pin or identity after a change.
         val opener = SealedTimelineOpener(
-            decryptMessage = { messageId -> decryptMessage(messageId) },
+            decryptMessage = { messageId -> decryptMessage.openWithReply(messageId) },
             currentKeyState = { decryptMessage.openingKeyState(conversationId) },
         )
         return repository.observeMessages(conversationId)

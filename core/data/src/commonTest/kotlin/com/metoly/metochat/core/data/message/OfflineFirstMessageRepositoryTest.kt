@@ -1577,12 +1577,15 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun replyQuoteIsVisibleWhileItsContentIsSealed() = runTest {
-        verifyDirectChat()
-        remote.storeFromPeer("Lunch?")
+    fun directReplySurvivesAckAndThePeerOpensItsSealedQuote() = runTest {
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        pinPeer(requireNotNull(peer.identityOrNull()).publicKey)
         val repository = repository()
         observe(repository)
-        val reply = latest.messages.single().toReplyPreview()
+        repository.sendMessage(conversationId, MessageDraft.Text("Lunch?"))
+        runCurrent()
+        val quoted = latest.messages.single()
+        val reply = quoted.copy(content = MessageContent.Text("Lunch?")).toReplyPreview()
         val gate = CompletableDeferred<Unit>()
         remote.sendGate = gate
 
@@ -1592,10 +1595,160 @@ class OfflineFirstMessageRepositoryTest {
 
         gate.complete(Unit)
         runCurrent()
-        val stored = remote.stored.single { it.senderId == ME }
+        val stored = remote.stored.single { it.clientId == "client-2" }
+        assertEquals(reply.messageId.value, remote.sentDirectRequests.last().replyToId)
+        assertEquals(reply.messageId.value, stored.replyToId)
+        assertEquals(reply, latest.messages.single { it.clientId.value == "client-2" }.replyTo)
         assertTrue(stored.isEncrypted)
         assertNull(stored.body)
         assertTrue(remote.sentRequests.isEmpty())
+        // A page from the server carries only the quoted id/kind: no sealed quote text is public.
+        val fetched = remote.fetchMessages(CONVERSATION, before = null, limit = 50).first { it.id == stored.id }
+        assertNull(fetched.replyTo?.body)
+
+        val plain = peer.decryptSession(
+            EncryptedMessage(assertNotNull(stored.ciphertext), assertNotNull(stored.nonce), assertNotNull(stored.senderKeyId)),
+            expectedSenderKeys = listOf(requireNotNull(cryptoPlatform.identityOrNull()).publicKey),
+        )
+        val opened = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plain, SealedContent.Context(CONVERSATION, stored.clientId)),
+        )
+        assertEquals(MessageContent.Text("Yes"), opened.content)
+        assertEquals(reply, opened.replyTo)
+
+        assertTrue(repository.editMessage(MessageId(stored.id), "Absolutely") is AppResult.Success)
+        val edited = remote.stored.single { it.id == stored.id }
+        val editedPlain = peer.decryptSession(
+            EncryptedMessage(assertNotNull(edited.ciphertext), assertNotNull(edited.nonce), assertNotNull(edited.senderKeyId)),
+            expectedSenderKeys = listOf(requireNotNull(cryptoPlatform.identityOrNull()).publicKey),
+        )
+        val openedEdit = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(editedPlain, SealedContent.Context(CONVERSATION, stored.clientId)),
+        )
+        assertEquals(MessageContent.Text("Absolutely"), openedEdit.content)
+        assertEquals(reply, openedEdit.replyTo)
+    }
+
+    @Test
+    fun aReplyOutboxResumesWithTheSameTargetAndSealedSnapshotAfterRestart() = runTest {
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        pinPeer(requireNotNull(peer.identityOrNull()).publicKey)
+        remote.storeFromPeer("Question?")
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        observe(first)
+        val reply = latest.messages.single().toReplyPreview()
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+
+        first.sendMessage(conversationId, MessageDraft.Text("Answer"), replyTo = reply)
+        runCurrent()
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        assertEquals(reply, saved.replyTo)
+        val sealed = assertNotNull(saved.sealedContent)
+        firstRun.cancel()
+        runCurrent()
+        remote.sendGate = null
+        gate.complete(Unit)
+
+        val restarted = repository()
+        observe(restarted)
+        val stored = remote.stored.single { it.senderId == ME }
+        assertEquals(sealed.ciphertext, stored.ciphertext)
+        assertEquals(reply.messageId.value, remote.sentDirectRequests.single().replyToId)
+        assertEquals(reply, latest.messages.single { it.senderId.value == ME }.replyTo)
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun aGroupReplyKeepsItsLinkAndQuoteInsideTheSignedCiphertext() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Question?"))
+        runCurrent()
+        val quoted = latest.messages.single()
+        val question = assertNotNull(repository.openGroupContent(quoted))
+        val reply = quoted.copy(content = question).toReplyPreview()
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Answer"), replyTo = reply)
+        runCurrent()
+        val stored = remote.stored.single { it.clientId == "client-2" }
+        assertEquals(reply.messageId.value, remote.sentGroupRequests.last().replyToId)
+        assertEquals(reply.messageId.value, stored.replyToId)
+        assertTrue(stored.isEncrypted)
+        assertNotNull(stored.signature)
+        assertNull(stored.body)
+        assertEquals(reply, latest.messages.first { it.clientId.value == "client-2" }.replyTo)
+        val fetched = remote.fetchMessages(CONVERSATION, before = null, limit = 50).first { it.id == stored.id }
+        assertNull(fetched.replyTo?.body)
+        val opened = assertNotNull(repository.openGroupMessage(stored.toDomain()))
+        assertEquals(MessageContent.Text("Answer"), opened.content)
+        assertEquals(reply, opened.replyTo)
+
+        assertTrue(repository.editMessage(MessageId(stored.id), "Updated answer") is AppResult.Success)
+        val edited = remote.stored.single { it.id == stored.id }
+        val reopened = assertNotNull(repository.openGroupMessage(edited.toDomain()))
+        assertEquals(MessageContent.Text("Updated answer"), reopened.content)
+        assertEquals(reply, reopened.replyTo)
+    }
+
+    @Test
+    fun directPollReplyKeepsItsQuoteAfterADeviceRefresh() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Which day?"))
+        runCurrent()
+        val target = latest.messages.single()
+        val quote = target.copy(content = MessageContent.Text("Which day?")).toReplyPreview()
+
+        repository.sendMessage(conversationId, MessageDraft.Poll("Vote", listOf("Monday", "Tuesday"), false), replyTo = quote)
+        runCurrent()
+        val sent = remote.stored.single { it.clientId == "client-2" }
+        assertEquals(quote.messageId.value, sent.replyToId)
+        assertIs<MessageContent.Poll>(latest.messages.first { it.id.value == sent.id }.content)
+        remote.changes.emit(Unit) // Replace the locally confirmed row with the server's generic quote.
+        runCurrent()
+        assertEquals(quote, latest.messages.first { it.id.value == sent.id }.replyTo)
+    }
+
+    @Test
+    fun groupPollReplyKeepsItsQuoteAfterADeviceRefresh() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        val ownKey = cryptoPlatform.ensureIdentity().publicKey
+        val groupRemote = StubGroupRemote().apply {
+            state = GroupEncryptionStateDto(enabled = true, epoch = 1)
+            snapshot = listOf(GroupKeySnapshotMemberDto(1, ME, ownKey))
+        }
+        val repository = repository(
+            groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }),
+            groupSession = groupSession(groupRemote),
+        )
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Which day?"))
+        runCurrent()
+        val target = latest.messages.single()
+        val content = assertNotNull(repository.openGroupContent(target))
+        val quote = target.copy(content = content).toReplyPreview()
+
+        repository.sendMessage(conversationId, MessageDraft.Poll("Vote", listOf("Monday", "Tuesday"), false), replyTo = quote)
+        runCurrent()
+        val sent = remote.stored.single { it.clientId == "client-2" }
+        assertEquals(quote.messageId.value, sent.replyToId)
+        assertIs<MessageContent.Poll>(latest.messages.first { it.id.value == sent.id }.content)
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertEquals(quote, latest.messages.first { it.id.value == sent.id }.replyTo)
     }
 
     @Test
