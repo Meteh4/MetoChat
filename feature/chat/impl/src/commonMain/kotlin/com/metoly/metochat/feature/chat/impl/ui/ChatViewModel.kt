@@ -286,6 +286,7 @@ internal class ChatViewModel(
 
     /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
     private var scanActive: Boolean = false
+    private var resolvingSendKey: Boolean = false
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -605,12 +606,14 @@ internal class ChatViewModel(
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
-            security = local.security?.copy(
-                isDialogVisible = local.isSecurityDialogVisible,
-                isMismatch = local.isSafetyNumberMismatch,
-                isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
-                isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
-            ),
+            security = local.security?.let { security ->
+                security.copy(
+                    isDialogVisible = local.isSecurityDialogVisible,
+                    isMismatch = local.isSafetyNumberMismatch || security.isRejected,
+                    isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
+                    isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
+                )
+            },
         )
     }.stateIn(
         viewModelScope,
@@ -961,6 +964,8 @@ internal class ChatViewModel(
         return ChatSecurityUi(
             safetyNumber = state.safetyNumber,
             isVerified = state.isVerified,
+            isRejected = state.isRejected,
+            isPeerIdentified = state.isPeerIdentified,
             changedSafetyNumber = state.changedSafetyNumber,
             canScanSafetyNumber = qrCodeScanner.isAvailable,
         )
@@ -970,7 +975,7 @@ internal class ChatViewModel(
     private fun openSecurityDialog() {
         val current = localState.value.security
         if (current != null) {
-            localState.update { it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
+            localState.update { it.copy(isSecurityDialogVisible = true) }
             return
         }
         viewModelScope.launch {
@@ -982,24 +987,50 @@ internal class ChatViewModel(
             if (resolved == null) {
                 emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
             } else {
-                localState.update { it.copy(security = resolved, isSecurityDialogVisible = true, isSafetyNumberMismatch = false) }
+                localState.update { it.copy(security = resolved, isSecurityDialogVisible = true) }
             }
         }
     }
 
-    /** The composer keeps its draft until the number is verified; only the repository can send. */
-    private fun requireVerifiedForSend(): Boolean {
+    /** Hold the draft only when there is no pinned key, a mismatch, or a detected rotation. */
+    private fun canSendWithPinnedKey(): Boolean {
         val local = localState.value
         val kind = (conversation.value as? ConversationState.Loaded)?.preview?.kind
         if ((!local.isEncrypted && local.security == null) || kind == ConversationKind.Group) return true
         val security = local.security
-        if (security?.isVerified == true && security.changedSafetyNumber == null) return true
-        if (security?.changedSafetyNumber != null) {
-            localState.update { it.copy(isPeerKeyChangeDialogVisible = true) }
-        } else {
-            openSecurityDialog()
+        if (security == null) {
+            // A brand-new chat may still be fetching the peer's first key. Resolve it without
+            // opening a mandatory QR dialog; a second tap is needed only if the key was not ready.
+            if (!resolvingSendKey) {
+                resolvingSendKey = true
+                viewModelScope.launch {
+                    try {
+                        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+                        val resolved = suspendRunCatching { securityOf(peerId) }.getOrNull()
+                        if (resolved == null) emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+                        else localState.update { it.copy(security = resolved) }
+                    } finally {
+                        resolvingSendKey = false
+                    }
+                }
+            }
+            return false
         }
-        return false
+        if (security.changedSafetyNumber != null) {
+            localState.update { it.copy(isPeerKeyChangeDialogVisible = true) }
+            return false
+        }
+        if (!security.isPeerIdentified) {
+            emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            return false
+        }
+        if (security.isRejected || local.isSafetyNumberMismatch) {
+            openSecurityDialog()
+            return false
+        }
+        // The first pinned directory key can be used for ciphertext without a comparison. The
+        // header still says Unverified; the repository checks the current key before each send.
+        return true
     }
 
     /** A reported or typed mismatch also revokes an earlier verification, across restarts. */
@@ -1007,7 +1038,7 @@ internal class ChatViewModel(
         // Block the UI synchronously: a second Send tap must not race the durable trust write.
         localState.update { local ->
             local.copy(
-                security = local.security?.copy(isVerified = false),
+                security = local.security?.copy(isVerified = false, isRejected = true),
                 isSafetyNumberMismatch = !changedKey,
                 isPeerKeyChangeMismatch = changedKey,
             )
@@ -1023,7 +1054,7 @@ internal class ChatViewModel(
             if (!revoked) emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
             val refreshed = suspendRunCatching { securityOf(peerId) }.getOrNull()
             localState.update { local ->
-                local.copy(security = refreshed?.copy(isVerified = revoked && refreshed.isVerified))
+                local.copy(security = (refreshed ?: local.security)?.copy(isVerified = false, isRejected = true))
             }
         }
     }
@@ -1274,7 +1305,7 @@ internal class ChatViewModel(
                     // The original ciphertext may be lost, or the returned row may not match the
                     // send. Explain why this id stays stopped instead of flashing a spinner.
                     emit(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown))
-                } else if (requireVerifiedForSend()) {
+                } else if (canSendWithPinnedKey()) {
                     useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
                 }
             }
@@ -1349,7 +1380,7 @@ internal class ChatViewModel(
 
     /** Sends one message that is not staged (a sticker or a poll), validated like any message; the reply it quotes is used up. */
     private fun sendOne(draft: MessageDraft) {
-        if (!requireVerifiedForSend()) return
+        if (!canSendWithPinnedKey()) return
         val normalized = MessageDraftValidator.normalize(draft)
         MessageDraftValidator.validate(normalized)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
@@ -1603,7 +1634,7 @@ internal class ChatViewModel(
      * so a message never goes out half-sent.
      */
     private fun send(text: String) {
-        if (!requireVerifiedForSend()) return
+        if (!canSendWithPinnedKey()) return
         val local = localState.value
         (local.composerMode as? ComposerModeUi.Editing)?.let { editing ->
             saveEdit(editing, text)
@@ -1797,7 +1828,7 @@ internal class ChatViewModel(
      * the server. The answer shows at once either way (the repository stores it before asking).
      */
     private fun votePoll(messageId: String, optionIds: List<String>) {
-        if (!requireVerifiedForSend()) return
+        if (!canSendWithPinnedKey()) return
         if (messageId in localState.value.votingPollIds) {
             waitingVotes[messageId] = optionIds
             return
@@ -2194,7 +2225,7 @@ internal class ChatViewModel(
     }
 
     private fun startRecording() {
-        if (!requireVerifiedForSend()) return
+        if (!canSendWithPinnedKey()) return
         if (recordingJob?.isActive == true) return
         recordingJob = viewModelScope.launch {
             useCases.media.startVoiceRecording().onFailure { error ->
@@ -2222,7 +2253,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             // Stops reading levels; when called from the level collector itself, it ends there.
             job.cancelAndJoin()
-            if (send && !requireVerifiedForSend()) {
+            if (send && !canSendWithPinnedKey()) {
                 useCases.media.cancelVoiceRecording()
                 return@launch
             }

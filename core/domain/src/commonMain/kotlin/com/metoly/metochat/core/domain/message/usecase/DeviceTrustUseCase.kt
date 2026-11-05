@@ -44,7 +44,7 @@ public class DeviceTrustUseCase(private val crypto: CryptoPlatform) {
             DeviceFingerprint(userId = userId, deviceId = "", fingerprint = number)
         }
 
-    /** Records the user's verification of [deviceFingerprint] (or withdraws it). */
+    /** Stores verification, or durably rejects this account and number after a reported mismatch. */
     public suspend fun setTrusted(deviceFingerprint: DeviceFingerprint, trusted: Boolean) {
         crypto.setDeviceTrusted(deviceFingerprint, trusted)
     }

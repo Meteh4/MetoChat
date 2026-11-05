@@ -41,10 +41,10 @@ public interface E2eeDeviceKeys {
     public suspend fun peerAccountOf(conversationId: ConversationId): UserId? = null
 
     /**
-     * Obtains the first directory key for a newly designated chat so both people can compare its
-     * safety number **before sending**. Does not turn a legacy plaintext chat into E2EE. The first
-     * key remains unverified until compared independently; implementations without activation may
-     * only return a key they have already pinned.
+     * Obtains the first directory key for a newly designated chat. A current first-use pin can
+     * encrypt before optional out-of-band comparison, but must stay visibly unverified. Does not
+     * convert legacy plaintext history or accept later key changes automatically. Implementations
+     * without activation may only return a key they have already pinned.
      */
     public suspend fun peerKeyForVerification(conversationId: ConversationId): String? =
         pinnedPeerKey(conversationId)

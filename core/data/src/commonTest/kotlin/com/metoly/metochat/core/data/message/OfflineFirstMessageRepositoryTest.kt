@@ -8,6 +8,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
+import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
@@ -612,7 +613,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun anUnverifiedFirstKeyCannotUploadMediaOrSendAndRequiresAUserRetry() = runTest {
+    fun anUnverifiedFirstKeyUploadsOnlyEncryptedMediaAndSendsWithoutAComparison() = runTest {
         val peer = CryptoPlatform().also { it.ensureIdentity() }
         val key = peer.identityOrNull()!!.publicKey
         pinPeer(key, verified = false)
@@ -625,15 +626,37 @@ class OfflineFirstMessageRepositoryTest {
             listOf(LocalFile("picked/unverified.jpg", "unverified.jpg", photo.size.toLong(), "image/jpeg")),
         ))
         runCurrent()
+        assertTrue(latest.outgoing.isEmpty())
+        assertTrue(remote.stored.single().isEncrypted)
+        assertNull(remote.stored.single().body)
+        assertTrue(remote.stored.single().attachments.isEmpty())
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(TrustDecision.Unknown, cryptoPlatform.trustDevice(
+            DeviceFingerprint(UserId(PEER), "", cryptoPlatform.safetyNumberOf(key)!!),
+        ), "sending must not mark a first-use key verified")
+    }
+
+    @Test
+    fun aMissingFirstKeyFailsBeforeAnyUploadAndRequiresAnExplicitRetry() = runTest {
+        metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value, PEER))
+        val repository = repository()
+        observe(repository)
+        val photo = ByteArray(128) { it.toByte() }
+        files.files["picked/no-key.jpg"] = photo
+
+        repository.sendMessage(conversationId, MessageDraft.Images(
+            listOf(LocalFile("picked/no-key.jpg", "no-key.jpg", photo.size.toLong(), "image/jpeg")),
+        ))
+        runCurrent()
         assertEquals(OutgoingMessageStatus.Failed(MessageError.VerificationRequired), latest.outgoing.single().status)
         assertTrue(media.uploadedPaths.isEmpty())
         assertTrue(remote.stored.isEmpty())
+        assertEquals(PEER, metadata.get(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value))
 
-        cryptoPlatform.setDeviceTrusted(
-            DeviceFingerprint(UserId(PEER), "", cryptoPlatform.safetyNumberOf(key)!!), trusted = true,
-        )
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to key)
         runCurrent()
-        assertTrue(remote.stored.isEmpty(), "verification never silently sends a queued draft")
+        assertTrue(remote.stored.isEmpty(), "a newly published key cannot silently release a failed draft")
         repository.retryMessage(conversationId, ClientMessageId("client-1"))
         runCurrent()
         assertTrue(remote.stored.single().isEncrypted)
@@ -677,7 +700,7 @@ class OfflineFirstMessageRepositoryTest {
     @Test
     fun rotationDuringPhotoPreparationPreventsAnyStorageUpload() = runTest {
         val firstKey = CryptoPlatform().ensureIdentity().publicKey
-        pinPeer(firstKey)
+        pinPeer(firstKey, verified = false)
         val nextKey = CryptoPlatform().ensureIdentity().publicKey
         val repository = repository(imageCompressor = { bytes, _, _, _ ->
             deviceKeys.peerKeys.value = mapOf(PEER to nextKey)
@@ -700,7 +723,7 @@ class OfflineFirstMessageRepositoryTest {
     @Test
     fun aDirectoryRotationBetweenUiRefreshesCannotReceiveTheNextEncryptedSend() = runTest {
         val firstKey = CryptoPlatform().ensureIdentity().publicKey
-        pinPeer(firstKey)
+        pinPeer(firstKey, verified = false)
         val nextKey = CryptoPlatform().ensureIdentity().publicKey
         deviceKeys.peerKeys.value = mapOf(PEER to nextKey)
         val repository = repository()
@@ -720,7 +743,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun anEncryptedEditAndBallotAreBlockedUntilThePeerKeyIsVerifiedAgain() = runTest {
+    fun anEncryptedEditAndBallotStopAfterTheSafetyNumberIsRejected() = runTest {
         val peer = CryptoPlatform().also { it.ensureIdentity() }
         val key = peer.identityOrNull()!!.publicKey
         pinPeer(key)
@@ -1085,7 +1108,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun anUnverifiedDirectChatNeverUploadsPlaintextMediaWithTheGroupGatePresent() = runTest {
+    fun aDirectChatWithoutAnE2eePinNeverUploadsPlaintextMediaWithTheGroupGatePresent() = runTest {
         val groupRemote = StubGroupRemote()
         val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" }))
         observe(repository)
@@ -1337,14 +1360,14 @@ class OfflineFirstMessageRepositoryTest {
      * same peer key, so the same two people can read it, and nobody else learns what changed.
      */
     @Test
-    fun editingAnEncryptedMessageSendsANewCiphertextInsteadOfABody() = runTest {
+    fun editingWithAnUnverifiedFirstKeySendsNewCiphertextInsteadOfABody() = runTest {
         val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
         val peer = CryptoPlatform()
         peer.importKeyBundle(
             """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
                 """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
         )
-        pinPeer(peerKeyPair.publicKey)
+        pinPeer(peerKeyPair.publicKey, verified = false)
 
         val repository = repository()
         observe(repository)
@@ -1721,10 +1744,10 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun encryptedPollIsSealedAndVotesAreAuthenticatedAndTalliedLocally() = runTest {
+    fun unverifiedFirstKeyStillSealsPollsAndAuthenticatedBallots() = runTest {
         val peer = CryptoPlatform().also { it.ensureIdentity() }
         cryptoPlatform.ensureIdentity()
-        pinPeer(peer.identityOrNull()!!.publicKey)
+        pinPeer(peer.identityOrNull()!!.publicKey, verified = false)
         metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value, PEER))
         val repository = repository()
         observe(repository)

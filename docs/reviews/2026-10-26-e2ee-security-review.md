@@ -1,5 +1,10 @@
 # Security & Architecture Review — End-to-End Encryption (E2EE)
 
+> **2026-11-05 policy update:** The verify-before-send follow-up described below is historical.
+> Direct chats now permit an encrypted first send to a pinned but unverified key, with optional
+> comparison; changes and reported mismatches still block sending. This adds a first-contact
+> substitution risk. See [ADR 0048](../adr/0048-e2ee-messaging.md) for the current policy.
+>
 > **2026-10-31 correction:** This is a historical review snapshot, not a current security sign-off.
 > The table below incorrectly says that TOFU prevents a server from substituting a key. It does
 > **not** prevent substitution on first contact; confidentiality and account identity there depend

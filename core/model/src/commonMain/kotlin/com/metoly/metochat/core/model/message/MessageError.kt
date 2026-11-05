@@ -79,7 +79,7 @@ public sealed interface MessageError {
     @Serializable
     public data object Unknown : MessageError
 
-    /** E2EE: sending is blocked until the current peer key is independently verified. */
+    /** E2EE: no usable pin, a changed key, or an explicitly rejected safety number blocks sending. */
     @Serializable
     public data object VerificationRequired : MessageError
 

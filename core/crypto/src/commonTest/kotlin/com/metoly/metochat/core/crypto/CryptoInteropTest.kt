@@ -311,7 +311,7 @@ public class CryptoInteropTest {
     }
 
     @Test
-    public fun trustDefaultsToUnknownAndFollowsTheUsersVerification() = runTest {
+    public fun trustDefaultsToUnknownAndPersistsTheUsersExplicitMismatch() = runTest {
         val platform = device()
         val fingerprint = DeviceFingerprint(
             userId = UserId("user1"),
@@ -325,7 +325,7 @@ public class CryptoInteropTest {
         assertEquals(TrustDecision.Trusted, platform.trustDevice(fingerprint))
 
         platform.setDeviceTrusted(fingerprint, trusted = false)
-        assertEquals(TrustDecision.Unknown, platform.trustDevice(fingerprint))
+        assertEquals(TrustDecision.Untrusted, platform.trustDevice(fingerprint))
     }
 
     @Test
@@ -389,11 +389,61 @@ public class CryptoInteropTest {
         failRevocation = true
         assertFailsWith<IllegalStateException> { crypto.setDeviceTrusted(fingerprint, trusted = false) }
         assertEquals(TrustDecision.Untrusted, crypto.trustDevice(fingerprint))
-        // After recovery the rejection can be persisted; no longer depend on the in-memory guard.
+        // After recovery the rejection is persisted; a restart cannot downgrade it to TOFU.
         failRevocation = false
         crypto.setDeviceTrusted(fingerprint, trusted = false)
-        assertEquals(TrustDecision.Unknown, crypto.trustDevice(fingerprint))
-        assertEquals(TrustDecision.Unknown, CryptoPlatform(delegate).also { it.ensureIdentity() }.trustDevice(fingerprint))
+        assertEquals(TrustDecision.Untrusted, crypto.trustDevice(fingerprint))
+        assertEquals(TrustDecision.Untrusted, CryptoPlatform(delegate).also { it.ensureIdentity() }.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun anUnverifiedFirstKeyCanBeRejectedWithoutRejectingAnotherAccount() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val crypto = CryptoPlatform(store).also { it.ensureIdentity() }
+        val peer = device()
+        val number = crypto.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!
+        val rejected = DeviceFingerprint(UserId("alice"), "", number)
+        val anotherAccount = rejected.copy(userId = UserId("bob"))
+
+        assertEquals(TrustDecision.Unknown, crypto.trustDevice(rejected))
+        crypto.setDeviceTrusted(rejected, trusted = false)
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        assertEquals(TrustDecision.Untrusted, restarted.trustDevice(rejected))
+        assertEquals(TrustDecision.Unknown, restarted.trustDevice(anotherAccount))
+        restarted.setDeviceTrusted(rejected, trusted = true)
+        assertEquals(TrustDecision.Trusted, CryptoPlatform(store).also { it.ensureIdentity() }.trustDevice(rejected))
+    }
+
+    @Test
+    public fun importingAnIdentityLoadsItsPersistedMismatchBeforeAnySend() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val original = CryptoPlatform(store).also { it.ensureIdentity() }
+        val peer = device()
+        val fingerprint = DeviceFingerprint(
+            UserId("peer"), "", original.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!,
+        )
+        original.setDeviceTrusted(fingerprint, trusted = false)
+        val bundle = original.exportKeyBundle()
+
+        // Import on a fresh platform does not call ensureIdentity first. The trust state must
+        // still be read, otherwise the rejected key would look like a new first-contact key.
+        val imported = CryptoPlatform(store)
+        imported.importKeyBundle(bundle)
+        assertEquals(TrustDecision.Untrusted, imported.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun malformedTrustRecordsMustNotBecomeFirstUsePermission() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val crypto = CryptoPlatform(store).also { it.ensureIdentity() }
+        val number = crypto.safetyNumberOf(device().identityOrNull()!!.publicKey)!!
+        store.write("e2ee_trusted_devices", "damaged trust records")
+
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        val fingerprint = DeviceFingerprint(UserId("peer"), "", number)
+        assertEquals(TrustDecision.Untrusted, restarted.trustDevice(fingerprint))
+        restarted.setDeviceTrusted(fingerprint, trusted = true)
+        assertEquals(TrustDecision.Trusted, restarted.trustDevice(fingerprint))
     }
 
     @Test

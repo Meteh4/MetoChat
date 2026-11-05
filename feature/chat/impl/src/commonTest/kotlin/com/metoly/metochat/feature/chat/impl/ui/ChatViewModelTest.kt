@@ -2215,7 +2215,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun firstEncryptedSendOpensVerificationAndDoesNotQueueUntilTheNumberIsCompared() = runTest(dispatcher) {
+    fun firstEncryptedSendDoesNotRequireQrButOptionalComparisonStillWorks() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val peerKey = CryptoPlatform().ensureIdentity().publicKey
         val keys = FakeChatDeviceKeys(pinnedKey = peerKey)
@@ -2224,25 +2224,49 @@ class ChatViewModelTest {
         messages.timeline.emit(timeline())
         advanceUntilIdle()
         assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
 
-        viewModel.onAction(ChatAction.SendMessage("Keep this draft"))
+        viewModel.onAction(ChatAction.SendMessage("First encrypted message"))
         advanceUntilIdle()
-        assertTrue(messages.sent.isEmpty())
-        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+        assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("First encrypted message")), messages.sent)
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true, "sending is not identity verification")
 
+        viewModel.onAction(ChatAction.OpenSecurityDialog) // The user opts to compare later.
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
         val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
         viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isMismatch == true)
-        assertTrue(messages.sent.isEmpty())
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        viewModel.onAction(ChatAction.DismissSecurityDialog)
+        viewModel.onAction(ChatAction.SendMessage("not after a reported mismatch"))
+        advanceUntilIdle()
+        assertEquals(1, messages.sent.size)
 
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
         viewModel.onAction(ChatAction.VerifySafetyNumber(number))
         advanceUntilIdle()
         assertTrue(viewModel.state.value.security?.isVerified == true)
-        assertTrue(messages.sent.isEmpty(), "verification never auto-sends the unverified draft")
-        viewModel.onAction(ChatAction.SendMessage("Keep this draft"))
+        assertEquals(1, messages.sent.size, "comparison never releases an old or blocked draft")
+        viewModel.onAction(ChatAction.SendMessage("After comparison"))
         advanceUntilIdle()
-        assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("Keep this draft")), messages.sent)
+        assertEquals(2, messages.sent.size)
+    }
+
+    @Test
+    fun missingFirstKeyDoesNotOpenMandatoryVerificationOrSend() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys())
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.security)
+
+        viewModel.onAction(ChatAction.SendMessage("wait for an encryption key"))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
     }
 
     @Test
@@ -2262,6 +2286,8 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertFalse(viewModel.state.value.security?.isVerified == true)
         assertTrue(viewModel.state.value.security?.isMismatch == true)
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        viewModel.onAction(ChatAction.DismissSecurityDialog)
         viewModel.onAction(ChatAction.SendMessage("do not send"))
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())

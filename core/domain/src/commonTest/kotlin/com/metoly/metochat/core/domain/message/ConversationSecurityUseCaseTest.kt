@@ -32,14 +32,19 @@ class ConversationSecurityUseCaseTest {
         val state = assertNotNull(security.stateOf(CHAT, PEER))
         val numberOnPeersScreen = peer.safetyNumberOf(myKey)!!
         assertFalse(state.isVerified)
+        assertFalse(state.isRejected)
+        assertTrue(state.isPeerIdentified)
         assertNotEquals(numberOnPeersScreen, state.safetyNumber)
         assertEquals(
             TrustDecision.Untrusted,
             VerifySafetyNumberUseCase(mine).verify(security.fingerprintOf(CHAT, PEER)!!, numberOnPeersScreen),
         )
+        assertTrue(security.reportMismatch(CHAT, PEER))
+        assertTrue(security.stateOf(CHAT, PEER)!!.isRejected)
+        assertFalse(security.stateOf(CHAT, PEER)!!.isVerified)
 
-        // Until Alice and Bob compare independently, Alice seals for the server-supplied key.
-        // This is the *remaining* TOFU risk, not a security property the client can promise away.
+        // The raw primitive can seal to the server-supplied key. An unreported first-contact
+        // substitution therefore exposes early messages; the send gate blocks after this report.
         val sealed = mine.encryptSession(maliciousDirectoryKey, "first message".encodeToByteArray())
         assertEquals("first message", impostor.decryptSession(sealed, listOf(myKey)).decodeToString())
     }
@@ -105,6 +110,7 @@ class ConversationSecurityUseCaseTest {
 
         keys.account = UserId("not-the-pinned-peer")
         assertFalse(security.stateOf(CHAT, PEER)!!.isVerified)
+        assertFalse(security.stateOf(CHAT, PEER)!!.isPeerIdentified)
         assertEquals(null, security.fingerprintOf(CHAT, PEER))
         keys.candidate = device().identityOrNull()!!.publicKey
         assertFalse(security.acceptKeyChange(CHAT, PEER,

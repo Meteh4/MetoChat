@@ -635,7 +635,7 @@
     <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
     <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
-    <string name="chat_error_verification_required">Verify this chat\'s safety number with the other person before sending. Nothing was sent.</string>
+    <string name="chat_error_verification_required">The encryption key is missing, changed or rejected. Check this chat\'s security details before retrying; a changed or mismatched key must be verified.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
     <string name="chat_error_key_untrusted">The sender key does not match this chat\'s saved key, or the key is unavailable.</string>
@@ -643,11 +643,12 @@
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Encrypted, identity not verified</string>
     <string name="chat_e2ee_unverified_label">Unverified</string>
+    <string name="chat_e2ee_optional_verify">Encrypted · Identity unverified · Compare codes (optional)</string>
     <!-- E2EE safety number verification (ADR 0048) -->
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
-    <string name="chat_e2ee_verify_hint">The first key came from the server and is unverified. Compare this full number with the other person in person or on a separately trusted call before sharing sensitive information.</string>
+    <string name="chat_e2ee_verify_hint">Messages use the first key provided for this person, but their identity is unverified. You can send without comparing codes. For stronger assurance, compare this full number in person or on a separately trusted call. A substituted first key could expose messages.</string>
     <string name="chat_e2ee_verify_hint_verified">You verified this safety number before. To check it again, compare the full number with the other person\'s screen in person or on a separately trusted call.</string>
-    <string name="chat_e2ee_verify_mismatch">The numbers did not match, or the key changed again. Sending is blocked until you verify the current numbers independently.</string>
+    <string name="chat_e2ee_verify_mismatch">The numbers did not match, the key changed, or its trust record is unavailable. Sending is blocked until you compare the current numbers independently.</string>
     <string name="chat_e2ee_verify_report_mismatch">Numbers don\'t match</string>
     <string name="chat_e2ee_verify_enter_number">Enter the safety number</string>
     <string name="chat_e2ee_verify_number_caption">Safety number</string>

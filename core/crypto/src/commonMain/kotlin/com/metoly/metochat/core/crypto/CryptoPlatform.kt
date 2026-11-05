@@ -93,9 +93,13 @@ public class CryptoPlatform(
     @Volatile
     private var trustedFingerprints: Set<String> = emptySet()
 
-    /** A failed persistence of an explicit mismatch must still block sends in this process. */
+    /** Explicit mismatches persist alongside verified keys; a failed write still blocks this process. */
     @Volatile
     private var rejectedFingerprints: Set<String> = emptySet()
+
+    /** A damaged trust record must never turn a previously rejected key into a first-contact key. */
+    @Volatile
+    private var trustStoreHealthy: Boolean = false
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -119,19 +123,24 @@ public class CryptoPlatform(
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), fresh))
         }
 
-        // An unreadable trust list is *not* an error: trust is user state, and a damaged value must
-        // degrade to "nothing verified yet" rather than to "everything trusted".
-        trustedFingerprints = keyStore.read(TRUSTED_KEY)
-            ?.let { value -> runCatching { json.decodeFromString(TRUSTED_LIST, value) }.getOrNull() }
-            .orEmpty()
-            // Previous versions stored only the number, without the peer's identity. We cannot
-            // prove which account it was verified for; fail closed and ask for comparison again.
-            .filter { it.startsWith(TRUST_RECORD_PREFIX) }
-            .toSet()
-        rejectedFingerprints = emptySet()
-
+        loadTrustRecords()
         cachedIdentity = identity
         identity
+    }
+
+    /** Load trust on both normal sign-in and key import, never treating a damaged record as TOFU. */
+    private suspend fun loadTrustRecords() {
+        // An unreadable trust list may contain an explicit rejection. Keep the identity readable,
+        // but block sends until a comparison repairs the record.
+        val rawTrust = keyStore.read(TRUSTED_KEY)
+        val records = rawTrust?.let { value -> runCatching { json.decodeFromString(TRUSTED_LIST, value) }.getOrNull() }
+        trustStoreHealthy = rawTrust == null || records != null
+        // Unscoped old numbers are not verification; a malformed store must not look like TOFU.
+        trustedFingerprints = records.orEmpty().filter { it.startsWith(TRUST_RECORD_PREFIX) }.toSet()
+        rejectedFingerprints = records.orEmpty()
+            .filter { it.startsWith(REJECTED_RECORD_PREFIX + TRUST_RECORD_PREFIX) }
+            .map { it.removePrefix(REJECTED_RECORD_PREFIX) }
+            .toSet()
     }
 
     /**
@@ -143,6 +152,7 @@ public class CryptoPlatform(
             cachedIdentity = null
             trustedFingerprints = emptySet()
             rejectedFingerprints = emptySet()
+            trustStoreHealthy = false
             keyStore.delete(IDENTITY_KEY)
             keyStore.delete(TRUSTED_KEY)
         }
@@ -299,31 +309,35 @@ public class CryptoPlatform(
 
     /**
      * [TrustDecision.Trusted] only for the peer account and safety number the user compared;
-     * [TrustDecision.Unknown] for first contact and other accounts. Even this device's own key id
-     * is not proof of another person's identity. Unscoped records from older clients are ignored.
+     * [TrustDecision.Unknown] for a first contact or another account; [TrustDecision.Untrusted]
+     * for an explicit rejection or unreadable trust store. Even this device's own key id is not
+     * proof of another person's identity. Unscoped records from older clients are ignored.
      */
     public fun trustDevice(deviceFingerprint: DeviceFingerprint): TrustDecision = when {
         deviceFingerprint.fingerprint.isBlank() -> TrustDecision.Untrusted
         deviceFingerprint.userId.value.isBlank() -> TrustDecision.Unknown
+        !trustStoreHealthy -> TrustDecision.Untrusted
         verificationRecord(deviceFingerprint) in rejectedFingerprints -> TrustDecision.Untrusted
         verificationRecord(deviceFingerprint) in trustedFingerprints -> TrustDecision.Trusted
         else -> TrustDecision.Unknown
     }
 
-    /** Records (or clears) the user's verification of this peer and this safety number. */
+    /** Verifies a peer key, or durably blocks a key whose safety number was rejected. */
     public suspend fun setDeviceTrusted(deviceFingerprint: DeviceFingerprint, trusted: Boolean) {
         if (deviceFingerprint.fingerprint.isBlank() || deviceFingerprint.userId.value.isBlank()) return
         identityMutex.withLock {
             val record = verificationRecord(deviceFingerprint)
-            // Stop using a disproved key immediately, even when durable storage subsequently
-            // fails. Persistence failure is surfaced; the UI must ask the user to resolve it.
+            // Stop using a disproved key even if storage fails; a successful write persists the
+            // refusal across restarts. One atomic record stores both decisions, never a partial
+            // revoke that could turn an explicit mismatch into an acceptable first-use pin.
             if (!trusted) rejectedFingerprints = rejectedFingerprints + record
-            val updated = if (trusted) trustedFingerprints + record else trustedFingerprints - record
-            keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, updated.toList()))
-            trustedFingerprints = updated
-            // A successful durable revocation no longer needs the process-only refusal. Keep it
-            // only when the write failed, so that a transient storage error still blocks sends.
-            rejectedFingerprints = rejectedFingerprints - record
+            val updatedTrusted = if (trusted) trustedFingerprints + record else trustedFingerprints - record
+            val updatedRejected = if (trusted) rejectedFingerprints - record else rejectedFingerprints + record
+            val records = updatedTrusted + updatedRejected.map { REJECTED_RECORD_PREFIX + it }
+            keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, records.toList()))
+            trustedFingerprints = updatedTrusted
+            rejectedFingerprints = updatedRejected
+            trustStoreHealthy = true
         }
     }
 
@@ -419,6 +433,7 @@ public class CryptoPlatform(
             createdAt = decoded.createdAt,
         )
         identityMutex.withLock {
+            loadTrustRecords()
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), identity))
             cachedIdentity = identity
         }
@@ -652,6 +667,7 @@ public class CryptoPlatform(
         const val IDENTITY_KEY = "e2ee_identity"
         const val TRUSTED_KEY = "e2ee_trusted_devices"
         const val TRUST_RECORD_PREFIX = "v2:"
+        const val REJECTED_RECORD_PREFIX = "rejected:"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"
         const val BACKUP_INFO = "MetoChat E2EE v1 key backup"
         const val SELF_INFO = "MetoChat E2EE v1 self copy"

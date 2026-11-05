@@ -100,8 +100,10 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
  *   one, which is what makes reading it out to each other mean something.
  * @property isVerified the user compared the numbers and the peer's device is no longer merely
  *   trusted on first use.
- * @property isDialogVisible the comparison dialog is open.
- * @property isMismatch what the user entered was not this chat's number.
+ * @property isRejected the user reported this number as a mismatch; sending stays blocked.
+ * @property isPeerIdentified the account shown in the chat still matches the pinned peer account.
+ * @property isDialogVisible the optional comparison dialog is open.
+ * @property isMismatch a reported number mismatch or an unreadable/rejected trust record.
  * @property isKeyChangeMismatch the new number did not match, or the candidate changed again.
  * @property canScanSafetyNumber this platform can read the other phone's code with the camera, so
  *   the dialog offers to scan instead of asking for thirty-two characters typed by hand.
@@ -115,6 +117,8 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 internal data class ChatSecurityUi(
     val safetyNumber: String,
     val isVerified: Boolean = false,
+    val isRejected: Boolean = false,
+    val isPeerIdentified: Boolean = false,
     val isDialogVisible: Boolean = false,
     val isMismatch: Boolean = false,
     val isKeyChangeMismatch: Boolean = false,

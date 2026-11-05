@@ -223,7 +223,7 @@ class E2eeKeyManagerTest {
     }
 
     @Test
-    fun sendingRequiresAnAccountBoundComparisonAndSurvivesRestart() = runTest {
+    fun sendingUsesTheFirstAccountBoundPinButBlocksRejectionsAndRotationsAcrossRestarts() = runTest {
         val store = InMemoryCryptoKeyStore()
         val firstCrypto = CryptoPlatform(store)
         val peer = CryptoPlatform().also { it.ensureIdentity() }
@@ -234,25 +234,38 @@ class E2eeKeyManagerTest {
         first.designate(ConversationId(CHAT), PEER)
         assertEquals(peerKey, first.peerKeyForVerification(ConversationId(CHAT)))
         assertEquals(PEER, metadata.get(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CHAT))
-        assertFalse(first.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertTrue(first.canSendToPinnedKey(ConversationId(CHAT), peerKey), "first TOFU key can encrypt")
+        assertTrue(first.matchesPinnedDirectoryKey(ConversationId(CHAT), peerKey))
 
         val number = firstCrypto.safetyNumberOf(peerKey)!!
         firstCrypto.setDeviceTrusted(DeviceFingerprint(UserId(SOMEONE_ELSE), "", number), trusted = true)
-        assertFalse(first.isVerifiedForSend(ConversationId(CHAT), peerKey), "a different account is not the peer")
+        assertTrue(first.canSendToPinnedKey(ConversationId(CHAT), peerKey), "another account cannot verify this peer")
         firstCrypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = true)
-        assertTrue(first.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertTrue(first.canSendToPinnedKey(ConversationId(CHAT), peerKey))
 
         val restartedCrypto = CryptoPlatform(store).also { it.ensureIdentity() }
         val restarted = E2eeKeyManager(restartedCrypto, deviceKeys, conversations::get, metadata,
             FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
-        assertTrue(restarted.isVerifiedForSend(ConversationId(CHAT), peerKey))
-        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), "another key"))
+        assertTrue(restarted.canSendToPinnedKey(ConversationId(CHAT), peerKey))
+        assertFalse(restarted.canSendToPinnedKey(ConversationId(CHAT), "another key"))
 
         val replacement = CryptoPlatform().ensureIdentity().publicKey
         deviceKeys.peerKeys.value = mapOf(PEER to replacement)
         assertEquals(replacement, restarted.refreshPeerKey(ConversationId(CHAT)))
-        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), peerKey))
-        assertFalse(restarted.isVerifiedForSend(ConversationId(CHAT), replacement))
+        assertFalse(restarted.canSendToPinnedKey(ConversationId(CHAT), peerKey))
+        assertFalse(restarted.canSendToPinnedKey(ConversationId(CHAT), replacement))
+
+        // Even if the directory returns to the old key, an explicit number mismatch remains
+        // blocked after reopening the app; a successful independent comparison clears it.
+        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
+        assertNull(restarted.refreshPeerKey(ConversationId(CHAT)))
+        restartedCrypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = false)
+        val reopenedCrypto = CryptoPlatform(store).also { it.ensureIdentity() }
+        val reopened = E2eeKeyManager(reopenedCrypto, deviceKeys, conversations::get, metadata,
+            FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
+        assertFalse(reopened.canSendToPinnedKey(ConversationId(CHAT), peerKey))
+        reopenedCrypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = true)
+        assertTrue(reopened.matchesPinnedDirectoryKey(ConversationId(CHAT), peerKey))
     }
 
     @Test
@@ -280,12 +293,12 @@ class E2eeKeyManagerTest {
         manager.designate(ConversationId(CHAT), PEER)
         assertEquals(peerKey, manager.peerKeyForVerification(ConversationId(CHAT)))
         crypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", crypto.safetyNumberOf(peerKey)!!), true)
-        assertTrue(manager.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertTrue(manager.canSendToPinnedKey(ConversationId(CHAT), peerKey))
 
         conversations.store(id = CHAT, activityMicros = 0)
         conversations.rows.value = conversations.rows.value.mapValues { (_, row) -> row.copy(peerId = SOMEONE_ELSE) }
         assertNull(manager.peerIdOf(ConversationId(CHAT)))
-        assertFalse(manager.isVerifiedForSend(ConversationId(CHAT), peerKey))
+        assertFalse(manager.canSendToPinnedKey(ConversationId(CHAT), peerKey))
     }
 
     private companion object {

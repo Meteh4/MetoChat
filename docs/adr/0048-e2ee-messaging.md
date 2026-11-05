@@ -1,10 +1,10 @@
 # ADR 0048: End-to-End Encrypted Messaging
 
-- **Status:** Accepted (first-contact hardening pending build/test validation; security sign-off pending)
-- **Date:** 2026-10-25, revised 2026-10-31 (first-contact trust boundary)
+- **Status:** Accepted (optional first-contact verification; build/device validation and security sign-off pending)
+- **Date:** 2026-10-25, revised 2026-11-05 (TOFU first-send policy)
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
-- **Pre-release only:** [ADR 0058](0058-protocol-first-automatic-e2ee.md) proposes a clean pre-release replacement after an interoperable reviewed protocol passes its gates. `verify_before_send` and the dual-path implementation below describe current development behavior, **not** a requirement to preserve plaintext conversations at first public release. All user-generated chat content must be E2EE at launch; no production legacy groups are assumed. Development-data cleanup requires separate authorization.
+- **Pre-release only:** the dual-path legacy history described below is for development data, not a requirement to preserve plaintext conversations at first public release. New direct chats never fall back to plaintext. All user-generated chat content must be E2EE at launch; development-data cleanup requires separate authorization.
 
 ---
 
@@ -19,8 +19,8 @@ push triggers) remains server-visible by design.
 
 Initial pre-release implementation shape: **separate architecture** (task statement), changing
 **Storage + RPC schema** with a dual-path development transition — new direct conversations are
-E2EE-only, while existing plaintext test conversations can still work today. ADR 0058 supersedes
-that retention policy for the **first public release**: no plaintext user chat is permitted then.
+E2EE-only, while existing plaintext test conversations can still be read today. The **first
+public release** must not permit plaintext user chat.
 
 ---
 
@@ -116,10 +116,13 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   the first peer public key from the server directory and pins it in conversation metadata without
   an independent identity proof. A malicious or compromised directory can return its own key
   *before* that pin exists; pinning alone cannot retroactively validate it. **Product policy is
-  verify before send:** the first directory key is fetched for display, but no direct E2EE text,
-  poll/ballot, edit, voice note, file upload or outbox retry is sent until the user compares its
-  complete safety number independently and stores trust for this account/key pair. A detected
-  rotation, an explicit mismatch or a missing directory answer blocks subsequent sends again.
+  encrypted first send with TOFU:** an account-bound first pin may seal and send direct E2EE text,
+  polls/ballots, edits, voice notes and files without a QR scan. It stays visibly *unverified*;
+  optional independent comparison upgrades identity assurance. Before any media upload and every
+  encrypted RPC/retry, the directory must still publish exactly the pinned key. A missing key,
+  account conflict, detected rotation, reported mismatch or damaged trust record blocks sends;
+  a changed key is never adopted automatically. An explicit mismatch is saved alongside verified
+  records for this peer/number, so it remains blocked after restart if persistence succeeds.
   Incoming **peer** ciphertext requires a pin and a locally resolved peer account; a self-copy
   requires this device's authenticated sender key. AEAD authenticates a message *to its header
   key*, not the human/account behind a directory response. The user must compare with the actual
@@ -141,13 +144,12 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   kind of local re-invention R-COMP-55 now forbids.
 - **Chat encryption indicator:** the top bar shows a lock when the chat is end-to-end encrypted;
   a visible *Unverified* label and the lock's colour distinguish a server-supplied first key from a
-  compared one. The Send action opens the safety-number dialog instead of clearing the composer or
-  uploading media while verification is missing; a separate send is required after verification.
-  The verification dialog explains the first-contact limit. There is no persistent plaintext
-  notice above the composer, so it does not cover messages. This is a presentation
-  decision, not a change to encryption: legacy direct chats and groups without an enabled
-  encrypted epoch can still be read by the server, and the absence of a lock is not an explicit
-  warning about that risk.
+  compared one. A small, non-modal action above the composer offers optional code comparison; a
+  first send does not open the QR dialog. Missing keys keep the draft; reported mismatches and
+  changed keys block sending until independently resolved. The dialog explains the first-contact
+  limit and can also be opened from the chat menu. This is not a change to encryption: legacy
+  direct chats and groups without an encrypted epoch may still be server-readable, and the
+  absence of a lock is not an explicit warning about that risk.
 - **The number is also a code, and can be scanned.** Thirty-two characters typed by hand are the
   very transcription the number exists to make unnecessary (2026-10-26 review, F-19), so the dialog
   draws the number as a QR code (`MetoQrCode`, shared with the invite screen) for the other phone
@@ -170,19 +172,19 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   with another directory response). On success it re-pins, revokes the previous verification,
   records the new pair as verified for this peer, drops the opened-message cache and re-renders the
   timeline. A changed key is never trusted on the server's word alone; the *first* pin remains TOFU.
-- One device per user is assumed: a message sealed for a peer's newest device key is not readable
-  on that user's other devices. Multi-device fan-out is a follow-up (§4).
+- Explicitly linked installations can share the account identity and decrypt its encrypted
+  history (ADR 0052); the account's pin and its verification still apply to the peer key.
 
-**Residual first-contact risk and release boundary.** The selected direct-chat policy is
-**verify before send**, including the first encrypted message and every detected key rotation.
-An unverified first directory answer may still be malicious: its number differs from the genuine
-peer's screen, so only a genuine independent comparison can rule it out. Users could be deceived
-into comparing against a code controlled by the attacker, or a directory may deny access to a key;
-this is not a server-independent key-transparency protocol. Receiving unverified ciphertext is
-possible but never authorises a reply. A reported mismatch removes previous trust for a resolved
-peer/key pair when persistent storage succeeds; a failed write or conflicting account has only
-current-process UI protection and is an explicit release risk (§4). Group E2EE has a separate
-first-contact limit (ADR 0057) and is not fixed by the direct-chat gate.
+**Residual first-contact risk and release boundary.** The selected direct-chat policy permits
+**an encrypted first message to an unverified directory key**. A malicious directory can substitute
+that first key and read every message sealed to it *before* anyone compares the number; a later
+comparison cannot undo disclosure. Only an independent comparison with the real peer can rule out
+this attack. A later key change, explicit mismatch or missing directory key blocks new sends; no
+plaintext fallback or automatic key acceptance is allowed. A successful mismatch write persists
+across restarts; a failed key-store write blocks only the running process. A conflicting account
+blocks while it remains conflicting, but cannot durably revoke trust for an unidentified account
+(§4). These limits are not a server-independent key-transparency protocol. Group E2EE has its own
+first-contact limit (ADR 0057), which this direct-chat policy does not change.
 AppSec and an independent cryptography reviewer must approve the threat model, implementation and
 real-device behavior before any claim of external security sign-off. This work has not had that
 review, and JVM/device tests remain to be executed on an equipped machine (§4.1).
@@ -192,15 +194,16 @@ review, and JVM/device tests remain to be executed on an equipped machine (§4.1
 1. On sign-in, `E2eeKeyManager` creates/loads the identity and publishes its public key
    (`publish_device_key`).
 2. **New direct chat** (`createDirectConversation`): the chat is *designated* E2EE, then the peer's
-   key is fetched for the verification screen (`get_peer_device_key`, limited to participants) and
-   pinned as `e2ee_peer_key:<conversationId>`, together with its account id. A failed fetch leaves
-   `e2ee_pending:<conversationId>` behind; a send fails visibly rather than waiting to send when
-   a directory answer eventually appears. The user must open the safety number, compare it on a
-   separate channel and explicitly send again after successful verification.
-3. **Send**: a direct E2EE send first checks account-bound verification locally *before* preparing
-   or uploading media. Immediately before any upload and each encrypted RPC/retry it checks the
-   current directory answer against the verified pin; a changed or unavailable key blocks the send
-   and keeps a new candidate separate. A failed draft requires an explicit retry after comparison.
+   key is fetched (`get_peer_device_key`, limited to participants) and pinned as
+   `e2ee_peer_key:<conversationId>` with its account id. A failed fetch leaves
+   `e2ee_pending:<conversationId>` behind. The first send tries to obtain the key once; if none is
+   available, it fails visibly rather than leaving a draft that sends later without another tap.
+   Once pinned, an independent safety-number comparison is optional for first contact.
+3. **Send**: a direct E2EE send checks a current account-bound pin before preparing or uploading
+   media. An unverified *first* key is allowed unless explicitly rejected. Immediately before any
+   upload and each encrypted RPC/retry it checks the directory against that pin; a changed or
+   unavailable key blocks the send and leaves a new candidate separate. Failed drafts require an
+   explicit retry after a missing key is published or a changed/rejected key is compared.
    `stateFor(conversation)` then determines the sealing path. If E2EE, the whole
    content — text, caption, location, sticker, and the files' keys — is sealed into one envelope
    (`SealedContent`, `encryptSession`) and stored with `send_encrypted_message`; an in-memory sealed
@@ -508,8 +511,10 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
 
 ## 4. Open items
 
-- **First-contact policy and independent review (F07):** Product chose *verify before send* for
-  direct chats. Local guards and negative/restart tests cover the first key, pending rotations,
+- **First-contact policy and independent review (F07):** Product chose *encrypted first send
+  with an unverified TOFU key* for direct chats; QR/number comparison remains optional for first
+  contact and required after changes or reported mismatches. Local guards and negative/restart
+  tests cover the first key, pending rotations,
   outbox idempotency and direct-row attribution; this is **not** independent security sign-off.
   Run the cross-platform suites and two-device tests (§4.1), review the UI/copy/accessibility and
   obtain an external AppSec/cryptography assessment before stronger identity/confidentiality
@@ -519,25 +524,28 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   opening a plaintext composer; the current process also remembers the designation on write
   failure. If the server created the row but local persistence failed, a later process can lose
   that session-only marker and treat a subsequently listed chat as legacy plaintext. Before a
-  release claiming all new direct chats are verify-before-send, give the designation a durable
+  release claiming all new direct chats are always encrypted, give the designation a durable
   fail-closed source (or remove the legacy plaintext fallback), then test crash/restart and
   recovery from local storage failures. No in-memory guard establishes a post-restart guarantee.
-- **Trust revocation edge cases:** if local key-store writes fail, the mismatch remains blocked
-  only for this process. If a server row conflicts with the locally pinned peer account,
-  `reportMismatch` cannot identify which account's record to revoke; the UI blocks the current
-  process, but an earlier record could be reused after a restart if the conflict disappears.
-  Durable fail-closed revocation for both cases is required before a strong cross-restart claim.
+- **Trust revocation edge cases:** a successfully stored mismatch remains blocked across restarts.
+  If a local key-store write fails, the refusal survives only this process; if the process then
+  restarts, an earlier persisted trust record could be reused. If a server row conflicts with the
+  locally pinned peer account, `reportMismatch` cannot know which account's record to revoke: sends
+  fail while the conflict remains, but an earlier record could be reused if it later disappears.
+  Durable fail-closed handling for these two failures remains necessary before an unconditional
+  cross-restart claim.
 - **Authenticated row attribution beyond direct chat:** direct E2EE checks the server row's claimed
   `sender_id` against local participants and the cryptographic self/peer role. Older group flows
   use their separate epoch signatures (ADR 0057). The server-authored metadata is not a proof of
-  real-world identity; the first-key comparison remains necessary.
+  real-world identity; an independent first-key comparison is still needed to authenticate the
+  peer, even though it is optional before sending.
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
 - **Multi-device E2EE**: the current accepted direction is ADR 0052 (explicit QR linking that transfers the shared account identity inside a ciphertext-only relay). Linked installations can decrypt the account's encrypted history; revoking a login session cannot erase an identity-key copy already transferred. The independent-key/fan-out proposal in ADR 0051 is superseded, and key-backup restore remains distinct from device linking.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: group epoch keys/signatures use the separate design in ADR 0057. The direct-chat
-  *verify-before-send* gate in this ADR is not a claim that group membership or sender identity has
+  *TOFU first-send* gate in this ADR is not a claim that group membership or sender identity has
   the same out-of-band verification policy; audit group downgrade and member verification on their
   own terms.
 - **Full-history encrypted search**: the current device search covers the opened timeline only

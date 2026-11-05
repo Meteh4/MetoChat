@@ -36,14 +36,15 @@ import kotlinx.coroutines.sync.withLock
  * Two rules decide whether a conversation is encrypted:
  *
  * - **A conversation is E2EE when its peer key is pinned** — a metadata row
- *   `e2ee_peer_key:<conversationId>` holding the peer's Base64 device key. Everything else is a
- *   unverified legacy conversation. Historical plaintext can still be read, but the message
- *   repository refuses new content until the direct-chat key has been designated and verified.
+ *   `e2ee_peer_key:<conversationId>` holding the peer's Base64 device key. A missing pin may
+ *   instead mean a pending E2EE designation; other chats can have historical plaintext. New
+ *   content requires a pinned, current direct-chat key. First contact uses a TOFU pin;
+ *   comparing the safety number later upgrades identity assurance without interrupting sending.
  * - **New direct conversations are designated E2EE at creation.** Creation happens online, so the
  *   peer key is usually pinned right away; when that fails (offline, peer key not published yet)
- *   a `e2ee_pending:<conversationId>` marker stays behind. The user must obtain a safety number
- *   and compare it independently before sending; a failed send is never retried automatically
- *   after verification. A designated conversation never falls back to plaintext.
+ *   a `e2ee_pending:<conversationId>` marker stays behind. Sending waits for a pinned key and
+ *   fails visibly if the peer has not published one; QR comparison is optional for the first
+ *   key, but mandatory after an explicit mismatch or a detected key change. Never plaintext.
  *
  * A legacy conversation is never converted: [activate] refuses one that already has messages
  * unless the caller has proof it is encrypted (a received ciphertext, `allowWithHistory`), which
@@ -107,9 +108,8 @@ internal class E2eeKeyManager(
      * The state of [conversationId] (ADR 0048):
      *
      * - a pinned peer key means E2EE;
-     * - a designated (pending) conversation tries to pin now for verification. A send with no
-     *   independently verified pin fails visibly; it is never queued to leave automatically when
-     *   the directory becomes reachable or silently downgraded to plaintext;
+     * - a designated (pending) conversation tries to pin now. A send with no pin fails visibly;
+     *   it is never downgraded to plaintext when the directory cannot be reached;
      * - everything else is a legacy plaintext conversation.
      */
     suspend fun stateFor(conversationId: ConversationId): State {
@@ -149,8 +149,8 @@ internal class E2eeKeyManager(
     /**
      * Pins the peer key of [conversationId] on first use (TOFU). The directory may supply a wrong
      * first key, so the resulting chat is not identity-verified until its safety number is compared
-     * out of band. Returns `false` when pinning is not possible yet; network failures are visible
-     * to a verification request, while sending itself remains blocked until a comparison succeeds.
+     * out of band. Returns `false` when pinning is not possible yet; no media or content leaves
+     * the device without a current pin, and a newly detected key is never adopted automatically.
      */
     suspend fun activate(conversationId: ConversationId, allowWithHistory: Boolean): Boolean {
         val userId = owner.userId.value ?: return false
@@ -192,16 +192,16 @@ internal class E2eeKeyManager(
     override suspend fun pinnedPeerKey(conversationId: ConversationId): String? =
         metadata.get(PEER_KEY_PREFIX + conversationId.value)
 
-    /** Fetches a new chat's first pin for out-of-band verification, never for automatic trust. */
+    /** Fetches a new chat's first pin; optional comparison never marks TOFU as verified. */
     override suspend fun peerKeyForVerification(conversationId: ConversationId): String? =
         stateFor(conversationId).peerKey
 
     /**
-     * The account/key pair must have been verified independently and must still be this chat's
-     * pinned peer. Pending rotations, missing identities and unknown peers fail closed. This is
-     * checked before media upload and again immediately before every encrypted RPC/retry.
+     * A first-contact TOFU pin may encrypt without a scan. A rejected number, changed pin,
+     * conflicting account, missing identity or pending rotation may not. The directory is
+     * checked separately before an upload and on every encrypted RPC/retry.
      */
-    internal suspend fun isVerifiedForSend(conversationId: ConversationId, expectedKey: String?): Boolean {
+    internal suspend fun canSendToPinnedKey(conversationId: ConversationId, expectedKey: String?): Boolean {
         val key = expectedKey ?: return false
         if (owner.userId.value == null || pinnedPeerKey(conversationId) != key ||
             pendingPeerKey(conversationId) != null
@@ -209,22 +209,21 @@ internal class E2eeKeyManager(
         val peerId = peerIdOf(conversationId)?.takeIf { it.isNotBlank() && it != owner.userId.value } ?: return false
         val number = crypto.safetyNumberOf(key) ?: return false
         val fingerprint = DeviceFingerprint(UserId(peerId), deviceId = "", fingerprint = number)
-        return crypto.trustDevice(fingerprint) == TrustDecision.Trusted
+        return crypto.trustDevice(fingerprint) != TrustDecision.Untrusted
     }
 
     /**
-     * A send requires a fresh directory answer, not the throttled display refresh. A change is
-     * saved as a pending candidate and blocks sending until independently compared. An unavailable
-     * key also fails closed; a network exception propagates to the caller's error/retry policy.
-     * This check is repeated at each RPC attempt (and before media uploads), since a pin verified
-     * yesterday does not prove which key the peer currently advertises.
+     * A send needs the current directory answer, not the throttled display refresh. A different
+     * key becomes a pending candidate and blocks sending until independently compared. Missing
+     * keys also fail closed; network errors follow the caller's retry policy. Re-check at each
+     * encrypted RPC attempt and before a media upload, even for an unverified first contact.
      */
-    internal suspend fun matchesVerifiedDirectoryKey(conversationId: ConversationId, expectedKey: String?): Boolean {
+    internal suspend fun matchesPinnedDirectoryKey(conversationId: ConversationId, expectedKey: String?): Boolean {
         val key = expectedKey ?: return false
-        if (!isVerifiedForSend(conversationId, key)) return false
+        if (!canSendToPinnedKey(conversationId, key)) return false
         val userId = owner.userId.value ?: return false
         return mutex.withLock {
-            if (!isVerifiedForSend(conversationId, key)) return@withLock false
+            if (!canSendToPinnedKey(conversationId, key)) return@withLock false
             ensureReady(userId)
             val peerId = peerIdOf(conversationId) ?: return@withLock false
             val published = deviceKeys.fetchDeviceKey(peerId) ?: return@withLock false
@@ -233,7 +232,7 @@ internal class E2eeKeyManager(
                 metadata.put(MetadataEntity(CHANGED_PREFIX + conversationId.value, published))
                 return@withLock false
             }
-            isVerifiedForSend(conversationId, key)
+            canSendToPinnedKey(conversationId, key)
         }
     }
 

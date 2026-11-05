@@ -673,7 +673,7 @@ internal class OfflineFirstMessageRepository(
         }
         val peerKey = e2ee.pinnedPeerKey(message.conversationId)
             ?: throw MessagePreparationException(MessageError.VerificationRequired)
-        if (!e2ee.matchesVerifiedDirectoryKey(message.conversationId, peerKey)) {
+        if (!e2ee.matchesPinnedDirectoryKey(message.conversationId, peerKey)) {
             throw MessagePreparationException(MessageError.VerificationRequired)
         }
         val peerKeys = e2ee.peerKeys(message.conversationId)
@@ -702,7 +702,7 @@ internal class OfflineFirstMessageRepository(
         val sealed = suspendRunCatching {
             crypto.encryptSession(peerKey, SealedContent.encode(opened.withEditedText(text), context))
         }.getOrElse { error -> throw MessagePreparationException(MessageError.EncryptionFailed, error) }
-        if (!e2ee.isVerifiedForSend(message.conversationId, peerKey)) {
+        if (!e2ee.canSendToPinnedKey(message.conversationId, peerKey)) {
             throw MessagePreparationException(MessageError.VerificationRequired)
         }
         val updated = remote.editEncryptedMessage(
@@ -887,7 +887,7 @@ internal class OfflineFirstMessageRepository(
         val peer = e2ee.peerIdOf(conversationId) ?: return AppResult.Failure(MessageError.EncryptionFailed)
         val key = e2ee.peerKeys(conversationId).singleOrNull()
             ?: return AppResult.Failure(MessageError.VerificationRequired)
-        if (!e2ee.matchesVerifiedDirectoryKey(conversationId, key)) return AppResult.Failure(MessageError.VerificationRequired)
+        if (!e2ee.matchesPinnedDirectoryKey(conversationId, key)) return AppResult.Failure(MessageError.VerificationRequired)
         val ownKey = crypto.identityOrNull()?.publicKey ?: return AppResult.Failure(MessageError.EncryptionFailed)
         val authorKey = when (message.senderId.value) { viewer -> ownKey; peer -> key; else -> return AppResult.Failure(MessageError.EncryptionFailed) }
         val poll = openEncryptedPoll(message, authorKey, expectedSelfCopy = message.senderId.value == viewer)
@@ -897,7 +897,7 @@ internal class OfflineFirstMessageRepository(
         ) return AppResult.Failure(MessageError.InvalidPoll)
         val ballot = EncryptedPollBallotCodec(crypto).seal(PollBallotContext(conversationId.value, message.id.value, viewer), optionIds, key)
             ?: return AppResult.Failure(MessageError.EncryptionFailed)
-        if (!e2ee.isVerifiedForSend(conversationId, key)) return AppResult.Failure(MessageError.VerificationRequired)
+        if (!e2ee.canSendToPinnedKey(conversationId, key)) return AppResult.Failure(MessageError.VerificationRequired)
         return suspendRunCatching {
             remote.setEncryptedPollBallot(message.id.value, ballot.ciphertext, ballot.nonce, ballot.senderKeyId)
             existingStore(conversationId)?.ballotRefresh?.update { it + 1 }
@@ -1190,15 +1190,19 @@ internal class OfflineFirstMessageRepository(
             fail(store, clientId, MessageError.KeyChangedDuringSend)
             return
         }
-        // This is the authoritative send gate, not a UI-only disabled button. It also covers an
-        // outbox resumed after a restart, retries, forwarded drafts, polls, voice and file uploads.
-        // Fail visibly *before* preparing or uploading any file, and require an explicit retry
-        // after verification rather than sending a queued draft automatically when trust changes.
-        if (e2ee.isEndToEnd(store.conversationId) &&
-            !e2ee.isVerifiedForSend(store.conversationId, e2ee.pinnedPeerKey(store.conversationId))
-        ) {
-            fail(store, clientId, MessageError.VerificationRequired)
-            return
+        // The authoritative gate covers restarts, retries, forwards, polls and every file kind.
+        // A new direct chat may fetch its first key here (TOFU). If the key is absent, changed or
+        // explicitly rejected, stop before even preparing a file. A new key never silently replaces
+        // an old pin; retries stay bound to their original peer and sender identity.
+        if (e2ee.isEndToEnd(store.conversationId)) {
+            if (e2ee.pinnedPeerKey(store.conversationId) == null) {
+                // Try once now; no key must fail visibly, not park a draft to leave later.
+                e2ee.stateFor(store.conversationId)
+            }
+            if (!e2ee.canSendToPinnedKey(store.conversationId, e2ee.pinnedPeerKey(store.conversationId))) {
+                fail(store, clientId, MessageError.VerificationRequired)
+                return
+            }
         }
         val plan = initial.plan ?: prepare(store, clientId, initial.draft) ?: return
         // A direct pin or designation is local and works offline. A fresh group attempt needs a
@@ -1215,8 +1219,8 @@ internal class OfflineFirstMessageRepository(
         }
         val groupSealed = groupMode == GroupSendMode.SealedGroup
         if ((!directSealed && !groupSealed) || (groupSealed && groupSession == null)) {
-            // Without a verified direct designation or an enabled group session, fail before
-            // Storage sees even one plaintext byte. The server does not allow plaintext either.
+            // Without a pinned direct key or an enabled group session, fail before Storage sees
+            // even one plaintext byte. First-use pins need not be identity-verified.
             fail(store, clientId, MessageError.EncryptionFailed)
             return
         }
@@ -1244,7 +1248,7 @@ internal class OfflineFirstMessageRepository(
             }
             if (directSealed && plan.uploads.isNotEmpty()) {
                 network.awaitOnline()
-                if (!e2ee.matchesVerifiedDirectoryKey(store.conversationId, e2ee.pinnedPeerKey(store.conversationId))) {
+                if (!e2ee.matchesPinnedDirectoryKey(store.conversationId, e2ee.pinnedPeerKey(store.conversationId))) {
                     fail(store, clientId, MessageError.VerificationRequired)
                     return
                 }
@@ -1425,8 +1429,8 @@ internal class OfflineFirstMessageRepository(
         store.sendMutex.withLock {
             // Retried inside the lock: later messages wait, so the order survives connection losses.
             val stored = withNetworkRetry {
-                // The recipient and verification are re-read on *each* network retry. No ciphertext
-                // may reach the RPC on the strength of an earlier optimistic/UI check.
+                // The recipient pin and current directory key are re-read on each retry. A TOFU
+                // first pin is allowed; a changed or rejected key never reaches the RPC.
                 // Resolved inside the retry: a conversation created as E2EE pins its peer key
                 // here, and a network failure has to wait for the connection instead of sending
                 // the text in the clear.
@@ -1467,7 +1471,7 @@ internal class OfflineFirstMessageRepository(
                 }
                 if (e2eeState.isE2ee) {
                     val peerKey = e2eeState.peerKey
-                    if (!e2ee.matchesVerifiedDirectoryKey(store.conversationId, peerKey)) {
+                    if (!e2ee.matchesPinnedDirectoryKey(store.conversationId, peerKey)) {
                         fail(store, clientId, MessageError.VerificationRequired)
                         return
                     }

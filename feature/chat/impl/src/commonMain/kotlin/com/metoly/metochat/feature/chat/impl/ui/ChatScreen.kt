@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -139,6 +141,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_optional_verify
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
@@ -562,13 +565,15 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val needsPeerVerification = (state.isEncrypted || state.security != null) && state.peer?.isGroup != true &&
-        state.security?.isVerified != true
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, needsPeerVerification) {
+    val directSecurity = state.security
+    val sendIsBlocked = (state.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
+        (directSecurity == null || directSecurity.isRejected || !directSecurity.isPeerIdentified ||
+            directSecurity.changedSafetyNumber != null || directSecurity.isMismatch || directSecurity.isKeyChangeMismatch)
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, sendIsBlocked) {
         ComposerActions(
             onSend = { text ->
                 onAction(ChatAction.SendMessage(text))
-                !needsPeerVerification
+                !sendIsBlocked
             },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
@@ -816,6 +821,22 @@ internal fun ChatScreen(
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
                             } else if (!state.isUnavailable) {
+                                if (state.isEncrypted && state.peer?.isGroup != true &&
+                                    directSecurity?.let { !it.isVerified && !it.isRejected &&
+                                        it.isPeerIdentified && it.changedSafetyNumber == null } == true
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.chat_e2ee_optional_verify),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = stringResource(Res.string.chat_e2ee_optional_verify),
+                                            ) { onAction(ChatAction.OpenSecurityDialog) }
+                                            .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
+                                    )
+                                }
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -862,7 +883,7 @@ internal fun ChatScreen(
                 canEditVideos = state.canEditVideos,
                 canCompressVideos = state.canCompressVideos,
                 captionState = composerState,
-                requiresPeerVerification = needsPeerVerification,
+                isSendBlocked = sendIsBlocked,
                 toastState = mediaToastState,
                 onAction = onAction,
                 onAddMore = pickers.pickMedia,
@@ -895,7 +916,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                if (!needsPeerVerification) isPollSheetOpen = false
+                if (!sendIsBlocked) isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },

@@ -36,14 +36,18 @@ public class ConversationSecurityUseCase(
      * @property isVerified the user compared [safetyNumber] out of band.
      * @property changedSafetyNumber the safety number of the key the directory now publishes for
      *   the peer, `null` while the pin is current. Non-null may mean a reinstall, a restore or a
-     *   server substitution; the client cannot tell which. It keeps using the old pin until the
-     *   user independently compares the new number.
+     *   server substitution; the client cannot tell which. It keeps the old pin until comparison.
+     * @property isRejected the user explicitly reported this pinned number as a mismatch. Unlike
+     *   a first-contact unknown key, it must never be allowed to send without a new comparison.
+     * @property isPeerIdentified the displayed account agrees with the account bound to the pin.
      */
     @Serializable
     public data class ConversationSecurity(
         val safetyNumber: String,
         val isVerified: Boolean,
         val changedSafetyNumber: String? = null,
+        val isRejected: Boolean = false,
+        val isPeerIdentified: Boolean = false,
     )
 
     /**
@@ -92,11 +96,18 @@ public class ConversationSecurityUseCase(
         val changed = keys.pendingPeerKey(conversationId)
             ?.let { pending -> deviceTrust.safetyNumberOf(pending) }
             ?.takeIf { pending -> pending != safetyNumber }
+        val identified = peerId != null && keys.peerAccountOf(conversationId) == peerId
+        val decision = if (identified) {
+            deviceTrust.trust(fingerprintOf(requireNotNull(peerId), safetyNumber))
+        } else {
+            TrustDecision.Unknown
+        }
         return ConversationSecurity(
             safetyNumber = safetyNumber,
-            isVerified = changed == null && peerId != null &&
-                keys.peerAccountOf(conversationId) == peerId && isVerified(fingerprintOf(peerId, safetyNumber)),
+            isVerified = changed == null && decision == TrustDecision.Trusted,
             changedSafetyNumber = changed,
+            isRejected = decision == TrustDecision.Untrusted,
+            isPeerIdentified = identified,
         )
     }
 

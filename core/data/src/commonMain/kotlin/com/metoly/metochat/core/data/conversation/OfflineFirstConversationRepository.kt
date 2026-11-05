@@ -322,9 +322,9 @@ internal class OfflineFirstConversationRepository(
                 val conversationId = ConversationId(id)
                 // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
                 // must persist before we let the composer open: a failed write is not a plaintext
-                // fallback. The peer key is pinned in the background (it needs the network), and
-                // verification is still required before the first send. Existing history is not
-                // converted, which keeps legacy chats exactly as they were.
+                // fallback. The peer key is pinned in the background when available; its first
+                // use can seal messages without a QR scan, but stays visibly unverified. Existing
+                // history is not converted, which keeps legacy chats exactly as they were.
                 val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
                     .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
                 if (designation.isFailure) {
