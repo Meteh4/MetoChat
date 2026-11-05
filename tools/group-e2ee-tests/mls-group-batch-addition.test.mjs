@@ -192,18 +192,25 @@ try {
     [aliceDevice, group, addition, groupId, revision + 2, JSON.stringify(planned.to_roster),
       wire(18), JSON.stringify(targets), wire(19)])).rows[0];
   assert.equal(published.welcome_recipients.length, 3);
+  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, addition, aliceDevice]);
   await as(carol, carolSession);
   await db.query("select ack_mls_epoch_welcome($1,$2,$3)", [group, addition, carolDevice]);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [carolDevice, group, addition]), "ML035", "another target's absent Welcome ACK blocks activation");
   await as(carol, carolTabletSession);
   await db.query("select ack_mls_epoch_welcome($1,$2,$3)", [group, addition, carolTabletDevice]);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [carolTabletDevice, group, addition]), "ML035");
   await as(dave, daveSession);
   await db.query("select ack_mls_epoch_welcome($1,$2,$3)", [group, addition, daveDevice]);
-  await as(bob, bobSession);
-  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, addition, bobDevice]);
-  await as(alice, aliceSession);
-  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, addition, aliceDevice]);
   assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as active",
-    [aliceDevice, group, addition])).rows[0].active, true);
+    [daveDevice, group, addition])).rows[0].active, true,
+  "the final joined target finishes without the author or retained Bob coming online again");
+  await as(bob, bobSession);
+  assert.deepEqual((await db.query("select * from get_mls_pending_commit_inbox($1)",
+    [bobDevice])).rows.map((row) => row.commit_id), [addition]);
+  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, addition, bobDevice]);
+  await as(dave, daveSession);
   assert.deepEqual((await state()).roster, planned.to_roster);
   assert.equal((await state()).epoch, 2);
   assert.equal((await state()).transition_pending, false);

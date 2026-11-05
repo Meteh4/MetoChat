@@ -1,6 +1,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.network.e2ee.MlsAckedTargetActivationHintDto
 import com.metoly.metochat.core.network.e2ee.MlsClaimedKeyPackageDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitDto
 import com.metoly.metochat.core.network.e2ee.MlsEpochCommitRemoteDataSource
@@ -65,6 +66,93 @@ internal class MlsEpochWelcomeReceiverTest {
         assertTrue(receiver.synchronize(bob, device))
         assertEquals(listOf(commit), remote.acked) // Exact native replay does not re-ACK.
         assertEquals(listOf(bob to conversation), joins) // No duplicate join hint on ACK retry.
+    }
+
+    @Test
+    fun targetAcknowledgedWhileAuthorOrAnotherTargetIsOfflineRetriesExactNativeReceipt() = runTest {
+        remote.rows += row()
+        remote.activationNotReady = true
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        assertFalse(receiver.synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(MlsRotationReceipt(conversation, commit)), native.pending)
+        assertEquals(listOf(commit), remote.acked)
+        assertEquals(emptyList(), remote.activated)
+        // The server inbox already excluded this ACKed Welcome. Only the durable native
+        // receipt can now retry activation when the author/last target eventually ACKs.
+        remote.activationNotReady = false
+        assertTrue(receiver.synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit, commit), remote.acked) // Idempotent exact server receipt.
+        assertEquals(listOf(commit), remote.activated)
+        assertEquals(emptyList(), native.pending)
+    }
+
+    @Test
+    fun activationCommittedButResponseLostRetriesWithoutNewGroupOrWelcome() = runTest {
+        remote.rows += row()
+        remote.activationResponseLost = true
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        assertFalse(receiver.synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit), remote.activated)
+        assertEquals(listOf(MlsRotationReceipt(conversation, commit)), native.pending)
+        assertTrue(receiver.synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit), remote.activated)
+        assertEquals(emptyList(), native.pending)
+    }
+
+    @Test
+    fun olderBuildAlreadyAcknowledgedWelcomeFinishesFromExactPersistedNativeJoin() = runTest {
+        remote.rows += row()
+        remote.acked += commit // Older client already sent server ACK and cleared its marker.
+        native.stored += commit
+        assertTrue(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(listOf(commit), native.stored) // No fresh KeyPackage/group.
+        assertEquals(emptyList(), native.pending)
+        assertEquals(listOf(commit), remote.activated)
+        assertEquals(listOf(commit, commit), remote.acked) // Exact idempotent re-ACK.
+    }
+
+    @Test
+    fun malformedAcknowledgedTargetPageStopsBeforeAnyNativeReplayOrActivation() = runTest {
+        remote.rows += row()
+        remote.acked += commit
+        native.stored += commit
+        var nativeCalls = 0
+        native.onAccept = { nativeCalls++ }
+        val hint = MlsAckedTargetActivationHintDto(conversation, commit, row().createdAt)
+        remote.hintOverride = listOf(hint, hint)
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(0, nativeCalls)
+        assertEquals(emptyList(), remote.activated)
+    }
+
+    @Test
+    fun acknowledgedServerHintWithoutTheStoredNativeGroupCannotActivate() = runTest {
+        remote.rows += row()
+        remote.acked += commit // SQL receipt is never native MLS proof.
+        native.reject = true
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), remote.activated)
+        assertEquals(listOf(commit), remote.acked)
+        native.reject = false
+        remote.substitutedWelcome = row().copy(commitId =
+            "55555555-5555-5555-5555-555555555555",
+            acknowledgedAt = Instant.parse("2026-11-02T12:00:01Z"))
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(emptyList(), native.stored)
+        assertEquals(emptyList(), remote.activated)
+    }
+
+    @Test
+    fun accountSwitchAfterTargetActivationCannotClearPreviousOwnersNativeReceipt() = runTest {
+        remote.rows += row()
+        remote.onActivate = { owner.userId.value = alice }
+        assertFalse(MlsEpochWelcomeReceiver(remote, native, owner).synchronize(bob, device))
+        assertEquals(listOf(commit), remote.activated)
+        assertEquals(listOf(MlsRotationReceipt(conversation, commit)), native.pending)
     }
 
     @Test
@@ -257,12 +345,17 @@ private class FakeEpochWelcomeStore(private val account: String) : MlsNativeEpoc
 private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     val rows = mutableListOf<MlsEpochWelcomeDto>()
     val acked = mutableListOf<String>()
+    val activated = mutableListOf<String>()
     var failAck = false
+    var activationNotReady = false
+    var activationResponseLost = false
+    var onActivate: () -> Unit = {}
     val failAckIds = mutableSetOf<String>()
     var onFetch: () -> Unit = {}
     var onBoundary: () -> Unit = {}
     var boundary: MlsGroupExitBoundaryDto? = null
     val boundaryRequests = mutableListOf<Triple<String, String, String>>()
+    var hintOverride: List<MlsAckedTargetActivationHintDto>? = null
     override suspend fun rejoinExitBoundary(recipientDeviceId: String, conversationId: String,
         commitId: String, packageRef: String): MlsGroupExitBoundaryDto? {
         check(packageRef.isNotBlank())
@@ -278,6 +371,16 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
             (beforeCreatedAt == null || row.createdAt < beforeCreatedAt ||
                 row.createdAt == beforeCreatedAt && row.commitId < beforeCommitId.orEmpty())
         }.take(limit)
+    }
+    override suspend fun acknowledgedTargetActivationInbox(recipientDeviceId: String,
+        beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int):
+        List<MlsAckedTargetActivationHintDto> {
+        check(recipientDeviceId == "bob-desktop-03")
+        return (hintOverride ?: rows.filter { it.commitId in acked && it.commitId !in activated }
+            .map { MlsAckedTargetActivationHintDto(it.conversationId, it.commitId, it.createdAt) })
+            .filter { beforeCreatedAt == null || it.createdAt < beforeCreatedAt ||
+                it.createdAt == beforeCreatedAt && it.commitId < beforeCommitId.orEmpty() }
+            .take(limit)
     }
     override suspend fun pendingCommitInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsPendingCommitInboxDto> = error("Unused")
@@ -297,12 +400,29 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     override suspend fun publish(prepared: MlsPreparedEpochCommitDto): MlsEpochCommitDto = error("Unused")
     override suspend fun confirm(conversationId: String, commitId: String,
         senderDeviceId: String): MlsEpochCommitDto? = error("Unused")
+    var substitutedWelcome: MlsEpochWelcomeDto? = null
     override suspend fun welcome(conversationId: String, commitId: String,
-        recipientDeviceId: String): MlsEpochWelcomeDto? = error("Unused")
+        recipientDeviceId: String): MlsEpochWelcomeDto? {
+        check(recipientDeviceId == "bob-desktop-03")
+        return substitutedWelcome ?: rows.singleOrNull { it.conversationId == conversationId &&
+            it.commitId == commitId }?.copy(acknowledgedAt =
+            if (commitId in acked) Instant.parse("2026-11-02T12:00:01Z") else null)
+    }
     override suspend fun acknowledgeCommit(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean = error("Unused")
     override suspend fun activate(conversationId: String, commitId: String,
-        senderDeviceId: String): Boolean = error("Unused")
+        senderDeviceId: String): Boolean {
+        check(senderDeviceId == "bob-desktop-03" && commitId in acked)
+        onActivate()
+        if (activationNotReady) return false
+        if (activationResponseLost) {
+            activationResponseLost = false
+            activated += commitId // Server committed, but the response never reached the client.
+            error("Lost activation response")
+        }
+        if (commitId !in activated) activated += commitId
+        return true
+    }
     override suspend fun eventsAfter(conversationId: String, recipientDeviceId: String,
         afterDeliveryOrder: Long?, limit: Int): List<MlsEpochEventDto> = error("Unused")
 }

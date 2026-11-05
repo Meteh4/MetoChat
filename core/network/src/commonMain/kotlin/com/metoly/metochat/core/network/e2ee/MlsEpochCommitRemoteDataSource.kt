@@ -39,6 +39,14 @@ public interface MlsEpochCommitRemoteDataSource {
         beforeCommitId: String? = null, limit: Int = 50,
     ): List<MlsEpochWelcomeDto>
 
+    /** A signed-in target's server-ACKed but unactivated Commit IDs, including Welcomes ACKed
+     * by older clients. Each hint MUST fetch its exact Welcome and verify it in the owner-bound
+     * native store before activation; this page never authorizes a native join or send. */
+    public suspend fun acknowledgedTargetActivationInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant? = null,
+        beforeCommitId: String? = null, limit: Int = 50,
+    ): List<MlsAckedTargetActivationHintDto>
+
     /** Returns no boundary unless THIS account's server exit predates its exact pending
      * KeyPackage-backed Welcome. An omitted implementation cannot replace an old native group. */
     public suspend fun rejoinExitBoundary(
@@ -58,8 +66,10 @@ public interface MlsEpochCommitRemoteDataSource {
     /** Only AFTER the native added installation durably validates/joins its exact Welcome. */
     public suspend fun acknowledgeWelcome(conversationId: String, commitId: String, recipientDeviceId: String): Boolean
 
-    /** The original sender confirms all target receipts after its own native transition. This
-     * cannot prove any ciphertext's cryptographic validity or enable unverified sends. */
+    /** The author (after its native Commit ACK) or an exact new target (after native Welcome
+     * join and its server ACK) may finalize the immutable Commit. All target receipts and the
+     * author's own receipt are required; offline retained ACKs are retried through signed native
+     * replay. This RPC itself proves no MLS signature and grants no send permission. */
     public suspend fun activate(conversationId: String, commitId: String, senderDeviceId: String): Boolean
 
     /** Order is shared across application wires and Commits. A bad tuple/kind must STOP native

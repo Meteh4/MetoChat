@@ -96,6 +96,20 @@ internal class SupabaseMlsEpochCommitRemoteDataSource(
             put("p_limit", limit)
         }).decodeList<MlsEpochWelcomeDto>()
 
+    override suspend fun acknowledgedTargetActivationInbox(
+        recipientDeviceId: String, beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int,
+    ): List<MlsAckedTargetActivationHintDto> {
+        require(recipientDeviceId.isNotBlank() && limit in 1..100 &&
+            (beforeCreatedAt == null) == (beforeCommitId == null))
+        val rows = supabase.postgrest.rpc("get_mls_acknowledged_target_activation_inbox", buildJsonObject {
+            put("p_recipient_device_id", recipientDeviceId)
+            put("p_before_created_at", beforeCreatedAt?.toString())
+            put("p_before_commit_id", beforeCommitId)
+            put("p_limit", limit)
+        }).decodeList<MlsAckedTargetActivationHintDto>()
+        return validateMlsAckedTargetActivationPage(rows, beforeCreatedAt, beforeCommitId, limit)
+    }
+
     override suspend fun rejoinExitBoundary(
         recipientDeviceId: String, conversationId: String, commitId: String, packageRef: String,
     ): MlsGroupExitBoundaryDto? =
@@ -186,6 +200,25 @@ internal fun validateMlsEpochEventPage(
             else -> throw IllegalArgumentException("Unsupported MLS event type")
         }
         last = row.deliveryOrder
+    }
+    return rows
+}
+
+/** A stale/reordered target hint page cannot trigger partial native joins or activation. The
+ * full Welcome and owner-bound native group are checked separately before any side effect. */
+internal fun validateMlsAckedTargetActivationPage(
+    rows: List<MlsAckedTargetActivationHintDto>, beforeCreatedAt: Instant?,
+    beforeCommitId: String?, limit: Int,
+): List<MlsAckedTargetActivationHintDto> {
+    require(limit in 1..100 && rows.size <= limit &&
+        (beforeCreatedAt == null) == (beforeCommitId == null))
+    var time = beforeCreatedAt
+    var id = beforeCommitId
+    for (row in rows) {
+        require(row.conversationId.isNotBlank() && row.commitId.isNotBlank() &&
+            (time == null || row.createdAt < time || row.createdAt == time && row.commitId < id.orEmpty()))
+        time = row.createdAt
+        id = row.commitId
     }
     return rows
 }

@@ -206,6 +206,7 @@ create trigger conversation_participants_after_insert_notify
     ...(withHistoryBackup ? ["20270113120000_mls_history_backup.sql"] : []),
     ...(includeCommits ? ["20270115120000_mls_late_epoch_delivery.sql"] : []),
     ...(includeCommits ? ["20270116120000_mls_offline_rotation_activation.sql"] : []),
+    ...(includeCommits ? ["20270117120000_mls_membership_liveness.sql"] : []),
   ]) {
     await db.exec(await readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url), "utf8"));
   }

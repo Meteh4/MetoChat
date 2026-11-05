@@ -24,12 +24,17 @@ background sync or server query revokes it automatically; the
 bulk sign-out action is absent in this mode. A present and still-joined member's foreground
 `MlsDeviceAutoReconciler` can then detect the changed active directory, verify a KeyPackage,
 stage an authenticated Commit, target a Welcome to the new device, and publish it. The new
-device must native-join and persist the Welcome before it ACKs; every retained member must
-process and ACK the signed Commit before activation. After activation, the live roster and
-native state must agree for **both** directions of encrypted send. No peer is asked to scan a
-code or be online at the same time, but this implementation still needs at least one retained
-member to run its existing foreground reconciler at some later time. Until then the chat can
-remain unavailable. This is a deliberate availability limit, not an MLS protocol requirement.
+device must native-join and persist the Welcome before it ACKs. With the later source-only
+`20270117120000` migration, the author must durably merge and ACK its own Commit and **all new
+Welcome targets must ACK**; an ACKed target can then finish activation without the author
+reopening. Unchanged retained members catch up on the signed ordered feed and ACK later; they
+cannot send until their native tree agrees with the live roster. The user may also retain the
+old session rather than revoke it; an old live signer then remains an MLS member until the user
+explicitly ends that exact session. After activation, the live roster and native state must
+agree for **both** directions of encrypted send. No peer is asked to scan a code or be online
+at the same time, but an installation with no old MLS keys **still needs at least one retained
+signer to run its foreground reconciler at some later time**. Until then the chat can remain
+unavailable. This is a deliberate availability limit, not an MLS protocol requirement.
 
 An isolated PostgreSQL fixture loads the real exact-session revoke RPC and tests direct and
 group stale-roster denial, one-session revocation without affecting another live session,
@@ -66,14 +71,35 @@ run** here. This is not native or device acceptance. The existing Kotlin
 rotation sender already attempts activation after its own authenticated native replay/ACK; it
 does not require recipients to be online at the same time.
 
-This narrow exception does **not** apply to an installation replacement, account/group
-addition or removal. `activate_mls_epoch_commit` still requires every retained Commit ACK and
-every targeted Welcome ACK for changed membership. A lost installation lacking its old MLS
-private keys cannot rejoin through a self-update; the user still needs a retained signer to
-author a device-change Commit or a separately designed, authenticated External Commit route.
-Decouple changed-membership liveness from ACKs only with durable per-device Welcome/Commit
-delivery across membership gaps, expiration/retention limits, resync-on-gap, conflict rejection,
-and client/SQL/native crash tests. A received/queued wire is not an ACK of a signed transition.
+The strict `20270116` self-update exception alone does **not** authorize changed membership.
+The follow-up **source-only** `20270117120000_mls_membership_liveness.sql` extends liveness to
+an exact, complete changed-roster Commit only after the author's native-success-first server
+Commit ACK and **every** new installation's targeted native-success-first Welcome ACK. The
+activated original Commit remains in the signed, ordered feed and the still-joined device's
+pending inbox even when another retained device is offline; no missing ACK is fabricated. For
+a member removal with no targets, only the author's own ACK is required; for a multi-target
+addition, **all** targeted Welcomes still gate activation. A joined target with its own exact
+ACK may finish the transition if the author has already ACKed and gone offline. Its native
+receipt is not cleared until activation confirms; an older build's already-cleared receipt is
+recovered from an owner/session/device-bound, ACKed-target metadata inbox. The client fetches
+the exact full Welcome, verifies its own persisted MLS group in native SQLCipher and re-ACKs
+before trying to activate. A lost activation response retries the identical ID, including
+after same-roster rotations, never an invented native group. When the author comes back after
+a target activated and another member advanced the epoch, the author's exact native-merged,
+ACKed, server-confirmed outbox is marked activated **before** consuming the newer ordered
+Commit; otherwise that still-open outbox would block native catch-up. A later server roster
+alone never authorizes the marker or a message send. SQL receipts cannot prove this native
+validation; Kotlin tests were written but not compiled/run. Isolated PGlite direct,
+three-member removal and multi-target group tests pass with synthetic wires; no device decrypt
+or live PostgreSQL concurrency was tested. The migration is **not installed on linked dev**.
+
+A wiped device still cannot rejoin by self-update or by account authentication alone. Someone
+with the **current** native signer must publish its device-change Commit at least once (not
+necessarily while the new device is online). No claim is made that this solves independent
+no-signer rejoin, gaps caused by being removed and re-added, or historical message recovery.
+A received/queued wire is never an ACK of a signed transition; keep exact Welcome/Commit
+routing, expiration/retention policy, conflict rejection and native crash/replay gates before
+shipping this relaxed activation to real devices.
 
 ## Future independent offline rejoin (not implemented)
 

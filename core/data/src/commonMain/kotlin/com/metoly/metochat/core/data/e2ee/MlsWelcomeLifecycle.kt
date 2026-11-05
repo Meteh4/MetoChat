@@ -34,7 +34,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * without a chat-screen action. Neither a server hint nor a retry independently verifies a signer.
  *
  * The server inbox is keyset paginated; failed native joins remain unacknowledged for the next
- * pass while other chats can progress now. The periodic foreground pass is a fallback for
+ * pass while other chats can progress now. A joined new target also retries activation from its
+ * durable native receipt, including ACKs previously completed by an older client. A retained
+ * device never fabricates an offline peer's ACK. The periodic foreground pass is a fallback for
  * missed realtime events, not a guarantee of background execution. No work runs without native.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -191,8 +193,9 @@ internal class MlsWelcomeLifecycle(
         if (owner.userId.value != userId) return false
 
         // Retained devices must merge and ACK a signed Commit even when its chat is closed.
-        // Then the original author may recheck all receipts and activate the SAME native
-        // Commit. This foreground pass never stages a new ratchet, identity or membership.
+        // The original author can confirm its own receipt; an ACKed new target can finish the
+        // same pending transition without its author reopening. Neither may claim an offline
+        // retained member has merged it. This pass stages no new ratchet or identity.
         val commitHealthy = try {
             pendingCommits?.synchronize(userId, deviceId) ?: true
         } catch (cancelled: CancellationException) {

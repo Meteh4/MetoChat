@@ -2037,10 +2037,6 @@ internal class MlsApplicationMessages(
                 if (owner.userId.value != userId || !native.hasLocalGroup(userId, conversationId)) {
                     return@withLock MlsEpochRotationOutcome.SessionChanged
                 }
-                // Native catch-up must precede a new epoch. The foreground sweep may start a
-                // NEW device-only change; a previously reserved exact intent wins after a crash.
-                // Account mutations remain exclusively on the admin-authorized path.
-                synchronize(userId, conversationId)
                 val pending = membership.pendingMemberships(userId)
                     .filter { it.intent.conversationId == conversationId }
                 if (pending.size > 1 || pending.any { it.ownerId != userId }) {
@@ -2055,8 +2051,9 @@ internal class MlsApplicationMessages(
                 val resumed = pending.singleOrNull()?.intent
                 if (devicesOnly && resumed != null) {
                     // An earlier admin add/remove may have an unfinished native attempt.
-                    // Device-only reconciliation must NEVER authorize that account mutation.
-                    val before = if (state.epoch == resumed.fromEpoch + 1)
+                    // Device-only reconciliation must NEVER authorize that account mutation,
+                    // including after a later, unrelated server epoch has already activated.
+                    val before = if (state.epoch > resumed.fromEpoch)
                         membership.loadPreparedMembership(userId, conversationId)?.prepared?.fromRoster
                     else state.roster
                     if (before == null || !deviceOnlyChange(before, resumed.toRoster,
@@ -2064,10 +2061,11 @@ internal class MlsApplicationMessages(
                         return@withLock MlsEpochRotationOutcome.Conflict
                     }
                 }
-                if (resumed != null && state.epoch == resumed.fromEpoch + 1) {
-                    // Crash after server activation but before marking the native outbox: the
-                    // relay already moved on. Confirm EXACT old/new bytes and local cursor,
-                    // never claim another package or publish again at the successor epoch.
+                if (resumed != null && state.epoch > resumed.fromEpoch) {
+                    // The target may have activated our Commit while we were offline and a
+                    // retained member may already have advanced again. A native unconfirmed
+                    // outbox blocks processing THAT next signed Commit. Retire only this exact
+                    // previously merged, ACKed, activated Commit BEFORE ordered catch-up.
                     val prepared = membership.loadPreparedMembership(userId, conversationId)?.prepared
                         ?: return@withLock MlsEpochRotationOutcome.Conflict
                     val published = transport.confirm(conversationId, resumed.commitId, device)
@@ -2075,17 +2073,28 @@ internal class MlsApplicationMessages(
                     if (prepared.commitId != resumed.commitId ||
                         !matchesMembership(userId, prepared, published) ||
                         published.activatedAt == null || state.groupId != prepared.groupId ||
-                        state.membershipRevision != prepared.membershipRevision ||
-                        state.roster != prepared.roster ||
+                        state.epoch < published.toEpoch ||
                         native.receiveCursor(userId, conversationId).let {
-                            it == null || it.deliveryOrder < published.deliveryOrder
+                            it == null || it.deliveryOrder < published.deliveryOrder ||
+                                it.deliveryOrder == published.deliveryOrder &&
+                                it.messageId != published.commitId
                         } || MlsRotationReceipt(conversationId, resumed.commitId) in
                             membership.unacknowledgedMemberships(userId)
                     ) return@withLock MlsEpochRotationOutcome.Conflict
+                    // Native reopens the exact saved group/inbox and verifies its signer. This
+                    // marker does NOT authorize a send; subsequent events must still be MLS-
+                    // authenticated in delivery order and match the current server header.
                     membership.markMembershipActivated(userId,
                         MlsRotationReceipt(conversationId, resumed.commitId))
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
+                    synchronize(userId, conversationId)
+                    if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                     return@withLock MlsEpochRotationOutcome.Activated(state.epoch)
                 }
+                // Native catch-up must precede a NEW epoch. An unpublished exact intent wins
+                // after a crash; account mutations remain on the admin-authorized path.
+                synchronize(userId, conversationId)
+                if (owner.userId.value != userId) return@withLock MlsEpochRotationOutcome.SessionChanged
                 val intent = resumed ?: run {
                     if (onlyPending) return@withLock MlsEpochRotationOutcome.Unavailable
                     if (state.transitionPending) return@withLock MlsEpochRotationOutcome.Conflict

@@ -2,8 +2,9 @@
 
 Read-only migration history on 2026-11-05 records MLS migrations through
 `20270114120000` on the linked DEVELOPMENT Supabase project. The NEW
-`20270115120000_mls_late_epoch_delivery.sql` and
-`20270116120000_mls_offline_rotation_activation.sql` are source-only and **NOT installed there**.
+`20270115120000_mls_late_epoch_delivery.sql`,
+`20270116120000_mls_offline_rotation_activation.sql` and
+`20270117120000_mls_membership_liveness.sql` are source-only and **NOT installed there**.
 Older per-entry deployment notes below describe their original snapshots, not the current
 migration history. `20270112120000_mls_initial_sender_activation.sql` removes the initial
 sender's all-recipient-ACK requirement only after a complete immutable Welcome and fresh
@@ -335,7 +336,9 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   that request and stages/publishes the existing owner-bound native account-removal Commit;
   the exact server mutation permits a non-admin ONLY for that requester and atomically promotes
   the last administrator's successor. The request or SQL participant deletion is still
-  **pending** until all retained devices ACK and the MLS epoch activates. Status reads require
+  **pending** until all retained devices ACK under that original migration's gate and the MLS
+  epoch activates; the later source-only `20270117` migration narrows this to the author's own
+  Commit ACK (plus every target Welcome ACK, if any). Status reads require
   the requesting device session, but do not themselves request an exit. A two-person group may
   rekey to one signed leaf; empty groups are forbidden and initial group birth remains >=2.
   A later addition can start from the singleton predecessor; a fresh Welcome recipient cannot
@@ -418,6 +421,25 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   A late initial Welcome/two-rotation native OpenMLS replay/decrypt/ACK-retry regression was written
   but NOT run here (Cargo unavailable). SQL cannot establish OpenMLS verification, live PostgreSQL
   concurrency or real-device E2EE.
+- `20270117120000_mls_membership_liveness.sql` (**source-only, not applied on linked dev**):
+  after the author has native-merged/ACKed its exact Commit and **all new Welcome targets** have
+  native-joined/ACKed, an unchanged retained device's absent ACK no longer prevents activation.
+  It is never forged: the signed ordered event feed and installed-device pending inbox retain
+  each exact previous Commit for later OpenMLS replay. Target Welcome access remains gated by
+  exact package, active session and unchanged membership. A group removal with no targets can
+  finish with its author's ACK; a multi-target addition waits for every new target. An exact
+  ACKed target may finish the transition without its author coming online again. Until
+  activation succeeds it retains its native SQLCipher Welcome receipt for retry. An older
+  client's already-cleared receipt is recovered from a target-only, session-bound ACKed hint;
+  the product must fetch the complete Welcome, verify the same native persisted group, re-ACK
+  and only then try activation. A replaced direct device can therefore be added on a later
+  signer foreground pass **with or without** explicitly ending an old session; there is never
+  an automatic session revocation. Synthetic PGlite direct/group, removal, multi-target,
+  missing/substituted receipt, and late-rotation tests pass. Kotlin regressions exist but were
+  NOT compiled/run (no JDK); Rust/native E2EE decrypt, actual PostgreSQL concurrency and
+  cross-device tests were NOT run. This does NOT enable independent erased-device External
+  Commit rejoin when no existing signer runs, nor pre-loss history recovery. No rollout or
+  product acceptance is claimed.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room

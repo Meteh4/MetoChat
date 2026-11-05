@@ -141,11 +141,20 @@ try {
   assert.equal(commit.from_membership_revision, fromRevision);
   assert.equal(commit.to_membership_revision, fromRevision + 1);
   assert.equal((await state()).transition_pending, true, "published removal remains pending until activation");
-  await as(alice, tabletSession);
-  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, removal, tablet]);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [aliceDevice, group, removal]), "ML035", "the author cannot skip its own native receipt");
   await as(alice, aliceSession);
   await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, removal, aliceDevice]);
-  assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as activated", [aliceDevice, group, removal])).rows[0].activated, true);
+  assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as activated",
+    [aliceDevice, group, removal])).rows[0].activated, true,
+  "an offline retained tablet must not freeze a verified member removal");
+  await as(alice, tabletSession);
+  assert.deepEqual((await db.query("select * from get_mls_pending_commit_inbox($1)",
+    [tablet])).rows.map((row) => row.commit_id), [removal]);
+  assert.deepEqual((await db.query("select * from get_mls_epoch_events_after($1,$2,null::bigint,50)",
+    [group, tablet])).rows.map((row) => row.epoch_commit?.commit_id), [removal]);
+  await db.query("select ack_mls_epoch_commit($1,$2,$3)", [group, removal, tablet]);
+  await as(alice, aliceSession);
   assert.deepEqual((await state()).roster, to);
   assert.equal((await state()).epoch, 2);
   assert.equal((await state()).transition_pending, false,

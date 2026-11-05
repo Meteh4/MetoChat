@@ -111,6 +111,16 @@ public data class MlsPendingCommitInboxDto(
     @SerialName("delivery_order") val deliveryOrder: Long,
 )
 
+/** An ACKed target's still-pending Commit ID, never a Welcome or native join proof. Older
+ * clients may have already cleared their local ACK retry before the author could activate. */
+@Serializable
+public data class MlsAckedTargetActivationHintDto(
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("commit_id") val commitId: String,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("created_at") val createdAt: Instant,
+)
+
 /** A single delivery-order sequence shared by application wires and Commits. The native
  * receive cursor is advanced only by an authenticated, durable application/Commit transition. */
 @Serializable

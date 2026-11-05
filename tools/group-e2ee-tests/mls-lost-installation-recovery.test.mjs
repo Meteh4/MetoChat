@@ -166,17 +166,60 @@ try {
     await ackCommit(chat, aliceDevice); // The real client ACKs only after native authentication.
     await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
       [aliceDevice, chat.id, chat.commit]), "ML035");
-    // Do NOT remove the ACK guard alone. An early activation would hide the Welcome from the
-    // existing from-epoch inbox before the new installation had safely joined its native tree.
+    // The new device's original Welcome remains available while the old epoch is pending.
+    // A target cannot activate before its own native-success-first ACK. After ACK it may
+    // finish the SAME transition even if Alice went offline after publishing and ACKing.
     await as(bob, newSession);
     const inbox = (await db.query(
       "select * from get_mls_epoch_welcome_inbox($1,null::timestamptz,null::uuid,50)",
       [newDevice],
     )).rows;
     assert.ok(inbox.some((row) => row.commit_id === chat.commit), "new device finds its own Welcome");
+    await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+      [newDevice, chat.id, chat.commit]), "ML034");
+    assert.deepEqual((await db.query("select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice])).rows, [], "no ACK is not an activation hint");
     await ackWelcome(chat); // SQL ACK alone is NOT native join proof.
+    const pendingTarget = (await db.query(
+      "select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice])).rows;
+    assert.deepEqual(pendingTarget.map((entry) => entry.commit_id), [chat.commit]);
+    assert.deepEqual((await db.query(
+      "select * from get_mls_acknowledged_target_activation_inbox($1,$2::timestamptz,$3::uuid,1)",
+      [newDevice, pendingTarget[0].created_at, pendingTarget[0].commit_id])).rows, [],
+    "an exact keyset cursor never repeats the same pending Commit");
+    await fails(db.query(
+      "select * from get_mls_acknowledged_target_activation_inbox($1,null::timestamptz,null::uuid,0)",
+      [newDevice]), "ML026");
+    await fails(db.query(
+      "select * from get_mls_acknowledged_target_activation_inbox($1,now(),null::uuid,1)",
+      [newDevice]), "ML026");
+    assert.deepEqual(Object.keys(pendingTarget[0]).sort(),
+      ["commit_id", "conversation_id", "created_at"], "the hint contains no Welcome wire");
+    const privilege = (await db.query(`select
+      has_function_privilege('authenticated',
+        'public.get_mls_acknowledged_target_activation_inbox(text,timestamptz,uuid,integer)',
+        'EXECUTE') as signed_in,
+      has_function_privilege('anon',
+        'public.get_mls_acknowledged_target_activation_inbox(text,timestamptz,uuid,integer)',
+        'EXECUTE') as anonymous`)).rows[0];
+    assert.deepEqual(privilege, { signed_in: true, anonymous: false });
+    await db.exec("set role authenticated");
+    assert.deepEqual((await db.query("select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice])).rows.map((entry) => entry.commit_id), [chat.commit]);
+    await db.exec("reset role");
+    await as(bob, lostSession);
+    await fails(db.query("select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice]), "MC028", "the ended old session cannot impersonate the target");
     await as(alice, aliceSession);
-    await db.query("select activate_mls_epoch_commit($1,$2,$3)", [aliceDevice, chat.id, chat.commit]);
+    await fails(db.query("select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice]), "ML002", "another member cannot enumerate the target's pending joins");
+    await as(bob, newSession);
+    assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as active",
+      [newDevice, chat.id, chat.commit])).rows[0].active, true,
+    "joined target can finish direct/group without Alice coming back online");
+    assert.deepEqual((await db.query("select * from get_mls_acknowledged_target_activation_inbox($1)",
+      [newDevice])).rows, [], "completed transitions leave the retry inbox");
     assert.equal((await db.query("select * from get_mls_conversation_state($1)",
       [chat.id])).rows[0].epoch, 2);
     await as(alice, aliceSession);

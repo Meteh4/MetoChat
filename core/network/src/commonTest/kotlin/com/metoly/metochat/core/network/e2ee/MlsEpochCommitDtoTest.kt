@@ -107,6 +107,31 @@ class MlsEpochCommitDtoTest {
     }
 
     @Test
+    fun acknowledgedTargetActivationInboxIsMetadataOnlyAndStrictlyKeysetOrdered() {
+        val rows = SupabaseJson.decodeFromString<List<MlsAckedTargetActivationHintDto>>("""
+            [{"conversation_id":"$conversation","commit_id":"33333333-3333-3333-3333-333333333333",
+              "created_at":"2026-12-18T12:00:00Z"},
+             {"conversation_id":"$conversation","commit_id":"22222222-2222-2222-2222-222222222222",
+              "created_at":"2026-12-18T12:00:00Z"}]
+        """.trimIndent())
+        assertEquals(listOf("conversation_id", "commit_id", "created_at"),
+            SupabaseJson.encodeToJsonElement(MlsAckedTargetActivationHintDto.serializer(), rows[0])
+                .jsonObject.keys.toList())
+        assertEquals(rows, validateMlsAckedTargetActivationPage(rows, null, null, 2))
+        for (bad in listOf(rows.reversed(), listOf(rows[0], rows[0]),
+            listOf(rows[0].copy(conversationId = "")), listOf(rows[0].copy(commitId = ""))
+        )) assertFailsWith<IllegalArgumentException> {
+            validateMlsAckedTargetActivationPage(bad, null, null, 2)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateMlsAckedTargetActivationPage(rows, null, null, 1)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateMlsAckedTargetActivationPage(rows.take(1), instant, rows[0].commitId, 2)
+        }
+    }
+
+    @Test
     fun rejectsForgedMixedRepeatedSkippedAndCrossConversationTuplesBeforeNativeProcessing() {
         val commit = MlsEpochCommitEventDto(
             conversationId = conversation, commitId = "33333333-3333-3333-3333-333333333333",

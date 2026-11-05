@@ -3310,6 +3310,69 @@ internal class MlsApplicationMessagesTest {
     }
 
     @Test
+    fun offlineAuthorRetiresOnlyAnExactActivatedOutboxBeforeReplayingLaterSignedCommit() = runTest {
+        val tablet = "bob-tablet-02"
+        val old = listOf(
+            MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
+            MlsWireRecipientDto(bob, 1, "bob-phone-01", "key-two", "metochat:mls:v1:$bob:bob-phone-01"),
+        )
+        val next = old + MlsWireRecipientDto(bob, 1, tablet, "key-three",
+            "metochat:mls:v1:$bob:$tablet")
+        val moment = Instant.parse("2027-01-17T12:00:00Z")
+        val target = com.metoly.metochat.core.network.e2ee.MlsWelcomeRecipientDto(bob, tablet, "ref-tablet")
+        val initial = MlsConversationStateDto(true, groupId, 1, 1, old)
+        remote.current = MlsConversationStateDto(true, groupId, 3, 1, next)
+        val membership = FakeMlsMembershipStore(native, alice)
+        membership.reserveMembership(alice, conversation, client, initial, 1, next)
+        val prepared = MlsPreparedEpochCommitDto(conversation, client, device, 1, groupId, 1,
+            next, fromMembershipRevision = 1, fromRoster = old,
+            commitWire = "original-signed-commit", welcomeRecipients = listOf(target),
+            welcomeWire = "original-welcome")
+        membership.preparedForRecovery = MlsProtectedMembership(alice, prepared)
+        native.advanceRotationForTest(conversation, client, 2) // Native already merged and ACKed ours.
+        val published = MlsEpochCommitDto(conversation, client, alice, device, groupId, 1, 2,
+            1, 1, old, next, 1, prepared.commitWire, prepared.welcomeWire,
+            listOf(target), 2, moment, activatedAt = moment)
+        val laterId = "55555555-5555-5555-5555-555555555555"
+        val later = MlsEpochCommitEventDto(conversation, laterId, bob, "bob-phone-01",
+            groupId, 2, 3, 1, 1, next, next, "later-signed-rotation", 1, 3, moment)
+        val transport = object : FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("commit", 3, epochCommit = later))) {
+            var confirmed: MlsEpochCommitDto? = published.copy(activatedAt = null)
+            override suspend fun confirm(conversationId: String, commitId: String,
+                senderDeviceId: String): MlsEpochCommitDto? = confirmed
+        }
+        val rotation = FakeMlsRotationStore(native, alice)
+        val guardedRotation = object : MlsNativeEpochStore by rotation {
+            override suspend fun applyRotation(ownerId: String, row: MlsEpochCommitEventDto): Boolean {
+                check(membership.pendingMemberships(ownerId).isEmpty()) {
+                    "a later signed Commit cannot be processed before the author's outbox closes"
+                }
+                return rotation.applyRotation(ownerId, row)
+            }
+        }
+        val coordinator = service(epochRemote = transport, epochNative = guardedRotation,
+            membershipNative = membership, directoryRemote = FakeMlsDirectory())
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation),
+            "a pending server activation is not proof the author's outbox is finished")
+        transport.confirmed = published.copy(commitWire = "a different Commit")
+        assertEquals(MlsEpochRotationOutcome.Conflict, coordinator.reconcileDevices(conversation),
+            "an activated ID without identical native bytes cannot retire the outbox")
+        assertEquals(emptyList(), transport.devices, "neither invalid receipt may replay future events")
+        assertEquals(emptyList(), rotation.applied)
+        assertEquals(1, membership.pendingMemberships(alice).size)
+
+        transport.confirmed = published
+        assertEquals(MlsEpochRotationOutcome.Activated(3), coordinator.reconcileDevices(conversation))
+        assertEquals(emptyList(), membership.pendingMemberships(alice))
+        assertEquals(listOf(laterId), rotation.applied)
+        assertEquals(listOf(laterId), transport.acknowledged)
+        assertEquals(MlsReceiveCursor(3, laterId), native.receiveCursor(alice, conversation))
+        assertEquals(1, membership.reservationCalls, "catch-up never creates another membership")
+        assertEquals(0, native.prepareCalls, "no application is prepared before native catch-up")
+    }
+
+    @Test
     fun deviceSyncRevocationDoesNotRemoveAnAccountAndReportsAlreadyCurrent() = runTest {
         val old = listOf(
             MlsWireRecipientDto(alice, 1, device, "key-one", "metochat:mls:v1:$alice:$device"),
@@ -3679,8 +3742,14 @@ private class FakeMlsMembershipStore(
     override suspend fun markMembershipAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
         check(ownerId == owner && awaiting.remove(receipt))
     }
-    override suspend fun markMembershipActivated(ownerId: String, receipt: MlsRotationReceipt) =
-        error("Unused")
+    override suspend fun markMembershipActivated(ownerId: String, receipt: MlsRotationReceipt) {
+        check(ownerId == owner && reserved?.intent?.conversationId == receipt.conversationId &&
+            reserved?.intent?.commitId == receipt.commitId &&
+            preparedForRecovery?.prepared?.commitId == receipt.commitId &&
+            receipt !in awaiting)
+        reserved = null
+        preparedForRecovery = null
+    }
 }
 
 private open class FakeMlsEpochEventRemote(
@@ -3721,6 +3790,9 @@ private open class FakeMlsEpochEventRemote(
         recipientDeviceId: String): MlsEpochWelcomeDto? = error("Unused")
     override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> = error("Unused")
+    override suspend fun acknowledgedTargetActivationInbox(recipientDeviceId: String,
+        beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int):
+        List<com.metoly.metochat.core.network.e2ee.MlsAckedTargetActivationHintDto> = error("Unused")
     override suspend fun acknowledgeCommit(conversationId: String, commitId: String,
         recipientDeviceId: String): Boolean {
         onAcknowledge()

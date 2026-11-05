@@ -189,9 +189,9 @@ try {
   assert.equal((await events(direct, bobDevice, ordered.at(-1).delivery_order)).rows[0]
     .application_message.id, lastSent.id);
 
-  // A three-person group likewise allows an unchanged-roster self-update with TWO retained
-  // offline recipients. In contrast, a device ADD remains all-ACK-gated for both the retained
-  // members' Commit and the new installation's targeted Welcome.
+  // A group ADD also permits offline retained recipients, but never a missing author
+  // native Commit receipt or a missing/mutated target native Welcome receipt. SQL fixture
+  // ACKs are NOT OpenMLS proof. The target may finish only its own exact Commit.
   await as(alice, aliceSession);
   await rotation(group, group.first, 1, 40);
   await fails(activate(group, group.first), "ML035");
@@ -223,35 +223,126 @@ try {
   await ackCommit(group, group.addition, aliceDevice);
   await fails(activate(group, group.addition), "ML035", "unacknowledged Welcome blocks additions");
   await as(bob, newBobSession);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [newBobDevice, group.id, group.addition]), "ML034", "an unjoined target cannot finish");
   await db.query("select ack_mls_epoch_welcome($1,$2,$3)",
     [group.id, group.addition, newBobDevice]);
-  await as(alice, aliceSession);
-  await fails(activate(group, group.addition), "ML035", "retained group devices still need ACKs");
-  await as(bob, bobSession);
-  assert.deepEqual((await pending(group, bobDevice)).rows.map((row) => row.commit_id),
-    [group.addition, group.first]);
-  await ackCommit(group, group.first, bobDevice);
-  await ackCommit(group, group.addition, bobDevice);
-  await as(carol, carolSession);
-  await ackCommit(group, group.first, carolDevice);
-  await ackCommit(group, group.addition, carolDevice);
+  await db.exec("begin");
+  await db.query("update mls_epoch_commit_recipients set acknowledged_at=null where conversation_id=$1 and from_epoch=2 and user_id=$2 and device_id=$3",
+    [group.id, alice, aliceDevice]);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [newBobDevice, group.id, group.addition]), "ML035", "the target cannot skip the author's receipt");
+  await db.exec("rollback");
+  await db.exec("begin");
+  await db.query("update mls_epoch_welcome_recipients set package_ref=$1 where conversation_id=$2 and from_epoch=2 and device_id=$3",
+    [key(100), group.id, newBobDevice]);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [newBobDevice, group.id, group.addition]), "ML034", "substituted package cannot finish");
+  await db.exec("rollback");
   await as(alice, aliceSession);
   await db.exec("begin");
   await db.query("update mls_epoch_welcome_recipients set package_ref=$1 where conversation_id=$2 and from_epoch=2 and device_id=$3",
     [key(100), group.id, newBobDevice]);
-  await fails(activate(group, group.addition), "ML035", "target package substitution");
+  await fails(activate(group, group.addition), "ML035", "substituted target row blocks author too");
   await db.exec("rollback");
-  assert.equal((await activate(group, group.addition)).rows[0].active, true);
+  await as(bob, bobSession);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [bobDevice, group.id, group.addition]), "ML034", "a retained nonauthor is not a target");
+  await as(carol, carolSession);
+  await fails(db.query("select activate_mls_epoch_commit($1,$2,$3)",
+    [carolDevice, group.id, group.addition]), "ML034");
+  await as(bob, newBobSession);
+  assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as active",
+    [newBobDevice, group.id, group.addition])).rows[0].active, true,
+  "a joined target can finish without the sender or retained peers online again");
   assert.equal((await state(group)).epoch, 3);
+  assert.equal((await db.query("select count(*)::int as n from mls_epoch_commit_recipients where conversation_id=$1 and from_epoch=2 and acknowledged_at is null",
+    [group.id])).rows[0].n, 2, "no server-synthesized offline group receipts");
+  await as(alice, aliceSession);
+  assert.equal((await activate(group, group.addition)).rows[0].active, true,
+    "the author can retry the exact already-activated Commit");
   group.roster = enlarged;
   const groupSent = (await send(group, group.lastApp, 3, 43)).rows[0];
+  const laterRotation = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3";
+  await rotation(group, laterRotation, 3, 44);
+  await ackCommit(group, laterRotation, aliceDevice);
+  assert.equal((await activate(group, laterRotation)).rows[0].active, true);
+  await as(bob, newBobSession);
+  assert.equal((await db.query("select ack_mls_epoch_welcome($1,$2,$3) as ack",
+    [group.id, group.addition, newBobDevice])).rows[0].ack, true);
+  assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as active",
+    [newBobDevice, group.id, group.addition])).rows[0].active, true,
+  "an uncertain target activation can retry after a later same-roster rotation");
+  await as(bob, bobSession);
+  assert.deepEqual((await pending(group, bobDevice)).rows.map((row) => row.commit_id),
+    [laterRotation, group.addition, group.first]);
+  assert.deepEqual((await events(group, bobDevice)).rows.map((row) => row.event_type),
+    ["commit", "commit", "application", "commit"], "retained peers replay all signed transitions");
+  await ackCommit(group, group.first, bobDevice);
+  await ackCommit(group, group.addition, bobDevice);
+  await ackCommit(group, laterRotation, bobDevice);
   await as(carol, carolSession);
-  assert.equal((await events(group, carolDevice)).rows.at(-1).application_message.id,
-    groupSent.id, "the server routes post-join wire after the ordered Commit backlog");
+  assert.equal((await events(group, carolDevice)).rows.at(-2).application_message.id,
+    groupSent.id, "the server routes post-join wire between two ordered Commits");
+  await ackCommit(group, group.first, carolDevice);
+  await ackCommit(group, group.addition, carolDevice);
+  await ackCommit(group, laterRotation, carolDevice);
+
+  // The other existing DIRECT chat need not silently revoke Bob's old signed-in phone.
+  // Alice can add Bob's new installation on a future foreground pass; the old, still-live
+  // phone may be offline and its signed Commit receipt remains NULL until it catches up.
+  // Which prior session (if any) should be ended is only Bob's explicit UI decision.
+  await as(bob, newBobSession);
+  await db.query("select publish_mls_key_packages($1,$2::jsonb)",
+    [newBobDevice, JSON.stringify([{ package_ref: key(98), key_package: wire(98),
+      expires_at: expires }])]);
+  await as(alice, aliceSession);
+  const directNext = await roster(direct);
+  const directAddition = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3";
+  const directTarget = directNext.find((item) => item.user_id === bob &&
+    item.device_id === newBobDevice);
+  const directClaim = (await db.query(
+    "select * from claim_mls_epoch_key_package($1,$2,$3,3,$4,$5,$6,$7)",
+    [aliceDevice, direct.id, directAddition, bob, newBobDevice,
+      directTarget.revision, directTarget.signature_key])).rows[0];
+  await db.query(
+    "select * from publish_mls_epoch_commit($1,$2,$3,3,$4,1,$5::jsonb,$6,$7::jsonb,$8,1::smallint)",
+    [aliceDevice, direct.id, directAddition, key(direct.groupId), JSON.stringify(directNext), wire(51),
+      JSON.stringify([{ user_id: bob, device_id: newBobDevice, package_ref: directClaim.package_ref }]),
+      wire(52)]);
+  await ackCommit(direct, directAddition, aliceDevice);
+  await fails(activate(direct, directAddition), "ML035", "the new direct target must join first");
+  await as(bob, bobSession);
+  assert.deepEqual((await pending(direct, bobDevice)).rows.map((row) => row.commit_id),
+    [directAddition], "old session is not revoked or silently ACKed");
+  await as(bob, newBobSession);
+  assert.equal((await db.query("select * from get_mls_epoch_welcome($1,$2,$3)",
+    [direct.id, directAddition, newBobDevice])).rows[0].package_ref, directClaim.package_ref);
+  await db.query("select ack_mls_epoch_welcome($1,$2,$3)",
+    [direct.id, directAddition, newBobDevice]);
+  assert.equal((await db.query("select activate_mls_epoch_commit($1,$2,$3) as active",
+    [newBobDevice, direct.id, directAddition])).rows[0].active, true);
+  await as(alice, aliceSession);
+  direct.roster = directNext;
+  const fromAlice = (await send(direct, "cccccccc-cccc-cccc-cccc-ccccccccccc6", 4, 53)).rows[0];
+  await as(bob, newBobSession);
+  const directNewFeed = (await events(direct, newBobDevice)).rows;
+  assert.deepEqual(directNewFeed.map((row) => row.application_message?.id).filter(Boolean),
+    [fromAlice.id], "new direct device cannot fetch pre-join wires");
+  const fromBob = (await db.query(
+    "select * from send_mls_application_message($1,$2,$3,$4,4,1,$5::jsonb,$6,1::smallint)",
+    [newBobDevice, direct.id, "cccccccc-cccc-cccc-cccc-ccccccccccc7", key(direct.groupId),
+      JSON.stringify(directNext), wire(54)])).rows[0];
+  await as(alice, aliceSession);
+  assert.equal((await events(direct, aliceDevice)).rows.at(-1).application_message.id, fromBob.id,
+    "both encrypted directions remain routable after exact target activation");
+  await as(bob, bobSession);
+  assert.equal((await events(direct, bobDevice)).rows.at(-1).application_message.id, fromBob.id,
+    "the old signed-in phone can still receive its OWN later signed Commit when online");
   await db.exec("set role anon");
   await fails(activate(group, group.addition), "42501");
   await db.exec("reset role");
-  console.log("MLS offline same-roster rotations, late initial Welcome and changed-member ACK gate SQL tests passed");
+  console.log("MLS offline same-roster/member-change liveness, exact target ACK gate and late replay SQL tests passed");
 } finally {
   await db.close();
 }

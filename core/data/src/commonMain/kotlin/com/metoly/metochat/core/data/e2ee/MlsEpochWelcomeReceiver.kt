@@ -45,6 +45,22 @@ internal class MlsEpochWelcomeReceiver(
                 failedReceipts += receipt
                 continue
             }
+            // Keep the native receipt pending until activation is confirmed. If the author
+            // ACK or another target is still missing, or the response is lost, the exact
+            // native Welcome/SQL ACK is retried next foreground pass; no new group is minted.
+            val activated = try {
+                remote.activate(receipt.conversationId, receipt.commitId, recipientDeviceId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (owner.userId.value != ownerId) return false
+            if (!activated) {
+                healthy = false
+                failedReceipts += receipt
+                continue
+            }
             try {
                 native.markEpochWelcomeAcknowledged(ownerId, receipt)
             } catch (cancelled: CancellationException) {
@@ -146,6 +162,19 @@ internal class MlsEpochWelcomeReceiver(
                     failedReceipts += receipt
                     continue
                 }
+                val activated = try {
+                    remote.activate(row.conversationId, row.commitId, recipientDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!activated) {
+                    healthy = false
+                    failedReceipts += receipt
+                    continue
+                }
                 try {
                     native.markEpochWelcomeAcknowledged(ownerId, receipt)
                 } catch (cancelled: CancellationException) {
@@ -156,9 +185,136 @@ internal class MlsEpochWelcomeReceiver(
                 }
                 if (owner.userId.value != ownerId) return false
             }
-            if (page.size < PAGE_SIZE) return healthy
+            if (page.size < PAGE_SIZE) break
             // Cursor is only local to this pass. A failed native join/ACK is NOT persisted as
             // completed: a new foreground tick starts again from the first unacked envelope.
+            beforeTime = lastTime
+            beforeId = lastId
+        }
+        // Older app builds may have already ACKed this exact Welcome and cleared their native
+        // retry marker while the original author was offline. They need their own verified
+        // activation retry, not another author foreground or a new KeyPackage.
+        return retryAcknowledgedTargetActivations(ownerId, recipientDeviceId, failedReceipts) && healthy
+    }
+
+    /** The hint is NOT evidence of native join, even if an older app already sent a server ACK.
+     * Re-fetch the original targeted Welcome, re-open the exact native SQLCipher group, and
+     * re-ACK before activation. A missing local KeyPackage/group or changed roster fails closed. */
+    private suspend fun retryAcknowledgedTargetActivations(
+        ownerId: String, recipientDeviceId: String, failedReceipts: Set<MlsRotationReceipt>,
+    ): Boolean {
+        var healthy = true
+        var beforeTime: Instant? = null
+        var beforeId: String? = null
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (owner.userId.value != ownerId) return false
+            val page = remote.acknowledgedTargetActivationInbox(
+                recipientDeviceId, beforeTime, beforeId, PAGE_SIZE,
+            )
+            if (owner.userId.value != ownerId || page.size > PAGE_SIZE) return false
+            var lastTime = beforeTime
+            var lastId = beforeId
+            // Check the WHOLE untrusted page before any native re-accept/activation side effect.
+            for (hint in page) {
+                if (hint.conversationId.isBlank() || hint.commitId.isBlank() ||
+                    lastTime != null && (hint.createdAt > lastTime ||
+                        hint.createdAt == lastTime && (lastId == null || hint.commitId >= lastId))
+                ) return false
+                lastTime = hint.createdAt
+                lastId = hint.commitId
+            }
+            for (hint in page) {
+                currentCoroutineContext().ensureActive()
+                if (owner.userId.value != ownerId) return false
+                val receipt = MlsRotationReceipt(hint.conversationId, hint.commitId)
+                if (receipt in failedReceipts) continue
+                val row = try {
+                    remote.welcome(hint.conversationId, hint.commitId, recipientDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (owner.userId.value != ownerId) return false
+                if (row == null || row.acknowledgedAt == null ||
+                    row.conversationId != hint.conversationId || row.commitId != hint.commitId ||
+                    row.createdAt != hint.createdAt || !isValid(row, ownerId, recipientDeviceId)
+                ) {
+                    healthy = false
+                    continue
+                }
+                val exit = try {
+                    remote.rejoinExitBoundary(recipientDeviceId, row.conversationId,
+                        row.commitId, row.packageRef)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (owner.userId.value != ownerId) return false
+                val joined = try {
+                    if (exit == null) native.acceptEpochWelcome(ownerId, recipientDeviceId, row)
+                    else exit.fromEpoch > 0 && exit.fromMembershipRevision > 0 &&
+                        native.acceptRejoinEpochWelcome(ownerId, recipientDeviceId, row, exit)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!joined) {
+                    healthy = false
+                    continue
+                }
+                // An old build may already have cleared its marker; a newly accepted row
+                // still has one. Native must be readable in either case before server calls.
+                val pending = try {
+                    native.unacknowledgedEpochWelcomes(ownerId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    healthy = false
+                    continue
+                }
+                if (owner.userId.value != ownerId) return false
+                if (receipt in pending) onNativeGroupJoined(ownerId, row.conversationId)
+                val acked = try {
+                    remote.acknowledgeWelcome(row.conversationId, row.commitId, recipientDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!acked) {
+                    healthy = false
+                    continue
+                }
+                val activated = try {
+                    remote.activate(row.conversationId, row.commitId, recipientDeviceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (owner.userId.value != ownerId) return false
+                if (!activated) {
+                    healthy = false
+                    continue
+                }
+                if (receipt in pending) {
+                    try {
+                        native.markEpochWelcomeAcknowledged(ownerId, receipt)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        healthy = false
+                    }
+                    if (owner.userId.value != ownerId) return false
+                }
+            }
+            if (page.size < PAGE_SIZE) return healthy
             beforeTime = lastTime
             beforeId = lastId
         }
