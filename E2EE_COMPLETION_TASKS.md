@@ -81,9 +81,23 @@ acceptance box is checked by this cleanup.
   placeholder wires cannot prove native cryptography, recipient join, decryption or actual
   device behavior; the new Kotlin/UI tests and product build were not run (JDK unavailable).
   This source patch does not restore old messages or guarantee recovery without a retained
-  member eventually opening its app. Durable late-Commit replay, safe ACK liveness redesign,
-  authorized External Commit/resync and encrypted recovery-key backup remain **open**.
+  member eventually opening its app. Safe ACK liveness redesign, authorized External
+  Commit/resync and encrypted recovery-key backup remain **open**.
   No T03–T07 or recovery acceptance box is checked on the basis of this SQL/UX slice.
+- **2026-11-05 late successor delivery slice (ADR 0061; code written, acceptance OPEN):**
+  source-only `20270115120000_mls_late_epoch_delivery.sql` retains per-installation
+  activated-Commit routing and the exact targeted Welcome across same-membership rotations.
+  A changed membership, exited/revoked device or invalid signed-in session cannot fetch an old
+  Welcome. The closed-chat Kotlin worker stops replay at the exact native Commit cursor and
+  skips lower-order inbox hints only after their sequential native replay/ACK, not on the
+  server's claimed epoch or a later application cursor. The **full isolated PGlite `npm test`
+  suite passed** with direct/group and negative-session cases; placeholder SQL wires cannot
+  prove OpenMLS joins, decrypts or ACK durability. The new Kotlin tests were written but
+  **NOT compiled/run** (no JDK); native and physical-device tests were not run. The new
+  migration was **not** applied to the linked dev database. All-recipient ACK is still required
+  for activation, so this cannot guarantee progress while every retained member stays offline,
+  nor bridge a changed-membership gap or recover old messages. No recovery acceptance box is
+  checked by this delivery slice.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic
@@ -500,7 +514,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
       session/package/rejoin denials and trigger tests passed in the isolated 28-script suite.
       Native OpenMLS/SQLCipher rollback/history/FFI, repeated re-invite and v13→v14 upgrade
       tests, plus Kotlin receiver regressions, were added but NOT compiled or run here. This
-      migration has NOT been applied to linked dev;
+      migration is recorded on linked dev in the 2026-11-05 read-only migration history;
       same-installation rejoin, PostgreSQL concurrency and product-device acceptance remain OPEN.
     - [x] **Code written (isolated PGlite tests passed; native/Kotlin builds and device tests not run):**
       `20261218120000_mls_epoch_commit_transport.sql` relays an opaque Commit on the application
@@ -1393,7 +1407,7 @@ SQL-only test, or successful C ABI smoke test does not satisfy a cross-platform 
     - [x] **Code written (isolated SQL 19/19 and Node Edge entry/helper tests passed; Kotlin/device tests not run, dev migration installed):** new MLS reaction/edit/retraction/poll-vote sends use a client UUID with the reserved UUIDv8 `8e2e` tag as a single public *silent-action* QoS bit. The immutable ID is already bound to the MLS inner content/outbox; sender and receiver reject ordinary message content under that bit. The additive SQL migration keeps every action in the ordered recipient feed and refreshes active projections, but excludes it from unread counts, badge, chat-list last-message bump and queued generic pushes; the Edge entry independently checks the persisted ID so a delayed/spoofed webhook cannot notify. Historical version-4 action attempts and non-reserved UUIDv8 IDs remain decryptable/retryable and may still alert. The backend learns only action-versus-visible-message metadata, not target/choice/type or plaintext. Isolated PostgreSQL tests cover badge, feed, ordering, read and exact retry; a Node Edge shim checks no participant/provider lookup for a silent webhook. This does not establish real-device/APNs, Kotlin compilation, first-contact security review or complete T17 acceptance.
     - [x] **Code written (Kotlin/Android tests not run; Edge helper 5/5, source/bundle entry and provider-error fixtures passed):** Android can show a reply's exact locally authenticated body when a short, contiguous suffix of native-authenticated silent actions has advanced the receive cursor. A newer visible message, Commit, hidden/incomplete history or changed owner still leaves the push generic; the pushed read boundary is unchanged. New fake-native regressions cover the reply's sealed quote, the silent action and negative cases. Android and Edge source now use the neutral "New message" fallback rather than "New encrypted message"; no plaintext was added to FCM/APNs. The linked dev Edge was v15 at this stage; see the 2026-11-04 v18 deployment below. iOS still has no Notification Service Extension and cannot decrypt background alerts. Device acceptance and T17 remain OPEN.
     - [x] **Code written (2026-11-04; Kotlin/Android builds and tests NOT run):** Android group/direct MLS pushes fetch current member-scoped kind/mute and fresh preview consent, open only the exact owner/message/order in native history, and display authenticated text, media kinds, captions and an owner-bound native group title. Photo/album-first-image/video-poster/uploaded/bundled-sticker raster is a best-effort, silent update to the *same still-active* notification: a bounded two-second attempt AFTER the first FCM post, then a durable worker on failure. WorkManager also retries an unavailable native group title, persists identifiers/order/timestamps only, expires at ten minutes, and never resurrects a dismissed, read, superseded or switched-owner alert. It is deliberately non-expedited on Android 24–30 (no second foreground-service notification). MLS group title is not written into our thread extras or shortcut labels. Reply and Mark as read remain owner/message/order-bound. Locked vault, revoked membership, changed consent or missing image keeps generic/kind-only wording; visual appearance is NOT yet verified. iOS suspended/background APNs is still generic, with no authenticated title, image or decrypted text.
-    - [x] **Linked DEVELOPMENT Edge v18 deployed (2026-11-04; real-device/provider acceptance OPEN):** `scripts/bundle-send-push.sh` produced esbuild 0.28.2 body SHA-256 `015cd46290bdb47b12979bb21cb928f8a8fad0ff11168a8b3454535047bb9971`; Node source and both pinned raw/deploy bundle entry tests passed against a fake FCM endpoint, including OAuth grant-type and FID. Supabase readback shows `send-push` ACTIVE v18, JWT verification off for the existing secret-authenticated webhook, an `mls_message` branch and generic `New message` payload with no plaintext or key. No new real provider send, phone notification, photo, action, APNs delivery or post-deployment trigger-path smoke is claimed. `20270112120000_mls_initial_sender_activation.sql` remains NOT installed. T17 remains OPEN.
+    - [x] **Linked DEVELOPMENT Edge v18 deployed (2026-11-04; real-device/provider acceptance OPEN):** `scripts/bundle-send-push.sh` produced esbuild 0.28.2 body SHA-256 `015cd46290bdb47b12979bb21cb928f8a8fad0ff11168a8b3454535047bb9971`; Node source and both pinned raw/deploy bundle entry tests passed against a fake FCM endpoint, including OAuth grant-type and FID. Supabase readback shows `send-push` ACTIVE v18, JWT verification off for the existing secret-authenticated webhook, an `mls_message` branch and generic `New message` payload with no plaintext or key. No new real provider send, phone notification, photo, action, APNs delivery or post-deployment trigger-path smoke is claimed. `20270112120000_mls_initial_sender_activation.sql` was not installed at the time of this 2026-11-04 smoke; the 2026-11-05 read-only migration history records it on dev. T17 remains OPEN.
 ## 5. Cross-platform proof and release — blocking
 
 - [ ] **T18 — Run manual real-toolchain builds and tests.** On equipped machines build

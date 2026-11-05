@@ -796,9 +796,9 @@ internal class MlsApplicationMessages(
             if (owner.userId.value != ownerId || !native.hasLocalGroup(ownerId, conversationId)) {
                 return@withLock false
             }
-            synchronize(ownerId, conversationId)
-            owner.userId.value == ownerId &&
-                native.receiveCursor(ownerId, conversationId) == MlsReceiveCursor(deliveryOrder, commitId)
+            val expected = MlsReceiveCursor(deliveryOrder, commitId)
+            synchronize(ownerId, conversationId, stopAfter = expected)
+            owner.userId.value == ownerId && native.receiveCursor(ownerId, conversationId) == expected
         }
     }
 
@@ -2482,7 +2482,8 @@ internal class MlsApplicationMessages(
         if (failed) throw MlsContentRejected()
     }
 
-    private suspend fun synchronize(userId: String, conversationId: String) {
+    private suspend fun synchronize(userId: String, conversationId: String,
+        stopAfter: MlsReceiveCursor? = null) {
         var cursor = try {
             native.receiveCursor(userId, conversationId)
         } catch (cancelled: CancellationException) {
@@ -2494,6 +2495,19 @@ internal class MlsApplicationMessages(
         if (cursor != null && (cursor.deliveryOrder <= 0 || cursor.messageId.isBlank())) {
             throw MlsServerOrderRejected()
         }
+        // A cursor stores an order and ID, not an event type. If it already matches the hint,
+        // require the exact durable native Commit receipt BEFORE retrying its server ACK;
+        // an application cursor with the same server-claimed ID is not Commit proof.
+        if (stopAfter != null && cursor == stopAfter) {
+            val receipt = MlsRotationReceipt(conversationId, stopAfter.messageId)
+            if (epochNative?.unacknowledgedRotations(userId)?.contains(receipt) != true &&
+                membershipNative?.unacknowledgedMemberships(userId)?.contains(receipt) != true
+            ) throw MlsContentRejected()
+        }
+        // A routing hint never proves an already-advanced native cursor included this exact
+        // Commit. Never ACK it just because a later application wire was opened.
+        if (stopAfter != null && cursor != null && cursor.deliveryOrder >= stopAfter.deliveryOrder &&
+            cursor != stopAfter) throw MlsServerOrderRejected()
         val device = if (epochRemote != null) {
             installationId?.invoke()?.takeIf { it.isNotBlank() } ?: throw MlsServerOrderRejected()
         } else null
@@ -2501,6 +2515,9 @@ internal class MlsApplicationMessages(
             retryRotationReceipts(userId, conversationId, device)
             retryMembershipReceipts(userId, conversationId, device)
         }
+        // A lost ACK after the exact native transition can retry without consuming later
+        // application wires or another pending Commit in this closed-chat inbox pass.
+        if (stopAfter != null && cursor == stopAfter) return
         while (owner.userId.value == userId) {
             val batch = if (epochRemote != null) {
                 epochRemote.eventsAfter(conversationId, device ?: throw MlsServerOrderRejected(),
@@ -2515,6 +2532,14 @@ internal class MlsApplicationMessages(
             if (batch.size > PAGE_SIZE) throw MlsServerOrderRejected()
             for (event in batch) {
                 if (owner.userId.value != userId) return
+                // The closed-chat hint may refer to a Commit followed by more events in this
+                // very batch. Stop at that exact authenticated native cursor, never a later
+                // event or a different server-supplied ID at the same order.
+                if (stopAfter != null && event.deliveryOrder >= stopAfter.deliveryOrder &&
+                    (event.deliveryOrder != stopAfter.deliveryOrder ||
+                        event.eventType != "commit" ||
+                        event.epochCommit?.commitId != stopAfter.messageId)
+                ) throw MlsServerOrderRejected()
                 if (event.eventType == "commit") {
                     val row = event.epochCommit ?: throw MlsServerOrderRejected()
                     val next = MlsReceiveCursor(event.deliveryOrder, row.commitId)
@@ -2548,6 +2573,7 @@ internal class MlsApplicationMessages(
                     val receipt = MlsRotationReceipt(conversationId, row.commitId)
                     if (changed) retryMembershipReceipts(userId, conversationId, recipient, receipt)
                     else retryRotationReceipts(userId, conversationId, recipient, receipt)
+                    if (cursor == stopAfter) return
                     continue
                 }
                 if (event.eventType != "application") throw MlsContentRejected()

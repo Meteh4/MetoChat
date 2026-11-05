@@ -57,6 +57,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -2302,6 +2303,91 @@ internal class MlsApplicationMessagesTest {
         assertEquals(listOf(first.id, next.id), native.completed)
         assertEquals(listOf(id), epoch.applied, "Native Commit is never merged a second time")
         assertEquals(3, native.receiveCursor(alice, conversation)?.deliveryOrder)
+    }
+
+    @Test
+    fun closedChatBacklogAcksEachOrderedNativeCommitButStopsBeforeLaterApplication() = runTest {
+        val firstId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd1"
+        val secondId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd2"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val roster = requireNotNull(remote.current).roster
+        val first = MlsEpochCommitEventDto(conversation, firstId, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-first", 1, 1, time)
+        val second = first.copy(commitId = secondId, fromEpoch = 2, toEpoch = 3,
+            commitWire = "signed-second", deliveryOrder = 2)
+        val later = remote.row("99999999-9999-9999-9999-9999999999d3", client,
+            conversation, bob, deliveryOrder = 3).copy(epoch = 3)
+        val feed = FakeMlsEpochEventRemote(listOf(
+            MlsEpochEventDto("commit", 1, epochCommit = first),
+            MlsEpochEventDto("commit", 2, epochCommit = second),
+            MlsEpochEventDto("application", 3, applicationMessage = later),
+        ))
+        // A server snapshot may list both before native catches up. The later hint comes first.
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, secondId, time + 1.seconds, 2)
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, firstId, time, 1)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val closed = MlsPendingEpochCommitReceiver(feed,
+            service(epochRemote = feed, epochNative = epoch), owner)
+        assertTrue(closed.synchronize(alice, device))
+        assertEquals(listOf(firstId, secondId), epoch.applied)
+        assertEquals(listOf(firstId, secondId), feed.acknowledged)
+        assertEquals(MlsReceiveCursor(2, secondId), native.receiveCursor(alice, conversation))
+        assertTrue(native.completed.isEmpty(), "the later app wire is not an ACK for the Commit hint")
+        assertTrue(closed.synchronize(alice, device)) // The SQL inbox has no unacked hint.
+    }
+
+    @Test
+    fun closedChatHintMatchingAnApplicationCursorIsNotNativeCommitProof() = runTest {
+        val allegedId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd8"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        // The fake cursor alone has no event type or native rotation/membership receipt.
+        native.advanceRotationForTest(conversation, allegedId, 1)
+        val feed = FakeMlsEpochEventRemote(emptyList())
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, allegedId, time, 1)
+        val closed = MlsPendingEpochCommitReceiver(feed,
+            service(epochRemote = feed, epochNative = FakeMlsRotationStore(native, alice)), owner)
+        assertFalse(closed.synchronize(alice, device))
+        assertTrue(feed.acknowledged.isEmpty())
+        assertEquals(MlsReceiveCursor(1, allegedId), native.receiveCursor(alice, conversation))
+    }
+
+    @Test
+    fun closedChatInboxChecksWholeKeysetPageBeforeNativeOrServerAck() = runTest {
+        val realId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd6"
+        val wrongId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd7"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val roster = requireNotNull(remote.current).roster
+        val commit = MlsEpochCommitEventDto(conversation, realId, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, realId, time, 1)
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, wrongId, time + 1.seconds, 2)
+        val epoch = FakeMlsRotationStore(native, alice)
+        val closed = MlsPendingEpochCommitReceiver(feed,
+            service(epochRemote = feed, epochNative = epoch), owner)
+        assertFalse(closed.synchronize(alice, device))
+        assertTrue(epoch.applied.isEmpty(), "the page's invalid later key cannot partially apply it")
+        assertTrue(feed.acknowledged.isEmpty())
+        assertNull(native.receiveCursor(alice, conversation))
+    }
+
+    @Test
+    fun closedChatBacklogRejectsSameOrderDifferentIdWithoutAnAck() = runTest {
+        val realId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd4"
+        val forgedId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbd5"
+        val time = Instant.parse("2026-12-18T12:00:00Z")
+        val roster = requireNotNull(remote.current).roster
+        val commit = MlsEpochCommitEventDto(conversation, realId, bob, "bob-phone-01", groupId,
+            1, 2, 1, 1, roster, roster, "signed-opaque-commit", 1, 1, time)
+        val feed = FakeMlsEpochEventRemote(listOf(MlsEpochEventDto("commit", 1, epochCommit = commit)))
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, realId, time + 1.seconds, 1)
+        feed.inboxRows += MlsPendingCommitInboxDto(conversation, forgedId, time, 1)
+        val closed = MlsPendingEpochCommitReceiver(feed,
+            service(epochRemote = feed, epochNative = FakeMlsRotationStore(native, alice)), owner)
+        assertFalse(closed.synchronize(alice, device))
+        assertEquals(listOf(realId), feed.acknowledged)
+        assertEquals(MlsReceiveCursor(1, realId), native.receiveCursor(alice, conversation))
+        assertFalse(closed.synchronize(alice, device), "a forged same-order hint cannot be skipped")
     }
 
     @Test

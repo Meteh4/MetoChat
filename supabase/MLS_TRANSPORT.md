@@ -1,11 +1,13 @@
 # MLS development transport — deployment is not end-to-end acceptance
 
-Migrations through `20270110120000` are recorded on the linked DEVELOPMENT Supabase project;
-`20270111120000_mls_group_rejoin_exit_boundary.sql` and
-`20270112120000_mls_initial_sender_activation.sql` are source-only and are NOT installed there.
-The latter migration removes the initial sender's all-recipient-ACK requirement only after a
-complete immutable Welcome and fresh roster check; it does not weaken successor Commit gates.
-The isolated PostgreSQL suite (28 scripts) passed, but no current product/device test has run.
+Read-only migration history on 2026-11-05 records MLS migrations through
+`20270114120000` on the linked DEVELOPMENT Supabase project. The NEW
+`20270115120000_mls_late_epoch_delivery.sql` is source-only and **NOT installed there**.
+Older per-entry deployment notes below describe their original snapshots, not the current
+migration history. `20270112120000_mls_initial_sender_activation.sql` removes the initial
+sender's all-recipient-ACK requirement only after a complete immutable Welcome and fresh
+roster check; it does not weaken successor Commit gates. The isolated PostgreSQL suite
+passes, but no current product/device test has run.
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
@@ -374,8 +376,8 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   Kotlin device builds, live PostgreSQL RLS/concurrency, and product acceptance are OPEN.
   The exact `20270109120000` and `20270110120000` migration versions are recorded on
   linked dev. This read-only check did not exercise their concurrency or an app exit.
-- `20270111120000_mls_group_rejoin_exit_boundary.sql` (**NOT installed on dev; isolated SQL
-  passed, native/Kotlin/device acceptance OPEN**): stores a server-authenticated, per-device
+- `20270111120000_mls_group_rejoin_exit_boundary.sql` (**recorded on dev as of 2026-11-05;
+  isolated SQL passed, native/Kotlin/device acceptance OPEN**): stores a server-authenticated, per-device
   historical exit epoch/revision before a later rejoin clears the old leave consent. A narrow
   SECURITY DEFINER RPC returns that boundary only for the signed-in owner of the exact prior
   installation, with an active session, pending recipient Welcome, matching single-use
@@ -388,8 +390,18 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   the RPC and passes the proof through the owner-bound v2 ABI. The isolated migration suite
   exercises backfill, source/destination device and session constraints, KeyPackage reuse,
   trigger preservation and clear-on-rejoin. Native OpenMLS/SQLCipher history, rollback and ABI,
-  and KMP tests were written but could not be compiled or run in this sandbox. An absent dev RPC
+  and KMP tests were written but could not be compiled or run in this sandbox. An absent RPC
   fails closed for same-installation rejoin; it is not an invitation to bypass the proof.
+- `20270115120000_mls_late_epoch_delivery.sql` (**source-only, not applied on linked dev**):
+  the exact signed-in retained installation can discover activated, unacknowledged Commit hints
+  and fetch the historic Commit from its ordered feed. A new installation can read only its own
+  targeted encrypted Welcome after same-membership rotations, never after a changed membership,
+  exit/revocation, or a different session. Native acceptance and the exact cursor must precede
+  ACK; the closed-chat worker stops before later application messages and does not reapply older
+  hints after one verified sequential catch-up. The full isolated PGlite suite passes, including
+  direct/group and session/changed-membership regressions; Kotlin tests were added but NOT run
+  here. This neither changes the successor all-ACK activation guard nor enables independent
+  offline rejoin, and no placeholder SQL wire proves native encryption or device delivery.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room

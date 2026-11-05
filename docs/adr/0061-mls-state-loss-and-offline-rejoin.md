@@ -40,15 +40,22 @@ builds and actual signed devices are unverified.
 
 ## Do not remove the all-ACK gate by itself
 
-`get_mls_epoch_welcome_inbox` selects a pending Welcome only while the conversation still
-matches its `from_epoch` and `from_roster`. A server activation without the recipient's
-native-persisted ACK can hide that Welcome from a later installation. Similarly, the
-pending-Commit inbox excludes activated Commits; a member that has been offline through
-successive epochs needs a tested, ordered replay path before it can safely send or reconcile.
-Decouple liveness from ACKs only together with durable per-device Welcome/Commit delivery,
-authenticated ordered replay across epochs, expiration/retention limits, resync-on-gap,
-conflict rejection, and exhaustive client/SQL/native crash tests. A received/queued wire
-is not an ACK of a signed, durable native transition.
+Before the source-only `20270115120000_mls_late_epoch_delivery.sql` migration, the successor
+Welcome inbox required the pending predecessor and the Commit inbox excluded activated epochs.
+The new migration retains per-installation routing after activation for a still-authorized,
+signed-in retained Commit recipient. It also exposes the original targeted Welcome after
+same-membership rotations only while the exact target signer remains in the current roster;
+a later membership change, device revocation or exit fails closed. The ordered feed still
+supplies Commit wires, never Welcome plaintext. The foreground closed-chat worker now stops
+at the **exact** native Commit cursor and can ACK earlier Commits while replaying toward a later
+hint, without treating a later application message or a different same-order ID as proof.
+Isolated SQL tests pass; these Kotlin regressions and native/device behavior have not run here.
+
+This delivery slice does **not** remove `activate_mls_epoch_commit`'s all-recipient-ACK gate.
+An offline member can still block activation indefinitely. Decouple liveness from ACKs only
+with durable per-device Welcome/Commit delivery, authenticated ordered replay across changed
+memberships, expiration/retention limits, resync-on-gap, conflict rejection, and client/SQL/native
+crash tests. A received/queued wire is not an ACK of a signed, durable native transition.
 
 ## Future independent offline rejoin (not implemented)
 
