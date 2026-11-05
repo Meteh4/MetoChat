@@ -39,16 +39,17 @@ public interface E2eeDeviceKeys {
 
     /**
      * The locally recorded account of this direct chat. Conflicting conversation metadata must
-     * return `null`: neither a verified badge nor a new verification may be assigned to a row
+     * return `null`: neither a local comparison record nor new trust may be assigned to a row
      * whose peer account does not match the pinned account. Implementations without a local peer
-     * binding remain unverified.
+     * binding remain unverified in Security details.
      */
     public suspend fun peerAccountOf(conversationId: ConversationId): UserId? = null
 
     /**
      * Obtains the first directory key for a newly designated chat. A current first-use pin can
-     * encrypt before optional out-of-band comparison, but must stay visibly unverified. Does not
-     * convert legacy plaintext history or accept later key changes automatically. Implementations
+     * encrypt before optional out-of-band comparison; its local trust record stays unknown, while
+     * the normal chat shows a neutral encryption indicator (ADR 0060). Does not convert legacy
+     * plaintext history or accept later key changes automatically. Implementations
      * without activation may only return a key they have already pinned.
      */
     public suspend fun peerKeyForVerification(conversationId: ConversationId): String? =

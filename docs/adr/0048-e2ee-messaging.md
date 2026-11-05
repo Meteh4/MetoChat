@@ -3,6 +3,8 @@
 - **Status:** Accepted (optional first-contact verification; build/device validation and security sign-off pending)
 - **Date:** 2026-10-25, revised 2026-11-05 (TOFU first-send policy)
 - **Owners:** security-architect, security-appsec-engineer
+- **UX update:** ADR 0060 supersedes this ADR's header, composer and normal first-contact
+  comparison presentation; the TOFU, pinning and fail-closed rules below remain in force.
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
 - **Pre-release only:** the dual-path legacy history described below is for development data, not a requirement to preserve plaintext conversations at first public release. New direct chats never fall back to plaintext. All user-generated chat content must be E2EE at launch; development-data cleanup requires separate authorization.
 
@@ -117,8 +119,9 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   an independent identity proof. A malicious or compromised directory can return its own key
   *before* that pin exists; pinning alone cannot retroactively validate it. **Product policy is
   encrypted first send with TOFU:** an account-bound first pin may seal and send direct E2EE text,
-  polls/ballots, edits, voice notes and files without a QR scan. It stays visibly *unverified*;
-  optional independent comparison upgrades identity assurance. Before any media upload and every
+  polls/ballots, edits, voice notes and files without a QR scan. Its local trust record remains
+  unverified; optional independent comparison upgrades identity assurance in Security details
+  without making normal encrypted chat appear broken (ADR 0060). Before any media upload and every
   encrypted RPC/retry, the directory must still publish exactly the pinned key. A missing key,
   account conflict, detected rotation, reported mismatch or damaged trust record blocks sends;
   a changed key is never adopted automatically. An explicit mismatch is saved alongside verified
@@ -132,36 +135,31 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   sorted by their bytes so both devices hash the same pair in the same order, shown as 32 hex
   characters in groups of four. Both keys are in the digest on purpose: a number that described
   only the peer key would be *different on the two screens*, so reading it out loud would prove
-  nothing, while a key substituted in the middle makes the two screens disagree. The chat shows the
-  number behind the lock in the top bar (menu → *Safety number*); a match entered/scanned from the
-  **peer's own screen over an independently trusted channel** (in person or a separately trusted
-  call, not a screenshot/code in this chat) is recorded for that peer account and pair of keys. The
-  lock turns accent-coloured; a mismatch leaves the dialog open. Compare the whole number — a
-  prefix is not the number. Merely copying the number from one's *own* screen proves nothing.
-  The comparison itself is the app's dialog (`MetoAlertDialog`, R-COMP-52): the subject's lit disc, the number in one grouped block on a raised surface, the
-  app's own field under it with the mismatch in its error text, and the stack of app buttons —
-  never Material's `AlertDialog` with a `TextField`, which is what shipped first and is exactly the
-  kind of local re-invention R-COMP-55 now forbids.
-- **Chat encryption indicator:** the top bar shows a lock when the chat is end-to-end encrypted;
-  a visible *Unverified* label and the lock's colour distinguish a server-supplied first key from a
-  compared one. A small, non-modal action above the composer offers optional code comparison; a
-  first send does not open the QR dialog. Missing keys keep the draft; reported mismatches and
-  changed keys block sending until independently resolved. The dialog explains the first-contact
-  limit and can also be opened from the chat menu. This is not a change to encryption: legacy
-  direct chats and groups without an encrypted epoch may still be server-readable, and the
-  absence of a lock is not an explicit warning about that risk.
-- **The number is also a code, and can be scanned.** Thirty-two characters typed by hand are the
-  very transcription the number exists to make unnecessary (2026-10-26 review, F-19), so the dialog
-  draws the number as a QR code (`MetoQrCode`, shared with the invite screen) for the other phone
-  to read, and — where the platform has a camera sheet (`QrCodeScanner`; Desktop does not) — offers
-  to scan theirs instead of asking for the characters. The scanned text is untrusted input and goes
-  through the same whole-number comparison as typed text, so a code showing anything else is simply
-  a mismatch. The number block carries a grouped `contentDescription`, so a screen reader reads it
-  in fours rather than spelling a 32-character token. A verification belongs to *that pair of keys*: when either
-  device gets a new identity (a reinstall, a restore from a different backup), the number changes
-  and the chat reads unverified again, which is exactly the moment to compare it again. An older
-  trust-store format recorded only the number without the peer account; those records cannot prove
-  which person was verified, so they are ignored and the user must compare again after upgrading.
+  nothing, while a key substituted in the middle makes the two screens disagree. Security details
+  (chat menu → *Security*) show the complete number and QR code. The user can scan the number from
+  the **peer's own screen over an independently trusted channel** (in person or on a separately
+  trusted call, not a screenshot/code in this chat), or explicitly record having compared it.
+  That manual record is a user assertion, not proof of its source. Normal first contact does not
+  ask anyone to re-enter the number shown on their own screen; the input field is used only after
+  a reported mismatch or a changed key. A mismatch leaves sending paused. Compare the *whole*
+  number — a prefix is not the number. Merely copying one's own number proves nothing (ADR 0060).
+- **Chat encryption indicator (ADR 0060):** the top bar shows a neutral lock and encrypted label
+  for an E2EE chat regardless of its *local* optional verification record. There is no persistent
+  *Unverified* label or code-comparison action above the composer. Missing first keys do not send
+  and report a retryable preparation issue, not a QR requirement. A changed key, reported mismatch
+  or conflicting account shows an explicit warning and blocks sending until independently
+  resolved. Legacy direct chats and groups without an encrypted epoch must not claim E2EE; the
+  absence of a lock alone is not an explicit warning about their confidentiality risk.
+- **The number is also a code, and can be scanned.** Security details draw the full number and
+  its QR code (`MetoQrCode`). Where the platform has a camera sheet (`QrCodeScanner`; Desktop does
+  not), the user can scan the peer's screen; a mismatched scan is untrusted input and blocks
+  verification. The number block has a grouped `contentDescription` for screen readers. A manual
+  first-contact attestation is only a user's claim of independently comparing both screens; it
+  checks the current account-bound pin and cannot clear rejection or accept rotation (ADR 0060).
+  Verification belongs to *that pair of keys*: when an identity changes, the trust record no
+  longer covers the new number, and the changed-key warning requires an independent comparison.
+  An older trust-store format recorded only the number without the peer account; those records
+  cannot prove which person was verified, so they are ignored.
 - **A pin can go stale, and that is a first-class flow.** A reinstall, restore or account switch
   can publish a new key; **so can a compromised directory**. The app cannot tell these apart.
   `E2eeKeyManager.refreshPeerKey` keeps a different key as a candidate in
@@ -505,7 +503,8 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   rather than asking the server to match ciphertext (§2.6, ADR 0054).
 - Sending in a direct E2EE conversation can fail visibly (`VerificationRequired`,
   `KeyChangedDuringSend` or `EncryptionFailed`) where plaintext sending would not: missing or
-  changed peer key, no independent safety-number comparison, or content that cannot be sealed.
+  changed peer key, an explicitly rejected number, or content that cannot be sealed. First-contact
+  comparison is optional when the pinned key is healthy.
 - Media in an E2EE conversation costs one download per file per device before it renders: the
   object cannot be streamed, and the plain copy is what the UI is handed.
 
@@ -563,11 +562,13 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   death. This workspace lacks a JDK/Gradle toolchain; source inspection and XML/Python tests are
   **not** Kotlin test execution.
 - On two real devices, compare the complete number in person or over an independently trusted
-  call. Confirm that an untouched first-contact chat says *Unverified*, matching numbers become
-  *Verified*, and a different/rotated key changes the badge and cannot be accepted by tapping
-  without a comparison. Repeat the mismatch and candidate-race cases with the scanner on both
-  mobile platforms; Desktop uses typed comparison.
-- Product selected verified-before-send; confirm on devices that first-message attempts preserve
-  drafts and upload nothing, and that reporting a mismatch/rotation blocks another send until the
-  *new* number is independently compared. Obtain independent AppSec and cryptography sign-off;
-  until then, only the conditional claims in §2.1–2.2 are permitted.
+  call. Confirm that untouched first-contact chats show the same calm E2EE indicator despite
+  different local trust histories, send without QR, and offer optional comparison in Security.
+  A rotation or explicit mismatch shows an exception and cannot be accepted by tapping through;
+  repeat mismatch and candidate-race cases with scanners on both mobile platforms. Desktop uses
+  manual first-contact attestation and full-number entry only for an exception (ADR 0060).
+- Confirm on devices that missing first keys preserve drafts, send nothing and explain retry;
+  healthy first pins send ciphertext before optional comparison. Reporting a mismatch or rotation
+  blocks another send until the peer's *new* number is independently compared. Obtain independent
+  AppSec and cryptography sign-off; until then, only the conditional claims in §2.1–2.2 are
+  permitted.

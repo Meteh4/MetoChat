@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
 /**
- * What a chat shows about its encryption (ADR 0048 §2.2): the safety number of the two devices that
- * talk in it, and whether the user has compared that number yet.
+ * Security details for an encrypted chat (ADR 0048 §2.2, ADR 0060): the safety number of the two
+ * devices and the locally recorded optional comparison, separate from the normal E2EE indicator.
  *
  * The number covers *both* keys — this device's identity and the peer key the conversation is
  * pinned to — so both people see the same string on their screens. That is the whole point: a
@@ -28,7 +28,7 @@ public class ConversationSecurityUseCase(
     private val deviceTrust: DeviceTrustUseCase,
 ) {
 
-    /** Recalculate the security badge when a local pin or identity becomes ready. */
+    /** Recalculate security details when a local pin or identity becomes ready. */
     public fun observeKeyChanges(conversationId: ConversationId): Flow<Unit> = keys.observeKeyChanges(conversationId)
 
     /**
@@ -37,7 +37,8 @@ public class ConversationSecurityUseCase(
      * number that would replace it.
      *
      * @property safetyNumber the safety number of the pinned key, the one both screens show now.
-     * @property isVerified the user compared [safetyNumber] out of band.
+     * @property isVerified a local record of a scanned peer number or the user's explicit
+     *   assertion that they compared [safetyNumber] independently; it does not prove identity.
      * @property changedSafetyNumber the safety number of the key the directory now publishes for
      *   the peer, `null` while the pin is current. Non-null may mean a reinstall, a restore or a
      *   server substitution; the client cannot tell which. It keeps the old pin until comparison.
@@ -156,6 +157,40 @@ public class ConversationSecurityUseCase(
         val fingerprint = fingerprintOf(conversationId, peerId) ?: return false
         deviceTrust.setTrusted(fingerprint, trusted = false)
         return true
+    }
+
+    /**
+     * Record the user's explicit claim that they compared the displayed number with the person
+     * outside this chat. This is a local attestation, not cryptographic proof of the number's
+     * source: the UI must never call it simply because the number on this device matches itself.
+     *
+     * Only an account-bound, unchanged first-contact pin can be marked this way. A rejected key
+     * needs the other person's complete number or QR, and a changed key needs [acceptKeyChange].
+     * Recheck after the durable write: a newly pending candidate cannot inherit the record for
+     * the previously displayed key. Do not reject the old key unless a mismatch was reported.
+     */
+    public suspend fun recordManualComparison(
+        conversationId: ConversationId,
+        peerId: UserId?,
+        shownSafetyNumber: String,
+    ): Boolean {
+        val user = peerId ?: return false
+        if (!keys.isEndToEnd(conversationId)) return false
+        val pinned = keys.pinnedPeerKey(conversationId) ?: return false
+        if (keys.peerAccountOf(conversationId) != user) return false
+        val number = deviceTrust.safetyNumberOf(pinned) ?: return false
+        if (number != shownSafetyNumber) return false
+        keys.refreshPeerKey(conversationId)
+        if (keys.pendingPeerKey(conversationId) != null ||
+            keys.pinnedPeerKey(conversationId) != pinned || keys.peerAccountOf(conversationId) != user
+        ) return false
+        val fingerprint = fingerprintOf(user, number)
+        if (deviceTrust.trust(fingerprint) != TrustDecision.Unknown) return false
+        deviceTrust.setTrusted(fingerprint, trusted = true)
+        if (keys.pendingPeerKey(conversationId) != null ||
+            keys.pinnedPeerKey(conversationId) != pinned || keys.peerAccountOf(conversationId) != user
+        ) return false
+        return deviceTrust.trust(fingerprint) == TrustDecision.Trusted
     }
 
     /** Whether the user compared [fingerprint] out of band (trust on first use, upgraded). */

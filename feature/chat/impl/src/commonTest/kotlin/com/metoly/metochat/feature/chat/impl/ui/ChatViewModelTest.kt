@@ -2249,6 +2249,14 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.security?.isKeyChangeDialogVisible == true)
         assertFalse(viewModel.state.value.security?.isVerified == true)
 
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        viewModel.onAction(ChatAction.RecordManualComparison(changed))
+        advanceUntilIdle()
+        assertEquals(original.publicKey, keys.pinnedKey)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
         viewModel.onAction(ChatAction.AcceptPeerKeyChange("not-the-number", changed))
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
@@ -2268,6 +2276,35 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertEquals(unexpected.publicKey, keys.pinnedKey)
         assertNull(viewModel.state.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+    }
+
+    @Test
+    fun scanningThePeersQrInOptionalDetailsVerifiesOnlyTheFullMatchingNumber() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val key = CryptoPlatform().ensureIdentity().publicKey
+        val scanner = ManualQrCodeScanner()
+        val (viewModel, _) = createViewModel(
+            encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = key),
+            qrCodeScanner = scanner,
+        )
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel")
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(action)
+        scanner.deliver(number.take(16))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isRejected == true)
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
+        viewModel.onAction(action)
+        scanner.deliver(number)
+        advanceUntilIdle()
         assertTrue(viewModel.state.value.security?.isVerified == true)
     }
 
@@ -2306,7 +2343,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aLateFirstPinRefreshesTheUnverifiedSecurityBadgeWithoutAConversationChange() = runTest(dispatcher) {
+    fun aLateFirstPinRefreshesOptionalSecurityDetailsWithoutAConversationChange() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val keys = FakeChatDeviceKeys()
         val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
@@ -2343,11 +2380,26 @@ class ChatViewModelTest {
         assertFalse(viewModel.state.value.security?.isDialogVisible == true)
         assertFalse(viewModel.state.value.security?.isVerified == true, "sending is not identity verification")
 
+        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        // The old self-entry action cannot create a verification outside an exceptional flow.
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+
         viewModel.onAction(ChatAction.OpenSecurityDialog) // The user opts to compare later.
         advanceUntilIdle()
         assertTrue(viewModel.state.value.security?.isDialogVisible == true)
-        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
-        viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
+        viewModel.onAction(ChatAction.VerifySafetyNumber(number))
+        viewModel.onAction(ChatAction.RecordManualComparison(number.take(16)))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.security?.isVerified == true)
+        viewModel.onAction(ChatAction.RecordManualComparison(number))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.security?.isRejected == true)
         viewModel.onAction(ChatAction.DismissSecurityDialog)
@@ -2356,6 +2408,10 @@ class ChatViewModelTest {
         assertEquals(1, messages.sent.size)
 
         viewModel.onAction(ChatAction.OpenSecurityDialog)
+        viewModel.onAction(ChatAction.RecordManualComparison(number))
+        viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.security?.isRejected == true)
         viewModel.onAction(ChatAction.VerifySafetyNumber(number))
         advanceUntilIdle()
         assertTrue(viewModel.state.value.security?.isVerified == true)
@@ -2368,7 +2424,7 @@ class ChatViewModelTest {
     @Test
     fun missingFirstKeyDoesNotOpenMandatoryVerificationOrSend() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
-        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys())
+        val (viewModel, effects) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys())
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
@@ -2378,6 +2434,8 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())
         assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertTrue(ChatEffect.EncryptionKeyPending in effects)
+        assertFalse(ChatEffect.ShowMessageError(MessageError.VerificationRequired) in effects)
     }
 
     @Test

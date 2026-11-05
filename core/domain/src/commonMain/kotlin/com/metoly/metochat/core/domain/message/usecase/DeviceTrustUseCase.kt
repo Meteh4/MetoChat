@@ -13,8 +13,8 @@ import com.metoly.metochat.core.model.user.UserId
  * Trust-on-first-use (TOFU): the first sighting of a device is [TrustDecision.Unknown]; explicit
  * user verification upgrades it to [TrustDecision.Trusted] for that peer account and key pair.
  * Unscoped legacy trust records are ignored. The pin protects against *later* substitutions;
- * the badge only establishes first-contact identity when the number came from the peer through
- * an independent channel.
+ * a local comparison record reflects the user's assertion that the number came from the peer
+ * through an independent channel, not a proof of real-world identity or a normal-chat badge.
  */
 public class DeviceTrustUseCase(private val crypto: CryptoPlatform) {
 

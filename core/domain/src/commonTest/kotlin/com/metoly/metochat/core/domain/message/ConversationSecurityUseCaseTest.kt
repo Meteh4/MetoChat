@@ -50,6 +50,44 @@ class ConversationSecurityUseCaseTest {
     }
 
     @Test
+    fun manualComparisonIsAnOptionalLocalAttestationForTheCurrentPeerAndKey() = runTest {
+        val mine = device()
+        val peer = device()
+        val keys = MutableDeviceKeys(pin = peer.identityOrNull()!!.publicKey)
+        val security = ConversationSecurityUseCase(keys, DeviceTrustUseCase(mine))
+        val shown = assertNotNull(security.stateOf(CHAT, PEER))
+        assertFalse(shown.isVerified)
+        assertFalse(security.recordManualComparison(CHAT, PEER, shown.safetyNumber.take(16)))
+        assertFalse(security.recordManualComparison(CHAT, null, shown.safetyNumber))
+        assertFalse(security.stateOf(CHAT, PEER)!!.isVerified)
+
+        assertTrue(security.recordManualComparison(CHAT, PEER, shown.safetyNumber))
+        assertTrue(security.stateOf(CHAT, PEER)!!.isVerified)
+        assertFalse(security.recordManualComparison(CHAT, PEER, shown.safetyNumber))
+    }
+
+    @Test
+    fun manualComparisonCannotOverrideAChangedRejectedOrMisidentifiedKey() = runTest {
+        val mine = device()
+        val peer = device()
+        val keys = MutableDeviceKeys(pin = peer.identityOrNull()!!.publicKey)
+        val security = ConversationSecurityUseCase(keys, DeviceTrustUseCase(mine))
+        val shown = assertNotNull(security.stateOf(CHAT, PEER)).safetyNumber
+
+        keys.candidate = device().identityOrNull()!!.publicKey
+        assertFalse(security.recordManualComparison(CHAT, PEER, shown))
+        assertFalse(security.stateOf(CHAT, PEER)!!.isVerified)
+
+        keys.candidate = null
+        assertTrue(security.reportMismatch(CHAT, PEER))
+        assertFalse(security.recordManualComparison(CHAT, PEER, shown))
+        assertTrue(security.stateOf(CHAT, PEER)!!.isRejected)
+
+        keys.account = UserId("different-peer")
+        assertFalse(security.recordManualComparison(CHAT, PEER, shown))
+    }
+
+    @Test
     fun aChangedKeyNeedsTheFullMatchingNumberAndBecomesVerifiedForThisPeer() = runTest {
         val mine = device()
         val original = device()
