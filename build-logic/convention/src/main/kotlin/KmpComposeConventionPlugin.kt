@@ -59,10 +59,8 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                 dependencies.addLater(libs.library("compose-uiTooling"))
             }
 
-            // Remove stale intermediate `.cvr` resource bundles on disk during Gradle Sync so IDE
-            // plain-text inspections do not scan base64-encoded Compose value resource payloads.
-            layout.buildDirectory.get().asFile.resolve("kotlin-multiplatform-resources").deleteRecursively()
-
+            // Never remove KGP's task-managed resource outputs during configuration: native
+            // string accessors contain byte offsets into the packaged .cvr files.
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
