@@ -94,10 +94,29 @@ acceptance box is checked by this cleanup.
   suite passed** with direct/group and negative-session cases; placeholder SQL wires cannot
   prove OpenMLS joins, decrypts or ACK durability. The new Kotlin tests were written but
   **NOT compiled/run** (no JDK); native and physical-device tests were not run. The new
-  migration was **not** applied to the linked dev database. All-recipient ACK is still required
-  for activation, so this cannot guarantee progress while every retained member stays offline,
-  nor bridge a changed-membership gap or recover old messages. No recovery acceptance box is
-  checked by this delivery slice.
+  migration was **not** applied to the linked dev database. It alone did not change activation;
+  changed-membership ACKs remain mandatory after the bounded rotation slice below. This does not
+  bridge a changed-membership gap or recover old messages. No recovery acceptance box is checked.
+- **2026-11-05 unchanged-roster rotation liveness slice (ADR 0061; code written, acceptance OPEN):**
+  source-only `20270116120000_mls_offline_rotation_activation.sql` accepts a same-roster,
+  same-revision Commit with no Welcome after the sender's own exact receipt, complete original
+  recipient rows, live roster and unchanged epoch; it never synthesizes an offline recipient ACK.
+  A retained direct/group member can use the previously added inbox and signed ordered feed to
+  catch up later, including after two rotations while its initial Welcome remains pending.
+  Changed-membership additions/removals still require **all** retained Commit ACKs and every
+  new installation's targeted Welcome ACK. The existing KMP rotation sender already tries
+  activation after its own native Commit replay and ACK; this change adds no client shortcut.
+  The **full isolated PGlite `npm test` suite passed**, including counterfeited/missing receipt
+  rows, targeted Welcome substitution, delayed direct/group routing and the unchanged addition
+  gate. Native `accept_initial` also permits retrying the byte-for-byte stored initial Welcome
+  after same-roster signed rotations when the verified current tree/ledger still matches; this
+  prevents a lost initial ACK from becoming an unretryable receipt after catch-up. A native
+  OpenMLS/SQLCipher regression for late initial Welcome, two signed rotations, ACK retry,
+  persisted Commit ACKs and epoch-1/2/3 decrypt was written but **NOT run** (Cargo unavailable).
+  SQL does not validate OpenMLS signatures, native replay or device decrypt; Kotlin/Rust builds,
+  physical-device acceptance and live PostgreSQL concurrency were **not** run here.
+  The migration was **not** applied to the linked dev project. It cannot rejoin a wiped device
+  without an extant signer or restore pre-loss messages; no recovery box is checked.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

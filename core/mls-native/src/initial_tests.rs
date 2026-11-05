@@ -161,6 +161,99 @@ fn offline_recipient_joins_original_welcome_after_sender_seals_epoch_one_message
 }
 
 #[test]
+fn offline_initial_welcome_replays_two_author_activated_rotations_in_native_order() {
+    use crate::epoch::RotationOutcome;
+
+    let fixture = Fixture::new();
+    let welcome = fixture.prepare().unwrap();
+    assert!(!fixture.bob.store.has_initial_group(CONVERSATION).unwrap());
+
+    let first_client = [0xd1; 16];
+    let first_content = bound_content(CONVERSATION, first_client, "epoch one offline");
+    let first = fixture.alice.store.prepare_application(CONVERSATION, first_client,
+        &first_content, welcome.group_id, 1, REVISION).unwrap();
+    let first_message = delivery(&first, &fixture.alice.member, [0xe1; 16], 1);
+    fixture.alice.store.acknowledge_application_ordered(first_client, first_message.message_id,
+        first_message.created_at_us, 1, false).unwrap();
+    fixture.alice.store.stage_application(&first_message).unwrap();
+    fixture.alice.store.complete_application(&first_message).unwrap();
+
+    // Only the author merges, durably ACKs and confirms activation. Bob has not even joined
+    // the initial Welcome, but keeps the original private KeyPackage on his own installation.
+    let first_id = [0xd2; 16];
+    let first_commit = fixture.alice.store.prepare_rotation(CONVERSATION, first_id,
+        welcome.group_id, 1, REVISION).unwrap();
+    let first_event = rotation_delivery(&first_commit, &fixture.alice.member, 2);
+    assert_eq!(fixture.alice.store.apply_rotation(&first_event), Ok(RotationOutcome::Applied));
+    fixture.alice.store.mark_rotation_acknowledged(CONVERSATION, first_id).unwrap();
+    fixture.alice.store.mark_rotation_activated(CONVERSATION, first_id).unwrap();
+
+    let second_client = [0xd3; 16];
+    let second_content = bound_content(CONVERSATION, second_client, "epoch two offline");
+    let second = fixture.alice.store.prepare_application(CONVERSATION, second_client,
+        &second_content, welcome.group_id, 2, REVISION).unwrap();
+    let second_message = delivery(&second, &fixture.alice.member, [0xe2; 16], 3);
+    fixture.alice.store.acknowledge_application_ordered(second_client, second_message.message_id,
+        second_message.created_at_us, 3, false).unwrap();
+    fixture.alice.store.stage_application(&second_message).unwrap();
+    fixture.alice.store.complete_application(&second_message).unwrap();
+
+    let second_id = [0xd4; 16];
+    let second_commit = fixture.alice.store.prepare_rotation(CONVERSATION, second_id,
+        welcome.group_id, 2, REVISION).unwrap();
+    let second_event = rotation_delivery(&second_commit, &fixture.alice.member, 4);
+    assert_eq!(fixture.alice.store.apply_rotation(&second_event), Ok(RotationOutcome::Applied));
+    fixture.alice.store.mark_rotation_acknowledged(CONVERSATION, second_id).unwrap();
+    fixture.alice.store.mark_rotation_activated(CONVERSATION, second_id).unwrap();
+
+    let third_client = [0xd5; 16];
+    let third_content = bound_content(CONVERSATION, third_client, "epoch three offline");
+    let third = fixture.alice.store.prepare_application(CONVERSATION, third_client,
+        &third_content, welcome.group_id, 3, REVISION).unwrap();
+    let third_message = delivery(&third, &fixture.alice.member, [0xe3; 16], 5);
+    fixture.alice.store.acknowledge_application_ordered(third_client, third_message.message_id,
+        third_message.created_at_us, 5, false).unwrap();
+    fixture.alice.store.stage_application(&third_message).unwrap();
+    fixture.alice.store.complete_application(&third_message).unwrap();
+
+    // The target must join its OWN immutable epoch-1 Welcome, then consume ALL events in
+    // delivery order. A hint for the latest Commit alone cannot skip an earlier signed wire.
+    assert_eq!(fixture.accept(&fixture.bob, &welcome), Ok(JoinOutcome::Applied));
+    let bob = fixture.bob.reopen();
+    assert!(bob.apply_rotation(&second_event).is_err());
+    assert_eq!(bob.application_cursor(CONVERSATION).unwrap(), None);
+    bob.stage_application(&first_message).unwrap();
+    assert_eq!(bob.complete_application(&first_message).unwrap().content, first_content);
+    assert_eq!(bob.apply_rotation(&first_event), Ok(RotationOutcome::Applied));
+    assert_eq!(bob.unacked_rotations().unwrap(), vec![(CONVERSATION, first_id)]);
+    bob.mark_rotation_acknowledged(CONVERSATION, first_id).unwrap();
+    bob.stage_application(&second_message).unwrap();
+    assert_eq!(bob.complete_application(&second_message).unwrap().content, second_content);
+    let bob = fixture.bob.reopen();
+    assert_eq!(bob.apply_rotation(&second_event), Ok(RotationOutcome::Applied));
+    assert_eq!(bob.unacked_rotations().unwrap(), vec![(CONVERSATION, second_id)]);
+    bob.mark_rotation_acknowledged(CONVERSATION, second_id).unwrap();
+    bob.stage_application(&third_message).unwrap();
+    assert_eq!(bob.complete_application(&third_message).unwrap().content, third_content);
+    assert_eq!(bob.application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 5);
+    assert_eq!(bob.application_history(CONVERSATION, None, 20).unwrap()
+        .iter().map(|opened| opened.epoch).collect::<Vec<_>>(), vec![3, 2, 1]);
+    // A timed-out initial ACK can be retried AFTER those signed rotations without rolling
+    // the ratchet back. A different relay envelope may never impersonate that saved join.
+    assert_eq!(fixture.accept(&fixture.bob, &welcome), Ok(JoinOutcome::AlreadyStored));
+    let mut reordered = fixture.members.clone();
+    reordered.reverse();
+    assert_eq!(fixture.bob.store.accept_initial(CONVERSATION, BOOTSTRAP,
+        welcome.group_id, REVISION, &fixture.alice.member, &reordered,
+        &welcome.recipients, fixture.bob_package.reference, &welcome.wire),
+        Ok(JoinOutcome::AlreadyStored), "the signed roster is compared canonically");
+    let mut substituted = welcome.clone();
+    *substituted.wire.last_mut().unwrap() ^= 1;
+    assert_eq!(fixture.accept(&fixture.bob, &substituted), Err(BootstrapError::Conflict));
+    assert_eq!(bob.application_cursor(CONVERSATION).unwrap().unwrap().delivery_order, 5);
+}
+
+#[test]
 fn bad_signed_package_reference_or_incomplete_pin_set_never_leaks_welcome() {
     let fixture = Fixture::new();
     let mut claimed = fixture.claimed();

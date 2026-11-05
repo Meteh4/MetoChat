@@ -38,7 +38,7 @@ post-activation two-way SQL ciphertext routing. Its base64 payloads are **not ML
 wires** and cannot prove native join, key persistence, peer delivery or decryption. UI/Kotlin
 builds and actual signed devices are unverified.
 
-## Do not remove the all-ACK gate by itself
+## Do not remove the changed-membership ACK gate by itself
 
 Before the source-only `20270115120000_mls_late_epoch_delivery.sql` migration, the successor
 Welcome inbox required the pending predecessor and the Commit inbox excluded activated epochs.
@@ -51,11 +51,29 @@ at the **exact** native Commit cursor and can ACK earlier Commits while replayin
 hint, without treating a later application message or a different same-order ID as proof.
 Isolated SQL tests pass; these Kotlin regressions and native/device behavior have not run here.
 
-This delivery slice does **not** remove `activate_mls_epoch_commit`'s all-recipient-ACK gate.
-An offline member can still block activation indefinitely. Decouple liveness from ACKs only
-with durable per-device Welcome/Commit delivery, authenticated ordered replay across changed
-memberships, expiration/retention limits, resync-on-gap, conflict rejection, and client/SQL/native
-crash tests. A received/queued wire is not an ACK of a signed, durable native transition.
+The follow-up source-only `20270116120000_mls_offline_rotation_activation.sql` allows an
+**exact unchanged-roster, unchanged-revision, no-Welcome** self-update to activate after the
+author's exact server Commit receipt. The honest client issues that receipt only after native
+persistence; SQL alone cannot attest it. The gate retains the complete exact recipient rows and
+live-roster check; no missing device or Welcome can be silently dropped. An offline recipient's
+ACK remains null until it verifies the signed Commit in delivery order and persists its native
+cursor. Two successive rotations and a recipient still waiting for its *initial* Welcome are
+covered by isolated direct/group SQL tests. Native `accept_initial` now permits an exact
+stored Welcome ACK retry after same-roster signed rotations only when the verified current
+ledger/tree/roster still matches; a substituted Welcome or changed membership fails closed.
+An OpenMLS/SQLCipher late-join/replay/decrypt/ACK-retry Rust regression was written but **not
+run** here. This is not native or device acceptance. The existing Kotlin
+rotation sender already attempts activation after its own authenticated native replay/ACK; it
+does not require recipients to be online at the same time.
+
+This narrow exception does **not** apply to an installation replacement, account/group
+addition or removal. `activate_mls_epoch_commit` still requires every retained Commit ACK and
+every targeted Welcome ACK for changed membership. A lost installation lacking its old MLS
+private keys cannot rejoin through a self-update; the user still needs a retained signer to
+author a device-change Commit or a separately designed, authenticated External Commit route.
+Decouple changed-membership liveness from ACKs only with durable per-device Welcome/Commit
+delivery across membership gaps, expiration/retention limits, resync-on-gap, conflict rejection,
+and client/SQL/native crash tests. A received/queued wire is not an ACK of a signed transition.
 
 ## Future independent offline rejoin (not implemented)
 

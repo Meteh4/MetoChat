@@ -284,9 +284,19 @@ impl MlsDeviceStore {
             }
             self.check_binding(conversation_id, group_id)?;
             self.check_accepted_ref(own_package_ref, conversation_id)?;
-            let group = MlsGroup::load(self.storage(), &GroupId::from_slice(&group_id))
-                .map_err(|_| BootstrapError::Storage)?.ok_or(BootstrapError::Conflict)?;
-            if !group.is_active() || group.epoch().as_u64() != 1 ||
+            // An initial Welcome ACK can time out AFTER native join. An ordered, signed
+            // self-update may then advance this very group before the next foreground retry.
+            // Reopen its verified current epoch ledger, but permit retry only while the ENTIRE
+            // original roster is still unchanged and the stored Welcome is byte-for-byte exact.
+            // A later membership change or a relay-substituted Welcome cannot reuse this proof.
+            let snapshot = self.current_epoch_snapshot(conversation_id, group_id)
+                .map_err(|_| BootstrapError::WrongWelcome)?;
+            if snapshot.revision != membership_revision || snapshot.encoded != roster {
+                return Err(BootstrapError::WrongWelcome);
+            }
+            let group = self.open_current_group(group_id, &snapshot)
+                .map_err(|_| BootstrapError::WrongWelcome)?;
+            if group.epoch().as_u64() < 1 ||
                 !group.own_leaf_node().is_some_and(|leaf| leaf_matches(leaf, own))
             {
                 return Err(BootstrapError::WrongWelcome);

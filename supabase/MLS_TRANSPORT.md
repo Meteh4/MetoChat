@@ -2,7 +2,8 @@
 
 Read-only migration history on 2026-11-05 records MLS migrations through
 `20270114120000` on the linked DEVELOPMENT Supabase project. The NEW
-`20270115120000_mls_late_epoch_delivery.sql` is source-only and **NOT installed there**.
+`20270115120000_mls_late_epoch_delivery.sql` and
+`20270116120000_mls_offline_rotation_activation.sql` are source-only and **NOT installed there**.
 Older per-entry deployment notes below describe their original snapshots, not the current
 migration history. `20270112120000_mls_initial_sender_activation.sql` removes the initial
 sender's all-recipient-ACK requirement only after a complete immutable Welcome and fresh
@@ -400,8 +401,23 @@ independent device identity proof. The native roster/epoch/outbox checks still b
   ACK; the closed-chat worker stops before later application messages and does not reapply older
   hints after one verified sequential catch-up. The full isolated PGlite suite passes, including
   direct/group and session/changed-membership regressions; Kotlin tests were added but NOT run
-  here. This neither changes the successor all-ACK activation guard nor enables independent
-  offline rejoin, and no placeholder SQL wire proves native encryption or device delivery.
+  here. This delivery migration alone does not change the successor all-ACK activation guard
+  or enable independent offline rejoin; no placeholder SQL wire proves native encryption.
+- `20270116120000_mls_offline_rotation_activation.sql` (**source-only, not applied on linked dev**):
+  for a strict same-roster, unchanged-revision Commit with NO Welcome, only the author's exact
+  server ACK is required before activation (the honest client must first persist it natively);
+  every retained recipient row and the current live
+  directory/epoch must still match. A recipient offline through two rotations can later fetch
+  each exact signed Commit from the ordered feed and ACK after native persistence. An initial
+  unacknowledged Welcome remains available if membership has not changed. The migration does
+  not forge ACKs, change membership/Welcome activation gates or let an erased device rejoin
+  without an author. Isolated direct/group SQL tests include missing/substituted receipt rows,
+  targeted Welcome substitution and a still-blocked addition; the full PGlite suite passes.
+  The native initial-join retry now accepts only a byte-identical previously stored Welcome
+  across same-roster verified rotations, so a lost initial ACK remains retryable at a later epoch.
+  A late initial Welcome/two-rotation native OpenMLS replay/decrypt/ACK-retry regression was written
+  but NOT run here (Cargo unavailable). SQL cannot establish OpenMLS verification, live PostgreSQL
+  concurrency or real-device E2EE.
 - `20261225120000_mls_routing_batch.sql`: a bounded, session-checked batch of the same
   participant-scoped classification for widget/list cache reads. An unauthorized ID rejects
   the entire answer; missing/failed/offline answers in the app never permit a legacy Room
