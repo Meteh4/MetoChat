@@ -15,6 +15,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -184,9 +185,12 @@ internal class MlsDeviceAutoReconcilerTest {
         assertFalse(row(3).conversationId in visited)
         assertTrue(reconciler.synchronizeOnce(alice)) // Completed scan is throttled.
         assertEquals(3, calls.size)
-        clock.current += 2.minutes
+        clock.current += 29.seconds
         assertTrue(reconciler.synchronizeOnce(alice))
-        assertEquals(4, calls.size)
+        assertEquals(3, calls.size, "no tight foreground poll on an unchanged roster")
+        clock.current += 1.seconds
+        assertTrue(reconciler.synchronizeOnce(alice))
+        assertEquals(4, calls.size, "a newly enrolled device is discovered without a two-minute wait")
     }
 
     @Test

@@ -155,6 +155,17 @@ acceptance box is checked by this cleanup.
   The isolated SQL test suite passed; it does not exercise these Kotlin changes. No signer
   can be conjured from a wiped device: a retained member must already have published the
   signed Add/Welcome; independent zero-signer rejoin and two-way device decrypt remain OPEN.
+- **2026-11-05 dev follow-up (still OPEN):** read-only checks found two participant-bearing
+  enabled MLS chats with a new registered device outside each live roster and unclaimed,
+  unexpired KeyPackages, but **zero pending epoch Commits**. A separate pair of orphaned
+  enabled session rows has no participant rows and is not a join candidate; no data was
+  touched. There is no stored signed GroupInfo for an independent External Commit. A retained
+  signer must publish an Add/Welcome for the existing groups (not necessarily while the new
+  device is online). Foreground now scans a completed device list again after 30 seconds,
+  not two minutes; a fake Kotlin regression was written, **not compiled/run**. The local
+  Supabase-CLI deployment guard allows only the exact three pending recovery migrations and
+  its five offline Python tests pass; it has **not** applied them on dev. PGlite `npm test`
+  passed again, but cannot prove native send/decrypt. No completion box changes.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

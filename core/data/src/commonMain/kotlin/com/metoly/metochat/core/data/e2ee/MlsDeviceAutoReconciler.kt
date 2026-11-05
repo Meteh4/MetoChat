@@ -7,7 +7,7 @@ import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSourc
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
@@ -134,7 +134,7 @@ internal class MlsDeviceAutoReconciler(
         if (owner.userId.value != ownerId) return@withLock false
         val now = clock.now()
         if (scan == null && lastFinishedOwner == ownerId && lastFinishedAt?.let {
-                now >= it && now - it < 2.minutes
+                now >= it && now - it < 30.seconds
             } == true
         ) return@withLock healthy
         val pageAt = scan?.takeIf { it.ownerId == ownerId } ?: Scan(ownerId)

@@ -9,7 +9,14 @@ Older per-entry deployment notes below describe their original snapshots, not th
 migration history. `20270112120000_mls_initial_sender_activation.sql` removes the initial
 sender's all-recipient-ACK requirement only after a complete immutable Welcome and fresh
 roster check; it does not weaken successor Commit gates. The isolated PostgreSQL suite
-passes, but no current product/device test has run.
+passes, but no current product/device test has run. On an operator's authenticated machine,
+`python3 tools/deploy-mls-recovery-migrations.py --check` inspects the OFFICIAL Supabase CLI
+remote plan; `--apply` runs `supabase db push` only when its exact pending list is the expected
+suffix of these three files on project `wflcfgmqwymgqnuuxwqc`. It explicitly skips Vault, roles
+and seeds, refuses another project/migration, and rechecks after push. The guard's offline
+unit tests passed; **neither CLI nor a live migration was run in this sandbox**. Installing
+schema is necessary for offline ACK liveness but cannot publish a missing signed Commit,
+recover old keys or prove that native send/decrypt works.
 `reopen_mls_direct_conversation` is installed there for explicit caller-only reopening. The
 revision-isolation migration changed the legacy device-key trigger and added a guarded recovery
 RPC, but did NOT update any existing group, receipt or MLS session. The earlier stranded group
