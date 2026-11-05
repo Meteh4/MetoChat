@@ -13,8 +13,9 @@ enum WidgetSnapshotProtection {
 
     static func open(_ envelope: Data) -> Data? {
         guard envelope.count <= 2_000_000,
-              let text = String(data: envelope, encoding: .utf8), text.hasPrefix(prefix),
-              let combined = Data(base64Encoded: text.dropFirst(prefix.count)),
+              let text = String(data: envelope, encoding: .utf8), text.hasPrefix(prefix) else { return nil }
+        let encoded = String(text[text.index(text.startIndex, offsetBy: prefix.count)...])
+        guard let combined = Data(base64Encoded: encoded),
               combined.count >= 28, combined.count <= 1_000_028,
               let key = loadKey(),
               let box = try? AES.GCM.SealedBox(combined: combined) else { return nil }
