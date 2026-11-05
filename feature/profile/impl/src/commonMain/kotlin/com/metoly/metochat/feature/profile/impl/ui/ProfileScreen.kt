@@ -49,6 +49,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.repository.BackupState
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
 import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
 import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_deleted_toast
@@ -121,6 +122,8 @@ internal fun ProfileDestination(
     ) {
         keyBackupStatus().collect { state -> value = state }
     }
+    // A manual prompt also counts toward the one-time automatic request after sign-in.
+    val permissionPrompt = koinInject<NotificationPermissionPrompt>()
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
     val requestNotifications = rememberPermissionRequest(AppPermission.Notifications) { granted ->
         viewModel.onAction(ProfileAction.NotificationPermissionAnswered(granted))
@@ -216,6 +219,7 @@ internal fun ProfileDestination(
             onAction = viewModel::onAction,
             onRequestNotificationPermission = {
                 hasAnsweredThePrompt = true
+                permissionPrompt.markRequested()
                 requestNotifications()
             },
             onOpenNotificationSettings = openNotificationSettings,

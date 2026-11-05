@@ -20,11 +20,11 @@ public interface MessageDao {
     public fun observeNewest(conversationId: String, limit: Int): Flow<List<MessageEntity>>
 
     /**
-     * The newest incoming, plaintext messages for the home-screen widget (ADR 0049 §4), **balanced
+     * The newest incoming messages for the home-screen widget (ADR 0049 §4), **balanced
      * across conversations**: at most [perChat] from any one chat, [limit] in total, newest first.
      * Without the per-chat cap a single busy group would fill the whole widget and "previous
-     * message" could never reach another chat. Own messages and sealed E2EE rows are left out: the
-     * widget shows what arrived from other people and can never open ciphertext.
+     * message" could never reach another chat. Own messages are left out; sealed rows remain
+     * ciphertext in Room and are opened by the app only when an encrypted widget snapshot is possible.
      *
      * The rank is a correlated count of newer messages of the same conversation instead of a
      * window function, so it also works on the older SQLite versions some Android devices ship.
@@ -32,9 +32,9 @@ public interface MessageDao {
      */
     @Query(
         "SELECT m.* FROM messages AS m " +
-            "WHERE m.sender_id != :viewerId AND m.is_encrypted = 0 " +
+            "WHERE m.sender_id != :viewerId " +
             "AND (SELECT COUNT(*) FROM messages AS n WHERE n.conversation_id = m.conversation_id " +
-            "AND n.sender_id != :viewerId AND n.is_encrypted = 0 " +
+            "AND n.sender_id != :viewerId " +
             "AND (n.sent_at_micros > m.sent_at_micros " +
             "OR (n.sent_at_micros = m.sent_at_micros AND n.id > m.id))) < :perChat " +
             "ORDER BY m.sent_at_micros DESC, m.id DESC LIMIT :limit",

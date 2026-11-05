@@ -107,7 +107,7 @@ internal class SealedPreviewOpener(
         // A pin can exist before this installation has loaded its private identity. Resolving
         // keys first prepares that identity; checking it first would strand the first preview.
         val peerKeys = runCatching { e2ee.peerKeys(conversationId) }
-            .onFailure { error -> log.w(error) { "Resolving the peer key of ${conversationId.value} failed" } }
+            .onFailure { log.w { "Resolving the peer key for a sealed preview failed" } }
             .getOrDefault(emptyList())
         val identity = crypto.identityOrNull() ?: return null
         // The sender id is server metadata. Check its locally resolved role and the header key
@@ -140,8 +140,8 @@ internal class SealedPreviewOpener(
                     is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
                 }
             }
-        }.onFailure { error ->
-            log.w(error) { "Opening the preview of ${last.id.value} failed" }
+        }.onFailure {
+            log.w { "Opening a sealed preview failed" }
         }.getOrNull() ?: return null
 
         cache.put(conversationId, last.senderId, sealed, identity.keyId, content)
@@ -181,8 +181,8 @@ internal class SealedPreviewOpener(
                     is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
                 }
             }
-        }.onFailure { error ->
-            log.w(error) { "Opening the group preview of ${last.id.value} failed" }
+        }.onFailure {
+            log.w { "Opening a sealed group preview failed" }
         }.getOrNull() ?: return null
         return content
     }

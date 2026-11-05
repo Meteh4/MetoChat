@@ -52,15 +52,17 @@ Two phases:
 Desktop needs no change: `RealtimeInAppNotificationCenter` already opens sealed rows locally
 through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (ADR 0042).
 
-## 3. Non-goals
+## 3. Scope and non-goals
 
 - No server-side decryption, no plaintext in the FCM/APNs payload, no new Edge Function secret.
 - No change to `send-push`'s SQL, triggers, preference/mute/mention decisions, badge counts,
   channels, shortcuts, deep links, read receipts or the two-phase avatar/picture enrichment.
 - No pictures for sealed rows. A sealed photo's file is encrypted; showing it would mean
   downloading and decrypting media inside the FCM window, which is a different, larger change.
-- No group E2EE. Groups stay plaintext (ADR 0048 §4), so their pushes already carry real text.
-- No change to widgets: `WidgetSnapshotMapper` still excludes sealed rows on purpose (ADR 0049).
+- Group/mention E2EE is now handled by the same resolver; it verifies the signed group epoch
+  using the normal timeline decryption path (ADR 0057). A failed verification stays generic.
+- Widget E2EE previews are covered separately by the 2026-11-05 addendum in ADR 0049;
+  they are AES-GCM encrypted on disk, unlike notification text, which is never persisted.
 - No iOS NSE target, no `mutable-content` header, no App Group entitlement in this change.
 
 ## 4. Phase 1 — Android, step by step
@@ -71,11 +73,11 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
 2. **Enrich first.** `PushPreviewEnricher.enrich(payload)` runs before `AppNotifications.show`, so
    the quick post and the silent avatar/picture re-post carry **the same line**; the
    `MessagingStyle` de-duplication by message id keeps one row in the thread.
-   It only considers `type == "message"` and **not** a mention (mentions are group pushes with
-   their own "mentioned you" wording, owned by the server), and it skips group pushes altogether
-   because groups are still plaintext (ADR 0048 §4). A `conversation_read`, a friend request or a
-   group invitation is returned untouched.
-3. **Wait for the account.** `AndroidPushSession.awaitOwner(2 s)` — the identity key, Room and a
+   It considers `type == "message"` **or** `type == "mention"`, including encrypted groups.
+   `conversation_read`, friend requests and group invitations are returned untouched. A mention
+   keeps its own channel and prefix; after local opening both its thread line and summary use
+   the decrypted text.
+3. **Wait for the account.** `AndroidPushSession.awaitOwner(3 s)` — the identity key, Room and a
    usable access token all belong to the signed-in user. A push-only process is still restoring
    its session; waiting is what makes the first read correct.
 4. **Resolve.** `RichPushPreview.open(conversationId, messageId)` in `core:data`:
@@ -88,20 +90,20 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
      `NotificationPreferences.Default` (everything on) before its first refresh, and a long-running
      process could hold a value changed on another device hours ago. `OfflineFirstNotificationRepository`
      therefore fetches the preference row again here (one small REST call, also refreshing the
-     settings mirror) instead of trusting the cache. The read has a 500 ms budget; offline, a
+     settings mirror) instead of trusting the cache. The read has a 2 s budget; offline, a
      failed request, a failed mapping or a timeout means **off**;
    - if the row was not cached, `sync(...)` briefly collects
      `MessageRepository.observeMessages(conversationId)`. That is the ordinary keyset pager: it
      refreshes the newest page on subscription and writes it in one transaction (R-OFF-1).
      `firstOrNull` cancels the subscription as soon as one emission contains the pushed id, so no
-     pager watcher or Realtime channel is left behind. The whole wait is capped at 2 s; offline it
+     pager watcher or Realtime channel is left behind. The whole wait is capped at 3 s; offline it
      is skipped entirely;
    - the resulting row's `conversationId` must equal the one in the push — a row of another chat is
      refused before any decryption — and it must be `MessageContent.Encrypted`;
    - `DecryptMessageUseCase` opens the row: `CryptoPlatform.decryptSession` with the conversation's
-     pinned peer keys, then `SealedContent.open` with the v2 envelope's conversation **and client
-     id** binding. This is the exact path the chat timeline uses — no new crypto, no new trust
-     decision;
+     pinned peer keys for direct chats, or the pinned epoch key plus independent sender signature
+     for groups, then `SealedContent.open` with the envelope's conversation **and client id**
+     binding. This is the exact path the chat timeline uses — no new crypto or trust decision;
    - `MessageContent.previewText()` (extracted from `SealedPreviews.kt` into
      `MessagePreviewText.kt`, shared with the chat list) yields the body, a caption or a place
      name. Whitespace is collapsed, and the result is capped at **140 characters with an
@@ -109,10 +111,10 @@ through `SealedPreviewOpener` (ADR 0048 §2.10) before it announces anything (AD
      (a captionless image, a voice note, a sticker, a poll, a deleted row) keep the server's kind
      wording.
 5. **Replace only the text.** `PushPayload.withPreview(text)` returns a copy of the in-memory FCM
-   map; `ConversationNotifications.post` uses `payload.preview` for both `setContentText` and the
-   `MessagingStyle.Message`. `body`, `title`, `message_kind`, `attachment_path`, badge, deep link
-   and all extras are unchanged. `PushPreviewEnricher` has a **total 3 s** budget (including the
-   owner wait); on any miss the original payload is posted.
+   map; `ConversationNotifications.post` uses `payload.preview` for its chat line and the
+   `MessagingStyle.Message`; a locally opened mention also updates its visible summary. The FCM
+   payload, badge, deep link and extras are unchanged. `PushPreviewEnricher` has a **total 8 s**
+   budget (including the owner wait); on any miss the original payload is posted.
 
 `PushMessageAccess` is deliberately narrow: a process FCM started has no screen, so it may read
 Room, request one normal refresh and open one row — never send, edit, delete or react.
@@ -141,7 +143,8 @@ Room, request one normal refresh and open one row — never send, edit, delete o
   analytics event and no log line contains the opened text. The only place it exists is the
   `String` returned to the notification poster.
 - **R-PUSH-2.** Plaintext is never persisted. It is not written back to Room, to a file, to a
-  `PendingIntent` extra, to a shortcut or to a `Bundle`; sign-out and dismissal keep the existing
+  `PendingIntent` extra, to a shortcut or to an app-owned `Bundle`; the OS notification itself
+  displays the text while present. Sign-out and dismissal keep the existing
   `PushHousekeeping` / `ConversationNotifications.cancelAll` behaviour.
 - **R-PUSH-3.** `preview_enabled` is honoured **twice**: the server builds a generic push when it
   is off, and the device refuses to replace that line unless the preference was **confirmed by the
@@ -239,7 +242,9 @@ this Android change would make a partially working iOS surface look finished.
 | Sealed image without a caption, voice note, sticker, poll | "Photo", "Voice message", … (server wording) |
 | `preview_enabled = false` or preference unconfirmed/failed | generic wording, no decryption attempted |
 | Wrong/replaced peer key, corrupt envelope, other chat's row | generic wording |
-| Mention, friend request, group invitation, `conversation_read` | unchanged |
+| Signed group message / mention with valid epoch signature and previews on | locally opened text; mention retains its prefix/channel |
+| Group message with invalid signature or missing epoch key | generic wording |
+| Friend request, group invitation, `conversation_read` | unchanged |
 | iOS / Desktop | unchanged by this phase (Desktop already local) |
 
 ## 10. Verification
@@ -267,7 +272,7 @@ notification dump (`adb shell dumpsys notification --noredact`).
 ## 11. Consequences and open items
 
 - A push-only process may now do one Room read plus (rarely) one pager refresh before posting.
-  The added FCM time is bounded by 3 s; the fast path is a local read. It also spends up to 500 ms
+  The added FCM time is bounded by 8 s; the fast path is a local read. It also spends up to 2 s
   on one small preferences RPC, which is what makes the "previews off" choice authoritative even
   when it was made on another device minutes earlier. An E2EE rich preview therefore needs a
   working connection — acceptable, because the message row itself may need one too.
@@ -283,8 +288,25 @@ notification dump (`adb shell dumpsys notification --noredact`).
   that boolean in the FCM/APNs data map (metadata, not content) would let the client skip those
   two steps with certainty. It needs its own redeploy and is deliberately a follow-up, not part of
   this phase.
-- When group E2EE (ADR 0048 §4) lands, remove the `isGroup` skip in `PushPreviewEnricher` and give
-  encrypted group rows their sender-key treatment; today the group tables are inert.
 - Open: sealed **media** in the notification panel; iOS NSE (§7); a security sign-off of the shared
   `previewText` surface by the security-architect and security-appsec-engineer before this reaches
   `main`.
+
+## 12. 2026-11-05 rollout note: Android and iOS
+
+The sections above describing plaintext groups and skipping mentions are superseded by the
+updated Android steps. A fresh installation asks for notification permission on its first
+signed-in screen (Android and iOS); an allowed answer triggers the existing device registration.
+It is recorded per installation so a refusal never becomes a login loop; Profile offers the
+manual Settings path. This addresses a previously observed Android account with no registered
+`device_tokens` row, but actual delivery still requires testing on that phone.
+
+**iOS foreground:** the app's existing in-app banner opens E2EE previews locally while visible.
+**iOS background/lock screen:** APNs alert still contains server-generic text. WidgetKit's
+widget-only shared key cannot decrypt a newly received E2EE ciphertext; supplying a plaintext
+APNs payload or copying the Room private identity to an App Group file would violate R-PUSH-1/2.
+A separate NSE, `mutable-content`, a safe extension key/trust strategy and physical Xcode/APNs
+verification remain prerequisites. Do not present this change as a background iOS rich-push fix.
+
+The historic live-function version and missing-APNs-secret figures in §6 were observations from
+2026-10-27, not current status; this change does not deploy `send-push` or alter APNs payloads.

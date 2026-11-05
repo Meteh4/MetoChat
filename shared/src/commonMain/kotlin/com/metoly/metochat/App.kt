@@ -44,11 +44,15 @@ import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
 import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.model.notification.DesktopNotification
 import com.metoly.metochat.core.model.notification.InAppNotification
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
+import com.metoly.metochat.core.ui.permission.AppPermission
+import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
 import com.metoly.metochat.core.ui.notification.toChatDeepLink
 import com.metoly.metochat.core.ui.notification.toDesktopNotification
@@ -82,6 +86,7 @@ fun App() {
             appViewModel.onForegroundChanged(isInForeground = true)
             onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
         }
+        AutomaticNotificationPermission(uiState.root)
         AppToastLayer {
             AppNotificationLayer(appViewModel) {
                 Crossfade(targetState = uiState.root, label = "RootState") { root ->
@@ -92,6 +97,26 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+/** Ask on the first signed-in screen, not while loading or on the login form (ADR 0013).
+ * The existing eager registration watches permission/target; the explicit sync handles a callback
+ * that arrives after the session became ready. A refusal is never reprompted automatically.
+ */
+@Composable
+private fun AutomaticNotificationPermission(root: RootState) {
+    val push = koinInject<PushMessaging>()
+    if (!push.isSupported || push.platform == PushPlatform.Desktop) return
+
+    val prompt = koinInject<NotificationPermissionPrompt>()
+    val sync = koinInject<SyncPushRegistrationUseCase>()
+    val scope = rememberCoroutineScope()
+    val request = rememberPermissionRequest(AppPermission.Notifications) { granted ->
+        if (granted) scope.launch { sync() }
+    }
+    LaunchedEffect(root) {
+        if (root == RootState.Main && prompt.claimAutomaticRequest()) request()
     }
 }
 

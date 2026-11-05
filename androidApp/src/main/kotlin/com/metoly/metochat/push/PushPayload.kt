@@ -10,7 +10,11 @@ package com.metoly.metochat.push
  * back to the plain [title] and [body] it always had. Empty values are never sent (the function
  * leaves them out), so a blank string means "absent" here too.
  */
-internal class PushPayload(private val data: Map<String, String>) {
+internal class PushPayload(
+    private val data: Map<String, String>,
+    /** Set only after opening authenticated ciphertext on this device; never supplied by FCM. */
+    val locallyOpened: Boolean = false,
+) {
 
     val type: String? get() = text(KEY_TYPE)
     val title: String get() = text(KEY_TITLE).orEmpty()
@@ -55,7 +59,7 @@ internal class PushPayload(private val data: Map<String, String>) {
      * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
      * database, the shortcut or the notification extras are written with plaintext.
      */
-    fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
+    fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text), locallyOpened = true)
 
     /**
      * When the message was sent, in epoch milliseconds; now, when the function did not say — read

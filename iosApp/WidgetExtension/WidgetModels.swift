@@ -98,7 +98,7 @@ enum WidgetKind {
         case "Location": return "Location"
         case "Poll": return "Poll"
         case "Sticker": return "Sticker"
-        case "Encrypted": return "Encrypted message"
+        case "Encrypted": return "New message" // Missing/untrusted key is a normal private fallback.
         case "Text": return "New message"
         default: return "Message"
         }

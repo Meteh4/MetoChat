@@ -56,7 +56,7 @@ only performs static checks; it does not compile Kotlin, build Android or send a
       generic wording appears and `logcat` reports only the typed `MessageError`.
 - [ ] Sign out on the receiver and send: nothing crashes, nothing of the old account is displayed.
 - [ ] Kill Koin's process path: launch the app from a fresh install, force-stop, send immediately —
-      the owner wait either succeeds or falls back within 3 s; the notification is never lost.
+      the owner wait either succeeds or falls back within 8 s; the notification is never lost.
 
 ## 4. Privacy / persistence
 
@@ -65,26 +65,38 @@ only performs static checks; it does not compile Kotlin, build Android or send a
 - [ ] Inspect the Room database (`messages.content`) before and after a rich notification: the
       stored content is still `Encrypted(ciphertext, nonce, senderKeyId)`. No plaintext column was
       written.
-- [ ] No plaintext in `SharedPreferences`, widget `snapshot.json`, `NotificationImages` cache or
-      `adb logcat`.
+- [ ] No plaintext in `SharedPreferences`, widget `snapshot.json` **on disk** (AES-GCM envelope),
+      `NotificationImages` cache or `adb logcat`. Opened notification text must not enter the
+      widget via the push path; only the app's separate, confirmed widget publisher can write it.
 - [ ] Sign-out clears the panel, shortcuts and cached pictures (`PushHousekeeping`) as before.
 
 ## 5. Unchanged surfaces (regression)
 
 - [ ] A plaintext legacy direct chat still shows its real text from the server.
-- [ ] A group message, a group mention, a friend request and a "added you to the group" push look
-      exactly as before.
+- [ ] A signed group E2EE message and a mention with a valid epoch sender signature show the
+      locally opened text; a forged signature, wrong client id or missing epoch key keeps generic
+      wording. The mention's thread line **and** summary both show the opened text and retain its
+      own channel. A friend request and a group invitation remain unchanged.
 - [ ] A silent `conversation_read` push removes the chat's notification on this device.
 - [ ] Desktop in-app banner / tray notification still shows the locally opened preview
       (ADR 0042 / ADR 0048 §2.10).
-- [ ] Widgets still exclude sealed rows and honour the widget's own preview switch (ADR 0049).
+- [ ] Both widgets show authenticated E2EE previews only in device-encrypted snapshots when
+      the fresh server preview preference allows them (ADR 0049); otherwise generic wording.
 
-## 6. Phase 2 gate — do **not** tick for this release
+## 6. iOS background/lock-screen gate — do **not** tick for this release
 
 - [ ] `mutable-content: 1` added to APNs message/mention alert payloads and redeployed.
 - [ ] `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` secrets set.
 - [ ] `iosApp/NotificationServiceExtension` target builds in Xcode, embedded and signed.
-- [ ] App Group + shared Keychain access verified on a real device; the private key never leaves
-      the Keychain.
+- [ ] Extension trust/key access verified on a real device; the E2EE private identity never
+      appears in an App Group file. The widget-only Keychain key cannot open new ciphertext.
 - [ ] A failed/timed-out NSE call still displays the original generic content.
 - [ ] Real iOS build (`xcodebuild`) and the widget Xcode build (ADR 0049 §9) both succeed.
+
+## 7. Login permission regression (Android and iOS)
+
+- [ ] Fresh install: no permission dialog on the login screen; after successful sign-in the OS
+      dialog appears exactly once. Allow it: the existing APNs/FCM registration creates a token
+      for this installation and push delivery works. Deny it: no automatic prompt on next login.
+- [ ] A manual request in Profile counts toward that one-time attempt; OS Settings can still be
+      opened after a denial. Confirm `device_tokens` separately for Android and iOS.

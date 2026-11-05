@@ -5,6 +5,7 @@ package com.metoly.metochat.di
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
+import com.metoly.metochat.core.data.widget.IosWidgetSnapshotProtector
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.widget.WidgetReloader
@@ -46,6 +47,12 @@ fun initKoin(
                 single<QrCodeScanner> { IosQrCodeScanner(qrScanner) }
                 // WidgetKit timeline reloads are requested after every snapshot write (ADR 0049 §2).
                 single<WidgetReloader> { IosWidgetReloader(widget) }
+                single<IosWidgetSnapshotProtector> {
+                    object : IosWidgetSnapshotProtector {
+                        override fun protect(json: String): String? = widget.protectSnapshot(json)
+                        override fun forget(): Boolean = widget.forgetSnapshotKey()
+                    }
+                }
             },
         )
     }

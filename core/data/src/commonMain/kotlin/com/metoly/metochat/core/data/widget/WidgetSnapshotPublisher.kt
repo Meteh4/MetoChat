@@ -6,6 +6,8 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.conversation.toDomain
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -14,6 +16,7 @@ import com.metoly.metochat.core.domain.notification.repository.NotificationRepos
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetContract
@@ -53,7 +56,8 @@ import kotlinx.serialization.json.Json
  * - **Signed in but owner mismatch** → clears the previous account's snapshot and avatars
  *   immediately; never expose its chat names or messages to the new account.
  * - **Signed in with owned data** → publishes. Preferences start with their defaults so a
- *   repository whose owner is not ready yet can never leave `combine` waiting forever (K1).
+ *   repository whose owner is not ready yet can never leave `combine` waiting forever (K1);
+ *   defaults NEVER authorise message text: a fresh server confirmation is required at publish.
  *
  * A failed write is retried with a short backoff instead of being forgotten until the next chat
  * change; [WidgetReloader] asks the OS to redraw only after the files were written successfully.
@@ -71,6 +75,9 @@ internal class WidgetSnapshotPublisher(
     private val ioDispatcher: CoroutineDispatcher,
     private val clock: Clock,
     applicationScope: CoroutineScope,
+    private val previews: WidgetPreviewOpener = WidgetPreviewOpener.None,
+    /** Connectivity invalidates stale opened snapshots and retries when the server returns. */
+    private val network: NetworkMonitor? = null,
 ) {
 
     private val log = Logger.withTag("WidgetSnapshotPublisher")
@@ -115,14 +122,44 @@ internal class WidgetSnapshotPublisher(
                 sink.publishSignedOut(signedOutJson)
             }
             is WidgetInput.Data -> {
+                // An in-memory default is NOT a confirmed privacy choice. Ask the server afresh
+                // before opening E2EE for a home-screen surface; offline/errors publish generic
+                // wording, overwriting any previously opened snapshot instead of retaining it.
+                val allowed = input.isOnline && input.showPreviews && suspendRunCatching {
+                    notifications.confirmedPreferences()?.previewEnabled == true
+                }.getOrDefault(false)
+                if (!isCurrent(input)) return
                 val draft = withContext(ioDispatcher) {
+                    val chatTexts = mutableMapOf<String, String>()
+                    val incoming = mutableMapOf<String, MessageContent>()
+                    if (allowed) {
+                        val visible = input.conversations.filter { it.archivedAtMicros == null }
+                        visible.take(WidgetContract.MAX_CHATS).forEach { row ->
+                            if (!row.lastMessageIsEncrypted) return@forEach
+                            val original = row.toDomain()
+                            val opened = previews.conversation(original)
+                            val last = opened.lastMessage
+                            val text = last?.text?.takeIf { it.isNotBlank() }
+                            if (opened != original && last?.id == original.lastMessage?.id &&
+                                last?.sealed == original.lastMessage?.sealed && text != null
+                            ) chatTexts[row.id] = text
+                        }
+                        val visibleIds = visible.mapTo(HashSet()) { it.id }
+                        input.messages.forEach { row ->
+                            if (row.isEncrypted && row.senderId != input.viewerId && row.conversationId in visibleIds) {
+                                previews.incoming(row)?.let { incoming[row.id] = it }
+                            }
+                        }
+                    }
                     buildWidgetDraft(
                         viewerId = input.viewerId,
                         conversations = input.conversations,
                         messages = input.messages,
-                        showPreviews = input.showPreviews,
+                        showPreviews = allowed,
                         darkTheme = input.darkTheme,
                         nowEpochMillis = clock.now().toEpochMilliseconds(),
+                        openedChatTexts = chatTexts,
+                        openedIncoming = incoming,
                     )
                 }
                 // An owner can change while a widget draft or an avatar is being read.
@@ -178,13 +215,15 @@ internal class WidgetSnapshotPublisher(
         // soon as the repository is ready (and it is a StateFlow, so that happens immediately).
         preferenceFlow(),
         themePreferences.themePreference.map { it.toWidgetDarkTheme() },
-    ) { chats, recent, showPreviews, darkTheme ->
+        network?.isOnline ?: flowOf(true),
+    ) { chats, recent, showPreviews, darkTheme, isOnline ->
         WidgetInput.Data(
             viewerId = viewerId,
             conversations = chats,
             messages = recent,
             showPreviews = showPreviews,
             darkTheme = darkTheme,
+            isOnline = isOnline,
         )
     }
 
@@ -208,6 +247,7 @@ internal class WidgetSnapshotPublisher(
             val messages: List<MessageEntity>,
             val showPreviews: Boolean,
             val darkTheme: Boolean?,
+            val isOnline: Boolean,
         ) : WidgetInput
     }
 

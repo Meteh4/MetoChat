@@ -34,9 +34,9 @@ thin test coverage (Y8). Section 8 records how each was resolved.
 ## 2. Decision: a published snapshot, not a shared database
 
 `WidgetSnapshotPublisher` (`core:data`, eager / application-scoped) observes the offline Room cache
-— the app's single source of truth (R-OFF-1) — and writes one self-contained JSON
+— the app's single source of truth (R-OFF-1) — and builds one self-contained JSON
 [`WidgetSnapshot`](../../core/model/src/commonMain/kotlin/com/metoly/metochat/core/model/widget/WidgetSnapshot.kt)
-plus a handful of small avatar images to a shared directory.
+then encrypts the signed-in JSON before persisting it with a handful of small avatar images.
 
 ```
 Room (conversations + messages) + notification prefs + theme preference
@@ -52,7 +52,7 @@ WidgetSnapshotPublisher ──► WidgetSnapshotSink  (per platform, PlatformDat
         └──► WidgetReloader (per platform: explicit broadcast / Swift bridge / no-op)
                     │
                     ▼
-   snapshot.json + avatars/<name>.img (Base64 text files)
+   AES-GCM snapshot.json + avatars/<name>.img (Base64 text files)
         │
         ├──► Android Glance widgets (2)  ── read the file, render RemoteViews
         └──► iOS WidgetKit widgets (2)   ── read the file, render SwiftUI
@@ -74,14 +74,16 @@ Why a file and not Room/DataStore directly:
 | Session / owner | Action |
 | --- | --- |
 | `SignedOut` | Write the explicit `WidgetSnapshot.SignedOut`, prune every avatar, clear the in-memory avatar cache. |
-| `Loading`, `PasswordRecovery`, or owner mismatch | **Emit nothing.** A cold start or account switch must not wipe the last good snapshot (R-OFF-6). |
+| `Loading` or `PasswordRecovery` | Emit nothing while the session is unresolved. |
+| `SignedIn` with owner mismatch | Write the empty signed-out marker and prune avatars; never expose the previous account. |
 | `SignedIn` whose id equals `LocalDataOwner.userId` | Build and publish the snapshot. |
 
 `NotificationRepository.observePreferences()` internally `flatMapLatest`s the owner id and returns
 `emptyFlow()` while it is `null`. A `combine` waiting for that first value would hang forever and
 the widget would never appear after a cold start (K1). The publisher therefore wraps it with
 `onStart { emit(AppResult.Success(NotificationPreferences.Default)) }`; the real value replaces it
-immediately when the repository is ready.
+immediately when the repository is ready. This seed **does not authorise** a preview:
+`confirmedPreferences()` must also fetch a fresh server answer before any message text is used.
 
 Sign-out writes an explicit `signedIn = false` payload rather than deleting `snapshot.json` (K2).
 A **missing** file means "the app has never published"; `signedIn == false` means "signed out".
@@ -107,8 +109,9 @@ is the single home of the directory/file names, App Group id, Android refresh ac
   (pinned first, then newest), including archived ones. The mapper **excludes archived** rows from
   the widget's chat rows, message feed and unread total.
 - `MessageDao.observeRecentIncomingBalanced(viewerId, perChat, limit)` — the newest incoming
-  plaintext messages, **at most `PER_CHAT_CAP` per conversation** (Y3). Own messages and sealed
-  (`is_encrypted`) rows are excluded. The rank is a correlated count of newer rows rather than a
+  messages, **at most `PER_CHAT_CAP` per conversation** (Y3). Own messages are excluded;
+  encrypted rows remain ciphertext in Room and enter the feed as generic kinds until the app
+  authenticates their content (direct peer pin or group epoch signature). The rank is a correlated count of newer rows rather than a
   window function, so it also works on older SQLite versions. Deleted, system and unknown rows are
   dropped in the mapper, which enforces the per-chat cap a second time.
 
@@ -149,13 +152,18 @@ caches in `NSCache`. A corrupt image or `OutOfMemoryError` degrades to initials,
 
 ### Privacy
 
-- The snapshot is app-private. On Android it lives in `filesDir`, which `backup_rules.xml` and
-  `data_extraction_rules.xml` already exclude from Auto Backup and device-to-device transfer
-  (ADR 0048 §2.5). On iOS it lives in the App Group sandbox.
-- The "show previews" notification switch is honoured: when off, the mapper writes **no plaintext
-  at all** (only `WidgetContentKind` labels). Each widget instance can additionally hide previews
-  on itself (§7) — that override can only hide more, never show more.
-- No tokens, keys, ciphertext or secrets are ever written. Archived chats are never published.
+- The signed-in snapshot is **AES-GCM encrypted**: Android uses an Android Keystore key and writes
+  under app-private `filesDir` (excluded from Auto Backup and device transfer); iOS uses a
+  *widget-only*, `ThisDeviceOnly` Keychain key shared with WidgetKit and writes to the App Group.
+  No E2EE identity/group key or plaintext JSON is copied into the App Group. The widget-only key
+  cannot decrypt message ciphertext. Keychain sharing must be signed for both iOS targets.
+- The "show previews" notification switch requires a **fresh server confirmation at publication**;
+  unconfirmed/offline means generic kind labels and no opened content. Network changes trigger
+  republishing, so reconnection retries server confirmation automatically. When off, the mapper writes
+  no message text at all. Each widget instance can hide previews further, never show more.
+- Sign-out replaces the file with an empty signed-out JSON marker and revokes the widget key. A
+  legacy signed-in plaintext file is rejected on upgrade. Archived chats are never published.
+  An already-cached OS timeline cannot be synchronously erased by the app when it is suspended.
 
 ### Theme (Y1)
 
@@ -299,3 +307,18 @@ Then follow [`docs/qa/home-screen-widgets-release-checklist.md`](../qa/home-scre
 on a real device: both widgets on the picker, per-instance configuration, light/dark forcing,
 previous/next, tap-to-message, sign-out, account switch, previews off, archived chats, offline and
 lock-screen families.
+
+## 11. 2026-11-05 E2EE preview extension
+
+The original 2026-10-26 implementation excluded sealed rows and wrote signed-in JSON in clear.
+Those details are superseded by the privacy rules above and `PROJECT_RULES.md` R-WIDGET-4.
+`TrustedWidgetPreviewOpener` reuses `SealedPreviewOpener` for chat subtitles and
+`DecryptMessageUseCase` for incoming cards; it compares the exact Room row before/after opening.
+If an epoch key, peer pin, ciphertext binding or server preference is unavailable, the card
+shows “New message” without implying an E2EE error. There is no migration: the DAO query changes
+but Room's schema does not. Native widgets cannot open a legacy signed-in plaintext snapshot;
+opening the upgraded app publishes a new encrypted one.
+
+A widget is **not** an iOS APNs Notification Service Extension. The latter still needs a separate,
+verified trust/key-access design to display a newly arrived message on the lock screen while the
+app is suspended. No claim that this widget update fixes that independent notification path.

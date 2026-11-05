@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>MetoChat</string>
+    <key>MetoWidgetKeychainGroup</key>
+    <string>$(AppIdentifierPrefix)com.metoly.metochat.widgets</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

@@ -51,5 +51,5 @@ internal actual val platformDataModule: Module = module {
     // Home-screen widgets (ADR 0049): the snapshot is written into the App Group container that
     // the WidgetKit extension reads. The WidgetReloader is bound in IosKoinInitializer because its
     // Swift bridge lives in the app target, not in this module.
-    single<WidgetSnapshotSink> { IosWidgetSnapshotSink() }
+    single<WidgetSnapshotSink> { IosWidgetSnapshotSink(protector = get()) }
 }

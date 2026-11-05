@@ -50,6 +50,7 @@ import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
 import com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreview
 import com.metoly.metochat.core.data.notification.PushMessageAccess
 import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
+import com.metoly.metochat.core.data.notification.StoredNotificationPermissionPrompt
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.settings.DefaultThemePreferencesRepository
 import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
@@ -62,9 +63,11 @@ import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
 import com.metoly.metochat.core.data.widget.DefaultPendingMessageJump
 import com.metoly.metochat.core.data.widget.RoomWidgetDataSources
+import com.metoly.metochat.core.data.widget.TrustedWidgetPreviewOpener
 import com.metoly.metochat.core.data.widget.WidgetAvatarLoader
 import com.metoly.metochat.core.data.widget.WidgetAvatarProvider
 import com.metoly.metochat.core.data.widget.WidgetDataSources
+import com.metoly.metochat.core.data.widget.WidgetPreviewOpener
 import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
@@ -96,6 +99,7 @@ import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
 import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
@@ -447,6 +451,8 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
+    single<NotificationPermissionPrompt> { StoredNotificationPermissionPrompt(store = get()) }
+
     // Eager: the registration of this installation is kept in line with the session from startup on.
     single<PushRegistrationRepository>(createdAtStart = true) {
         DefaultPushRegistrationRepository(
@@ -479,6 +485,7 @@ public val dataModule: Module = module {
         )
     }
     single<WidgetAvatarProvider> { WidgetAvatarLoader(media = get(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<WidgetPreviewOpener> { TrustedWidgetPreviewOpener(chats = get(), messages = get(), decrypt = get()) }
     single<WidgetSnapshotPublisher>(createdAtStart = true) {
         WidgetSnapshotPublisher(
             dataSources = get(),
@@ -492,6 +499,8 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            previews = get<WidgetPreviewOpener>(),
+            network = get<NetworkMonitor>(),
         )
     }
 }

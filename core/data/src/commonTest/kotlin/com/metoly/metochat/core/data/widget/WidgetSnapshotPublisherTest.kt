@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.widget
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
@@ -167,6 +168,7 @@ class WidgetSnapshotPublisherTest {
             authState = AuthState.SignedIn(AuthUser("me")),
             ownerId = "me",
             preferences = emptyFlow(),
+            confirmed = null,
             sink = sink,
             reloader = reloader,
         )
@@ -175,8 +177,62 @@ class WidgetSnapshotPublisherTest {
         assertEquals(1, sink.publishes.size)
         val decoded = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
         assertTrue(decoded.signedIn)
-        assertTrue(decoded.showPreviews)
+        assertFalse(decoded.showPreviews, "Unconfirmed defaults must not publish E2EE plaintext")
         assertEquals(1, reloader.count)
+    }
+
+    @Test
+    fun aCachedOnPreferenceNeverOverridesAFreshServerOffAnswer() = runTest {
+        val sink = FakeSink()
+        harness(
+            authState = AuthState.SignedIn(AuthUser("me")),
+            ownerId = "me",
+            preferences = flowOf(AppResult.Success(NotificationPreferences(previewEnabled = true))),
+            confirmed = NotificationPreferences(previewEnabled = false),
+            sink = sink,
+        )
+        val snapshot = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
+        assertFalse(snapshot.showPreviews)
+    }
+
+    @Test
+    fun connectionLossScrubsOpenPreviewsAndReconnectionRetriesConfirmation() = runTest {
+        val sink = FakeSink()
+        val online = MutableStateFlow(true)
+        val network = object : NetworkMonitor {
+            override val isOnline: StateFlow<Boolean> = online
+        }
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = FakeSessions(AuthState.SignedIn(AuthUser("me"))),
+            owner = FakeOwner("me"),
+            sink = sink,
+            avatars = FakeAvatars(),
+            reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+            network = network,
+        )
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+
+        online.value = false
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertFalse(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+
+        online.value = true
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertTrue(WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.last()).showPreviews)
+        assertEquals(3, sink.publishes.size)
     }
 
     @Test
@@ -231,13 +287,14 @@ class WidgetSnapshotPublisherTest {
         preferences: Flow<AppResult<NotificationPreferences, NotificationError>> =
             flowOf(AppResult.Success(NotificationPreferences.Default)),
         theme: ThemePreference = ThemePreference.System,
+        confirmed: NotificationPreferences? = NotificationPreferences.Default,
         sink: FakeSink = FakeSink(),
         reloader: FakeReloader = FakeReloader(),
         avatars: FakeAvatars = FakeAvatars(),
     ) {
         WidgetSnapshotPublisher(
             dataSources = EmptyDataSources,
-            notifications = FakeNotificationRepository(preferences),
+            notifications = FakeNotificationRepository(preferences, confirmed),
             themePreferences = FakeThemePreferences(theme),
             sessions = FakeSessions(authState),
             owner = FakeOwner(ownerId),
@@ -282,8 +339,10 @@ class WidgetSnapshotPublisherTest {
 
     private class FakeNotificationRepository(
         private val flow: Flow<AppResult<NotificationPreferences, NotificationError>>,
+        private val confirmed: NotificationPreferences? = NotificationPreferences.Default,
     ) : NotificationRepository {
         override fun observePreferences(): Flow<AppResult<NotificationPreferences, NotificationError>> = flow
+        override suspend fun confirmedPreferences(): NotificationPreferences? = confirmed
         override suspend fun updatePreferences(
             preferences: NotificationPreferences,
         ): AppResult<Unit, NotificationError> = AppResult.Success(Unit)

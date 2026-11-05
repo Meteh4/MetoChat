@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toolchain-free structural verification of ADR 0050 phase 1 (locally decrypted rich push).
+# Toolchain-free structural verification of ADR 0050 (Android locally decrypted rich push).
 #
 # This does NOT compile Kotlin, build Android or send a push. It catches the drift a static review
 # can catch without a JDK/Gradle/Xcode: a missing Koin binding, an enrichment call that happens
@@ -144,10 +144,12 @@ check("CancellationException" not in enricher or "throw cancellation" in enriche
       "a caught CancellationException must be rethrown")
 check("catch (error: Exception)" in enricher,
       "an unexpected Koin/database failure must fall back to the generic wording")
-check("payload.type != PushPayload.TYPE_MESSAGE || payload.isMention" in enricher,
-      "the enricher must skip non-message and mention pushes")
-check("if (payload.isGroup) return payload" in enricher,
-      "plaintext group pushes must not pay for a preference request or a sync")
+check("payload.type != PushPayload.TYPE_MESSAGE && payload.type != PushPayload.TYPE_MENTION" in enricher,
+      "the enricher must accept direct, group and mention message pushes only")
+check("if (payload.isGroup) return payload" not in enricher,
+      "group E2EE must not be skipped")
+check("payload.locallyOpened" in text("androidApp/src/main/kotlin/com/metoly/metochat/push/ConversationNotifications.kt"),
+      "a locally opened mention must update the visible summary as well as its message line")
 check(re.search(r"log\.[a-z]+ \{[^}]*\$opened", enricher) is None,
       "the enricher must not log the opened text")
 check("fun withPreview(text: String): PushPayload" in payload,

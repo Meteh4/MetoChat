@@ -12,13 +12,13 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Turns the generic OS notification of a sealed message into its text, on this device
- * (ADR 0050, phase 1 — Android).
+ * (ADR 0050, Android).
  *
  * The server still sends the same data-only push; it never learns the plaintext and never receives
  * it back. What changes is the last metre: before the notification is posted, the ciphertext that
@@ -49,7 +49,7 @@ internal class OfflineFirstRichPushPreview(
     } catch (error: Exception) {
         // The port promises a nullable answer, including on an unexpected Room or crypto error.
         // A future iOS Notification Service Extension gets the same guarantee for free.
-        log.w(error) { "Resolving a pushed preview failed; the generic wording stays." }
+        log.w { "Resolving a pushed preview failed (${error::class.simpleName}); the generic wording stays." }
         null
     }
 
@@ -119,8 +119,8 @@ internal class OfflineFirstRichPushPreview(
     }
 
     private companion object {
-        /** The preference is already mirrored in memory; a push cannot wait for the network. */
-        val PREFERENCES_TIMEOUT = 500.milliseconds
+        /** A remote confirmation is required: 500ms stranded cold/mobile connections. Fail closed. */
+        val PREFERENCES_TIMEOUT = 2.seconds
 
         /** The same bound as `_shared/content.ts` `MAX_PREVIEW_LENGTH` (ADR 0050 §5). */
         const val MAX_PREVIEW_LENGTH = 140

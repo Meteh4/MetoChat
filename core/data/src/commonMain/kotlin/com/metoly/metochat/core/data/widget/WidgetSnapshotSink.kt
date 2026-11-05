@@ -6,13 +6,13 @@ package com.metoly.metochat.core.data.widget
  * Platform port that persists the widget payload where the native home-screen widgets can read it
  * (ADR 0049 §2). Implementations are bound per platform in `PlatformDataModule`:
  *
- * - **Android** writes `WidgetContract.SNAPSHOT_FILE` and the avatar files into `filesDir`
- *   (the Glance receivers run in the same app process, so `filesDir` is shared).
- * - **iOS** writes the same files into the App Group container.
+ * - **Android** writes an AES-GCM envelope into `filesDir` (the Glance receivers can read it).
+ * - **iOS** writes an AES-GCM envelope into the App Group container for WidgetKit.
  * - **Desktop (JVM)** has no home-screen widgets, so it is a no-op.
  *
- * Everything here is device-local and app-private: the publisher serializes no tokens, no E2EE keys
- * and no plaintext when the user has message previews switched off. Redrawing the widgets is a
+ * Everything here is device-local and app-private: the publisher serializes no tokens or E2EE keys.
+ * Even when previews are enabled, the signed-in JSON must NEVER be stored in clear. An empty
+ * signed-out marker is the only exception, and the widget key is revoked on sign-out. Redrawing the widgets is a
  * separate concern ([com.metoly.metochat.core.domain.widget.WidgetReloader]) so the same OS refresh
  * happens for a normal publish and for the signed-out snapshot.
  */
