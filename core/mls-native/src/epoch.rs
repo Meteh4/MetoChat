@@ -92,6 +92,11 @@ impl MlsDeviceStore {
         let tx = Transaction::begin(self.connection()).map_err(|_| EpochError::Storage)?;
         let snapshot = self.epoch_snapshot(conversation, group_id, from_epoch)?;
         if snapshot.revision != revision { return Err(EpochError::StaleEpoch); }
+        if self.check_roster(&snapshot.members)? != snapshot.encoded {
+            // An earlier signed tree may lag global pins advanced by another conversation.
+            // It can be read for catch-up, but must not sign a new same-roster rotation.
+            return Err(EpochError::UntrustedRoster);
+        }
         let mut group = self.open_current_group(group_id, &snapshot)?;
         if group.epoch().as_u64() != from_epoch { return Err(EpochError::StaleEpoch); }
         if group.pending_commit().is_some() || group.pending_proposals().next().is_some() ||
@@ -154,6 +159,11 @@ impl MlsDeviceStore {
         let current = self.current_epoch_snapshot(conversation, group_id)?;
         let mls = self.open_current_group(group_id, &current)?;
         if mls.epoch().as_u64() == from_epoch {
+            if self.check_roster(&current.members)? != current.encoded {
+                // An unpublished self-update cannot be retried against pins already changed
+                // by another chat. A previously merged ACK may still be reconciled below.
+                return Err(EpochError::UntrustedRoster);
+            }
             if mls.pending_commit().is_none_or(|pending| pending.epoch().as_u64() != from_epoch + 1)
             { return Err(EpochError::CorruptState); }
         } else if mls.epoch().as_u64() > from_epoch {

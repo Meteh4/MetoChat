@@ -99,8 +99,9 @@ fn code_from_an_old_signed_tree_cannot_approve_a_different_observed_signer() {
         rusqlite::params![BOB.as_slice(), bob_id], |row| row.get(0),
     ).unwrap();
     assert_eq!(saved, 0, "a future group with the new signer must not inherit this approval");
-    assert!(!fixture.alice.reopen().group_device_codes(CONVERSATION).unwrap()
-        .iter().find(|row| &row.device_id == bob_id).unwrap().independently_checked);
+    assert_eq!(fixture.alice.reopen().group_device_codes(CONVERSATION),
+        Err(IdentityCheckError::UntrustedRoster),
+        "a mismatched global pin must not display the old group as current");
 }
 
 #[test]

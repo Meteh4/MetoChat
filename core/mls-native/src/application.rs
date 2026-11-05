@@ -216,7 +216,11 @@ impl MlsDeviceStore {
         if snapshot.revision != revision || snapshot.epoch != epoch {
             return Err(ApplicationError::StaleEpoch);
         }
-        if expected_roster.is_some_and(|expected| snapshot.members.as_slice() != expected) {
+        if expected_roster.is_some_and(|expected| snapshot.members.as_slice() != expected) ||
+            self.check_roster(&snapshot.members)? != snapshot.encoded
+        {
+            // Historical signed trees remain readable after another conversation advances
+            // an account's pins, but they must never authorize a NEW sender ratchet step.
             return Err(ApplicationError::UntrustedRoster);
         }
         let mut group = self.open_current_group(group_id, &snapshot)?;
@@ -290,6 +294,11 @@ impl MlsDeviceStore {
         let current = self.current_epoch_snapshot(conversation, group)?;
         let mls = self.open_current_group(group, &current)?;
         if mls.epoch().as_u64() < epoch { return Err(ApplicationError::StaleEpoch); }
+        if row.message_id.is_none() && self.check_roster(&current.members)? != current.encoded {
+            // Do not replay an unacknowledged ciphertext to a roster whose account pins were
+            // advanced by another chat; an ACKed historical row remains readable.
+            return Err(ApplicationError::UntrustedRoster);
+        }
         let own = self.own_member(&snapshot.members)?;
         if row.credential != own.credential() || row.key.as_slice() != own.signature_key.as_slice() ||
             self.signer()?.to_public_vec() != row.key
@@ -956,7 +965,8 @@ impl MlsDeviceStore {
     /// Within each membership segment, Commits form one contiguous epoch chain. A later
     /// owner-bound Welcome can start a NEW segment after a confirmed server exit: neither the
     /// removed interval nor pre-join epoch keys are reconstructed from relay claims. Historical
-    /// rosters stay in SQLCipher, but the CURRENT segment must still match its signer pins.
+    /// rosters stay in SQLCipher. Global account pins may be newer after a signed transition
+    /// in another conversation; only fresh outbound operations require an exact pin match.
     pub(crate) fn epoch_snapshot(&self, conversation: [u8; 16], group: [u8; 32], epoch: u64)
         -> Result<Snapshot, ApplicationError> {
         if epoch == 0 || epoch >= i64::MAX as u64 { return Err(ApplicationError::StaleEpoch); }
@@ -1032,9 +1042,6 @@ impl MlsDeviceStore {
             snapshot.revision = *to_revision as u32;
             snapshot.epoch += 1;
         }
-        if epoch == latest && self.check_roster(&snapshot.members)? != snapshot.encoded {
-            return Err(ApplicationError::CorruptState);
-        }
         Ok(snapshot)
     }
 
@@ -1061,13 +1068,16 @@ impl MlsDeviceStore {
         self.epoch_snapshot(conversation, group, self.latest_epoch(conversation, base.epoch)?)
     }
 
+    /// Reopen the signed local tree against its SQLCipher epoch ledger. A different conversation
+    /// may have already advanced the global directory pins; callers that SEND or display a
+    /// stable current identity must additionally check the complete, current pinned roster.
     pub(crate) fn open_current_group(&self, group: [u8; 32], snapshot: &Snapshot)
         -> Result<MlsGroup, ApplicationError> {
         let mls = MlsGroup::load(self.storage(), &GroupId::from_slice(&group))
             .map_err(|_| ApplicationError::Storage)?.ok_or(ApplicationError::MissingGroup)?;
         if !mls.is_active() { return Err(ApplicationError::InactiveGroup); }
         if mls.epoch().as_u64() != snapshot.epoch { return Err(ApplicationError::StaleEpoch); }
-        self.check_members(mls.members(), &snapshot.members)?;
+        Self::check_members_unpinned(mls.members(), &snapshot.members)?;
         let own = self.own_member(&snapshot.members)?;
         if !mls.own_leaf_node().is_some_and(|leaf|
             leaf.credential().serialized_content() == own.credential() &&

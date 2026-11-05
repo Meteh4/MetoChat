@@ -61,6 +61,26 @@ acceptance box is checked by this cleanup.
   builds and actual installed app have not been tested here. An old embedded native archive is
   one possible cause of status 1 and backup-status errors, **not** a proven explanation of the
   unreadable chat. No T03/T04/direct-chat cross-device acceptance item is complete on this basis.
+- **2026-11-05 pending membership status 11 (source fix; device acceptance OPEN):**
+  OpenMLS 0.9 filters *explicit* Add/Remove proposals with the `build` predicate as well as
+  queued proposals. The native membership builder passed `|_| false`, dropping its own
+  requested changes, staging only a self-update and producing no successor Welcome; that
+  maps to `prepare_membership` status 11 and is consistent with the observed logs. A rebuilt
+  native run is still needed to rule out other live causes. Source now excludes the pre-existing
+  proposal queue, includes the reserved Add/Remove proposals, and checks their staged counts. A read-only dev
+  inspection found one claimed successor package for each affected chat; offline inspection
+  verified their public Ed25519 leaf/package signatures and package references, but neither
+  this nor an SQL receipt proves a native Commit, Welcome or decryption. Status 8 from a
+  local comparison during an unactivated intent is a deliberate conflict, not evidence that
+  iOS was erased. An account-wide directory pin can advance in the first chat while another
+  still has a valid older signed tree: the older tree remains readable for catch-up, but new
+  sends, rotations and stable lock indicators still require its exact current pin set.
+  Membership transitions accept only exact predecessor or intended successor pins per account;
+  an already signed successor in another chat does not roll pins backward. A native regression
+  covering two chats and two distinct one-time Welcomes is written but was **not run here**
+  (no Rust toolchain). The dev database, claims, native intents and keys were not reset.
+  Native iOS/Android builds and real two-device send/decrypt/ACK verification remain open;
+  no T03–T07 or recovery acceptance item is checked by this source change.
 - **2026-11-05 Android JNI crash (packaging fix in source; device still open):** the installed
   Android APK calls the newly added `operationSetVersion()` JNI method, but its packaged old
   `libmetochat_mls_jni.so` does not export it. The iOS Rust archive cannot update an Android

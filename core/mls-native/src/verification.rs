@@ -122,6 +122,12 @@ impl MlsDeviceStore {
         )?;
         if transitioning != 0 { return Err(IdentityCheckError::Conflict); }
         let snapshot = self.current_epoch_snapshot(conversation, group)?;
+        let pinned = self.check_roster(&snapshot.members).map_err(|error| match error {
+            crate::initial::BootstrapError::Storage => IdentityCheckError::Storage,
+            crate::initial::BootstrapError::WrongSigner => IdentityCheckError::WrongSigner,
+            _ => IdentityCheckError::UntrustedRoster,
+        })?;
+        if pinned != snapshot.encoded { return Err(IdentityCheckError::UntrustedRoster); }
         let mls = self.open_current_group(group, &snapshot)?;
         if mls.pending_commit().is_some() || mls.pending_proposals().next().is_some() {
             return Err(IdentityCheckError::Conflict);

@@ -155,6 +155,35 @@ fn transition(from: &[Member], to: &[Member], from_revision: u32, to_revision: u
 }
 
 impl MlsDeviceStore {
+    /// An account-wide observed directory can already reflect a different chat's signed
+    /// transition. For every retained account, require its complete pins to match either the
+    /// authenticated predecessor roster or the exact intended successor, never a third state.
+    /// A newly added account with existing pins must match those pins too. This is checked again
+    /// before signing, because another chat can finish while an intent waits for KeyPackages.
+    fn check_transition_pins(&self, from: &[Member], to: &[Member])
+        -> Result<(), MembershipError> {
+        let users: BTreeSet<_> = from.iter().chain(to).map(|member| member.user_id).collect();
+        for user in users {
+            let old: Vec<_> = from.iter().filter(|member| member.user_id == user).cloned().collect();
+            let next: Vec<_> = to.iter().filter(|member| member.user_id == user).cloned().collect();
+            if next.is_empty() { continue; } // A signed removal needs no new pin for the departed.
+            if old.is_empty() {
+                let saved: Option<i64> = self.connection().query_row(
+                    "select revision from observed_directory_revision where user_id=?1",
+                    params![user.as_slice()], |row| row.get(0),
+                ).optional()?;
+                if saved.is_some() { self.check_roster(&next)?; }
+                continue;
+            }
+            match self.check_roster(&old) {
+                Ok(_) => {},
+                Err(BootstrapError::Storage) => return Err(MembershipError::Storage),
+                Err(_) => { self.check_roster(&next)?; },
+            }
+        }
+        Ok(())
+    }
+
     /// Called BEFORE the server's claim RPC. An exact reservation survives crash/reconnect; a
     /// different retry is a conflict, not another Commit ID or another set of claimed packages.
     pub fn reserve_membership(&self, intent: &MembershipIntent)
@@ -171,6 +200,7 @@ impl MlsDeviceStore {
             return Err(MembershipError::StaleEpoch);
         }
         self.own_member(&intent.to_roster)?;
+        self.check_transition_pins(&snapshot.members, &intent.to_roster)?;
         if self.unfinished_application(intent.conversation_id)? {
             return Err(MembershipError::PendingApplication);
         }
@@ -271,6 +301,7 @@ impl MlsDeviceStore {
         }
         let (from, to, removed, added) = transition(&snapshot.members, &intent.to_roster,
             intent.from_revision, intent.to_revision)?;
+        self.check_transition_pins(&snapshot.members, &intent.to_roster)?;
         if claimed.len() != added.len() { return Err(MembershipError::InvalidKeyPackage); }
         if self.unfinished_application(conversation)? {
             return Err(MembershipError::PendingApplication);
@@ -305,12 +336,26 @@ impl MlsDeviceStore {
             .map(|member| member.index).collect();
         if removal_indexes.len() != removed.len() { return Err(MembershipError::IncompleteRoster); }
         let signer = self.signer()?;
-        let bundle = group.commit_builder().propose_removals(removal_indexes)
-            .propose_adds(packages).force_self_update(true).load_psks(self.storage())
+        // OpenMLS applies the build predicate to our explicit Add/Remove proposals too, not
+        // just proposals already queued on the group. Rejecting everything silently creates a
+        // self-update without the requested membership change (and no successor Welcome).
+        // Pending proposals were rejected above; exclude the queue explicitly, then include
+        // every proposal constructed from this immutable, locally reserved transition.
+        let bundle = group.commit_builder().consume_proposal_store(false)
+            .propose_removals(removal_indexes).propose_adds(packages)
+            .force_self_update(true).load_psks(self.storage())
             .map_err(|_| MembershipError::Protocol)?
-            .build(self.rand(), self.crypto(), &signer, |_| false)
+            .build(self.rand(), self.crypto(), &signer, |_| true)
             .map_err(|_| MembershipError::Protocol)?
             .stage_commit(self).map_err(|_| MembershipError::Protocol)?;
+        let pending = group.pending_commit().ok_or(MembershipError::InvalidCommit)?;
+        if pending.epoch().as_u64() != intent.from_epoch + 1 ||
+            pending.queued_proposals().count() != added.len() + removed.len() ||
+            pending.queued_proposals().filter(|proposal|
+                matches!(proposal.proposal(), Proposal::Add(_))).count() != added.len() ||
+            pending.queued_proposals().filter(|proposal|
+                matches!(proposal.proposal(), Proposal::Remove(_))).count() != removed.len()
+        { return Err(MembershipError::InvalidCommit); }
         let commit_wire = bundle.commit().to_bytes().map_err(|_| MembershipError::Protocol)?;
         if !(32..=MAX_WIRE).contains(&commit_wire.len()) {
             return Err(MembershipError::InvalidCommit);
@@ -332,9 +377,6 @@ impl MlsDeviceStore {
                     .collect::<BTreeSet<_>>() != refs.iter().map(|r| r.to_vec()).collect()
             { return Err(MembershipError::InvalidKeyPackage); }
         }
-        if group.pending_commit().is_none_or(|pending|
-            pending.epoch().as_u64() != intent.from_epoch + 1)
-        { return Err(MembershipError::InvalidCommit); }
         let recipients = serde_json::to_vec(&targets).map_err(|_| MembershipError::Storage)?;
         if recipients.len() > MAX_WIRE { return Err(MembershipError::InvalidInput); }
         for target in &targets {
@@ -583,9 +625,19 @@ impl MlsDeviceStore {
                 params![user.as_slice()], |r| r.get(0),
             ).optional()?;
             if !previous.is_empty() {
-                if saved != Some(previous[0].directory_revision) ||
-                    revision < previous[0].directory_revision
-                { return Err(MembershipError::UntrustedRoster); }
+                let old_revision = previous[0].directory_revision;
+                let old: Vec<_> = previous.iter().map(|member| (*member).clone()).collect();
+                let next: Vec<_> = members.iter().map(|member| (*member).clone()).collect();
+                if saved == Some(revision) && revision > old_revision {
+                    // A different conversation already authenticated this EXACT successor.
+                    // Do not roll its global pins back or silently replace them.
+                    self.check_roster(&next)?;
+                    continue;
+                }
+                if saved != Some(old_revision) || revision < old_revision {
+                    return Err(MembershipError::UntrustedRoster);
+                }
+                self.check_roster(&old)?;
                 self.connection().execute(
                     "update observed_directory_revision set revision=?2 where user_id=?1",
                     params![user.as_slice(), revision],

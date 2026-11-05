@@ -453,3 +453,215 @@ fn changed_sender_key_or_delivery_order_cannot_replay_the_signed_transition() {
     assert_eq!(fixture.bob.store.application_cursor(CONVERSATION).unwrap().unwrap().message_id,
         REMOVE);
 }
+
+/// Two independently signed chats can lag the same account-wide installation directory.
+/// The first was authored by Alice; the second was authored by Bob and joined by Alice. Both
+/// must use distinct single-use packages and keep their own immutable Commit reservations.
+#[test]
+fn retained_signer_adds_new_installation_in_two_chats_after_global_pins_advance() {
+    use crate::{epoch::EpochError, epoch_join::EpochWelcomeDelivery,
+        verification::IdentityCheckError};
+
+    fn ordered_message<'a>(prepared: &'a PreparedApplication, sender: &'a Member,
+        message_id: [u8; 16], delivery_order: i64) -> ApplicationDelivery<'a> {
+        ApplicationDelivery { message_id, conversation_id: prepared.conversation_id,
+            client_id: prepared.client_id, group_id: prepared.group_id, epoch: prepared.epoch,
+            membership_revision: prepared.membership_revision, wire_version: prepared.wire_version,
+            sender_id: sender.user_id, sender_device_id: &sender.device_id,
+            roster: &prepared.roster, wire: &prepared.wire, delivery_order,
+            created_at_us: 1_700_000_000_000_000 + delivery_order,
+            sender_was_group_admin: false }
+    }
+
+    const SECOND_CONVERSATION: [u8; 16] = [0xb4; 16];
+    const SECOND_BOOTSTRAP: [u8; 16] = [0xb5; 16];
+    const SECOND_ADD: [u8; 16] = [0xb6; 16];
+    let fixture = two_person_group();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+
+    // Bob is the author of this group, but the unchanged Alice installation is also a member.
+    let alice_package = fixture.alice.store.generate_packages(1, now + 3600, now)
+        .unwrap().remove(0);
+    let second_initial = fixture.bob.store.prepare_initial(SECOND_CONVERSATION,
+        SECOND_BOOTSTRAP, REVISION, &fixture.members, &[ClaimedPackage {
+            target: PackageTarget { member: fixture.alice.member.clone(),
+                package_ref: alice_package.reference },
+            wire: alice_package.wire.clone(),
+        }]).unwrap();
+    assert_eq!(fixture.alice.store.accept_initial(SECOND_CONVERSATION, SECOND_BOOTSTRAP,
+        second_initial.group_id, REVISION, &fixture.bob.member, &fixture.members,
+        &second_initial.recipients, alice_package.reference, &second_initial.wire),
+        Ok(JoinOutcome::Applied));
+
+    let replacement = Device::new(fixture._directory.path(), "bob-reset", BOB,
+        0x94, "bob-phone-02", 8);
+    let packages = replacement.store.generate_packages(2, now + 3600, now).unwrap();
+    let mut target = fixture.members.clone();
+    target[1].directory_revision = 8;
+    target.push(replacement.member.clone());
+    let first = MembershipIntent { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: fixture.group, from_epoch: 1, from_revision: REVISION,
+        to_revision: REVISION, to_roster: target.clone() };
+    assert_eq!(fixture.alice.store.reserve_membership(&first), Ok(first.clone()));
+    let claimed_first = ClaimedPackage {
+        target: PackageTarget { member: replacement.member.clone(),
+            package_ref: packages[0].reference }, wire: packages[0].wire.clone(),
+    };
+    let prepared_first = fixture.alice.store.prepare_membership(CONVERSATION,
+        &[claimed_first.clone()]).unwrap();
+    assert_eq!(prepared_first.from_roster, fixture.members);
+    assert_eq!(prepared_first.recipients.len(), 1);
+    assert!(prepared_first.welcome_wire.is_some(),
+        "OpenMLS must include the explicit Add, not filter it out with the proposal policy");
+    assert_eq!(fixture.alice.store.prepare_membership(CONVERSATION, &[claimed_first]),
+        Ok(prepared_first.clone()), "recovery may load only the same protected wire");
+    assert_eq!(fixture.alice.store.local_comparison_snapshot(CONVERSATION),
+        Err(IdentityCheckError::Conflict), "an unactivated Commit must hide the send lock");
+    let first_row = MembershipDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: fixture.group, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id, from_epoch: 1, to_epoch: 2,
+        from_revision: REVISION, to_revision: REVISION, from_roster: &fixture.members,
+        to_roster: &target, commit_wire: &prepared_first.commit_wire,
+        wire_version: 1, delivery_order: 15 };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&first_row), Ok(MembershipOutcome::Applied));
+    assert_eq!(fixture.alice.store.accept_membership_commit(&first_row), Ok(MembershipOutcome::Applied));
+    fixture.alice.store.mark_membership_acknowledged(CONVERSATION, ADD).unwrap();
+    fixture.alice.store.mark_membership_activated(CONVERSATION, ADD).unwrap();
+    let first_welcome = EpochWelcomeDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: fixture.group, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id, from_epoch: 1, to_epoch: 2,
+        from_revision: REVISION, to_revision: REVISION, from_roster: &fixture.members,
+        to_roster: &target, own_package_ref: packages[0].reference,
+        welcome_wire: prepared_first.welcome_wire.as_ref().unwrap(), wire_version: 1,
+        delivery_order: 15 };
+    assert_eq!(replacement.store.accept_epoch_welcome(&first_welcome), Ok(JoinOutcome::Applied));
+
+    // The second signed tree is still at the old epoch, but is not corrupt or allowed to send.
+    assert!(fixture.alice.store.has_initial_group(SECOND_CONVERSATION).unwrap());
+    assert_eq!(fixture.alice.store.local_comparison_snapshot(SECOND_CONVERSATION),
+        Err(IdentityCheckError::UntrustedRoster));
+    let client = [0xc0; 16];
+    assert_eq!(fixture.alice.store.prepare_application_for_roster(SECOND_CONVERSATION,
+        client, &bound_content(SECOND_CONVERSATION, client, "old pin cannot send"),
+        second_initial.group_id, 1, REVISION, &fixture.members),
+        Err(ApplicationError::UntrustedRoster));
+    assert_eq!(fixture.alice.store.prepare_rotation(SECOND_CONVERSATION, [0xc1; 16],
+        second_initial.group_id, 1, REVISION), Err(EpochError::UntrustedRoster));
+
+    // The same current signer can finish this distinct transition without resetting its
+    // account-wide pins back to the old revision, or claiming another package on retry.
+    let second = MembershipIntent { conversation_id: SECOND_CONVERSATION,
+        commit_id: SECOND_ADD, group_id: second_initial.group_id, from_epoch: 1,
+        from_revision: REVISION, to_revision: REVISION, to_roster: target.clone() };
+    assert_eq!(fixture.alice.store.reserve_membership(&second), Ok(second.clone()));
+    let claimed_second = ClaimedPackage {
+        target: PackageTarget { member: replacement.member.clone(),
+            package_ref: packages[1].reference }, wire: packages[1].wire.clone(),
+    };
+    let prepared_second = fixture.alice.store.prepare_membership(SECOND_CONVERSATION,
+        &[claimed_second]).unwrap();
+    assert_ne!(prepared_first.commit_wire, prepared_second.commit_wire);
+    assert_eq!(prepared_second.recipients.len(), 1);
+    assert!(prepared_second.welcome_wire.is_some());
+    let second_row = MembershipDelivery { conversation_id: SECOND_CONVERSATION,
+        commit_id: SECOND_ADD, group_id: second_initial.group_id, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id, from_epoch: 1, to_epoch: 2,
+        from_revision: REVISION, to_revision: REVISION, from_roster: &fixture.members,
+        to_roster: &target, commit_wire: &prepared_second.commit_wire, wire_version: 1,
+        delivery_order: 16 };
+    assert_eq!(fixture.bob.store.accept_membership_commit(&second_row), Ok(MembershipOutcome::Applied));
+    assert_eq!(fixture.alice.store.accept_membership_commit(&second_row), Ok(MembershipOutcome::Applied));
+    fixture.alice.store.mark_membership_acknowledged(SECOND_CONVERSATION, SECOND_ADD).unwrap();
+    fixture.alice.store.mark_membership_activated(SECOND_CONVERSATION, SECOND_ADD).unwrap();
+    let second_welcome = EpochWelcomeDelivery { conversation_id: SECOND_CONVERSATION,
+        commit_id: SECOND_ADD, group_id: second_initial.group_id, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id, from_epoch: 1, to_epoch: 2,
+        from_revision: REVISION, to_revision: REVISION, from_roster: &fixture.members,
+        to_roster: &target, own_package_ref: packages[1].reference,
+        welcome_wire: prepared_second.welcome_wire.as_ref().unwrap(), wire_version: 1,
+        delivery_order: 16 };
+    assert_eq!(replacement.store.accept_epoch_welcome(&second_welcome), Ok(JoinOutcome::Applied));
+    assert_eq!(fixture.alice.store.local_comparison_snapshot(SECOND_CONVERSATION).unwrap().roster,
+        target);
+    assert_eq!(replacement.store.local_comparison_snapshot(SECOND_CONVERSATION).unwrap().epoch, 2);
+    assert_eq!(replacement.store.epoch_snapshot(SECOND_CONVERSATION,
+        second_initial.group_id, 1).err(), Some(ApplicationError::StaleEpoch));
+
+    // Native-only two-way MLS ciphertext proof for BOTH chats. This synthetic ordered feed
+    // does not replace the product's live relay, Android/iOS bridges or activation checks.
+    for (conversation, group, order, id) in [
+        (CONVERSATION, fixture.group, 16_i64, 0xd0_u8),
+        (SECOND_CONVERSATION, second_initial.group_id, 17_i64, 0xd2_u8),
+    ] {
+        let client = [id; 16];
+        let content = bound_content(conversation, client, "new installation sends");
+        let prepared = replacement.store.prepare_application(conversation, client,
+            &content, group, 2, REVISION).unwrap();
+        let message = ordered_message(&prepared, &replacement.member, [id + 0x10; 16], order);
+        replacement.store.acknowledge_application_ordered(client, message.message_id,
+            message.created_at_us, order, false).unwrap();
+        assert_eq!(fixture.alice.store.stage_application(&message).unwrap().content, content);
+        fixture.alice.store.complete_application(&message).unwrap();
+        replacement.store.stage_application(&message).unwrap();
+        replacement.store.complete_application(&message).unwrap();
+
+        let reply_client = [id + 1; 16];
+        let reply = bound_content(conversation, reply_client, "retained signer replies");
+        let prepared_reply = fixture.alice.store.prepare_application(conversation,
+            reply_client, &reply, group, 2, REVISION).unwrap();
+        let response = ordered_message(&prepared_reply, &fixture.alice.member,
+            [id + 0x11; 16], order + 1);
+        fixture.alice.store.acknowledge_application_ordered(reply_client,
+            response.message_id, response.created_at_us, order + 1, false).unwrap();
+        assert_eq!(replacement.store.stage_application(&response).unwrap().content, reply);
+        replacement.store.complete_application(&response).unwrap();
+        fixture.alice.store.stage_application(&response).unwrap();
+        fixture.alice.store.complete_application(&response).unwrap();
+    }
+}
+
+#[test]
+fn another_chats_different_successor_pin_rejects_commit_without_losing_its_reservation() {
+    let fixture = two_person_group();
+    let replacement = Device::new(fixture._directory.path(), "bob-other-reset", BOB,
+        0x95, "bob-phone-03", 8);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let package = replacement.store.generate_packages(1, now + 3600, now).unwrap().remove(0);
+    let mut target = fixture.members.clone();
+    target[1].directory_revision = 8;
+    target.push(replacement.member.clone());
+    let intent = MembershipIntent { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: fixture.group, from_epoch: 1, from_revision: REVISION,
+        to_revision: REVISION, to_roster: target.clone() };
+    fixture.alice.store.reserve_membership(&intent).unwrap();
+    let prepared = fixture.alice.store.prepare_membership(CONVERSATION, &[ClaimedPackage {
+        target: PackageTarget { member: replacement.member.clone(), package_ref: package.reference },
+        wire: package.wire.clone(),
+    }]).unwrap();
+    let row = MembershipDelivery { conversation_id: CONVERSATION, commit_id: ADD,
+        group_id: fixture.group, sender_id: ALICE,
+        sender_device_id: &fixture.alice.member.device_id, from_epoch: 1, to_epoch: 2,
+        from_revision: REVISION, to_revision: REVISION, from_roster: &fixture.members,
+        to_roster: &target, commit_wire: &prepared.commit_wire, wire_version: 1,
+        delivery_order: 15 };
+    // Simulate another conversation having pinned a *different* device at revision 8.
+    // This fixture-only write never reaches a user database or changes the saved Commit.
+    fixture.alice.store.connection().execute(
+        "update observed_directory_revision set revision=8 where user_id=?1",
+        rusqlite::params![BOB.as_slice()],
+    ).unwrap();
+    fixture.alice.store.connection().execute(
+        "insert into observed_device_identity(user_id,device_id,signature_key,assurance)
+         values(?1,?2,?3,0)",
+        rusqlite::params![BOB.as_slice(), &replacement.member.device_id, [0xdd; 32].as_slice()],
+    ).unwrap();
+    assert!(fixture.alice.store.has_initial_group(CONVERSATION).unwrap(),
+        "a valid signed predecessor remains readable");
+    assert_eq!(fixture.alice.store.accept_membership_commit(&row),
+        Err(MembershipError::UntrustedRoster),
+        "signed Commit alone must not replace a different global successor signer");
+    assert_eq!(fixture.alice.store.application_cursor(CONVERSATION), Ok(None));
+    assert_eq!(fixture.alice.store.pending_memberships(), Ok(vec![intent]));
+    assert_eq!(fixture.alice.store.load_prepared_membership(CONVERSATION), Ok(Some(prepared)),
+        "a rejected pin transition must keep its exact protected attempt");
+}
