@@ -96,24 +96,26 @@ internal class SealedPreviewOpener(
         // reuse a cached result before validating the current signed context.
         sealed.groupEpoch?.let { epoch -> return openGroup(conversationId, last, sealed, epoch) }
 
-        val identity = crypto.identityOrNull() ?: return null
         val peerId = e2ee.peerIdOf(conversationId)?.takeIf { it != userId } ?: return null
         val isMine = when (last.senderId.value) {
             userId -> true
             peerId -> false
             else -> return null
         }
-        // The sender id is server metadata. Check its locally resolved role and the header key
-        // *before* consulting a cache: otherwise relabelling a previously opened ciphertext (or
-        // changing its nonce) could return plaintext without any authenticated check.
+        // A pin can exist before this installation has loaded its private identity. Resolving
+        // keys first prepares that identity; checking it first would strand the first preview.
         val peerKeys = runCatching { e2ee.peerKeys(conversationId) }
             .onFailure { error -> log.w(error) { "Resolving the peer key of ${conversationId.value} failed" } }
             .getOrDefault(emptyList())
+        val identity = crypto.identityOrNull() ?: return null
+        // The sender id is server metadata. Check its locally resolved role and the header key
+        // *before* consulting a cache: otherwise relabelling a previously opened ciphertext (or
+        // changing its nonce) could return plaintext without any authenticated check.
         if (sealed.senderKeyId.isBlank() || (isMine && sealed.senderKeyId != identity.keyId) ||
             (!isMine && peerKeys.none { key -> crypto.fingerprintOf(key) == sealed.senderKeyId })
         ) return null
         val cache = caches[userId]
-        cache.get(conversationId, last.senderId, sealed)?.let { return it }
+        cache.get(conversationId, last.senderId, sealed, identity.keyId)?.let { return it }
 
         val content = withContext(dispatcher) {
             runCatching {
@@ -140,7 +142,7 @@ internal class SealedPreviewOpener(
             log.w(error) { "Opening the preview of ${last.id.value} failed" }
         }.getOrNull() ?: return null
 
-        cache.put(conversationId, last.senderId, sealed, content)
+        cache.put(conversationId, last.senderId, sealed, identity.keyId, content)
         return content
     }
 
@@ -190,16 +192,18 @@ internal class SealedPreviewOpener(
      */
     private class OpenedPreviews {
 
-        private val entries = LinkedHashMap<Triple<ConversationId, UserId, SealedPreview>, MessageContent>()
+        private val entries = LinkedHashMap<Triple<ConversationId, UserId, SealedPreview>, Pair<String, MessageContent>>()
 
         private val mutex = Mutex()
 
-        suspend fun get(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview): MessageContent? =
-            mutex.withLock { entries[Triple(conversationId, senderId, sealed)] }
-
-        suspend fun put(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview, content: MessageContent): Unit =
+        suspend fun get(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview, localKeyId: String): MessageContent? =
             mutex.withLock {
-                entries[Triple(conversationId, senderId, sealed)] = content
+                entries[Triple(conversationId, senderId, sealed)]?.takeIf { it.first == localKeyId }?.second
+            }
+
+        suspend fun put(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview, localKeyId: String, content: MessageContent): Unit =
+            mutex.withLock {
+                entries[Triple(conversationId, senderId, sealed)] = localKeyId to content
                 while (entries.size > MAX_ENTRIES) {
                     val oldest = entries.keys.firstOrNull() ?: break
                     entries.remove(oldest)

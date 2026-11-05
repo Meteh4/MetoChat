@@ -98,11 +98,15 @@ public sealed interface MessageError {
     @Serializable
     public data object EncryptionFailed : MessageError
 
-    /** E2EE: the ciphertext could not be decrypted (corrupt, wrong key, or missing session). */
+    /** E2EE: participant details, a usable peer pin, or the local identity are unavailable. */
+    @Serializable
+    public data object KeyUnavailable : MessageError
+
+    /** E2EE: the ciphertext could not be decrypted (corrupt or sealed for another device). */
     @Serializable
     public data object DecryptionFailed : MessageError
 
-    /** E2EE: the sender's device key is not trusted (unverified device). */
+    /** E2EE: the sender's key or claimed role conflicts with locally trusted chat state. */
     @Serializable
     public data object KeyUntrusted : MessageError
 }

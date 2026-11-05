@@ -9,6 +9,7 @@ import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -21,15 +22,27 @@ import kotlinx.coroutines.withContext
  * Decrypts an [MessageContent.Encrypted] message into plaintext [MessageContent.Text].
  *
  * Runs off the main thread ([dispatcher]): opening a message is ECDH + HKDF + AES-GCM.
- * Returns [MessageError.DecryptionFailed] when the ciphertext is corrupt, was sealed for another
- * device, or this device has no identity key yet, and [MessageError.KeyUntrusted] when the sender's
- * device key is not the one the conversation is pinned to.
+ * Returns [MessageError.KeyUnavailable] while trusted participants, a peer pin, or the local
+ * identity are unavailable; [MessageError.KeyUntrusted] for an incompatible sender key or role;
+ * and [MessageError.DecryptionFailed] for ciphertext this device cannot open or authenticate.
  */
 public class DecryptMessageUseCase(
     private val crypto: CryptoPlatform,
     private val repository: MessageRepository,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+
+    /** Only local, trust-scoped facts; no remote key lookup and no private key leaves crypto. */
+    public suspend fun openingKeyState(conversationId: ConversationId): OpeningKeyState {
+        val participants = repository.directMessageParticipants(conversationId)
+        return OpeningKeyState(
+            localIdentityKeyId = crypto.identityOrNull()?.keyId,
+            pinnedPeerKey = repository.pinnedPeerKeyForOpening(conversationId),
+            isPinUntrusted = repository.isPeerKeyUntrusted(conversationId),
+            localAccountId = participants?.self?.value,
+            peerAccountId = participants?.peer?.value,
+        )
+    }
 
     /**
      * Decrypts [messageId] when it carries E2EE ciphertext; returns the stored content unchanged
@@ -59,7 +72,7 @@ public class DecryptMessageUseCase(
         // may a peer ciphertext be shown as our own. If the peer/account cannot be resolved, show
         // no plaintext rather than trusting a server-authored row label (ADR 0048 §2.3.1).
         val participants = suspendRunCatching { repository.directMessageParticipants(stored.conversationId) }
-            .getOrNull() ?: return AppResult.Failure(MessageError.KeyUntrusted)
+            .getOrNull() ?: return AppResult.Failure(MessageError.KeyUnavailable)
         if (participants.self == participants.peer) return AppResult.Failure(MessageError.KeyUntrusted)
         val expectedSelfCopy = when (stored.senderId) {
             participants.self -> true
@@ -70,6 +83,10 @@ public class DecryptMessageUseCase(
         // No pin (or a failed lookup) is an empty allowed-key list, never an unrestricted sender.
         // Own copies remain readable, but only when the locally resolved sender really is us.
         val peerKeys = suspendRunCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
+        if (!expectedSelfCopy && peerKeys.isEmpty()) {
+            val untrusted = suspendRunCatching { repository.isPeerKeyUntrusted(stored.conversationId) }.getOrDefault(false)
+            return AppResult.Failure(if (untrusted) MessageError.KeyUntrusted else MessageError.KeyUnavailable)
+        }
 
         val plaintext = withContext(dispatcher) {
             runCatching {
@@ -112,8 +129,8 @@ public class DecryptMessageUseCase(
 private fun Throwable.toMessageError(): MessageError = when ((this as? CryptoException)?.error) {
     CryptoError.DecryptionFailed,
     CryptoError.SessionMissing,
-    CryptoError.KeyNotFound,
     -> MessageError.DecryptionFailed
+    CryptoError.KeyNotFound -> MessageError.KeyUnavailable
     CryptoError.KeyUntrusted -> MessageError.KeyUntrusted
     CryptoError.EncryptionFailed,
     is CryptoError.Unexpected,

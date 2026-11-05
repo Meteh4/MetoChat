@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,6 +23,12 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -64,6 +71,107 @@ class E2eeKeyManagerTest {
         assertEquals(PEER_KEY, state.peerKey)
         // The designation has done its job: the pin is what carries the chat from here.
         assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + CHAT])
+    }
+
+    @Test
+    fun aNewLocalPinNotifiesAnAlreadyOpenChatWithoutAnotherRemoteMessage() = runTest {
+        val manager = manager()
+        val changes = mutableListOf<String?>()
+        backgroundScope.launch {
+            manager.observeReadiness(ConversationId(CHAT)).map { it.first }.distinctUntilChanged().take(2).toList(changes)
+        }
+        runCurrent()
+        assertEquals(listOf<String?>(null), changes)
+
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + CHAT, PEER_KEY))
+        runCurrent()
+        assertEquals(listOf<String?>(null, PEER_KEY), changes)
+    }
+
+    @Test
+    fun aMalformedFirstDirectoryKeyIsNeverAcceptedAsATofuPin() = runTest {
+        val manager = manager()
+        manager.designate(ConversationId(CHAT), PEER)
+        deviceKeys.peerKeys.value = mapOf(PEER to "not a public key !!")
+
+        assertFalse(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertTrue(manager.isEndToEnd(ConversationId(CHAT)), "no plaintext downgrade")
+    }
+
+    @Test
+    fun aBase64KeyThatIsNotAP256PointCannotBecomeTheFirstPin() = runTest {
+        val manager = manager()
+        manager.prepare(ME)
+        manager.designate(ConversationId(CHAT), PEER)
+        val invalidPoint = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .encode(ByteArray(65).apply { this[0] = 0x04.toByte() })
+        assertTrue(crypto.safetyNumberOf(invalidPoint) != null, "the key is decodable Base64")
+        deviceKeys.peerKeys.value = mapOf(PEER to invalidPoint)
+
+        assertFalse(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertTrue(manager.isEndToEnd(ConversationId(CHAT)), "no plaintext downgrade")
+    }
+
+    @Test
+    fun anInvalidPendingCurvePointCannotReplaceAUserApprovedPin() = runTest {
+        val manager = manager()
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        manager.designate(ConversationId(CHAT), PEER)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        val invalidPoint = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .encode(ByteArray(65).apply { this[0] = 0x04.toByte() })
+        metadata.put(MetadataEntity(E2eeKeyManager.CHANGED_PREFIX + CHAT, invalidPoint))
+
+        assertNull(manager.acceptPeerKeyChange(ConversationId(CHAT), invalidPoint))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun manyUnopenedRowsDoNotFloodTheFirstContactKeyDirectory() = runTest {
+        val manager = manager()
+        conversations.store(id = CHAT, activityMicros = 0)
+        repeat(12) { assertEquals(emptyList(), manager.peerKeys(ConversationId(CHAT))) }
+
+        assertEquals(1, deviceKeys.fetchCalls)
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun rejectedOrChangedKeysAreNeverPinnedByAnAutomaticRetry() = runTest {
+        val manager = manager()
+        manager.prepare(ME)
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        manager.designate(ConversationId(CHAT), PEER)
+        val number = requireNotNull(crypto.safetyNumberOf(PEER_KEY))
+        crypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = false)
+
+        assertFalse(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+        assertTrue(manager.isEndToEnd(ConversationId(CHAT)), "no plaintext fallback after rejection")
+
+        crypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = true)
+        metadata.put(MetadataEntity(E2eeKeyManager.CHANGED_PREFIX + CHAT, PEER_KEY))
+        assertFalse(manager.activate(ConversationId(CHAT), allowWithHistory = true))
+        assertNull(manager.pinnedPeerKey(ConversationId(CHAT)))
+    }
+
+    @Test
+    fun rejectingAnExistingPinPreventsOpeningPeerRowsWithoutDiscardingThePin() = runTest {
+        val manager = manager()
+        conversations.store(id = CHAT, activityMicros = 0)
+        deviceKeys.peerKeys.value = mapOf(PEER to PEER_KEY)
+        assertTrue(manager.activate(ConversationId(CHAT), allowWithHistory = false))
+        assertEquals(listOf(PEER_KEY), manager.peerKeys(ConversationId(CHAT)))
+
+        crypto.setDeviceTrusted(
+            DeviceFingerprint(UserId(PEER), "", requireNotNull(crypto.safetyNumberOf(PEER_KEY))),
+            trusted = false,
+        )
+        assertEquals(emptyList(), manager.peerKeys(ConversationId(CHAT)))
+        assertTrue(manager.isPinnedPeerKeyUntrusted(ConversationId(CHAT)))
+        assertEquals(PEER_KEY, manager.pinnedPeerKey(ConversationId(CHAT)))
     }
 
     @Test
@@ -323,8 +431,9 @@ class E2eeKeyManagerTest {
         const val CHAT = "chat"
         /** The peer [FakeConversationDao.store] puts on a seeded row. */
         const val PEER = "peer-chat"
-        const val PEER_KEY = "a peer key"
-        const val NEW_PEER_KEY = "the key of the reinstalled peer"
-        const val ANOTHER_PEER_KEY = "a different directory candidate"
+        // Valid uncompressed P-256 public keys: a malformed directory response must never be pinned.
+        const val PEER_KEY = "BEbOZwp9zGqsD9RhlZAxEoE0-NY0qUnQ2tatgwODmo1m5h-Ba-ONxhigM7C3srgSLMs0cuMSYK_kCL6Kn6tDkGI"
+        const val NEW_PEER_KEY = "BOQx26P2luKrk0XETiT4nppguAj-Q75mJ7s-QZZtpJHAbZPwDaYk0xV1h_F-SM0nNVNoaWn47qA4zVJgDqTaGQU"
+        const val ANOTHER_PEER_KEY = "BDOrE4-PxB3vlePvN1risT08cA75VjI24Yp6wN4uDlTIwXLXTTDAKIHhe9m5tc35j1XkuGAYaDz--EW_bnjAp2o"
     }
 }

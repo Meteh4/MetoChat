@@ -4,6 +4,8 @@ package com.metoly.metochat.core.domain.message.repository
 
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * This device's E2EE public key in the server's key directory (`device_keys`, ADR 0048 §2.2).
@@ -31,6 +33,9 @@ public interface E2eeDeviceKeys {
      * messages.
      */
     public suspend fun pinnedPeerKey(conversationId: ConversationId): String?
+
+    /** Local pin/identity readiness, without a directory fetch or private-key exposure. */
+    public fun observeKeyChanges(conversationId: ConversationId): Flow<Unit> = flowOf(Unit)
 
     /**
      * The locally recorded account of this direct chat. Conflicting conversation metadata must

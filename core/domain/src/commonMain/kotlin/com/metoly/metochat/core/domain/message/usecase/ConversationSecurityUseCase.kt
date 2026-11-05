@@ -7,6 +7,7 @@ import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
 /**
@@ -26,6 +27,9 @@ public class ConversationSecurityUseCase(
     private val keys: E2eeDeviceKeys,
     private val deviceTrust: DeviceTrustUseCase,
 ) {
+
+    /** Recalculate the security badge when a local pin or identity becomes ready. */
+    public fun observeKeyChanges(conversationId: ConversationId): Flow<Unit> = keys.observeKeyChanges(conversationId)
 
     /**
      * What a chat says about its encryption today (ADR 0048 §2.2): the number of the key in use,

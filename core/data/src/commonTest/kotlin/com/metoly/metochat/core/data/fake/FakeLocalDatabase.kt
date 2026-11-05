@@ -145,6 +145,14 @@ internal class FakeMetadataDao : MetadataDao {
 
     override suspend fun get(name: String): String? = rows.value[name]
 
+    override fun observe(name: String): Flow<String?> = rows.map { it[name] }
+
+    override fun observeByPrefix(prefix: String): Flow<List<MetadataEntity>> = rows.map { all ->
+        all.filterKeys { it.startsWith(prefix) }
+            .toSortedMap()
+            .map { (name, value) -> MetadataEntity(name, value) }
+    }
+
     override suspend fun put(entry: MetadataEntity) {
         if (failDesignations && entry.name.startsWith(E2eeKeyManager.DESIGNATED_PREFIX)) {
             throw IllegalStateException("Designation storage unavailable")

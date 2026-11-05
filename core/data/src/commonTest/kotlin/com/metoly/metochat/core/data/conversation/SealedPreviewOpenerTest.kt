@@ -66,6 +66,22 @@ class SealedPreviewOpenerTest {
     }
 
     @Test
+    fun aPreviewOpenedWithAnOldIdentityIsNotReusedAfterThatIdentityIsLost() = runTest {
+        val mine = CryptoPlatform()
+        val opener = openerOf(mine)
+        val recipient = mine.ensureIdentity()
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        pinPeerKey(sender.identityOrNull()!!.publicKey)
+        val sealed = seal(sender, recipient.publicKey, MessageContent.Text("only for the original device"))
+
+        assertEquals("only for the original device", opener.open(conversation(sealed)).lastMessage?.text)
+        mine.forgetIdentity()
+        mine.ensureIdentity()
+
+        assertEquals("", opener.open(conversation(sealed)).lastMessage?.text)
+    }
+
+    @Test
     fun aCaptionAndTheFilesBehindItArePreviewedToo() = runTest {
         val mine = CryptoPlatform()
         val opener = openerOf(mine)

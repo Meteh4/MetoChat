@@ -266,8 +266,11 @@ internal class OfflineFirstMessageRepository(
                 // A ballot is not a message row. Re-read it on every realtime signal, including
                 // reconnects, even when the message timeline itself is unchanged.
                 val currentStore = store(userId, conversationId)
+                // A locally pinned peer key or freshly loaded private identity can make an
+                // unchanged ciphertext readable. Re-emit the timeline without a server refresh.
                 combine(watch(currentStore), remote.messageChanges(conversationId.value).onStart { emit(Unit) },
-                    currentStore.ballotRefresh, network.isOnline) { result, _, _, _ -> result }
+                    currentStore.ballotRefresh, network.isOnline, e2ee.observeReadiness(conversationId)
+                ) { result, _, _, _, _ -> result }
                     .mapLatest { result ->
                         when (result) {
                             is AppResult.Success -> if (result.data.messages.none { it.content is MessageContent.Encrypted }) {
@@ -580,6 +583,12 @@ internal class OfflineFirstMessageRepository(
      */
     override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> =
         e2ee.peerKeys(conversationId)
+
+    override suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? =
+        e2ee.pinnedPeerKey(conversationId)
+
+    override suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean =
+        e2ee.isPinnedPeerKeyUntrusted(conversationId)
 
     override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? {
         val self = owner.userId.value?.takeIf { it.isNotBlank() } ?: return null

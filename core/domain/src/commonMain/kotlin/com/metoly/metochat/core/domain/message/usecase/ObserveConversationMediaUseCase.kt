@@ -29,11 +29,13 @@ public class ObserveConversationMediaUseCase(
     private val decryptMessage: DecryptMessageUseCase,
 ) {
 
-    /** Opens the sealed rows of the timeline for this gallery, once per ciphertext. */
-    private val opener = SealedTimelineOpener(decryptMessage = { messageId -> decryptMessage(messageId) })
-
-    public operator fun invoke(conversationId: ConversationId): Flow<AppResult<ConversationMedia, MessageError>> =
-        repository.observeMessages(conversationId)
+    public operator fun invoke(conversationId: ConversationId): Flow<AppResult<ConversationMedia, MessageError>> {
+        // Gallery caches are per conversation and must recheck a pin or identity after a change.
+        val opener = SealedTimelineOpener(
+            decryptMessage = { messageId -> decryptMessage(messageId) },
+            currentKeyState = { decryptMessage.openingKeyState(conversationId) },
+        )
+        return repository.observeMessages(conversationId)
             .transform { result ->
                 when (result) {
                     is AppResult.Failure -> emit(AppResult.Failure(result.error))
@@ -42,4 +44,5 @@ public class ObserveConversationMediaUseCase(
             }
             // New text messages, or reactions to them, change nothing here.
             .distinctUntilChanged()
+    }
 }

@@ -93,6 +93,12 @@ public interface MessageRepository {
      */
     public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
 
+    /** The locally pinned public key, without contacting the directory; scopes opened caches. */
+    public suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = null
+
+    /** A rejected or otherwise untrustworthy saved pin is not a missing first-contact key. */
+    public suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = false
+
     /**
      * Locally known participants of a direct conversation, not the sender claimed by a message
      * row. `null` fails closed when ownership/peer identity is not available. Decryption checks the

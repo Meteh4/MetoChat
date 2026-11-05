@@ -569,9 +569,9 @@ internal sealed interface ChatEffect {
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
 
-    /** E2EE: at least one ciphertext in this chat could not be decrypted. */
+    /** E2EE: one aggregate explanation for ciphertext this device could not open. */
     @Serializable
-    data object ShowDecryptionError : ChatEffect
+    data class ShowDecryptionError(val reason: MessageError) : ChatEffect
 
     /** E2EE: the sender's device key is not yet trusted. */
     @Serializable

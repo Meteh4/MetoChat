@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -70,6 +71,18 @@ public class CryptoInteropTest {
         // A damaged key (or a device that has not made its identity yet) has no number at all.
         assertNull(CryptoPlatform().safetyNumberOf(bobKey))
         assertNull(alice.safetyNumberOf("not base64 !!"))
+    }
+
+    @Test
+    public fun usablePeerKey_requiresARealCurvePointNotOnlyBase64() = runTest {
+        val mine = device()
+        val peer = device().identityOrNull()!!.publicKey
+        val invalidPoint = Bytes.encode(ByteArray(65).apply { this[0] = 0x04.toByte() })
+
+        assertTrue(mine.isUsablePeerPublicKey(peer))
+        assertTrue(mine.safetyNumberOf(invalidPoint) != null, "Base64 alone gives this invalid key a number")
+        assertFalse(mine.isUsablePeerPublicKey(invalidPoint))
+        assertFalse(mine.isUsablePeerPublicKey("not base64 !!"))
     }
 
     @Test

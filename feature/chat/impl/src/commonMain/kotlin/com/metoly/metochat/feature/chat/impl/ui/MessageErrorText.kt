@@ -16,6 +16,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_unreadable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_poll
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_changed_during_send
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_message_not_found
@@ -60,6 +61,7 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.ConfirmationUnknown -> Res.string.chat_error_confirmation_unknown
     MessageError.KeyChangedDuringSend -> Res.string.chat_error_key_changed_during_send
     MessageError.DecryptionFailed -> Res.string.chat_error_decryption_failed
+    MessageError.KeyUnavailable -> Res.string.chat_error_key_unavailable
     MessageError.KeyUntrusted -> Res.string.chat_error_key_untrusted
 }
 
@@ -91,6 +93,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.ConfirmationUnknown,
     MessageError.KeyChangedDuringSend,
     MessageError.DecryptionFailed,
+    MessageError.KeyUnavailable,
     MessageError.KeyUntrusted,
     -> getString(error.textResource())
 }

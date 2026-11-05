@@ -5,6 +5,9 @@ package com.metoly.metochat.feature.chat.impl.ui
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_confirmation_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
@@ -28,6 +31,15 @@ class MessageErrorTextTest {
             Res.string.chat_error_video_too_large_as_picked,
             MessageError.VideoTooLargeAsPicked(1024).textResource(),
         )
+    }
+
+    @Test
+    fun `sealed message explanations distinguish unavailable key mismatch and wrong device`() {
+        assertEquals(Res.string.chat_error_key_unavailable, MessageError.KeyUnavailable.textResource())
+        assertEquals(Res.string.chat_error_key_untrusted, MessageError.KeyUntrusted.textResource())
+        assertEquals(Res.string.chat_error_decryption_failed, MessageError.DecryptionFailed.textResource())
+        assertNotEquals(MessageError.KeyUnavailable.textResource(), MessageError.KeyUntrusted.textResource())
+        assertNotEquals(MessageError.KeyUntrusted.textResource(), MessageError.DecryptionFailed.textResource())
     }
 
     @Test

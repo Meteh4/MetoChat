@@ -632,13 +632,13 @@
     <string name="chat_seen_by_section_seen">Seen</string>
     <string name="chat_seen_by_section_not_seen">Not seen yet</string>
     <!-- E2EE (ADR 0048) -->
-    <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
-    <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
+    <string name="chat_error_decryption_failed">This device could not open the message. It may be for another device, a lost private key, or damaged data. Comparing safety numbers cannot restore a missing private key.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
-    <string name="chat_error_verification_required">The encryption key is missing, changed or rejected. Check this chat\'s security details before retrying; a changed or mismatched key must be verified.</string>
+    <string name="chat_error_verification_required">The encryption key is missing, changed, or rejected. A missing first key needs a retry, not a QR scan. Verify a changed or mismatched key before sending.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
-    <string name="chat_error_key_untrusted">The sender key does not match this chat\'s saved key, or the key is unavailable.</string>
+    <string name="chat_error_key_unavailable">Trusted participant details or a usable sender key are unavailable. We will retry briefly while this chat is open. A QR scan is not required for first contact; check Security if this persists.</string>
+    <string name="chat_error_key_untrusted">The sender key or claimed sender does not match this chat. Check Security; never accept a changed key without comparing safety numbers.</string>
     <string name="chat_e2ee_encrypted">Encrypted</string>
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Encrypted, identity not verified</string>

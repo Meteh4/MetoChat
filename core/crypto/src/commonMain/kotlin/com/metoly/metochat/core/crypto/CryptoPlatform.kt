@@ -371,6 +371,18 @@ public class CryptoPlatform(
     }
 
     /**
+     * A directory key must be a usable P-256 point, not just decodable Base64. A local ECDH
+     * agreement checks the point before it can become a TOFU or user-approved pin; this does not
+     * establish who controls that key (only an independent safety-number comparison can do that).
+     */
+    public fun isUsablePeerPublicKey(peerPublicKey: String): Boolean {
+        val identity = identityOrNull() ?: return false
+        val bytes = Bytes.decodeOrNull(peerPublicKey) ?: return false
+        if (bytes.size != 65 || bytes[0] != 0x04.toByte()) return false
+        return runCatching { CryptoPrimitives.sharedSecret(privateKeyOf(identity), bytes) }.isSuccess
+    }
+
+    /**
      * The fingerprint of a Base64 device key: SHA-256 of the raw key, 32 upper-case hex
      * characters. Used as the key id in the message header and in the `sender_key_id` column, so
      * the sender of a row can be named without the key itself; user-facing comparison uses

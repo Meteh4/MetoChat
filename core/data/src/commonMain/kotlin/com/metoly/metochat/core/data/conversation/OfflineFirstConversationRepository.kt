@@ -182,6 +182,7 @@ internal class OfflineFirstConversationRepository(
                 pagers[userId]
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
                         // Written out instead of `toResult`: opening a sealed preview suspends, and
                         // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
@@ -305,15 +306,16 @@ internal class OfflineFirstConversationRepository(
                     }
             }
         }
-        combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
-            .collect { (row, isMissing) ->
-                when {
-                    row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
-                    isMissing -> send(AppResult.Success(null))
-                    // Unknown yet: nothing stored and not fetched.
-                    else -> Unit
-                }
+        combine(conversations.observe(id.value), missing, e2ee.observeReadiness(id)) { row, isMissing, _ ->
+            row to isMissing
+        }.collect { (row, isMissing) ->
+            when {
+                row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
+                isMissing -> send(AppResult.Success(null))
+                // Unknown yet: nothing stored and not fetched.
+                else -> Unit
             }
+        }
     }.distinctUntilChanged()
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =

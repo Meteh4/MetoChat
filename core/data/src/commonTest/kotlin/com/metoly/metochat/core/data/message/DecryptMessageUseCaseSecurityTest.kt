@@ -34,10 +34,27 @@ class DecryptMessageUseCaseSecurityTest {
 
         // A failed first key lookup or an offline device yields an empty list. Previously this
         // silently disabled the sender-key check and displayed the message as the peer's text.
-        assertEquals(AppResult.Failure(MessageError.KeyUntrusted), decrypt(row.id))
+        assertEquals(AppResult.Failure(MessageError.KeyUnavailable), decrypt(row.id))
 
         repository.peerKeys = listOf(sender.identityOrNull()!!.publicKey)
         assertEquals(AppResult.Success(MessageContent.Text("hello")), decrypt(row.id))
+    }
+
+    @Test
+    fun aRejectedExistingPinIsReportedAsUntrustedNotAsFirstContactPreparation() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val row = sealedRow(sender, receiver, senderId = UserId("peer"))
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeyUntrusted = true
+        }
+
+        assertEquals(
+            AppResult.Failure(MessageError.KeyUntrusted),
+            DecryptMessageUseCase(receiver, repository)(row.id),
+        )
     }
 
     @Test
@@ -71,6 +88,41 @@ class DecryptMessageUseCaseSecurityTest {
         assertEquals(
             AppResult.Success(MessageContent.Text("hello")),
             DecryptMessageUseCase(sender, repository)(row.id),
+        )
+    }
+
+    @Test
+    fun aCiphertextForAnotherInstallationIsNotMisdiagnosedAsANeedToScanThePeerQr() = runTest {
+        val recipient = CryptoPlatform().also { it.ensureIdentity() }
+        val otherInstallation = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val row = sealedRow(sender, recipient, senderId = UserId("peer"))
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeys = listOf(sender.identityOrNull()!!.publicKey)
+        }
+
+        assertEquals(
+            AppResult.Failure(MessageError.DecryptionFailed),
+            DecryptMessageUseCase(otherInstallation, repository)(row.id),
+        )
+    }
+
+    @Test
+    fun anUnloadedLocalIdentityIsDifferentFromADamagedCiphertext() = runTest {
+        val recipient = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val row = sealedRow(sender, recipient, senderId = UserId("peer"))
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeys = listOf(sender.identityOrNull()!!.publicKey)
+        }
+
+        assertEquals(
+            AppResult.Failure(MessageError.KeyUnavailable),
+            DecryptMessageUseCase(CryptoPlatform(), repository)(row.id),
         )
     }
 
@@ -112,7 +164,7 @@ class DecryptMessageUseCaseSecurityTest {
             peerKeys = listOf(peer.identityOrNull()!!.publicKey)
         }
 
-        assertEquals(AppResult.Failure(MessageError.KeyUntrusted), DecryptMessageUseCase(mine, repository)(row.id))
+        assertEquals(AppResult.Failure(MessageError.KeyUnavailable), DecryptMessageUseCase(mine, repository)(row.id))
         repository.participants = DirectMessageParticipants(UserId("me"), UserId("me"))
         assertEquals(AppResult.Failure(MessageError.KeyUntrusted), DecryptMessageUseCase(mine, repository)(row.id))
     }

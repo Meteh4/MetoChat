@@ -16,16 +16,19 @@ import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -86,6 +89,25 @@ internal class E2eeKeyManager(
     private val refreshGate = Mutex()
     private val lastRefreshed = mutableMapOf<String, TimeMark>()
 
+    /** A key restored or loaded into memory can open rows even if no metadata value changed. */
+    private val identityRevision = MutableStateFlow(0)
+
+    /** Prevent hundreds of sealed rows from making hundreds of identical directory requests. */
+    private val lastIncomingPinAttempt = LinkedHashMap<Pair<String, String>, TimeMark>()
+
+    internal fun observeReadiness(conversationId: ConversationId): Flow<Pair<String?, Int>> =
+        combine(metadata.observe(PEER_KEY_PREFIX + conversationId.value).distinctUntilChanged(), identityRevision) { pin, revision ->
+            pin to revision
+        }.distinctUntilChanged()
+
+    override fun observeKeyChanges(conversationId: ConversationId): Flow<Unit> =
+        observeReadiness(conversationId).map { Unit }
+
+    internal fun observePinnedKeyChanges(): Flow<Pair<List<MetadataEntity>, Int>> =
+        combine(metadata.observeByPrefix(PEER_KEY_PREFIX).distinctUntilChanged(), identityRevision) { pins, revision ->
+            pins to revision
+        }.distinctUntilChanged()
+
     init {
         // The identity must exist before the first message is sealed or opened, and the key must be
         // published before a peer can write back. Both are best effort: a failure is retried the
@@ -122,11 +144,32 @@ internal class E2eeKeyManager(
 
     /** The peer keys [conversationId] is pinned to; empty for a plaintext conversation. */
     suspend fun peerKeys(conversationId: ConversationId): List<String> {
-        // A ciphertext in the conversation is proof that it is E2EE: pin the peer key even when the
-        // conversation already has history. Failures only cost the pin, never the decryption.
+        val userId = owner.userId.value ?: return emptyList()
+        // A stored pin alone does not load this installation's private identity. Also bind an
+        // identity left in memory by a previous login to the current account before opening rows.
+        if (publishedFor != userId || crypto.identityOrNull() == null) {
+            suspendRunCatching { prepare(userId) }
+                .onFailure { error -> log.w(error) { "Preparing the E2EE identity failed" } }
+        }
+        // A ciphertext proves this chat uses E2EE, even if the peer row has not arrived yet.
         suspendRunCatching { activate(conversationId, allowWithHistory = true) }
             .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
-        return listOfNotNull(pinnedPeerKey(conversationId))
+        val pinned = pinnedPeerKey(conversationId) ?: return emptyList()
+        val peerId = peerIdOf(conversationId) ?: return emptyList()
+        if (metadata.get(PEER_ACCOUNT_PREFIX + conversationId.value) != peerId) return emptyList()
+        val number = crypto.safetyNumberOf(pinned) ?: return emptyList()
+        val fingerprint = DeviceFingerprint(UserId(peerId), deviceId = "", fingerprint = number)
+        // Never turn an explicitly rejected key into an accepted sender by retrying a ciphertext.
+        return if (crypto.trustDevice(fingerprint) == TrustDecision.Untrusted) emptyList() else listOf(pinned)
+    }
+
+    /** A rejected or unhealthy trust record is distinct from a missing first key. */
+    internal suspend fun isPinnedPeerKeyUntrusted(conversationId: ConversationId): Boolean {
+        val pinned = pinnedPeerKey(conversationId) ?: return false
+        val peerId = peerIdOf(conversationId) ?: return false
+        if (metadata.get(PEER_ACCOUNT_PREFIX + conversationId.value) != peerId) return false
+        val number = crypto.safetyNumberOf(pinned) ?: return false
+        return crypto.trustDevice(DeviceFingerprint(UserId(peerId), "", number)) == TrustDecision.Untrusted
     }
 
     /**
@@ -157,10 +200,6 @@ internal class E2eeKeyManager(
         return mutex.withLock {
             if (metadata.get(PEER_KEY_PREFIX + conversationId.value) != null) return@withLock true
 
-            // The identity must exist — and be published — before anybody can answer; publishing
-            // is best effort, the message header carries the sender key anyway.
-            ensureReady(userId)
-
             val conversation = conversationOf(conversationId.value)
             if (conversation != null && conversation.kind != DIRECT_KIND) return@withLock false
             // The selected peer is recorded before the conversation row arrives. A server row
@@ -177,13 +216,35 @@ internal class E2eeKeyManager(
             // A chat that already has messages keeps the format it was written in.
             if (!allowWithHistory && conversation?.lastMessageId != null) return@withLock false
 
+            // A pending change is never silently reclassified as a first-contact TOFU key.
+            if (metadata.get(CHANGED_PREFIX + conversationId.value) != null) return@withLock false
+            if (allowWithHistory) {
+                val marker = userId to conversationId.value
+                val previous = lastIncomingPinAttempt[marker]
+                if (previous != null && previous.elapsedNow() < INCOMING_PIN_RETRY_INTERVAL) return@withLock false
+                lastIncomingPinAttempt.remove(marker)
+                lastIncomingPinAttempt[marker] = TimeSource.Monotonic.markNow()
+                while (lastIncomingPinAttempt.size > MAX_INCOMING_PIN_ATTEMPTS) {
+                    lastIncomingPinAttempt.remove(lastIncomingPinAttempt.keys.first())
+                }
+            }
+
+            // Prepare and publish only after the incoming lookup has passed its throttle.
+            // Publishing is best effort; the message header still carries the sender key.
+            ensureReady(userId)
             val peerKey = deviceKeys.fetchDeviceKey(peerId) ?: return@withLock false
+            // Refuse malformed or explicitly rejected first keys; neither can become TOFU.
+            if (!crypto.isUsablePeerPublicKey(peerKey)) return@withLock false
+            val number = crypto.safetyNumberOf(peerKey) ?: return@withLock false
+            val fingerprint = DeviceFingerprint(UserId(peerId), deviceId = "", fingerprint = number)
+            if (crypto.trustDevice(fingerprint) == TrustDecision.Untrusted) return@withLock false
             // Keep the account next to its pin even before the conversation row has synced. A
             // verification for a different account must never authorise a send from this chat.
             metadata.put(MetadataEntity(PEER_ACCOUNT_PREFIX + conversationId.value, peerId))
             metadata.put(MetadataEntity(PEER_KEY_PREFIX + conversationId.value, peerKey))
             metadata.delete(DESIGNATED_PREFIX + conversationId.value)
             sessionDesignations.update { it - (userId to conversationId.value) }
+            lastIncomingPinAttempt.remove(userId to conversationId.value)
             true
         }
     }
@@ -317,7 +378,9 @@ internal class E2eeKeyManager(
     ): String? = mutex.withLock {
         val key = conversationId.value
         val candidate = metadata.get(CHANGED_PREFIX + key) ?: return@withLock null
-        if (candidate != expectedPeerKey || candidate == metadata.get(PEER_KEY_PREFIX + key)) return@withLock null
+        if (candidate != expectedPeerKey || candidate == metadata.get(PEER_KEY_PREFIX + key) ||
+            !crypto.isUsablePeerPublicKey(candidate)
+        ) return@withLock null
         metadata.put(MetadataEntity(PEER_KEY_PREFIX + key, candidate))
         metadata.delete(CHANGED_PREFIX + key)
         // The pin was compared by the user just now; do not spend a round trip on the next emission.
@@ -360,6 +423,9 @@ internal class E2eeKeyManager(
         mutex.withLock {
             val userId = owner.userId.value ?: return
             val identity = prepareIdentity(userId)
+            // An imported identity may already be cached before this explicit publish. Notify
+            // local ciphertext readers even when publishing fails; they must use the local key.
+            identityRevision.update { it + 1 }
             // This explicit operation is used after key restore/linking: surface a failed publish so
             // the caller does not report that a key change is complete before peers can find it.
             deviceKeys.publishDeviceKey(identity.deviceId, identity.publicKey, identity.keyId)
@@ -384,6 +450,7 @@ internal class E2eeKeyManager(
 
     /** Must be called with [mutex] held. */
     private suspend fun prepareIdentity(userId: String): DeviceIdentity {
+        val previousKey = crypto.identityOrNull()?.publicKey
         if (publishedFor != userId) {
             // The database may have belonged to another account: that account's key is gone with
             // it, so this device gets a key of its own.
@@ -394,7 +461,9 @@ internal class E2eeKeyManager(
             }
             publishedFor = userId
         }
-        return crypto.ensureIdentity()
+        val identity = crypto.ensureIdentity()
+        if (previousKey != identity.publicKey) identityRevision.update { it + 1 }
+        return identity
     }
 
     internal companion object {
@@ -423,6 +492,10 @@ internal class E2eeKeyManager(
 
         /** How often one conversation asks the directory whether its pin is still current. */
         private val REFRESH_INTERVAL: Duration = 30.seconds
+
+        /** Minimum interval between first-contact lookups triggered by received ciphertext. */
+        private val INCOMING_PIN_RETRY_INTERVAL: Duration = 2.seconds
+        private const val MAX_INCOMING_PIN_ATTEMPTS: Int = 128
 
         /** Which account the stored device key belongs to. */
         const val IDENTITY_OWNER_KEY: String = "e2ee_owner"

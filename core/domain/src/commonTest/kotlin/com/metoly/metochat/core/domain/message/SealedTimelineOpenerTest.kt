@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.message.usecase.OpeningKeyState
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
@@ -73,6 +74,118 @@ class SealedTimelineOpenerTest {
 
         assertIs<MessageContent.Encrypted>(again.messages.single().content)
         assertEquals<List<MessageError>>(listOf(MessageError.DecryptionFailed), failures)
+    }
+
+    @Test
+    fun aMissingFirstKeyIsRetriedOnTheNextReadinessEmissionWithoutAcceptingAnyPlaintext() = runTest {
+        var available = false
+        var attempts = 0
+        val opener = SealedTimelineOpener(decryptMessage = {
+            attempts++
+            if (available) AppResult.Success(MessageContent.Text("opened"))
+            else AppResult.Failure(MessageError.KeyUnavailable)
+        })
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+
+        val first = opener.openWithFailures(sealed)
+        assertIs<MessageContent.Encrypted>(first.timeline.messages.single().content)
+        assertEquals(mapOf(MessageId("message-1") to MessageError.KeyUnavailable), first.failures)
+
+        available = true
+        val second = opener.openWithFailures(sealed)
+        assertEquals(MessageContent.Text("opened"), second.timeline.messages.single().content)
+        assertEquals(emptyMap(), second.failures)
+        assertEquals(2, attempts)
+        assertEquals(second.timeline, opener.open(sealed))
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun openingKeepsIndividualFailureReasonsWithoutShowingUntrustedContent() = runTest {
+        val opener = SealedTimelineOpener(decryptMessage = { id ->
+            AppResult.Failure(if (id.value == "message-1") MessageError.KeyUntrusted else MessageError.DecryptionFailed)
+        })
+        val result = opener.openWithFailures(timeline(
+            sealedMessage("message-1", ciphertext = "ciphertext-1"),
+            sealedMessage("message-2", ciphertext = "ciphertext-2"),
+        ))
+
+        assertEquals(2, result.failures.size)
+        assertEquals(MessageError.KeyUntrusted, result.failures[MessageId("message-1")])
+        assertEquals(MessageError.DecryptionFailed, result.failures[MessageId("message-2")])
+        result.timeline.messages.forEach { assertIs<MessageContent.Encrypted>(it.content) }
+    }
+
+    @Test
+    fun aChangedLocalIdentityOrPeerPinCannotReusePreviouslyOpenedPlaintext() = runTest {
+        var keyState = OpeningKeyState("original-device", "original-pin", false)
+        var allowDecrypt = true
+        var attempts = 0
+        val opener = SealedTimelineOpener(
+            decryptMessage = {
+                attempts++
+                if (allowDecrypt) AppResult.Success(MessageContent.Text("original plaintext"))
+                else AppResult.Failure(MessageError.DecryptionFailed)
+            },
+            currentKeyState = { keyState },
+        )
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+        assertEquals(MessageContent.Text("original plaintext"), opener.open(sealed).messages.single().content)
+
+        allowDecrypt = false
+        keyState = keyState.copy(localIdentityKeyId = "replacement-device")
+        assertIs<MessageContent.Encrypted>(opener.open(sealed).messages.single().content)
+        keyState = keyState.copy(pinnedPeerKey = "replacement-pin")
+        assertIs<MessageContent.Encrypted>(opener.open(sealed).messages.single().content)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun aChangedParticipantOrRejectedPinCannotReuseOpenedPlaintext() = runTest {
+        var keyState = OpeningKeyState("device", "pin", false, "me", "peer")
+        var canOpen = true
+        var attempts = 0
+        val opener = SealedTimelineOpener(
+            decryptMessage = {
+                attempts++
+                if (canOpen) AppResult.Success(MessageContent.Text("opened"))
+                else AppResult.Failure(MessageError.KeyUnavailable)
+            },
+            currentKeyState = { keyState },
+        )
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+        assertEquals(MessageContent.Text("opened"), opener.open(sealed).messages.single().content)
+
+        canOpen = false
+        keyState = keyState.copy(peerAccountId = null)
+        assertIs<MessageContent.Encrypted>(opener.open(sealed).messages.single().content)
+        canOpen = true
+        keyState = keyState.copy(peerAccountId = "peer")
+        assertEquals(MessageContent.Text("opened"), opener.open(sealed).messages.single().content)
+
+        canOpen = false
+        keyState = keyState.copy(isPinUntrusted = true)
+        assertIs<MessageContent.Encrypted>(opener.open(sealed).messages.single().content)
+        assertEquals(4, attempts)
+    }
+
+    @Test
+    fun aFailedTrustReadDoesNotReturnCachedPlaintext() = runTest {
+        var readable = true
+        val opener = SealedTimelineOpener(
+            decryptMessage = { AppResult.Success(MessageContent.Text("opened")) },
+            currentKeyState = {
+                if (!readable) throw IllegalStateException("local trust store unavailable")
+                OpeningKeyState("identity", "pin", false)
+            },
+        )
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+        opener.open(sealed)
+
+        readable = false
+        val result = opener.openWithFailures(sealed)
+        assertIs<MessageContent.Encrypted>(result.timeline.messages.single().content)
+        assertEquals(MessageError.KeyUnavailable, result.failures[MessageId("message-1")])
     }
 
     @Test

@@ -100,6 +100,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -418,8 +419,12 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerLastReadAt = conversation
-        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
+    // The read cursor can stay null while a peer row goes from missing to ready. Observe the
+    // locally resolved peer as well, or the first ciphertext never gets another opening pass.
+    private val peerReadState = conversation
+        .map { state ->
+            (state as? ConversationState.Loaded)?.preview?.let { it.peer?.id to it.peerLastReadAt }
+        }
         .distinctUntilChanged()
     private val groupSenderNames: StateFlow<Map<String, String>> = conversation
         .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
@@ -449,8 +454,11 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
-    /** One aggregate warning per chat, however many sealed rows cannot be opened. */
-    private var decryptionFailureReported = false
+    /** One warning per chat; only a more serious newly discovered reason may supersede it. */
+    private var reportedDecryptionReason: MessageError? = null
+
+    /** Retry only missing first-contact state, not changed keys or wrong-device ciphertext. */
+    private val hasPendingDecryption = MutableStateFlow(false)
 
     /**
      * Opens the sealed rows of this chat (ADR 0048 §2.3). Decryption is stateless and repeatable
@@ -476,27 +484,37 @@ internal class ChatViewModel(
     private val messages: StateFlow<MessagesState> = timeline
         .flatMapLatest { timeline ->
             combine(
-                peerLastReadAt,
+                peerReadState,
                 groupSenderNames,
                 groupMentionNames,
                 groupMembers,
-                // Bumped when the key a chat decrypts with changes: the rows that were sealed
-                // before have to be opened again (ADR 0048 §2.2).
+                // Bumped when a previously unavailable local key/participant may be ready.
                 refreshTicks,
-            ) { readAt, senderNames, mentionNames, members, _ ->
+            ) { peerState, senderNames, mentionNames, members, _ ->
                 val zone = timeZone()
-                // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
-                // the chat draws plaintext, and a row nobody can open stays visibly sealed.
-                val decrypted = sealedTimeline.open(timeline)
-                if (!decryptionFailureReported && decrypted.messages.any { it.content is MessageContent.Encrypted }) {
-                    decryptionFailureReported = true
-                    _effects.trySend(ChatEffect.ShowDecryptionError)
+                // Each failure stays sealed. A new local pin, a peer row or one bounded retry
+                // reopens it; successful rows continue to use the account-scoped plaintext cache.
+                val opening = sealedTimeline.openWithFailures(timeline)
+                val decrypted = opening.timeline
+                hasPendingDecryption.value = MessageError.KeyUnavailable in opening.failures.values
+                val reason = when {
+                    MessageError.KeyUntrusted in opening.failures.values -> MessageError.KeyUntrusted
+                    MessageError.DecryptionFailed in opening.failures.values -> MessageError.DecryptionFailed
+                    MessageError.KeyUnavailable in opening.failures.values -> MessageError.KeyUnavailable
+                    opening.failures.isNotEmpty() -> MessageError.DecryptionFailed
+                    else -> null
+                }
+                if (reason != null && reason != reportedDecryptionReason &&
+                    (reportedDecryptionReason == null || reportedDecryptionReason == MessageError.KeyUnavailable)
+                ) {
+                    reportedDecryptionReason = reason
+                    _effects.trySend(ChatEffect.ShowDecryptionError(reason))
                 }
                 val opened = MessagesState(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
                         timeline = decrypted,
-                        peerLastReadAt = readAt,
+                        peerLastReadAt = peerState?.second,
                         timeZone = zone,
                         today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                         senderNames = senderNames,
@@ -635,10 +653,32 @@ internal class ChatViewModel(
         publishDownloadedFiles()
         followPeerRelationship()
         followEncryption()
+        retrySealedFirstContact()
         restoreComposerDraft()
         answerOpenIntents()
         writeDraftWhileTyping()
         observeComposerLinks()
+    }
+
+    /**
+     * Only a visible, online chat with a missing key/participant gets a few delayed reopening
+     * passes. A recovered row cancels the timer; hiding the screen or losing connectivity stops it.
+     * Pinning itself is separately throttled in the key manager, so many sealed rows cannot fan
+     * out into many directory requests. No retry can accept a changed or rejected key.
+     */
+    private fun retrySealedFirstContact() {
+        viewModelScope.launch {
+            combine(isVisible, isOnline, hasPendingDecryption) { visible, online, pending ->
+                visible && online && pending
+            }.distinctUntilChanged().flatMapLatest { shouldRetry ->
+                if (!shouldRetry) emptyFlow() else flow {
+                    for (waitMillis in FIRST_CONTACT_RETRY_DELAYS_MILLIS) {
+                        delay(waitMillis)
+                        emit(Unit)
+                    }
+                }
+            }.collect { refreshTicks.update { it + 1 } }
+        }
     }
 
     /**
@@ -927,7 +967,8 @@ internal class ChatViewModel(
                     Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
                 }.distinctUntilChanged(),
                 isOnline,
-            ) { chat, _ -> chat }
+                useCases.security?.observeKeyChanges(conversationId) ?: flowOf(Unit),
+            ) { chat, _, _ -> chat }
                 .collect { (peerId, _, _) ->
                     val security = securityOf(peerId)
                     // Answered separately: a chat created as E2EE has no safety number until its
@@ -1051,7 +1092,15 @@ internal class ChatViewModel(
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 false
             }
-            if (!revoked) emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            if (!revoked) {
+                emit(ChatEffect.ShowMessageError(MessageError.VerificationRequired))
+            } else {
+                // Recheck previously opened rows against the rejected trust record; a cached
+                // plaintext result must not bypass a safety-number rejection.
+                sealedTimeline.invalidate()
+                openingCache.remove(conversationId)
+                refreshTicks.update { it + 1 }
+            }
             val refreshed = suspendRunCatching { securityOf(peerId) }.getOrNull()
             localState.update { local ->
                 local.copy(security = (refreshed ?: local.security)?.copy(isVerified = false, isRejected = true))
@@ -1170,6 +1219,12 @@ internal class ChatViewModel(
             }
             if (!accepted) {
                 val refreshed = securityOf(peerId)
+                if (refreshed?.isRejected == true) {
+                    // A failed comparison may have persisted an explicit rejection internally.
+                    sealedTimeline.invalidate()
+                    openingCache.remove(conversationId)
+                    refreshTicks.update { it + 1 }
+                }
                 localState.update { local ->
                     local.copy(
                         security = refreshed,
@@ -2405,6 +2460,7 @@ internal class ChatViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
+        private val FIRST_CONTACT_RETRY_DELAYS_MILLIS = listOf(1_000L, 2_000L, 4_000L)
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
