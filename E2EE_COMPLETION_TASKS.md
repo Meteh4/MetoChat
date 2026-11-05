@@ -70,6 +70,20 @@ acceptance box is checked by this cleanup.
   `UnsatisfiedLinkError`; Android app pre-build and the Android packaging script reject missing
   ELF exports. Synthetic host ELF/NDK checks passed; Android Gradle/device execution and actual
   message opening have not been verified by these changes. No completion box changes.
+- **2026-11-05 lost-installation first slice (ADR 0061; not a completed recovery):** a chat
+  without a ready local MLS cipher can navigate to a device-list mode that shows each
+  session's sign-in time, hides bulk sign-out and requires explicit confirmation for **one**
+  recognized erased/lost session. No session is auto-revoked. The existing authenticated
+  device-only Commit/targeted Welcome/ACK/activation path is unchanged. An isolated direct
+  **and** group SQL test using the real exact-session revoke RPC passed: it checks other
+  sessions survive, missing recipient ACK blocks activation, the Welcome remains visible,
+  old roster sends fail closed, and post-join SQL ciphertext routing works both ways. Its
+  placeholder wires cannot prove native cryptography, recipient join, decryption or actual
+  device behavior; the new Kotlin/UI tests and product build were not run (JDK unavailable).
+  This source patch does not restore old messages or guarantee recovery without a retained
+  member eventually opening its app. Durable late-Commit replay, safe ACK liveness redesign,
+  authorized External Commit/resync and encrypted recovery-key backup remain **open**.
+  No T03–T07 or recovery acceptance box is checked on the basis of this SQL/UX slice.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

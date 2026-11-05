@@ -72,6 +72,7 @@ import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -169,6 +170,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsu
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_device_waiting
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_review_devices
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_rejoin_notice
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_empty_on_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_recovered_read_only
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
@@ -236,6 +239,8 @@ internal class ChatNavigation(
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
     val onOpenGroup: () -> Unit,
+    /** Review one lost installation without ever signing out all other devices by default. */
+    val onReviewDevices: () -> Unit = {},
     /** Pick the conversation to forward a message into (ADR 0005 §8). */
     val onForwardMessage: (sourceMessageId: String) -> Unit = {},
 )
@@ -773,6 +778,21 @@ internal fun ChatScreen(
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.Center,
                     )
+                }
+                // A fresh installation may know this MLS conversation but not its signed tree.
+                // Do not turn a server roster or an inaccessible ciphertext into a ready cipher.
+                if (state.shouldOfferLostDeviceReview()) {
+                    Column(modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(text = stringResource(Res.string.chat_mls_rejoin_notice),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium)
+                        MetoSecondaryButton(
+                            text = stringResource(Res.string.chat_mls_review_devices),
+                            onClick = navigation.onReviewDevices,
+                        )
+                    }
                 }
                 if (state.hasRecoveredHistory) {
                     Text(

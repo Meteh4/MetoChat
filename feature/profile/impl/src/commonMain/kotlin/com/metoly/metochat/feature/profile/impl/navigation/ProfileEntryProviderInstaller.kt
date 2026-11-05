@@ -7,6 +7,7 @@ import androidx.navigation3.runtime.NavKey
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.feature.profile.api.DevicesRoute
+import com.metoly.metochat.feature.profile.api.LostInstallationDevicesRoute
 import com.metoly.metochat.feature.profile.api.ProfileRoute
 import com.metoly.metochat.feature.profile.api.StorageRoute
 import com.metoly.metochat.feature.profile.impl.ui.ProfileDestination
@@ -27,6 +28,9 @@ internal class ProfileEntryProviderInstaller : EntryProviderInstaller {
         }
         entry<DevicesRoute> {
             DevicesDestination(onBack = { navigator.goBack() })
+        }
+        entry<LostInstallationDevicesRoute> {
+            DevicesDestination(onBack = { navigator.goBack() }, lostInstallationMode = true)
         }
     }
 }

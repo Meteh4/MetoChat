@@ -28,6 +28,7 @@ import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute
 import com.metoly.metochat.feature.chat.api.StarredMessagesRoute
 import com.metoly.metochat.feature.groups.api.GroupInfoRoute
+import com.metoly.metochat.feature.profile.api.LostInstallationDevicesRoute
 import com.metoly.metochat.feature.chat.impl.ui.ChatDestination
 import com.metoly.metochat.feature.chat.impl.ui.ChatNavigation
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
@@ -74,6 +75,7 @@ internal class ChatEntryProviderInstaller(
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
                     onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                     onOpenGroup = { navigator.navigate(GroupInfoRoute(route.conversationId)) },
+                    onReviewDevices = { navigator.navigate(LostInstallationDevicesRoute) },
                     onForwardMessage = { messageId -> navigator.navigate(ForwardMessageRoute(messageId)) },
                 )
             }

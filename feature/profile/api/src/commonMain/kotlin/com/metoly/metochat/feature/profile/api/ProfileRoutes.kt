@@ -19,10 +19,16 @@ public data object StorageRoute : NavKey
 @Serializable
 public data object DevicesRoute : NavKey
 
+/** The same device list, with an explicit lost-installation warning and no bulk sign-out action.
+ * A chat may suggest this route, but neither the route nor navigation revokes a session. */
+@Serializable
+public data object LostInstallationDevicesRoute : NavKey
+
 public val profileNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ProfileRoute::class, ProfileRoute.serializer())
         subclass(StorageRoute::class, StorageRoute.serializer())
         subclass(DevicesRoute::class, DevicesRoute.serializer())
+        subclass(LostInstallationDevicesRoute::class, LostInstallationDevicesRoute.serializer())
     }
 }

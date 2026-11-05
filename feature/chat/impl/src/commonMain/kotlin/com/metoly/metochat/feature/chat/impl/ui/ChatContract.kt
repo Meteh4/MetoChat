@@ -196,6 +196,11 @@ internal data class ChatUiState(
  * live relay state at send time, including after a pending epoch/device transition. */
 internal fun ChatUiState.isEncryptionUnavailableForSend(): Boolean = !isEncrypted
 
+/** A review invitation, NOT a diagnosis that another installation is lost. Offline, loading,
+ * unknown routing and an available local cipher cannot imply a missing MLS membership. */
+internal fun ChatUiState.shouldOfferLostDeviceReview(): Boolean =
+    isNativeMls && !isEncrypted && !isUnavailable && !isOffline && !isLoading && peer != null
+
 @Serializable
 internal sealed interface ChatAction {
 

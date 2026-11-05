@@ -26,4 +26,19 @@ internal class ChatEncryptionReadinessTest {
         assertTrue(ChatUiState(peer = direct).isEncryptionUnavailableForSend())
         assertTrue(ChatUiState(peer = group, isNativeMls = true).isEncryptionUnavailableForSend())
     }
+
+    @Test
+    fun deviceReviewIsOnlyOfferedAfterAnOnlineMlsChatLoadsWithoutAnActiveCipher() {
+        for (peer in listOf(direct, group)) {
+            val waiting = ChatUiState(peer = peer, isNativeMls = true, isEncrypted = false,
+                isLoading = false)
+            assertTrue(waiting.shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(isEncrypted = true).shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(isOffline = true).shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(isUnavailable = true).shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(isLoading = true).shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(isNativeMls = false).shouldOfferLostDeviceReview())
+            assertFalse(waiting.copy(peer = null).shouldOfferLostDeviceReview())
+        }
+    }
 }

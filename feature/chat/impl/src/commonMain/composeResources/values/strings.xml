@@ -43,7 +43,9 @@
     <string name="chat_backup_erase_unavailable">Encrypted backup removal status could not be checked on this device.</string>
     <string name="chat_new_messages">New messages</string>
     <string name="chat_unavailable">This chat is not available.</string>
-    <string name="chat_mls_device_waiting">This encrypted chat could not be opened on this installation. We’ll retry its protected state automatically. Your contact does not need to be online to receive messages once their device keys are enrolled.</string>
+    <string name="chat_mls_device_waiting">Encrypted messages are not available on this installation yet. We’ll retry securely; signing in alone cannot restore lost MLS keys. Adding this device to an existing chat needs an authenticated group update.</string>
+    <string name="chat_mls_rejoin_notice">Encrypted chat is not ready on this installation. We’ll retry joining automatically. If you erased or lost an older installation, you can review your signed-in devices. Only sign out one you know is lost; this does not restore old messages.</string>
+    <string name="chat_mls_review_devices">Review signed-in devices</string>
     <string name="chat_timeline_unavailable">Messages could not be loaded on this device. Please try again later.</string>
     <string name="chat_composer_video_too_large">A video is too large to send. Open it to keep less, or remove it.</string>
     <string name="chat_error_network">Couldn't reach the server. Check your connection.</string>

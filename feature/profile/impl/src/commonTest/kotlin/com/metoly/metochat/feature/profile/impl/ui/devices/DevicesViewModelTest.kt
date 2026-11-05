@@ -66,8 +66,50 @@ class DevicesViewModelTest {
         val state = viewModel.state.value
         assertEquals("Pixel 8", state.currentDevice?.name)
         assertEquals(listOf<String?>("MacBook Pro"), state.otherDevices.map { it.name })
+        assertEquals("10 Oct 2026, 09:00", state.otherDevices.single().signedInAt)
+        assertEquals("20 Oct 2026, 09:00", state.currentDevice?.signedInAt)
         assertFalse(state.isLoading)
         assertNull(state.loadError)
+    }
+
+    @Test
+    fun `recovery revocation requires a fresh complete session list`() {
+        val ready = DevicesUiState(isLoading = false)
+        assertTrue(ready.canOfferRecoveryRevocation())
+        assertFalse(ready.copy(isLoading = true).canOfferRecoveryRevocation())
+        assertFalse(ready.copy(isRefreshing = true).canOfferRecoveryRevocation())
+        assertFalse(ready.copy(loadError = DevicesLoadError.Network).canOfferRecoveryRevocation())
+        assertFalse(ready.copy(isLoadErrorDismissed = true,
+            loadError = DevicesLoadError.Network).canOfferRecoveryRevocation())
+        assertFalse(ready.copy(revokingDeviceId = "some-session").canOfferRecoveryRevocation())
+        val session = DeviceUi(id = "lost", name = "Pixel 8", platform = DevicePlatform.ANDROID,
+            signedInAt = "10 Oct 2026, 09:00")
+        val listed = ready.copy(devices = kotlinx.collections.immutable.persistentListOf(session))
+        assertTrue(listed.canConfirmRecoveryRevocation(session))
+        assertFalse(listed.canConfirmRecoveryRevocation(session.copy(id = "other")))
+        assertFalse(listed.canConfirmRecoveryRevocation(session.copy(signedInAt = "11 Oct 2026, 09:00")))
+        assertFalse(listed.canConfirmRecoveryRevocation(session.copy(isCurrent = true)))
+        assertFalse(listed.canConfirmRecoveryRevocation(session.copy(signedInAt = null)))
+        assertFalse(listed.copy(isRefreshing = true).canConfirmRecoveryRevocation(session))
+    }
+
+    @Test
+    fun `matching device names do not infer which session to revoke`() = runTest {
+        val earlier = otherSession.copy(id = "lost-android", deviceName = "Pixel 8",
+            platform = DevicePlatform.ANDROID)
+        val harness = Harness().apply { sessions.value = listOf(currentSession, earlier) }
+        val viewModel = harness.createViewModel()
+        collectState(viewModel)
+        advanceUntilIdle()
+
+        val other = viewModel.state.value.otherDevices.single()
+        assertEquals(currentSession.deviceName, other.name)
+        assertEquals("10 Oct 2026, 09:00", other.signedInAt)
+        assertTrue(harness.revoked.isEmpty())
+        viewModel.onAction(DevicesAction.SignOutClicked(other))
+        runCurrent()
+        assertEquals("lost-android", (viewModel.state.value.confirmation as DeviceRevocationConfirmation.One).device.id)
+        assertTrue(harness.revoked.isEmpty(), "review alone never ends an auth session")
     }
 
     @Test
