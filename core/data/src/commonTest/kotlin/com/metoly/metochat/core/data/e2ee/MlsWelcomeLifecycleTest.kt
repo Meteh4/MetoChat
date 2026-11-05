@@ -30,6 +30,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -452,12 +453,32 @@ internal class MlsWelcomeLifecycleTest {
                 return MlsEnrollmentOutcome.Available(25)
             }
         }
-        val coordinator = lifecycle(native, packageSupply = supply, clock = clock)
-        assertEquals(false, coordinator.synchronizeOnce())
-        assertEquals(45_000L, testScheduler.currentTime)
+        val reconciled = mutableListOf<String>()
+        val conversations = object : ConversationRemoteDataSource by FakeConversationRemote() {
+            override suspend fun fetchMyConversations(
+                before: ConversationCursorDto?, limit: Int, archived: Boolean,
+            ): List<ConversationPreviewDto> = if (archived) emptyList() else listOf(
+                ConversationPreviewDto(fixture.conversation, clock.now()),
+            )
+        }
+        val devices = MlsDeviceAutoReconciler(owner, conversations, NoGroupRemote(),
+            hasLocalGroup = { user, id -> user == fixture.bob && id == fixture.conversation },
+            reconcileDevices = { id -> reconciled += id; MlsEpochRotationOutcome.AlreadyCurrent })
+        val coordinator = lifecycle(native, packageSupply = supply, autoDevices = devices, clock = clock)
+        val first = async { coordinator.synchronizeOnce() }
+        runCurrent()
+        assertEquals(0L, testScheduler.currentTime)
+        assertEquals(false, first.isCompleted)
         assertEquals(1, calls)
-        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements)
+        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements,
+            "an already-published Welcome must be joined and ACKed before replenishment hangs")
         assertEquals(1, initial.acceptCalls)
+        assertEquals(listOf(fixture.conversation), reconciled,
+            "a retained signer must reconcile newly enrolled devices before replenishment hangs")
+        advanceTimeBy(45_000)
+        runCurrent()
+        assertEquals(false, first.await())
+        assertEquals(45_000L, testScheduler.currentTime)
 
         assertEquals(false, coordinator.synchronizeOnce())
         assertEquals(1, calls, "a timed-out publication cannot spin on each foreground tick")
@@ -491,9 +512,16 @@ internal class MlsWelcomeLifecycleTest {
                 return MlsEnrollmentOutcome.Available(25)
             }
         }
-        assertEquals(false, lifecycle(native, packageSupply = switching).synchronizeOnce())
-        assertEquals(listOf(fixture.bobDevice), remote.acknowledgements,
-            "account switching between enrollment and inbox must not read the previous owner's chat")
+        val coordinator = lifecycle(native, packageSupply = switching)
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(listOf(fixture.bobDevice, fixture.bobDevice), remote.acknowledgements,
+            "both existing Welcomes are joined for Bob before package replenishment changes owner")
+        assertEquals(fixture.alice, owner.userId.value)
+        remote.inbox = listOf(fixture.received(prepared, prepared.recipients.last())
+            .copy(conversationId = "33333333-3333-3333-3333-333333333333"))
+        assertEquals(false, coordinator.synchronizeOnce())
+        assertEquals(2, remote.acknowledgements.size,
+            "a later sweep must never read the previous account's inbox")
     }
 
     @Test

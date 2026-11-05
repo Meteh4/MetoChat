@@ -148,7 +148,9 @@ acceptance box is checked by this cleanup.
   as soon as an online, owner-bound chat opens or a still-open chat reconnects with a missing
   local group and an existing native vault. The foreground/open-chat scans share one mutex;
   two Kotlin receivers cannot consume the same KeyPackage. An unprovisioned or locked vault
-  cannot use this path.
+  cannot use this path. The foreground pass now joins existing Welcomes, replays native
+  Commit receipts and lets retained signers reconcile device changes **before** a possibly
+  45-second public KeyPackage replenishment; a hung supply cannot delay a valid join/ACK.
   Kotlin orchestration/concurrency tests were written but **NOT compiled/run** (no JDK).
   The isolated SQL test suite passed; it does not exercise these Kotlin changes. No signer
   can be conjured from a wiped device: a retained member must already have published the

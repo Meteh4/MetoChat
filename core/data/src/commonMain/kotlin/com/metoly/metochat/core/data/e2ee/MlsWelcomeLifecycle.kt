@@ -153,8 +153,6 @@ internal class MlsWelcomeLifecycle(
             return false
         }
         if (!enrolled || owner.userId.value != userId) return false
-        val supplyHealthy = refreshExistingPackages(userId, deviceId)
-        if (owner.userId.value != userId) return false
 
         var beforeCreatedAt: Instant? = null
         var beforeConversationId: String? = null
@@ -316,6 +314,12 @@ internal class MlsWelcomeLifecycle(
         } catch (_: Exception) {
             false
         }
+        if (owner.userId.value != userId) return false
+        // Existing, already-claimed Welcomes and signed Commits need no fresh public package.
+        // Replenishing our future one-time packages may block for up to 45 seconds: do it AFTER
+        // native join/ACK, outbox replay and retained-signer device reconciliation, never before
+        // a newly enrolled recipient can open an already-published direct or group Welcome.
+        val supplyHealthy = refreshExistingPackages(userId, deviceId)
         if (owner.userId.value != userId) return false
         // This pass is only completed when any reserved group title has been ACKed in native
         // sealed history. Waiting for a peer or device receipts cannot look like completion.
