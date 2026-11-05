@@ -30,6 +30,8 @@ import com.metoly.metochat.core.data.e2ee.MlsDirectBirthIntentStore
 import com.metoly.metochat.core.data.e2ee.MlsDeviceAutoReconciler
 import com.metoly.metochat.core.data.e2ee.MlsDeviceEnrollment
 import com.metoly.metochat.core.data.e2ee.MlsDeviceOnboarding
+import com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver
+import com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore
 import com.metoly.metochat.core.data.e2ee.MlsRegisteredDeviceSetup
 import com.metoly.metochat.core.data.e2ee.MlsInitialActivation
 import com.metoly.metochat.core.data.e2ee.MlsInitialGroupCreator
@@ -347,13 +349,7 @@ public val dataModule: Module = module {
                 pendingCommits = pendingMessages?.let { receiver ->
                     MlsPendingEpochCommitReceiver(remote = get(), messages = receiver, owner = get())
                 },
-                epochReceiver = (native as? com.metoly.metochat.core.data.e2ee.MlsNativeEpochWelcomeStore)
-                    ?.let { store -> com.metoly.metochat.core.data.e2ee.MlsEpochWelcomeReceiver(
-                        remote = get(), native = store, owner = get(),
-                        onNativeGroupJoined = { ownerId, conversationId ->
-                            pendingMessages?.nativeGroupJoined(ownerId, conversationId)
-                        },
-                    ) },
+                epochReceiver = get<MlsApplicationRuntime>().epochWelcomeReceiver,
             ).start(get(named(APPLICATION_SCOPE)))
         }
         provisioner
@@ -609,12 +605,21 @@ public val dataModule: Module = module {
     // create a second ratchet for list rows; a missing native vault remains unavailable.
     single {
         val native = getOrNull<MlsNativeSessionStore>()
-        MlsApplicationRuntime(native?.let { store ->
+        native?.let { store ->
             val remote = get<com.metoly.metochat.core.network.e2ee.MlsApplicationRemoteDataSource>()
             val identity = get<DeviceIdentity>()
             val owner = get<LocalDataOwner>()
+            // This callback fires only after construction and a durable native join. It wakes
+            // the one protected timeline; foreground and chat never use competing receivers.
+            var messages: MlsApplicationMessages? = null
+            val epochReceiver = (store as? MlsNativeEpochWelcomeStore)?.let { welcomeStore ->
+                MlsEpochWelcomeReceiver(remote = get(), native = welcomeStore, owner = owner,
+                    onNativeGroupJoined = { ownerId, conversationId ->
+                        messages?.nativeGroupJoined(ownerId, conversationId)
+                    })
+            }
             val policy = MlsSendPolicy(store, remote, owner)
-            MlsApplicationMessages(
+            messages = MlsApplicationMessages(
                 native = store,
                 remote = remote,
                 delivery = MlsApplicationDelivery(store, remote, owner, policy::canSend),
@@ -634,8 +639,10 @@ public val dataModule: Module = module {
                 groupRoleRemote = get<com.metoly.metochat.core.network.e2ee.MlsGroupRoleRemoteDataSource>(),
                 archive = get<MlsHistoryArchiveCoordinator>(),
                 initialReceiver = get<MlsInitialWelcomeReceiver>(),
+                epochWelcomeReceiver = epochReceiver,
             )
-        })
+            MlsApplicationRuntime(messages, epochReceiver)
+        } ?: MlsApplicationRuntime(null)
     }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {

@@ -9,6 +9,8 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Successor Welcome recovery for a new installation, even when its chat is not open.
  * A bad chat keeps its native receipt/remote envelope for the NEXT foreground pass, but does
@@ -19,7 +21,14 @@ internal class MlsEpochWelcomeReceiver(
     private val owner: LocalDataOwner,
     private val onNativeGroupJoined: (ownerId: String, conversationId: String) -> Unit = { _, _ -> },
 ) {
-    suspend fun synchronize(ownerId: String, recipientDeviceId: String): Boolean {
+    private val scanLock = Mutex()
+
+    /** The foreground worker and an opened chat use the SAME owner-bound native join and ACK
+     * path. Do not race a one-time KeyPackage or an activation receipt across both callers. */
+    suspend fun synchronize(ownerId: String, recipientDeviceId: String): Boolean =
+        scanLock.withLock { scan(ownerId, recipientDeviceId) }
+
+    private suspend fun scan(ownerId: String, recipientDeviceId: String): Boolean {
         if (owner.userId.value != ownerId || recipientDeviceId.isBlank()) return false
         var healthy = true
         val failedReceipts = mutableSetOf<MlsRotationReceipt>()

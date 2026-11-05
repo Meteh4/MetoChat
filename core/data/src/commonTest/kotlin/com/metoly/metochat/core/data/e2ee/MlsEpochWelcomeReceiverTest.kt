@@ -16,9 +16,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /** Product orchestration only: the signed Welcome and SQLCipher rollback are Rust tests. */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class MlsEpochWelcomeReceiverTest {
     private val alice = "11111111-1111-1111-1111-111111111111"
     private val bob = "22222222-2222-2222-2222-222222222222"
@@ -66,6 +71,27 @@ internal class MlsEpochWelcomeReceiverTest {
         assertTrue(receiver.synchronize(bob, device))
         assertEquals(listOf(commit), remote.acked) // Exact native replay does not re-ACK.
         assertEquals(listOf(bob to conversation), joins) // No duplicate join hint on ACK retry.
+    }
+
+    @Test
+    fun openChatAndForegroundShareOneJoinAndNeverRaceTheKeyPackage() = runTest {
+        remote.rows += row()
+        val blocked = CompletableDeferred<Unit>()
+        remote.fetchBarrier = blocked
+        val receiver = MlsEpochWelcomeReceiver(remote, native, owner)
+        val foreground = async { receiver.synchronize(bob, device) }
+        runCurrent()
+        val openedChat = async { receiver.synchronize(bob, device) }
+        runCurrent()
+        assertEquals(1, remote.fetchCalls, "the second scan waits before reading the same Welcome")
+        assertEquals(emptyList(), native.stored)
+        blocked.complete(Unit)
+        assertTrue(foreground.await())
+        assertTrue(openedChat.await())
+        assertEquals(2, remote.fetchCalls)
+        assertEquals(listOf(commit), native.stored)
+        assertEquals(listOf(commit), remote.acked)
+        assertEquals(listOf(commit), remote.activated)
     }
 
     @Test
@@ -356,6 +382,8 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     var boundary: MlsGroupExitBoundaryDto? = null
     val boundaryRequests = mutableListOf<Triple<String, String, String>>()
     var hintOverride: List<MlsAckedTargetActivationHintDto>? = null
+    var fetchBarrier: CompletableDeferred<Unit>? = null
+    var fetchCalls = 0
     override suspend fun rejoinExitBoundary(recipientDeviceId: String, conversationId: String,
         commitId: String, packageRef: String): MlsGroupExitBoundaryDto? {
         check(packageRef.isNotBlank())
@@ -366,6 +394,8 @@ private class FakeEpochWelcomeRemote : MlsEpochCommitRemoteDataSource {
     override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
         beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
         check(recipientDeviceId == "bob-desktop-03")
+        fetchCalls++
+        fetchBarrier?.await()
         onFetch()
         return rows.filter { row -> row.commitId !in acked &&
             (beforeCreatedAt == null || row.createdAt < beforeCreatedAt ||

@@ -1,6 +1,6 @@
 # First-public-release E2EE completion checklist
 
-**Status: open; not a release approval.** Updated 2026-11-04. Scope: Android, iOS, Desktop; new
+**Status: open; not a release approval.** Updated 2026-11-05. Scope: Android, iOS, Desktop; new
 direct and group chats, independent installations, all user-generated content, attachments, and
 offline use. This is the path to the agreed WhatsApp-like **experience**, not WhatsApp protocol
 compatibility.
@@ -143,6 +143,15 @@ acceptance box is checked by this cleanup.
   without cached current signed GroupInfo or a previously created native-state backup, this
   is NOT independent zero-signer rejoin. Pre-loss messages are not restored; no recovery
   acceptance box can be checked yet.
+- **2026-11-05 open-chat successor wakeup (source only; acceptance OPEN):** an already
+  published targeted successor Welcome now starts the same native-first foreground receiver
+  as soon as an online, owner-bound chat opens with a missing local group and an existing
+  native vault. The foreground/open-chat scans share one mutex; no second KeyPackage can be
+  consumed by two Kotlin receivers. An unprovisioned or locked vault cannot use this path.
+  Kotlin orchestration/concurrency tests were written but **NOT compiled/run** (no JDK).
+  The isolated SQL test suite passed; it does not exercise these Kotlin changes. No signer
+  can be conjured from a wiped device: a retained member must already have published the
+  signed Add/Welcome; independent zero-signer rejoin and two-way device decrypt remain OPEN.
 - `supabase/MLS_TRANSPORT.md` records the dev deployment. SQL fixture wire tests
   are **not** cryptographic interoperability. The isolated Android device smoke below is a real
   device run with synthetic identities, not a live chat or cross-platform test. Automatic

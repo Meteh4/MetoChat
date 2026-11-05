@@ -98,6 +98,7 @@ internal class MlsApplicationMessagesTest {
         groupAdditionRemote: MlsGroupAdditionRemoteDataSource? = null,
         groupRoleRemote: MlsGroupRoleRemoteDataSource? = null,
         initialReceiver: MlsInitialWelcomeReceiver? = null,
+        epochWelcomeReceiver: MlsEpochWelcomeReceiver? = null,
         remoteCodeOf: (Throwable) -> String? = { null },
     ): MlsApplicationMessages = MlsApplicationMessages(
         native = native, remote = remote,
@@ -112,6 +113,7 @@ internal class MlsApplicationMessagesTest {
         groupAdditionRemote = groupAdditionRemote,
         groupRoleRemote = groupRoleRemote,
         initialReceiver = initialReceiver,
+        epochWelcomeReceiver = epochWelcomeReceiver,
         remoteCodeOf = remoteCodeOf,
     )
 
@@ -217,6 +219,112 @@ internal class MlsApplicationMessagesTest {
         assertEquals(0, nativeJoin.acceptCalls)
         assertEquals(0, welcome.fetchCalls)
         assertTrue(welcome.acknowledgements.isEmpty())
+    }
+
+    @Test
+    fun anOpenMissingGroupJoinsAPublishedSuccessorBeforeTheForegroundTick() = runTest {
+        native.localGroup = false
+        val sender = MlsWireRecipientDto(bob, 1, "bob-phone-01", "sender-key",
+            "metochat:mls:v1:$bob:bob-phone-01")
+        val recipient = MlsWireRecipientDto(alice, 2, device, "recipient-key",
+            "metochat:mls:v1:$alice:$device")
+        val successor = MlsEpochWelcomeDto(
+            conversationId = conversation, commitId = client, senderId = bob,
+            senderDeviceId = sender.deviceId, groupId = groupId, fromEpoch = 1, toEpoch = 2,
+            fromMembershipRevision = 1, toMembershipRevision = 2,
+            fromRoster = listOf(sender), toRoster = listOf(recipient, sender),
+            welcomeWire = "opaque-signed-test-fixture", wireVersion = 1,
+            packageRef = "opaque-owned-test-package", deliveryOrder = 1,
+            createdAt = Instant.parse("2026-12-08T12:00:00Z"),
+        )
+        val targetReceipt = MlsRotationReceipt(conversation, client)
+        val joined = object : MlsNativeEpochWelcomeStore {
+            var accepts = 0
+            var pending = false
+            override suspend fun acceptEpochWelcome(ownerId: String, recipientDeviceId: String,
+                welcome: MlsEpochWelcomeDto): Boolean {
+                check(ownerId == alice && recipientDeviceId == device && welcome == successor)
+                accepts++
+                native.localGroup = true // Test-only model of an authenticated, durable native join.
+                pending = true
+                return true
+            }
+            override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> =
+                if (ownerId == alice && pending) listOf(targetReceipt) else emptyList()
+            override suspend fun markEpochWelcomeAcknowledged(ownerId: String, receipt: MlsRotationReceipt) {
+                check(ownerId == alice && receipt == targetReceipt && pending)
+                pending = false
+            }
+        }
+        val feed = object : FakeMlsEpochEventRemote(emptyList()) {
+            var fetches = 0
+            var acks = 0
+            var activations = 0
+            override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+                beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
+                check(recipientDeviceId == device && limit == 50)
+                fetches++
+                return if (acks == 0) listOf(successor) else emptyList()
+            }
+            override suspend fun acknowledgedTargetActivationInbox(recipientDeviceId: String,
+                beforeCreatedAt: Instant?, beforeCommitId: String?, limit: Int) = emptyList<com.metoly.metochat.core.network.e2ee.MlsAckedTargetActivationHintDto>()
+            override suspend fun acknowledgeWelcome(conversationId: String, commitId: String,
+                recipientDeviceId: String): Boolean {
+                check(conversationId == conversation && commitId == client && recipientDeviceId == device &&
+                    native.localGroup && joined.pending)
+                acks++
+                return true
+            }
+            override suspend fun activate(conversationId: String, commitId: String,
+                senderDeviceId: String): Boolean {
+                check(conversationId == conversation && commitId == client && senderDeviceId == device && acks == 1)
+                activations++
+                remote.current = MlsConversationStateDto(true, groupId, 2, 2,
+                    listOf(recipient, sender))
+                return true
+            }
+        }
+        lateinit var messages: MlsApplicationMessages
+        val receiver = MlsEpochWelcomeReceiver(feed, joined, owner,
+            onNativeGroupJoined = { user, chat -> messages.nativeGroupJoined(user, chat) })
+        messages = service(hasLocalVault = { true }, epochRemote = feed,
+            epochWelcomeReceiver = receiver)
+        val results = watch(messages)
+        assertEquals(1, joined.accepts)
+        assertEquals(1, feed.acks)
+        assertEquals(1, feed.activations)
+        assertTrue(feed.fetches >= 1)
+        assertTrue(assertIs<AppResult.Success<MessageTimeline>>(results.last()).data.isLoaded)
+        assertTrue(results.last() !is AppResult.Failure,
+            "Opening a joinable chat must not wait for the 15-second foreground poll")
+    }
+
+    @Test
+    fun anUnprovisionedSuccessorCannotProbeTheWelcomeInboxOnOpen() = runTest {
+        native.localGroup = false
+        val feed = object : FakeMlsEpochEventRemote(emptyList()) {
+            var inboxCalls = 0
+            override suspend fun welcomeInbox(recipientDeviceId: String, beforeCreatedAt: Instant?,
+                beforeCommitId: String?, limit: Int): List<MlsEpochWelcomeDto> {
+                inboxCalls++
+                return emptyList()
+            }
+        }
+        val cannotJoin = object : MlsNativeEpochWelcomeStore {
+            override suspend fun acceptEpochWelcome(ownerId: String, recipientDeviceId: String,
+                welcome: MlsEpochWelcomeDto): Boolean = error("missing owner-bound native vault")
+            override suspend fun unacknowledgedEpochWelcomes(ownerId: String): List<MlsRotationReceipt> = emptyList()
+            override suspend fun markEpochWelcomeAcknowledged(ownerId: String, receipt: MlsRotationReceipt) =
+                error("missing owner-bound native vault")
+        }
+        val messages = service(hasLocalVault = { false }, epochRemote = feed,
+            epochWelcomeReceiver = MlsEpochWelcomeReceiver(feed, cannotJoin, owner))
+        val results = watch(messages)
+        assertEquals(0, feed.inboxCalls)
+        assertFalse(native.localGroup)
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it is AppResult.Failure },
+            "A session without a native vault must never become a loaded MLS timeline")
     }
 
     @Test

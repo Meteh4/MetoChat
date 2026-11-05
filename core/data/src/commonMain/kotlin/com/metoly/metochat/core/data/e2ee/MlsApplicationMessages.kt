@@ -175,6 +175,9 @@ internal class MlsApplicationMessages(
     /** The same authenticated Welcome receiver used by foreground catch-up. An open chat may
      * accept its already-published invitation without waiting for a presence signal or next tick. */
     private val initialReceiver: MlsInitialWelcomeReceiver? = null,
+    /** The same native-first successor receiver used by foreground catch-up. A missing local
+     * group can join an already-published Add without waiting for another 15-second tick. */
+    private val epochWelcomeReceiver: MlsEpochWelcomeReceiver? = null,
     private val remoteCodeOf: (Throwable) -> String? = {
         (it.toRemoteFailure() as? RemoteFailure.Domain)?.code
     },
@@ -985,6 +988,20 @@ internal class MlsApplicationMessages(
         // this installation's stored Welcome and accept it through the normal native verifier;
         // the author does not need to be online for this join or for an epoch-1 send.
         if (isOnline.value) joinPublishedInitialWelcome(userId, conversationId.value)
+        // An installed successor Welcome is not an initial Welcome: a newly enrolled device
+        // was absent from this chat's birth. Kick the SAME foreground native verifier once on
+        // open, without blocking already recovered read-only history or scanning from Room.
+        // Only a genuinely missing group on an existing owner-bound vault may enter this path.
+        val successorDevice = if (isOnline.value && epochWelcomeReceiver != null) try {
+            val device = installationId?.invoke()?.takeIf { it.isNotBlank() }
+            device?.takeIf { owner.userId.value == userId &&
+                !native.hasLocalGroup(userId, conversationId.value) && hasLocalVault?.invoke(userId) == true &&
+                owner.userId.value == userId }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null // A torn/locked vault never authorizes a replacement signer or a fake ACK.
+        } else null
         try {
             lockFor(userId, conversationId.value).withLock { refresh(userId, conversationId.value) }
         } catch (cancelled: CancellationException) {
@@ -994,6 +1011,18 @@ internal class MlsApplicationMessages(
             retryPending.value = true
             if (recoveredViews.value[key].isNullOrEmpty()) {
                 send(AppResult.Failure(MessageError.DecryptionFailed))
+            }
+        }
+        if (successorDevice != null) launch {
+            try {
+                if (isOnline.value && owner.userId.value == userId) {
+                    epochWelcomeReceiver?.synchronize(userId, successorDevice)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The foreground inbox retries the exact native receipt and Welcome; do not
+                // turn an unavailable peer, remote RPC or invalid wire into plaintext history.
             }
         }
         // A Commit broadcast can arrive BEFORE the target accepts its Welcome. Realtime does
