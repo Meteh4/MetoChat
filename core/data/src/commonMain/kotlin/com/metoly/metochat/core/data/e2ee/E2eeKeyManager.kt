@@ -37,7 +37,8 @@ import kotlinx.coroutines.sync.withLock
  *
  * - **A conversation is E2EE when its peer key is pinned** — a metadata row
  *   `e2ee_peer_key:<conversationId>` holding the peer's Base64 device key. Everything else is a
- *   legacy plaintext conversation and keeps working exactly as before (dual-write migration).
+ *   unverified legacy conversation. Historical plaintext can still be read, but the message
+ *   repository refuses new content until the direct-chat key has been designated and verified.
  * - **New direct conversations are designated E2EE at creation.** Creation happens online, so the
  *   peer key is usually pinned right away; when that fails (offline, peer key not published yet)
  *   a `e2ee_pending:<conversationId>` marker stays behind. The user must obtain a safety number

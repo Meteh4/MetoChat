@@ -233,9 +233,6 @@ internal class OfflineFirstMessageRepository(
     private val attemptedUnfurlMessageIds = MutableStateFlow<Set<String>>(emptySet())
     private val backgroundUnfurlPermits = Semaphore(MAX_BACKGROUND_UNFURLS)
 
-    /** The forward whose attempt failed, so that its retry asks for the same message again. */
-    private val pendingForward = MutableStateFlow<PendingForward?>(null)
-
     /** Serializes updates to the account's device-local recent reaction list. */
     private val recentReactionsMutex = Mutex()
     private val recentReactionsVersion = MutableStateFlow(0)
@@ -572,23 +569,8 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    /**
-     * An unknown group state must never authorize a server-side forward or search of plaintext.
-     * The local send path checks the same mode separately and blocks legacy-group media uploads.
-     */
-    private suspend fun groupRequiresLocalSend(conversationId: ConversationId): Boolean =
-        when (groupGate?.sendMode(conversationId.value)) {
-            GroupSendMode.SealedGroup, GroupSendMode.Unavailable -> true
-            GroupSendMode.Direct, GroupSendMode.LegacyGroup, null -> false
-        }
-
-    /**
-     * Whether a send must use the local sealed path or be stopped: an E2EE direct chat, an enabled
-     * group, or a conversation whose group status cannot be confirmed (ADR 0057). A server-side
-     * forward/edit/search must not silently copy or expose plaintext on an unknown answer.
-     */
-    override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
-        e2ee.stateFor(conversationId).isE2ee || groupRequiresLocalSend(conversationId)
+    /** Never route QR-era chat content through a server-side plaintext forward or search. */
+    override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = true
 
     /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
@@ -979,30 +961,9 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun storedMessage(messageId: MessageId): Message? = messages.get(messageId.value)?.toDomain()
 
+    /** A server-side copy cannot encrypt for the target; callers must re-send from this device. */
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
-        runAction("Forwarding a message") {
-            val clientId = clientIdForForward(sourceMessageId, targetConversationId)
-            val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, clientId).toDomain()
-            pendingForward.value = null
-            // The copy belongs to the target conversation: it is written when this device watches
-            // that conversation, and otherwise arrives with the page that opens it. Storing a lone
-            // row of a timeline the device has never paged would leave a gap in it (§8.8).
-            val target = owner.userId.value?.let { userId -> stores.value[storeKey(userId, targetConversationId)] }
-            if (target != null) transactions.write { target.pager.insert(listOf(forwarded.toEntity())) }
-        }
-
-    /**
-     * The client id of this forward. A retry of the forward that failed last reuses its id, so the
-     * server answers with the message the first attempt stored instead of storing a second copy;
-     * any other forward — another message, another target, or one after a success — gets a new id.
-     */
-    private fun clientIdForForward(sourceMessageId: MessageId, targetConversationId: ConversationId): String {
-        val pending = pendingForward.value
-        if (pending != null && pending.matches(sourceMessageId, targetConversationId)) return pending.clientId
-        val attempt = PendingForward(sourceMessageId.value, targetConversationId.value, newClientId())
-        pendingForward.value = attempt
-        return attempt.clientId
-    }
+        AppResult.Failure(MessageError.ActionNotAllowed)
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
@@ -1253,13 +1214,9 @@ internal class OfflineFirstMessageRepository(
             }
         }
         val groupSealed = groupMode == GroupSendMode.SealedGroup
-        if (groupMode == GroupSendMode.Unavailable ||
-            (groupMode == GroupSendMode.LegacyGroup && plan.uploads.isNotEmpty()) ||
-            (groupSealed && groupSession == null) ||
-            (initial.mediaKeys.isNotEmpty() && !directSealed && !groupSealed)
-        ) {
-            // A disabled group cannot safely upload a plaintext object: the server can turn
-            // encryption on mid-upload, after Storage already received the unencrypted bytes.
+        if ((!directSealed && !groupSealed) || (groupSealed && groupSession == null)) {
+            // Without a verified direct designation or an enabled group session, fail before
+            // Storage sees even one plaintext byte. The server does not allow plaintext either.
             fail(store, clientId, MessageError.EncryptionFailed)
             return
         }
@@ -1470,8 +1427,6 @@ internal class OfflineFirstMessageRepository(
             val stored = withNetworkRetry {
                 // The recipient and verification are re-read on *each* network retry. No ciphertext
                 // may reach the RPC on the strength of an earlier optimistic/UI check.
-                val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
-                val poll = plan.poll
                 // Resolved inside the retry: a conversation created as E2EE pins its peer key
                 // here, and a network failure has to wait for the connection instead of sending
                 // the text in the clear.
@@ -1490,12 +1445,9 @@ internal class OfflineFirstMessageRepository(
                     else -> groupGate.sendMode(store.conversationId.value)
                 }
                 val groupSealed = groupMode == GroupSendMode.SealedGroup
-                if (!e2eeState.isE2ee && (groupMode == GroupSendMode.Unavailable ||
-                        groupMode == GroupSendMode.LegacyGroup && plan.uploads.isNotEmpty() ||
-                        groupSealed && groupSession == null ||
-                        !groupSealed && recorded.mediaKeys.isNotEmpty() ||
-                        groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys }
-                    )
+                if ((!e2eeState.isE2ee && !groupSealed) ||
+                    (groupSealed && groupSession == null) ||
+                    (groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys })
                 ) {
                     // The flag may have changed while files uploaded. Never attach plaintext
                     // Storage objects to a newly encrypted message, or downgrade an old attempt.
@@ -1623,10 +1575,10 @@ internal class OfflineFirstMessageRepository(
                             kind = plan.request.kind,
                         ),
                     )
-                } else if (poll != null) {
-                    remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
                 } else {
-                    remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
+                    // A future refactor must not restore the legacy plaintext RPC by accident.
+                    fail(store, clientId, MessageError.EncryptionFailed)
+                    return
                 }
             }
             val confirmation = store.deliveries.value[clientId]
@@ -1814,12 +1766,6 @@ internal class OfflineFirstMessageRepository(
     private fun isFatal(error: Throwable): Boolean {
         val reason = error.toMessageError()
         return reason == MessageError.ConversationNotFound || reason == MessageError.SessionExpired
-    }
-
-    /** One forward the user asked for: what it copies, where to, and the id it is stored under. */
-    private class PendingForward(val sourceId: String, val targetId: String, val clientId: String) {
-        fun matches(sourceMessageId: MessageId, targetConversationId: ConversationId): Boolean =
-            sourceId == sourceMessageId.value && targetId == targetConversationId.value
     }
 
     internal companion object {

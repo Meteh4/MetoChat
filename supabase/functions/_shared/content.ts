@@ -110,8 +110,11 @@ export function messagePreview(message: MessageRow, previewEnabled: boolean): st
   // Membership events are answered by their own notification (`group_member_added`).
   if (message.kind === "system") return null;
 
-  // A bundled sticker's body is its id ("heart"), not something to read out.
-  const text = message.kind === "sticker" ? "" : message.body?.trim() || message.location_label?.trim() || "";
+  // An encrypted row can only be opened on a verified device. Even if a damaged or privileged
+  // row also carries plaintext columns, never move them into an APNs/FCM preview.
+  const text = message.is_encrypted || message.kind === "sticker"
+    ? ""
+    : message.body?.trim() || message.location_label?.trim() || "";
   if (previewEnabled && text.length > 0) return truncate(text);
 
   switch (message.kind) {
@@ -174,7 +177,7 @@ export function bundledStickerId(
   attachment: AttachmentRow | null,
   previewEnabled: boolean,
 ): string | null {
-  if (!previewEnabled || message.kind !== "sticker" || attachment) return null;
+  if (!previewEnabled || message.is_encrypted || message.kind !== "sticker" || attachment) return null;
   const id = message.body?.trim() ?? "";
   return /^[a-z0-9_-]{1,64}$/.test(id) ? id : null;
 }

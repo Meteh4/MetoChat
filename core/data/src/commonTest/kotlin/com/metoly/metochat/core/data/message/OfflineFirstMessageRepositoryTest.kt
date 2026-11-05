@@ -214,7 +214,29 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
     }
 
-    private fun MessageTimeline.texts(): List<String> = messages.map { (it.content as MessageContent.Text).body }
+    /** A verified QR-era peer: ordinary send tests must not depend on the deleted plaintext path. */
+    private suspend fun verifyDirectChat() {
+        pinPeer(cryptoPlatform.generateIdentityKeyPair().publicKey)
+    }
+
+    /** Test-only opening of this device's sealed self-copy; no plaintext row is manufactured. */
+    private fun Message.openedContent(): MessageContent = when (val contentToOpen = content) {
+        is MessageContent.Encrypted -> {
+            val plaintext = cryptoPlatform.decryptSession(
+                EncryptedMessage(contentToOpen.ciphertext, contentToOpen.nonce, contentToOpen.senderKeyId),
+                expectedSenderKeys = null,
+                expectedSelfCopy = senderId.value == ME,
+            )
+            when (val opened = SealedContent.open(plaintext, SealedContent.Context(conversationId.value, clientId.value))) {
+                is SealedContent.Opened.Content -> opened.content
+                is SealedContent.Opened.RawText -> MessageContent.Text(opened.text)
+                is SealedContent.Opened.Refused -> error("The sealed test message did not authenticate")
+            }
+        }
+        else -> contentToOpen
+    }
+
+    private fun MessageTimeline.texts(): List<String> = messages.map { (it.openedContent() as MessageContent.Text).body }
 
     @Test
     fun initialLoadShowsTheNewestMessages() = runTest {
@@ -230,6 +252,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun sentMessageShowsAtOnceAndIsNeverDuplicated() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         val gate = CompletableDeferred<Unit>()
@@ -251,7 +274,8 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun localWebpStickerIsUploadedByteForByteThroughTheExistingMediaPath() = runTest {
+    fun localWebpStickerIsSealedBeforeStorageUpload() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         val stickerBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50)
@@ -266,16 +290,19 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.UploadedSticker(stickerFile))
         runCurrent()
 
-        val request = remote.sentRequests.single()
-        assertEquals(MessageKindDto.STICKER, request.kind)
-        assertEquals(null, request.body)
-        assertEquals(1, request.attachments.size)
-        assertEquals(stickerBytes.toList(), media.objects.values.single().toList())
-        assertTrue(latest.messages.single().content is MessageContent.Sticker)
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.STICKER, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertTrue(remote.sentRequests.isEmpty())
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertFalse(stickerBytes.contentEquals(media.objects.values.single()))
+        assertIs<MessageContent.Sticker>(latest.messages.single().openedContent())
     }
 
     @Test
     fun messagesAreDeliveredInTheOrderTheyWereSent() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         val gate = CompletableDeferred<Unit>()
@@ -291,6 +318,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun messageWrittenOfflineIsSentWhenTheConnectionReturns() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         network.isOnline.value = false
@@ -313,6 +341,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun networkFailureIsRetriedInsteadOfFailingTheMessage() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
@@ -330,6 +359,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun unsentMessagesOfAPreviousRunAreResumed() = runTest {
+        verifyDirectChat()
         network.isOnline.value = false
         val firstRun = Job(backgroundScope.coroutineContext[Job])
         val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
@@ -351,6 +381,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun failedMessageCanBeRetriedWithoutDuplicates() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         remote.sendError = rejected
@@ -371,6 +402,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun failedMessageCanBeDiscarded() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         remote.sendError = rejected
@@ -479,6 +511,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun documentIsUploadedBeforeTheMessageIsStored() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/report.pdf"] = ByteArray(1_000)
@@ -489,19 +522,25 @@ class OfflineFirstMessageRepositoryTest {
 
         val path = "$CONVERSATION/$ME/client-1/0.pdf"
         assertEquals(listOf(path), media.uploadedPaths)
-        val request = remote.sentRequests.single()
-        assertEquals(MessageKindDto.DOCUMENT, request.kind)
-        assertEquals("Q3", request.body)
-        assertEquals(path, request.attachments.single().path)
-        assertEquals("report.pdf", request.attachments.single().fileName)
-        val content = latest.messages.single().content as MessageContent.Document
-        assertEquals(MediaSource.Remote(path), content.document.source)
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.DOCUMENT, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertTrue(stored.attachments.isEmpty())
+        assertEquals("application/octet-stream", media.uploadedTypes.single())
+        val content = assertIs<MessageContent.Document>(latest.messages.single().openedContent())
+        val source = assertIs<MediaSource.Remote>(content.document.source)
+        assertEquals(path, source.path)
+        assertNotNull(source.key)
+        assertEquals("report.pdf", content.document.fileName)
+        assertEquals("Q3", content.caption)
         // The user's own file is not touched.
         assertTrue(files.exists("picked/report.pdf"))
     }
 
     @Test
     fun audioFileIsSentWithItsNameAndLength() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/song.ogg"] = ByteArray(2_000)
@@ -513,14 +552,16 @@ class OfflineFirstMessageRepositoryTest {
 
         val path = "$CONVERSATION/$ME/client-1/0.ogg"
         assertEquals(listOf(path), media.uploadedPaths)
-        assertEquals(listOf("audio/ogg"), media.uploadedTypes)
-        val request = remote.sentRequests.single()
-        assertEquals(MessageKindDto.AUDIO_FILE, request.kind)
-        assertEquals("Listen", request.body)
-        assertEquals("Song.ogg", request.attachments.single().fileName)
-        assertEquals(AUDIO_DURATION_MILLIS, request.attachments.single().durationMs)
-        val content = latest.messages.single().content as MessageContent.AudioFile
-        assertEquals(MediaSource.Remote(path), content.audio.source)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.AUDIO_FILE, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertTrue(stored.attachments.isEmpty())
+        val content = assertIs<MessageContent.AudioFile>(latest.messages.single().openedContent())
+        val source = assertIs<MediaSource.Remote>(content.audio.source)
+        assertEquals(path, source.path)
+        assertNotNull(source.key)
         assertEquals("Song.ogg", content.audio.fileName)
         assertEquals(AUDIO_DURATION_MILLIS, content.audio.durationMillis)
         assertEquals("Listen", content.caption)
@@ -529,6 +570,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun uploadProgressIsShownWhileSending() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/report.pdf"] = ByteArray(1_000)
@@ -545,6 +587,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun photosAreSentAsAnAlbumAndTheirScratchCopiesRemoved() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         val photos = (1..3).map { index ->
@@ -555,10 +598,16 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Images(photos))
         runCurrent()
 
-        val request = remote.sentRequests.single()
-        assertEquals(MessageKindDto.MULTI_IMAGE, request.kind)
-        assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
-        assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
+        val stored = remote.stored.single()
+        assertEquals(MessageKindDto.MULTI_IMAGE, stored.kind)
+        assertTrue(stored.isEncrypted)
+        assertTrue(stored.attachments.isEmpty())
+        val album = assertIs<MessageContent.MultiImage>(latest.messages.single().openedContent())
+        assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), album.images.map {
+            (it.source as MediaSource.Remote).path.substringAfterLast('/')
+        })
+        assertTrue(album.images.all { (it.source as MediaSource.Remote).key != null })
+        assertEquals(3, media.uploadedPaths.size)
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
     }
 
@@ -841,7 +890,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun aKnownDirectChatDoesNotNeedAGroupFlagToUseItsPreReleasePath() = runTest {
+    fun aKnownDirectChatWithoutVerifiedE2eeDoesNotUsePlaintext() = runTest {
         val groupRemote = StubGroupRemote()
         val gate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" })
         val repository = repository(groupGate = gate)
@@ -850,7 +899,8 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Text("direct chat"))
         runCurrent()
 
-        assertEquals("direct chat", remote.sentRequests.single().body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
         assertEquals(0, groupRemote.calls)
     }
 
@@ -952,7 +1002,7 @@ class OfflineFirstMessageRepositoryTest {
         observe(repository)
         files.files["picked/disabled.jpg"] = ByteArray(64)
 
-        assertFalse(repository.requiresSealedSend(conversationId)) // Legacy text is still pre-release behavior.
+        assertTrue(repository.requiresSealedSend(conversationId)) // Disabled groups cannot fall back to plaintext.
         repository.sendMessage(conversationId, MessageDraft.Images(
             listOf(LocalFile("picked/disabled.jpg", "disabled.jpg", 64, "image/jpeg")),
         ))
@@ -980,7 +1030,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun aDisabledGroupRetainsThePreReleaseTextPath() = runTest {
+    fun aDisabledGroupCannotSendPlaintextText() = runTest {
         val groupRemote = StubGroupRemote().apply { state = GroupEncryptionStateDto(enabled = false, epoch = 1) }
         val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "group" }))
         observe(repository)
@@ -988,9 +1038,9 @@ class OfflineFirstMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Text("pre-release group text"))
         runCurrent()
 
-        assertEquals("pre-release group text", remote.sentRequests.single().body)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
         assertTrue(media.uploadedPaths.isEmpty())
-        assertTrue(latest.outgoing.isEmpty())
     }
 
     @Test
@@ -1035,7 +1085,7 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun aKnownDirectChatCanStillUploadMediaWithTheGroupGatePresent() = runTest {
+    fun anUnverifiedDirectChatNeverUploadsPlaintextMediaWithTheGroupGatePresent() = runTest {
         val groupRemote = StubGroupRemote()
         val repository = repository(groupGate = GroupEncryptionGate(groupRemote, conversationKind = { "direct" }))
         observe(repository)
@@ -1046,8 +1096,9 @@ class OfflineFirstMessageRepositoryTest {
         ))
         runCurrent()
 
-        assertEquals(listOf("image/jpeg"), media.uploadedTypes)
-        assertEquals(1, remote.sentRequests.single().attachments.size)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertTrue(remote.sentClientIds.isEmpty())
         assertEquals(0, groupRemote.calls)
     }
 
@@ -1327,6 +1378,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun photosAreReducedToTheQualityChosenForEachOfThem() = runTest {
+        verifyDirectChat()
         val compressions = mutableListOf<Pair<Int, Int>>()
         val repository = repository(
             imageCompressor = { bytes, _, maxDimension, quality ->
@@ -1356,6 +1408,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun videoIsTranscodedAsEditedAndTheCopyIsSent() = runTest {
+        verifyDirectChat()
         val transcoder = FakeVideoTranscoder(files)
         // 4K at 50 Mbit/s: re-encoded for the standard level.
         val details = VideoDetails(width = 3840, height = 2160, durationMillis = 10_000)
@@ -1378,11 +1431,16 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
         val path = "$CONVERSATION/$ME/client-1/0.mp4"
         assertEquals(listOf(path), media.uploadedPaths)
-        assertEquals(path, remote.sentRequests.single().attachments.single().path)
+        assertEquals(MessageKindDto.VIDEO, remote.stored.single().kind)
+        assertTrue(remote.stored.single().isEncrypted)
+        val sealedVideo = assertIs<MessageContent.Video>(latest.messages.single().openedContent())
+        assertEquals(path, (sealedVideo.video.source as MediaSource.Remote).path)
+        assertNotNull((sealedVideo.video.source as MediaSource.Remote).key)
     }
 
     @Test
     fun videoWithinItsLevelAndUneditedIsSentAsPicked() = runTest {
+        verifyDirectChat()
         val transcoder = FakeVideoTranscoder(files)
         val details = VideoDetails(width = 1280, height = 720, durationMillis = 10_000)
         val repository = repository(videoTranscoder = transcoder, videoInspector = FakeVideoInspector(details))
@@ -1394,10 +1452,13 @@ class OfflineFirstMessageRepositoryTest {
 
         assertTrue(transcoder.calls.isEmpty())
         assertEquals(listOf("$CONVERSATION/$ME/client-1/0.mp4"), media.uploadedPaths)
+        assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
+        assertTrue(remote.stored.single().isEncrypted)
     }
 
     @Test
     fun locationIsSentWithoutUploads() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
 
@@ -1405,7 +1466,9 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         assertTrue(media.uploadedPaths.isEmpty())
-        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().content)
+        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().openedContent())
+        assertNull(remote.stored.single().latitude)
+        assertNull(remote.stored.single().longitude)
     }
 
     @Test
@@ -1456,6 +1519,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun discardedMediaMessageDeletesItsUploads() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/a.pdf"] = ByteArray(10)
@@ -1473,6 +1537,7 @@ class OfflineFirstMessageRepositoryTest {
 
     @Test
     fun retryDoesNotUploadFinishedFilesAgain() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/a.pdf"] = ByteArray(10)
@@ -1489,8 +1554,9 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun replyCarriesTheQuotedMessageToTheServerAndTheBubble() = runTest {
-        val quoted = remote.storeFromPeer("Lunch?")
+    fun replyQuoteIsVisibleWhileItsContentIsSealed() = runTest {
+        verifyDirectChat()
+        remote.storeFromPeer("Lunch?")
         val repository = repository()
         observe(repository)
         val reply = latest.messages.single().toReplyPreview()
@@ -1503,11 +1569,15 @@ class OfflineFirstMessageRepositoryTest {
 
         gate.complete(Unit)
         runCurrent()
-        assertEquals(quoted.id, remote.sentRequests.single().replyToId)
+        val stored = remote.stored.single { it.senderId == ME }
+        assertTrue(stored.isEncrypted)
+        assertNull(stored.body)
+        assertTrue(remote.sentRequests.isEmpty())
     }
 
     @Test
     fun editingUpdatesTheStoredMessage() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         repository.sendMessage(conversationId, MessageDraft.Text("Helo"))
@@ -1523,21 +1593,22 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun deletingForEveryoneLeavesAPlaceholderAndDeletesTheFiles() = runTest {
+    fun deletingAnEncryptedMessageForEveryoneLeavesAPlaceholder() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         files.files["picked/report.pdf"] = ByteArray(10)
         repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/report.pdf", "report.pdf", 10, null)))
         runCurrent()
         val message = latest.messages.single()
-        val uploaded = remote.stored.single().attachments.map { it.storagePath }
+        assertTrue(remote.stored.single().isEncrypted)
 
         val result = repository.deleteMessageForEveryone(message.id)
         runCurrent()
 
         assertEquals(AppResult.Success(Unit), result)
         assertEquals(MessageContent.Deleted, latest.messages.single().content)
-        assertTrue(media.deletedPaths.containsAll(uploaded))
+        assertNull(remote.stored.single().body)
     }
 
     @Test
@@ -1584,100 +1655,26 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(id, "👍"))
         assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(listOf(id)))
-        assertEquals(AppResult.Failure(MessageError.Network), repository.forwardMessage(id, targetId))
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(id, targetId))
     }
 
     @Test
-    fun forwardStoresTheCopyInTheWatchedTargetConversation() = runTest {
+    fun legacyServerSideForwardCannotBypassTheQrSendPath() = runTest {
         remote.storeFromPeer("Look at this")
         val repository = repository()
         observe(repository)
         watch(repository, targetId)
         val source = latest.messages.single()
 
-        val result = repository.forwardMessage(source.id, targetId)
-        runCurrent()
-
-        assertEquals(AppResult.Success(Unit), result)
-        val copy = remote.stored.single { it.conversationId == TARGET }
-        assertEquals("Look at this", copy.body)
-        assertEquals(ME, copy.senderId)
-        // The device watches the target, so the copy is on it at once, not at the next refresh.
-        assertNotNull(messageDao.get(copy.id))
-    }
-
-    @Test
-    fun aForwardIntoAChatTheDeviceDoesNotWatchArrivesWithItsPage() = runTest {
-        remote.storeFromPeer("Look at this")
-        val repository = repository()
-        observe(repository)
-        val source = latest.messages.single()
-
-        assertEquals(AppResult.Success(Unit), repository.forwardMessage(source.id, targetId))
-        runCurrent()
-
-        // A lone row of a timeline the device has never paged would leave a gap in it: the copy
-        // arrives with the page that opens the chat (§8.8).
-        val copy = remote.stored.single { it.conversationId == TARGET }
-        assertNull(messageDao.get(copy.id))
-    }
-
-    @Test
-    fun aRetriedForwardAsksForTheSameMessageAgain() = runTest {
-        remote.storeFromPeer("Look at this")
-        val repository = repository()
-        observe(repository)
-        val source = latest.messages.single()
-        remote.actionError = rejected
-
-        assertEquals(AppResult.Failure(MessageError.Unknown), repository.forwardMessage(source.id, targetId))
-        remote.actionError = null
-
-        assertEquals(AppResult.Success(Unit), repository.forwardMessage(source.id, targetId))
-        runCurrent()
-
-        // One forward keeps its client id, so the server answers with the copy the first attempt
-        // stored instead of storing a second one.
-        val attempts = remote.forwarded.map { it.third }
-        assertEquals(2, attempts.size)
-        assertEquals(attempts.first(), attempts.last())
-        assertEquals(1, remote.stored.count { it.conversationId == TARGET })
-    }
-
-    @Test
-    fun forwardingTheSameMessageTwiceStoresTwoCopies() = runTest {
-        remote.storeFromPeer("Look at this")
-        val repository = repository()
-        observe(repository)
-        val source = latest.messages.single()
-
-        repository.forwardMessage(source.id, targetId)
-        repository.forwardMessage(source.id, targetId)
-        runCurrent()
-
-        // Two forwards are two messages: only the retry of one that failed reuses its id.
-        val attempts = remote.forwarded.map { it.third }
-        assertNotEquals(attempts.first(), attempts.last())
-        assertEquals(2, remote.stored.count { it.conversationId == TARGET })
-    }
-
-    @Test
-    fun aRefusedForwardLeavesTheStoredMessagesAlone() = runTest {
-        remote.storeFromPeer("Look at this")
-        val repository = repository()
-        observe(repository)
-        val source = latest.messages.single()
-        remote.actionError = rejected
-
-        assertEquals(AppResult.Failure(MessageError.Unknown), repository.forwardMessage(source.id, targetId))
-        runCurrent()
-
-        assertEquals(listOf("Look at this"), latest.texts())
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.forwardMessage(source.id, targetId))
+        assertTrue(remote.forwarded.isEmpty())
         assertTrue(remote.stored.none { it.conversationId == TARGET })
+        assertEquals(listOf("Look at this"), latest.texts())
     }
 
     @Test
     fun aRefusedEditKeepsTheStoredMessage() = runTest {
+        verifyDirectChat()
         val repository = repository()
         observe(repository)
         repository.sendMessage(conversationId, MessageDraft.Text("Hello"))

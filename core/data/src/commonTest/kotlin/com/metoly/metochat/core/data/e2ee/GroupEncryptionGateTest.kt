@@ -28,9 +28,9 @@ class GroupEncryptionGateTest {
     }
 
     @Test
-    fun aDisabledGroupIsNotCachedAcrossRollout() = runTest {
+    fun aDisabledGroupIsRefusedAndNotCachedAcrossRollout() = runTest {
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 1)
-        assertEquals(GroupSendMode.LegacyGroup, gate.sendMode(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = true, epoch = 2)
         assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         assertEquals(2, remote.calls)
@@ -77,7 +77,7 @@ class GroupEncryptionGateTest {
         assertEquals(GroupSendMode.SealedGroup, gate.sendMode(GROUP))
         remote.state = GroupEncryptionStateDto(enabled = false, epoch = 2)
         gate.forget(GROUP)
-        assertEquals(GroupSendMode.LegacyGroup, gate.sendMode(GROUP))
+        assertEquals(GroupSendMode.Unavailable, gate.sendMode(GROUP))
         assertEquals(2, remote.calls)
     }
 

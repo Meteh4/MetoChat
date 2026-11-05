@@ -21,8 +21,8 @@ import com.metoly.metochat.core.model.paging.SearchPage
 public class SearchMessagesUseCase(private val repository: MessageRepository) {
 
     /**
-     * Whether [conversationId] can only be searched on this device: an E2EE chat or a group the
-     * server has switched on (ADR 0048, ADR 0057).
+     * Whether [conversationId] can only be searched on this device. In the QR-only release,
+     * user-authored messages are always encrypted; the server cannot search their content.
      */
     public suspend fun isLocalOnly(conversationId: ConversationId): Boolean =
         repository.requiresSealedSend(conversationId)
