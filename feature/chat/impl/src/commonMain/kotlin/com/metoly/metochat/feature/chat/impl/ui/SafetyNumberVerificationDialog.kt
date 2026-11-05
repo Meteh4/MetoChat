@@ -183,7 +183,7 @@ internal fun PeerSafetyNumberField(
             imeAction = ImeAction.Done,
             autoCorrectEnabled = false,
         ),
-        onKeyboardAction = onConfirm,
+        onKeyboardAction = { onConfirm() },
         inputTransformation = inputTransformation,
     )
 }
