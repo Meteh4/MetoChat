@@ -56,12 +56,11 @@ internal object PushPreviewEnricher {
             if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) return@withTimeoutOrNull null
             val resolver = KoinPlatform.getKoinOrNull()?.getOrNull<RichPushPreview>()
                 ?: return@withTimeoutOrNull null
-            resolver.open(ConversationId(conversationId), MessageId(messageId))
-        }
-        if (opened.isNullOrBlank()) return payload
-        // Only that a message was opened: never its text, its id or the conversation id.
+            resolver.openRich(ConversationId(conversationId), MessageId(messageId))
+        } ?: return payload
+        // Only that a message was opened: never its text, file key, id or conversation id.
         log.i { "A sealed push was opened on the device; its notification shows the message." }
-        return payload.withPreview(opened)
+        return payload.withLocalContent(opened)
     }
 
     /** Allows a cold session and one ordinary sync without exceeding FCM's short work window. */

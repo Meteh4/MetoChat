@@ -31,6 +31,8 @@
 	<string>$(METO_APPLE_CAPABILITIES)</string>
 	<key>MetoWidgetKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)com.metoly.metochat.widgets</string>
+	<key>MetoNotificationKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
 	<key>NSCameraUsageDescription</key>
 	<string>MetoChat uses the camera to take photos you send in chats and to scan a friend's QR code when you choose Scan.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

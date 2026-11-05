@@ -18,7 +18,8 @@ struct iOSApp: App {
             location: LocationBridge(),
             push: PushBridge.shared,
             qrScanner: QrCodeScannerBridge(),
-            widget: WidgetBridge()
+            widget: WidgetBridge(),
+            notificationSnapshot: NotificationSnapshotBridge()
         )
     }
 

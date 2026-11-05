@@ -1,12 +1,16 @@
-# ADR 0050: Locally decrypted rich push notifications (Android first, iOS NSE separate)
+# ADR 0050: Locally decrypted rich push notifications (Android and iOS)
 
-- Status: Accepted — **phase 1 (Android) implemented**; phase 2 (iOS Notification Service
-  Extension) is a separate, explicitly deferred change
+- Status: Accepted — Android text/photo path and iOS NSE implementation added; iOS signing,
+  Xcode compilation and live APNs/photo verification remain **unverified** (manual gate).
 - Date: 2026-10-27
-- Platforms: Android (phase 1), iOS (phase 2), Desktop (already local, unchanged)
+- Platforms: Android, iOS (NSE), Desktop (already local, unchanged)
 - Related: ADR 0013 (notifications), ADR 0023 (conversation notifications), ADR 0040 (mentions),
   ADR 0042 (desktop OS notifications), ADR 0048 (E2EE), ADR 0049 (widgets),
   R-OFF-1, R-LANG-3, R-NAV-13, section 17 (privacy)
+
+The phase-1 narrative in §§1–11 records the earlier Android decision; **§13 supersedes its
+iOS-deferral, no-photo and unchanged-server statements.** The 2026-10-27 deploy history is not a
+claim that the new APNs wire is live.
 
 ## 1. Context
 
@@ -189,7 +193,7 @@ No SQL, trigger, Vault value or function secret was changed by this redeploy. `P
 and `FCM_SERVICE_ACCOUNT` are still present; the `APNS_*` secrets are still **absent**, which is
 one of the reasons phase 2 is a separate piece of work.
 
-## 7. Phase 2 — iOS Notification Service Extension (separate, not implemented here)
+## 7. Original phase-2 proposal (historical; implemented differently in §13)
 
 iOS APNs alert pushes currently carry `aps.alert` built by the server, so the generic line is
 shown by the OS before the app is launched. To replace it, iOS needs an extension, not a code path
@@ -302,11 +306,89 @@ manual Settings path. This addresses a previously observed Android account with 
 `device_tokens` row, but actual delivery still requires testing on that phone.
 
 **iOS foreground:** the app's existing in-app banner opens E2EE previews locally while visible.
-**iOS background/lock screen:** APNs alert still contains server-generic text. WidgetKit's
+**iOS background/lock screen (at the time of this rollout note):** APNs alert still contained
+server-generic text. WidgetKit's
 widget-only shared key cannot decrypt a newly received E2EE ciphertext; supplying a plaintext
 APNs payload or copying the Room private identity to an App Group file would violate R-PUSH-1/2.
-A separate NSE, `mutable-content`, a safe extension key/trust strategy and physical Xcode/APNs
-verification remain prerequisites. Do not present this change as a background iOS rich-push fix.
+The 2026-11-05 implementation in §13 adds the NSE and the ciphertext APNs wire; Xcode/APNs
+verification remains a prerequisite before claiming a working iOS background notification.
 
 The historic live-function version and missing-APNs-secret figures in §6 were observations from
-2026-10-27, not current status; this change does not deploy `send-push` or alter APNs payloads.
+2026-10-27, not current status. The §13 change alters the APNs payload **in source** but does not
+deploy `send-push`; the new wire requires a separate manual deploy.
+
+
+## 13. 2026-11-05: sealed photos and iOS NSE (supersedes phase-1 limitations)
+
+The user chose the full secure path: an E2EE photo as well as text should reach the OS panel
+without giving Supabase, Firebase or APNs any plaintext or media key. The phased design in §§2–7
+was a release boundary, **not** an acceptable permanent limit. No CI/CD, migration or plaintext
+fallback is added by this change.
+
+**Android.** `RichPushPreview.openRich` returns text plus a `MediaSource.Remote` *only* after the
+normal timeline decryption has authenticated the sender, the v2 conversation/client-id binding
+and the image's sealed `FileKey`. The image must be at most 5 MiB; the Android enrichment carries
+that source **in memory**, not in the FCM data map. `NotificationMedia` reads and decrypts the
+private object's ciphertext through the existing media use case, creates a small panel image and
+keeps its notification cache under the existing sign-out cleanup. A missing key, wrong sender,
+wrong conversation, disabled preference or oversize image stays generic/no image.
+
+**APNs.** `send-push` still creates the generic title/body and unchanged routing data. For an
+E2EE message/mention *only when the recipient's server preference permits previews*, it adds
+`sealed_message` with the recipient id, client id, ciphertext, nonce, sender key id, optional
+group signature and epoch. It never adds a media key, bearer token or plaintext; FCM does not get
+the ciphertext envelope. `_shared/apns.ts` adds `mutable-content: 1` for message/mention alerts,
+not for silent/read/social pushes. If the complete APNs JSON would exceed **4096 bytes**, the
+sealed envelope is omitted and the original generic alert survives. The Node APNs payload tests
+are transport tests, not a device test. The new Edge Function **is not deployed by a git push**:
+manual `send-push` deployment and APNs environment/topic verification are release steps. No SQL
+migration is needed for this change. The 2026-11-05 offline esbuild 0.28.2 bundle built from this
+source had raw SHA-256 `caaf83eb3489a55b206104161a15beac7fff448146161ff7feff0640da8afff8`
+(deploy-body SHA-256 `e03b63e1414da64aee66fb41d880825d74129c91020c1fb555c47e43ec90654e`);
+**these are build hashes, not evidence of a live deploy**.
+
+**iOS keys and trust.** The app publishes a max-256-KiB, account-bound snapshot into the
+*separate* `$(AppIdentifierPrefix)com.metoly.metochat.notifications` Keychain access group. Only
+the app and Notification Service Extension have that entitlement; WidgetKit and ShareExtension do
+not. The snapshot contains the local E2EE identity, peer/group pins, rejection records, already
+opened group epoch **encryption** keys + **public** signing keys, and an access token for the
+private bucket/preference check. Group signing **private** keys are removed. It is not in the
+App Group filesystem or widget snapshot. Keychain accessibility is
+`AfterFirstUnlockThisDeviceOnly`: rich previews are unavailable before first unlock after reboot,
+and the setting deliberately allows them on a locked screen thereafter. LocalDataOwner erases the
+account's database on sign-out/switch; the publisher invalidates the shared Keychain snapshot on
+owner/preference/key changes and requires a freshly server-confirmed `preview_enabled` before
+republishing. Missing entitlements, oversized snapshots and failed updates never create a less
+secure fallback. Users must understand that enabling lock-screen previews exposes the message
+to whoever can view their unlocked-notification policy.
+
+**iOS alert opening.** The NSE first fetches `notification_preferences.preview_enabled` for the
+snapshot's user with RLS (HTTPS + bearer token, no redirects, 3 s budget). This recheck matters
+if another device disabled previews since the app last ran; offline/expired auth/missing row means
+*generic*. It then checks the recipient, sender, direct/group role and locally pinned key; direct
+rows use the existing P-256 ECDH + HKDF + AES-GCM header/self-copy wire, group rows require a
+locally authenticated epoch sender key and valid P-256 DER signature. Explicitly rejected safety
+numbers and key substitutions fail closed. Only v2 `SealedContent` whose **authenticated**
+conversation and client id match the APNs routing becomes visible. An unseen group epoch whose
+key is not already pinned/locally cached remains generic until the app opens it; NSE never
+accepts a server-provided replacement key. There is no assertion that a matching safety number
+proves the peer's real-world identity; independent QR comparison remains optional for first
+contact and required after a detected change.
+
+**iOS photo.** The image source is parsed *inside the authenticated v2 content*, not from an
+untrusted `attachment_path`; its sealed file key stays in the Keychain/extension process. The
+extension fetches a file capped at 5 MiB of plaintext plus per-chunk authentication tags
+from authenticated `chat-media` (no redirects, 8 s timeout), verifies each AES-GCM chunk and
+the authenticated plaintext length, then
+creates a bounded JPEG `UNNotificationAttachment`. The original plaintext photo is never written
+to a file/App Group/cache; only the small JPEG for the OS panel is temporary. If decryption,
+server preference check, photo fetch, Keychain read or NSE time budget fails, the original
+generic APNs alert is delivered exactly once, with no partial caption. The app's in-foreground
+banner and both widgets remain on their existing local E2EE paths. Native-only NSE wording uses
+English Swift literals (same native-only exception as WidgetKit in R-LANG-3).
+
+**Release gate.** Manual `xcodebuild` for app/NSE/widget with valid development or distribution
+provisioning, capability-matched APNs credentials, and real-device lock-screen tests (including
+negative key/preference/photo cases) are still required. The Linux workspace cannot compile
+Kotlin/Swift or contact APNs. See `docs/qa/rich-notifications-release-checklist.md`; do not mark
+this gate passed based on static checks.

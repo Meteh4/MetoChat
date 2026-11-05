@@ -25,6 +25,28 @@ interface ProviderToken {
 
 let cachedToken: ProviderToken | null = null;
 
+/** Build the APNs wire without ever adding plaintext or a media key. */
+export function apnsPayload(notification: PushNotification): Record<string, unknown> {
+  if (notification.silent) {
+    return { aps: { "content-available": 1, badge: notification.badge }, ...notification.data };
+  }
+  const isMessage = notification.data.type === "message" || notification.data.type === "mention";
+  const base = {
+    aps: {
+      alert: { title: notification.title, body: notification.body },
+      sound: "default",
+      badge: notification.badge,
+      "thread-id": notification.collapseKey,
+      ...(isMessage ? { "mutable-content": 1 } : {}),
+    },
+    ...notification.data,
+  };
+  if (!isMessage || !notification.sealedMessage) return base;
+  // APNs rejects a payload over 4096 bytes. Long messages still get the original generic alert.
+  const rich = { ...base, sealed_message: notification.sealedMessage };
+  return new TextEncoder().encode(JSON.stringify(rich)).byteLength <= 4096 ? rich : base;
+}
+
 export async function sendToDevice(
   config: ApnsConfig,
   deviceToken: string,
@@ -63,24 +85,7 @@ export async function sendToDevice(
         "apns-expiration": `${Math.floor(Date.now() / 1000) + 600}`,
         "apns-collapse-id": notification.collapseKey,
       },
-    body: JSON.stringify(
-      notification.silent
-        ? {
-          // The badge still follows: a chat read on another device lowers the count here too.
-          aps: { "content-available": 1, badge: notification.badge },
-          ...notification.data,
-        }
-        : {
-          aps: {
-            alert: { title: notification.title, body: notification.body },
-            sound: "default",
-            badge: notification.badge,
-            // The chat is the conversation: iOS groups notifications of one chat together.
-            "thread-id": notification.collapseKey,
-          },
-          ...notification.data,
-        },
-    ),
+    body: JSON.stringify(apnsPayload(notification)),
   });
 
   if (response.ok) return "sent";

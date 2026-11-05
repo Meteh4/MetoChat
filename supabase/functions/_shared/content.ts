@@ -25,6 +25,13 @@ export interface MessageRow {
    * of it is readable here — not the body, and not the images below.
    */
   is_encrypted?: boolean | null;
+  /** Opaque fields copied to a size-bounded iOS push, never interpreted by the server. */
+  client_id?: string | null;
+  ciphertext?: string | null;
+  nonce?: string | null;
+  sender_key_id?: string | null;
+  signature?: string | null;
+  group_epoch?: number | null;
 }
 
 export interface ConversationRow {

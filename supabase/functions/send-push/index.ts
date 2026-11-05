@@ -118,7 +118,7 @@ async function handleMessage(
 
   const messages = await rest.select<MessageRow>("messages", {
     id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at,is_encrypted",
+    select: "id,conversation_id,sender_id,client_id,kind,body,location_label,created_at,deleted_at,is_encrypted,ciphertext,nonce,sender_key_id,signature,group_epoch",
     limit: "1",
   });
   const message = messages[0];
@@ -197,21 +197,10 @@ async function handleMessage(
 
   const delivery = await Promise.all(receiving.map(async (participant) => {
     const mentioned = isMentioned(participant);
+    const previewEnabled = previewAllowed.get(participant.user_id) ?? true;
     const content = mentioned
-      ? mentionNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      })
-      : messageNotification({
-        message,
-        conversation,
-        sender,
-        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-        attachment,
-      });
+      ? mentionNotification({ message, conversation, sender, previewEnabled, attachment })
+      : messageNotification({ message, conversation, sender, previewEnabled, attachment });
     if (!content) return 0;
     return await deliver(config, rest, participant.user_id, devices, {
       title: content.title,
@@ -238,6 +227,17 @@ async function handleMessage(
         sticker_id: content.bundledStickerId ?? "",
       }),
       collapseKey: `conversation:${content.conversationId}`,
+      sealedMessage: previewEnabled && message.client_id && message.ciphertext && message.nonce && message.sender_key_id
+        ? {
+          recipient_id: participant.user_id,
+          client_id: message.client_id,
+          ciphertext: message.ciphertext,
+          nonce: message.nonce,
+          sender_key_id: message.sender_key_id,
+          signature: message.signature ?? null,
+          group_epoch: message.group_epoch ?? null,
+        }
+        : undefined,
     });
   }));
 

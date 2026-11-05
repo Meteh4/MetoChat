@@ -19,6 +19,8 @@ import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -115,6 +117,56 @@ class OfflineFirstRichPushPreviewTest {
         assertNull(resolver(access).open(CHAT, MESSAGE_ID))
         fake.stored = groupRow.copy(clientId = ClientMessageId("moved-to-other-message"))
         assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun anAuthenticatedSealedPhotoOpensAFileKeyWithoutReplacingThePhotoLabel() = runTest {
+        val (mine, theirs) = identities()
+        val source = MediaSource.Remote(
+            path = "conversation-1/user-peer/client-1/0.jpg",
+            key = mine.newFileKey(),
+            sizeBytes = 153_600,
+        )
+        val ciphertext = theirs.encryptSession(
+            mine.identityOrNull()?.publicKey.orEmpty(),
+            SealedContent.encode(
+                MessageContent.Image(ImageAttachment(source, sizeBytes = 153_600)),
+                SealedContent.Context(CHAT.value, CLIENT_ID),
+            ),
+        )
+        val access = realAccess(mine, theirs, message(ciphertext.toContent()))
+
+        val opened = assertNotNull(resolver(access).openRich(CHAT, MESSAGE_ID))
+        assertNull(opened.text)
+        assertEquals(source, opened.picture)
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+        assertNull(resolver(access, preferences = Preferences(false)).openRich(CHAT, MESSAGE_ID))
+        assertNull(resolver(access).openRich(ConversationId("another-chat"), MESSAGE_ID))
+    }
+
+    @Test
+    fun aSealedPhotoCaptionCanBeShownButAnUnsealedOrOversizedFileCannot() = runTest {
+        val key = CryptoPlatform().newFileKey()
+        val source = MediaSource.Remote("conversation-1/user-peer/client-1/0.jpg", key, 100_000)
+        val access = scripted(
+            sealed(),
+            opened = MessageContent.Image(ImageAttachment(source, sizeBytes = 100_000), "See this!"),
+        )
+        val opened = assertNotNull(resolver(access).openRich(CHAT, MESSAGE_ID))
+        assertEquals("See this!", opened.text)
+        assertEquals(source, opened.picture)
+
+        val unsealed = scripted(sealed(), MessageContent.Image(ImageAttachment(source.copy(key = null))))
+        assertNull(resolver(unsealed).openRich(CHAT, MESSAGE_ID))
+        val captionedUnsealed = scripted(
+            sealed(), MessageContent.Image(ImageAttachment(source.copy(key = null)), "No file key"),
+        )
+        assertNull(resolver(captionedUnsealed).openRich(CHAT, MESSAGE_ID))
+        val oversized = scripted(
+            sealed(),
+            MessageContent.Image(ImageAttachment(source.copy(sizeBytes = 5L * 1024 * 1024 + 1))),
+        )
+        assertNull(resolver(oversized).openRich(CHAT, MESSAGE_ID))
     }
 
     @Test

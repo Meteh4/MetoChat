@@ -72,6 +72,15 @@ internal class NotificationMedia(private val context: Context) {
      * the app's resources, or the photo / poster / uploaded sticker from the private bucket.
      */
     suspend fun picture(payload: PushPayload): Uri? {
+        payload.sealedPicture?.let { source ->
+            val messageId = payload.messageId ?: return null
+            // The key exists only inside authenticated sealed content, not in the provider data.
+            // Cache a downsized copy for the OS panel; clear it on sign-out with other pictures.
+            val name = "sealed_media_${messageId}_${source.key.hashCode()}"
+            NotificationImages.cached(context, name)?.let { return NotificationImages.uriFor(context, it) }
+            val bitmap = bucketImage(source, PICTURE_PX) ?: return null
+            return NotificationImages.uriFor(context, NotificationImages.write(context, name, bitmap))
+        }
         payload.stickerId?.let { return bundledSticker(it) }
         val path = payload.attachmentPath ?: return null
         val messageId = payload.messageId ?: path.hashCode().toString()
@@ -92,10 +101,13 @@ internal class NotificationMedia(private val context: Context) {
         return NotificationImages.uriFor(context, file)
     }
 
-    private suspend fun bucketImage(path: String, maxSize: Int): Bitmap? {
+    private suspend fun bucketImage(path: String, maxSize: Int): Bitmap? =
+        bucketImage(MediaSource.Remote(path), maxSize)
+
+    private suspend fun bucketImage(source: MediaSource.Remote, maxSize: Int): Bitmap? {
         val koin = KoinPlatform.getKoinOrNull() ?: return null
         val load = koin.get<LoadImageBytesUseCase>()
-        return when (val result = load(MediaSource.Remote(path))) {
+        return when (val result = load(source)) {
             is AppResult.Success -> NotificationImages.decode(result.data, maxSize)
                 .also { if (it == null) log.w { "A notification picture could not be decoded; it is left out." } }
             is AppResult.Failure -> {

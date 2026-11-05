@@ -6,9 +6,12 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.message.previewText
+import com.metoly.metochat.core.domain.notification.RichPushContent
 import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
@@ -29,8 +32,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * Every uncertainty resolves to `null`, i.e. to the server's generic wording: unsigned-in, offline,
  * previews switched off or not yet known, a plaintext row, a row of another conversation, a missing
- * or unopenable ciphertext, or a kind with no text. Plaintext is never written to Room, a file, a
- * shortcut, an Intent extra or a log line; it lives only in the string returned to the poster.
+ * or unopenable ciphertext, or an unsupported kind. Opened text never enters Room, a file, a
+ * shortcut, an Intent extra or a log; a validated small image source may be rendered into the
+ * Android notification cache only after the same authenticated opening (ADR 0050 §13).
  */
 internal class OfflineFirstRichPushPreview(
     private val access: PushMessageAccess,
@@ -41,19 +45,21 @@ internal class OfflineFirstRichPushPreview(
 
     private val log = Logger.withTag("RichPushPreview")
 
-    override suspend fun open(conversationId: ConversationId, messageId: MessageId): String? = try {
+    override suspend fun open(conversationId: ConversationId, messageId: MessageId): String? =
+        openRich(conversationId, messageId)?.text
+
+    override suspend fun openRich(conversationId: ConversationId, messageId: MessageId): RichPushContent? = try {
         resolve(conversationId, messageId)
     } catch (cancellation: CancellationException) {
         // The caller's timeout or process death is not a decryption failure: let it through.
         throw cancellation
     } catch (error: Exception) {
-        // The port promises a nullable answer, including on an unexpected Room or crypto error.
-        // A future iOS Notification Service Extension gets the same guarantee for free.
+        // An unexpected Room or crypto error keeps the generic wording and no picture.
         log.w { "Resolving a pushed preview failed (${error::class.simpleName}); the generic wording stays." }
         null
     }
 
-    private suspend fun resolve(conversationId: ConversationId, messageId: MessageId): String? {
+    private suspend fun resolve(conversationId: ConversationId, messageId: MessageId): RichPushContent? {
         // The identity key and the per-account database are unavailable until the session is restored.
         if (owner.userId.value == null) return null
 
@@ -72,14 +78,28 @@ internal class OfflineFirstRichPushPreview(
         val opened = access.open(messageId) ?: return null
         if (opened is MessageContent.Encrypted || opened == MessageContent.Deleted) return null
         val text = opened.previewText().asNotificationPreview()
-        if (text == null) {
-            // An image without a caption, a voice note, a sticker: the server's "Photo" wording is
-            // the right one, and the sealed file itself is still not shown by the OS panel.
-            log.i { "A pushed sealed message has no text to show; its kind wording stays." }
-        } else {
-            log.i { "A pushed sealed message was opened on this device." }
+        val picture = opened.notificationPicture()
+        // A caption cannot turn an unkeyed, missing-size or oversized photo into a rich push.
+        if ((opened is MessageContent.Image || opened is MessageContent.MultiImage) && picture == null) return null
+        if (text == null && picture == null) {
+            log.i { "A pushed sealed message has no preview to show; its kind wording stays." }
+            return null
         }
-        return text
+        log.i { "A pushed sealed message was opened on this device." }
+        return RichPushContent(text = text, picture = picture)
+    }
+
+    /** Only authenticated, sealed image sources under the in-memory download limit qualify. */
+    private fun MessageContent.notificationPicture(): MediaSource.Remote? {
+        val image: ImageAttachment = when (this) {
+            is MessageContent.Image -> image
+            is MessageContent.MultiImage -> images.firstOrNull() ?: return null
+            else -> return null
+        }
+        val source = image.source as? MediaSource.Remote ?: return null
+        val size = source.sizeBytes ?: image.sizeBytes ?: return null
+        return source.takeIf { it.key != null && it.path.isNotBlank() && size in 1L..MAX_IMAGE_BYTES }
+            ?.copy(sizeBytes = size)
     }
 
     /**
@@ -124,6 +144,8 @@ internal class OfflineFirstRichPushPreview(
 
         /** The same bound as `_shared/content.ts` `MAX_PREVIEW_LENGTH` (ADR 0050 §5). */
         const val MAX_PREVIEW_LENGTH = 140
+        /** `MediaRepository.loadImageBytes` refuses images larger than five MiB. */
+        const val MAX_IMAGE_BYTES = 5L * 1024 * 1024
         const val ELLIPSIS = "…"
         val WHITESPACE = Regex("\\s+")
     }
