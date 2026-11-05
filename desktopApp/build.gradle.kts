@@ -34,6 +34,16 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "com.metoly.metochat"
             packageVersion = "1.0.0"
+
+            macOS {
+                iconFile.set(project.file("src/main/resources/icons/metochat.icns"))
+            }
+            windows {
+                iconFile.set(project.file("src/main/resources/icons/metochat.ico"))
+            }
+            linux {
+                iconFile.set(project.file("src/main/resources/icons/metochat.png"))
+            }
         }
     }
 }
