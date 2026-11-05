@@ -78,6 +78,10 @@ internal data class ConversationDeletionUi(val conversationId: String, val title
 @Serializable
 internal sealed interface ConversationsAction {
 
+    /** Re-subscribe to the first page when this tab resumes, even if a Realtime signal was missed. */
+    @Serializable
+    data object Resumed : ConversationsAction
+
     /** The list was scrolled near its end. */
     @Serializable
     data object LoadMore : ConversationsAction

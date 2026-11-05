@@ -27,8 +27,9 @@ export async function sendToInstallation(
   let accessToken: string;
   try {
     accessToken = await accessTokenFor(config);
-  } catch (error) {
-    console.error(`FCM authorization failed: ${error}`);
+  } catch {
+    // OAuth failures may include a provider response with credentials or account metadata.
+    console.error("FCM authorization failed");
     return "failed";
   }
 
@@ -67,14 +68,15 @@ export async function sendToInstallation(
 
   const detail = await response.text();
   if (response.status === 404 || detail.includes("UNREGISTERED")) {
-    console.warn(`FCM rejected installation ${installationId}: ${response.status} ${detail}`);
+    // Never log the installation ID or a provider response that might repeat its token.
+    console.warn(`FCM rejected a retired installation (${response.status})`);
     return "invalid";
   }
   // 400 INVALID_ARGUMENT is a problem with the *request* — a payload field, the project, the key —
   // not with the installation. The device stays registered, so fixing the request is enough; only a
   // gone installation (404 / UNREGISTERED) retires the row.
 
-  console.error(`FCM send failed with ${response.status}: ${detail}`);
+  console.error(`FCM send failed with status ${response.status}`);
   return "failed";
 }
 

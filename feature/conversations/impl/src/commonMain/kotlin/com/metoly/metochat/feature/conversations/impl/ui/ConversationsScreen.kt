@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -132,6 +133,11 @@ internal fun ConversationsDestination(
     val archivedUnreadCount by viewModel.archivedUnreadCount.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onAction(ConversationsAction.Resumed)
+        onPauseOrDispose { }
+    }
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
