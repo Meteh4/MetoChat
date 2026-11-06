@@ -87,6 +87,8 @@ internal class MediaViewerViewModel(
     private val startClientId: String,
     private val startPosition: Int,
     private val useCases: MediaViewerUseCases,
+    /** The files this device holds; a page shows the copy on the device over the message's source. */
+    val downloads: MediaDownloads,
     private val clock: Clock,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {

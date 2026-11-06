@@ -29,6 +29,15 @@ over the network, and for good if the load failed — and the page was black the
 that arrives as zero or negative (`fittedPhotoSize` guards against it, `scaledInsideAndCenterAligned`
 does not) produced an empty rectangle and the same result even when the image itself loaded fine.
 
+**And the viewer was not even asking for the copy the bubble was showing.** A file of a message
+that is downloaded to this device is drawn from that copy: an `AlbumTile` asks `MediaDownloads`,
+and a `Downloaded` file becomes `MediaSource.Local(localPath)`. The viewer mapped every page to
+`file.image.source` instead — the message's own, **remote**, source — so opening a photo the app had
+already downloaded went back to Storage for bytes it was holding. With no connection, an expired
+URL, or a sealed object it could not open a second time, that request fails and the page is black
+for a file the bubble is showing — which is exactly how the report reads: *"the bubble shows it,
+full screen is black"*. Nothing is wrong with the file.
+
 **And the page had nothing to say.** A video page already tells the user when its player is
 fetching (a spinner after 400ms) or has failed (`This video can't be played.`); a sound page says
 the same of its file. The photo page drew the photo and nothing else, so a photo being downloaded
@@ -64,6 +73,19 @@ whose key the message never carried) is not made visible by retrying in the page
 what happened and leaves the chrome — Save, Share, Delete, Reply — where it was, so the user can
 still act on the message.
 
+### 4. The viewer opens the copy on the device
+
+`MediaPager` resolves every page it draws through the app-scoped `MediaDownloads`, the same state
+the bubbles use: `displayed(source)` is the local copy when the device holds one and the message's
+source otherwise, for photos and for video posters alike. Opening media the app already has is
+then a file read, not a download — and the page a user opens from a bubble is the page the bubble
+was painting.
+
+The choice is made where the media is drawn, not in the view model's mapping, so nothing about the
+message changes and a download that lands while the viewer is open is picked up by recomposition.
+The viewer still does not *start* downloads of its own: a file that is not on the device is fetched
+by Coil, which keeps its own cache, exactly as before.
+
 ## Alternatives considered
 
 - **Keeping `scaledInsideAndCenterAligned` and adding only the spinner.** The most likely report
@@ -76,6 +98,9 @@ still act on the message.
 - **Reading the dimensions by decoding before the page opens.** That is a second decode of every
   photo the viewer shows, on the thread that is about to draw it, to learn something the page can
   simply wait for.
+- **Downloading in the viewer before showing the page.** The bubble already answers that need
+  (`MediaDownloadControl`), and a full-screen page that first has to fetch a file is a worse
+  experience than one that shows the file the device is holding.
 - **Filling the page with a blurred thumbnail underneath.** The bubble's tile is a `Crop` of the
   same photo and the app has no stored blur hash: the placeholder would be a lie about the
   picture's shape, and the square is the box the page draws anyway.
@@ -86,6 +111,11 @@ still act on the message.
   unknown size, zero/negative/NaN sizes, a portrait photo in a wide page, and the invariant that
   the bounds equal the drawn box and are never empty — the regression this ADR exists for.
   `ZoomablePhotoSizeTest` still covers `fittedPhotoSize`, which both now share.
+- `MediaDownloadsTest` covers `displayed`: a downloaded file, one that is not on the device, a
+  local file, a download in flight and a refused one.
+- On a device: open a photo the app has downloaded (the bubble shows it), turn the network off and
+  open it full screen — it opens; then delete the copy from the device's store and open it again
+  with the network off — the page says it can't be shown instead of staying black.
 - On a device: open a photo whose message carries no dimensions (an older message, or a photo
   received from a client that did not send them) and confirm it appears — as the square while it
   decodes, then in its own shape — instead of a black page; open an uncached photo over a slow

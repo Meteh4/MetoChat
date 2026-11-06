@@ -113,6 +113,7 @@ val chatFeatureModule: Module = module {
             startClientId = clientId,
             startPosition = position,
             useCases = get(),
+            downloads = get(),
             clock = get(),
         )
     }

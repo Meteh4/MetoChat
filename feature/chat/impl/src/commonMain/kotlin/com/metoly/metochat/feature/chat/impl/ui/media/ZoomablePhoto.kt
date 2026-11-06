@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import co.touchlab.kermit.Logger
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -88,6 +89,7 @@ internal fun ZoomablePhoto(
         delay(PHOTO_LOADING_INDICATOR_DELAY_MS)
         showsProgress = true
     }
+    val log = remember { Logger.withTag("MediaViewer") }
     val zoomState = rememberMediaZoom(photoSize, quarterTurns)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
@@ -112,7 +114,11 @@ internal fun ZoomablePhoto(
                 if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
                 isLoaded = true
             },
-            onError = { isFailed = true },
+            onError = { error ->
+                // A black page on a device leaves no trace otherwise: say which file failed and why.
+                log.w(error.result.throwable) { "A photo could not be loaded: ${photo.source}" }
+                isFailed = true
+            },
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })

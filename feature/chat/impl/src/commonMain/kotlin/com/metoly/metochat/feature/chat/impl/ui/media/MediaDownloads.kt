@@ -72,6 +72,18 @@ internal class MediaDownloads {
         is MediaSource.Remote -> states[source.path] ?: MediaDownloadUi.NotDownloaded
     }
 
+    /**
+     * [source] as this device has it: the downloaded copy when there is one, [source] itself
+     * otherwise.
+     *
+     * A bubble shows the copy on the device; the viewer used to ask for the message's own source
+     * instead, so opening a photo the app had already downloaded went back to Storage — and a
+     * device with no connection, an expired URL or a sealed object it could not open a second time
+     * got a black page for a file it was holding (ADR 0063).
+     */
+    fun displayed(source: MediaSource): MediaSource =
+        (stateOf(source) as? MediaDownloadUi.Downloaded)?.localPath?.let { MediaSource.Local(it) } ?: source
+
     /** A download of [key] starts: from here on the bubble shows a ring, and no second one begins. */
     fun begin(key: String) {
         states[key] = MediaDownloadUi.Downloading(null)

@@ -147,7 +147,7 @@ internal fun MediaViewerDestination(
                 },
             )
         }
-        MediaViewerScreen(state = state, actions = actions, toastState = toastState)
+        MediaViewerScreen(state = state, actions = actions, toastState = toastState, downloads = viewModel.downloads)
     }
 }
 
@@ -170,6 +170,7 @@ internal fun MediaViewerScreen(
     state: MediaViewerUiState,
     actions: MediaViewerActions,
     toastState: MetoToastState,
+    downloads: MediaDownloads,
     modifier: Modifier = Modifier,
 ) {
     // The pages only: the glass chrome and the toast above blur the photo without capturing themselves.
@@ -183,7 +184,7 @@ internal fun MediaViewerScreen(
                 colors = MetoLoadingIndicatorDefaults.colors(indicatorColor = Color.White),
             )
         } else {
-            MediaPager(state = state, actions = actions, backdrop = backdrop)
+            MediaPager(state = state, actions = actions, backdrop = backdrop, downloads = downloads)
         }
         // The pager is the toast's backdrop (R-COMP-43) once there is one; before, an opaque pill.
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop.takeUnless { state.isLoading }) {
@@ -205,7 +206,12 @@ internal fun MediaViewerScreen(
 }
 
 @Composable
-private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, backdrop: MetoBackdropState) {
+private fun MediaPager(
+    state: MediaViewerUiState,
+    actions: MediaViewerActions,
+    backdrop: MetoBackdropState,
+    downloads: MediaDownloads,
+) {
     val pages by rememberUpdatedState(state.pages)
     // Created once the opened item is known (state.isLoading), so it starts right there.
     val pagerState = rememberPagerState(initialPage = state.startPage) { pages.size }
@@ -251,8 +257,11 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
         ) { index ->
             val page = pages[index]
             when (val content = page.content) {
+                // The copy on this device when there is one: a photo the app has downloaded must
+                // not be fetched from Storage again, which is what opened black on a device that
+                // was holding the file (ADR 0063).
                 is MediaContentUi.Photo -> ZoomablePhoto(
-                    photo = content,
+                    photo = content.copy(source = downloads.displayed(content.source)),
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
                     modifier = Modifier.windowInsetsPadding(mediaInsets),
@@ -261,7 +270,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     sharedKey = page.key,
                 )
                 is MediaContentUi.Video -> VideoPage(
-                    video = content,
+                    video = content.copy(thumbnail = content.thumbnail?.let(downloads::displayed)),
                     isCurrent = { pagerState.settledPage == index },
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,

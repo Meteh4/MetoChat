@@ -136,4 +136,49 @@ class MediaDownloadsTest {
 
         assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
     }
+
+    @Test
+    fun `a downloaded file is shown from the copy on this device`() {
+        val downloads = MediaDownloads()
+
+        downloads.complete(PATH, LOCAL)
+
+        assertEquals(MediaSource.Local(LOCAL), downloads.displayed(Remote))
+    }
+
+    @Test
+    fun `a file that is not on this device is shown from its own source`() {
+        val downloads = MediaDownloads()
+
+        assertEquals(Remote, downloads.displayed(Remote))
+    }
+
+    @Test
+    fun `a local file is its own copy`() {
+        val downloads = MediaDownloads()
+        val local = MediaSource.Local(LOCAL)
+
+        assertEquals(local, downloads.displayed(local))
+    }
+
+    @Test
+    fun `a download in flight keeps the message's source until it lands`() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+
+        assertEquals(Remote, downloads.displayed(Remote))
+
+        downloads.complete(PATH, LOCAL)
+
+        assertEquals(MediaSource.Local(LOCAL), downloads.displayed(Remote))
+    }
+
+    @Test
+    fun `a refused download falls back to the message's source`() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+        downloads.fail(PATH)
+
+        assertEquals(Remote, downloads.displayed(Remote))
+    }
 }

@@ -157,6 +157,7 @@ class MediaViewerViewModelTest {
             conversationId = conversationId,
             startClientId = clientId,
             startPosition = position,
+            downloads = MediaDownloads(),
             useCases = MediaViewerUseCases(
                 observeConversationMedia = ObserveConversationMediaUseCase(
                     messages,
