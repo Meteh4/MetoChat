@@ -31,9 +31,6 @@ internal actual val videoSeeksAreExact: Boolean =
 
 internal actual val sendsOnEnterKey: Boolean = true
 
-/** The hardware keyboard has nothing to put away. */
-internal actual val showsHideKeyboardButton: Boolean = false
-
 @Suppress("unused") // Desktop has no share sheet; expect/actual contract requires path.
 internal actual suspend fun shareFile(path: String) {
     throw UnsupportedOperationException("Desktop has no share sheet")

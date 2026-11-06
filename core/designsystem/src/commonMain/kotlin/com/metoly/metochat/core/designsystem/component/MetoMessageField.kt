@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -137,7 +138,9 @@ private fun MessageInput(
 
     BasicTextField(
         state = state,
-        modifier = Modifier.fillMaxWidth(),
+        // Where the keyboard's being up is noted, for the platforms that cannot be asked
+        // (isKeyboardOpen): the viewer's and the editor's tap-to-dismiss read it from here.
+        modifier = Modifier.fillMaxWidth().onFocusChanged { noteKeyboardFocus(it.isFocused) },
         inputTransformation = inputTransformation,
         textStyle = textStyle.copy(color = colors.onSurface),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

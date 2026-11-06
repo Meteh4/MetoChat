@@ -10,14 +10,14 @@ internal enum class ComposerFloatingAction {
     /** Jump to the latest message (the round scroll-to-bottom glass button). */
     ScrollToBottom,
 
-    /** Put the software keyboard away (the round hide-keyboard glass button, iOS). */
+    /** Put the software keyboard away (the shared `MetoHideKeyboardButton`, iOS). */
     HideKeyboard,
 }
 
 /**
  * Which floating action the chat shows above the composer. While the message field holds focus —
- * the keyboard is up — and the platform offers no system dismissal ([showsHideKeyboardButton],
- * iOS), the hide-keyboard button is the only way to put it away and takes the slot. Otherwise the
+ * the keyboard is up — and the platform offers no system dismissal (`dismissesKeyboardOnDrag`,
+ * `core:ui`, iOS), the hide-keyboard button is the only way to put it away and takes the slot. Otherwise the
  * list has scrolled up and the scroll-to-bottom button shows. The two never share the slot: with
  * the keyboard up, hiding it is what the user came for (and hiding it brings the scroll button
  * back if the list is away from its end).

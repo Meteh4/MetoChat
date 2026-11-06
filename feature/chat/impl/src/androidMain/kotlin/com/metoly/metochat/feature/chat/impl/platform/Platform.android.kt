@@ -34,9 +34,6 @@ internal actual val videoSeeksAreExact: Boolean = true
 
 internal actual val sendsOnEnterKey: Boolean = false
 
-/** Back dismisses the keyboard, so the chat needs no button of its own. */
-internal actual val showsHideKeyboardButton: Boolean = false
-
 internal actual suspend fun shareFile(path: String) {
     FileKit.shareFile(PlatformFile(path))
 }

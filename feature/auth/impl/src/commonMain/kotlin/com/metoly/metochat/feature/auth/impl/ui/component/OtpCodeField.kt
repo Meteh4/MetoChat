@@ -10,9 +10,11 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.noteKeyboardFocus
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.domain.validation.OtpCodeValidator
 
@@ -31,7 +33,9 @@ internal fun OtpCodeField(
     MetoTextField(
         state = state,
         label = label,
-        modifier = modifier,
+        // A number pad has no return key to press, so this is where the keyboard's being up is
+        // noted: the sheet behind the field dismisses by tap while it is (rememberTapToDismissKeyboard).
+        modifier = modifier.onFocusChanged { noteKeyboardFocus(it.isFocused) },
         enabled = enabled,
         errorText = errorText,
         supportingText = supportingText,

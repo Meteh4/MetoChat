@@ -40,6 +40,7 @@ import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaQuality
+import com.metoly.metochat.core.ui.keyboard.rememberTapToDismissKeyboard
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_counter
@@ -114,6 +115,8 @@ internal fun MediaEditorPreview(
             onVideoActiveChange = { playback, isActive ->
                 activeVideo = if (isActive) playback else activeVideo.takeUnless { it === playback }
             },
+            // A tap on the photo or the video puts the caption's keyboard away (nothing scrolls here).
+            onPageTap = rememberTapToDismissKeyboard {},
         )
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             VideoControlsHost(playback = activeVideo, chromeVisible = true, videoInset = bottomInset)
@@ -158,6 +161,7 @@ private fun MediaPager(
     bottomInset: Dp,
     modifier: Modifier,
     onVideoActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    onPageTap: () -> Unit,
 ) {
     HorizontalPager(
         state = pagerState,
@@ -171,6 +175,7 @@ private fun MediaPager(
                 attachment = items[index],
                 isCurrent = { pagerState.settledPage == index },
                 onVideoActiveChange = onVideoActiveChange,
+                onTap = onPageTap,
             )
         }
     }

@@ -63,6 +63,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.keyboard.rememberTapToDismissKeyboard
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute
@@ -209,7 +210,9 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     // Created once the opened item is known (state.isLoading), so it starts right there.
     val pagerState = rememberPagerState(initialPage = state.startPage) { pages.size }
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
-    val toggleChrome = remember { { chromeVisible = !chromeVisible } }
+    // Nothing behind the photo scrolls, so there is no drag to put the keyboard away with: a tap on
+    // the photo does it while the keyboard is up, and toggles the chrome when it is not.
+    val toggleChrome = rememberTapToDismissKeyboard { chromeVisible = !chromeVisible }
     // View-only rotation per page, in quarter turns.
     val rotations = remember { mutableStateMapOf<String, Int>() }
     val replyState = rememberTextFieldState()

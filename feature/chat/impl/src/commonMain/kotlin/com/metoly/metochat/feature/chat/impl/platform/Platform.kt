@@ -48,13 +48,6 @@ internal expect val videoSeeksAreExact: Boolean
 internal expect val sendsOnEnterKey: Boolean
 
 /**
- * Whether the chat shows its own hide-keyboard button above the composer. iOS offers no system
- * way to put the software keyboard away (Android's back button does it; desktop has none to
- * hide), so there the button is the only one.
- */
-internal expect val showsHideKeyboardButton: Boolean
-
-/**
  * Opens the system share sheet for the local file at [path] (a path or platform URI). Throws when
  * the sheet cannot be shown.
  */

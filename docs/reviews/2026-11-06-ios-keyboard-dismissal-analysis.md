@@ -321,7 +321,12 @@ frame by frame, which needs an iOS keyboard-position API Compose does not expose
 | `dismissesKeyboardOnDrag` (expect/actual: iOS `true`, Android/desktop `false`) | `core/ui/.../keyboard/KeyboardDismissal.kt` + 3 actuals |
 | `Modifier.dismissKeyboardOnDrag(enabled: Boolean = true)` — a nested-scroll listener that clears focus and hides the IME on a downward user drag, consuming nothing | same file |
 | `shouldDismissKeyboardOnDrag(deltaY, isUserInput, thresholdPx)` — the pure policy, with a unit test (downward + user input + past 12dp; never a fling or a programmatic scroll) | same file + `core/ui/src/commonTest/.../KeyboardDismissalTest.kt` |
-| Applied to the scrolling surface of 8 screens | `MessageList` (chat), `ChatSearchResults`, `ForwardScreen`, `ConversationsScreen`, `GroupsDialogComponents` (create group), `CreateChatContent`, `AddFriendScreen`, `BlockedUsersSheetParts` |
+| `isKeyboardOpen()` / `noteKeyboardShown()` (expect/actual: iOS a focus-driven flag, Android the IME inset, desktop `false`) — what a hide-keyboard control and the tap below are shown by | same file + 3 actuals |
+| `rememberKeyboardDismisser()` and the one `dismissKeyboard()` — focus cleared, then the IME hidden, for the button, the drag, the tap and (next) the containers | same file + 3 actuals |
+| `rememberTapToDismissKeyboard(onTap)` — a tap dismisses while the keyboard is up, otherwise the content's own tap runs (§7.3) | same file |
+| `MetoHideKeyboardButton` — the chat's button, promoted to `core:designsystem` with its string (`showsHideKeyboardButton` retired in favour of `dismissesKeyboardOnDrag`) | `core/designsystem/.../component/MetoHideKeyboardButton.kt` |
+| Focus reporting in the fields iOS cannot read: `MetoMessageField` and `OtpCodeField` | `core/designsystem`, `feature/auth/impl` |
+| Applied to the scrolling surface of 10 screens | `MessageList` (chat), `ChatSearchResults`, `ForwardScreen`, `ConversationsScreen`, `GroupsDialogComponents` (create group), `CreateChatContent`, `AddFriendScreen`, `BlockedUsersSheetParts` |
 
 Design points worth keeping:
 
@@ -338,11 +343,35 @@ Design points worth keeping:
 - **A chat keeps its own control.** The composer's hide-keyboard button stays where it was: a chat
   with fewer messages than a screen has nothing to drag, and that is the case the button exists for.
 
-### 7.3 What this does not fix (unchanged findings)
+### 7.3 What a drag cannot reach: the screens with nothing to scroll
+
+The media viewer's reply field and the media editor's caption sit over a photo, and the photo is not
+scrollable — the pager moves sideways, not down. A drag there has nothing to hand the nested-scroll
+chain, so the keyboard would have stayed up with no way out, which is exactly the case the owner's
+original button idea was for. It is answered with the gesture the content already has:
+
+- `rememberTapToDismissKeyboard(onTap)` (`core/ui`) wraps the tap the content already handles. A tap
+  while the keyboard is up dismisses it; a tap while it is down does what it always did. On the
+  viewer that is the photo's tap (which otherwise shows and hides the chrome), in the editor the
+  page's tap (which did nothing before). No new surface, no button over the picture.
+- The dismissal is the one pair: focus cleared, then the IME hidden — so the caret does not stay lit
+  on the field the user just left.
+- It is gated on `dismissesKeyboardOnDrag`, i.e. iOS. Android's back button and desktop's pointer
+  already do this and a photo that stops toggling the chrome would be a change, not a fix.
+- iOS cannot be asked whether the keyboard is up, so `MetoMessageField` now reports its own focus
+  (`noteKeyboardShown()`), and `OtpCodeField` does the same for the number pad, which has no return
+  key to press. Without that report the flag would never turn on and the tap would never dismiss.
+
+A tap *outside* the field is therefore covered on the screens where the field floats over content.
+Fields inside sheets and dialogs still rely on their container (`MetoAlertDialog`,
+`MetoGlassModalBottomSheet`) — F-K4, still open, and still the widest next step: both already own
+the dismissal callback, so clearing focus there covers ~25 call sites at once.
+
+### 7.4 What this does not fix (unchanged findings)
 
 The drag only helps screens that have something scrollable. F-K2 (number-pad OTP fields in the auth
 sheet and the delete-account sheet), F-K3 (half-dismissals scattered across ~20 call sites), F-K4
 (sheet/dialog dismissal not dismissing the keyboard) and F-K6 (no shared `dismiss()` at all) stand
-as they were; so does the open question of a shared hide-keyboard control for the non-scrolling
-forms. The next smallest step with the widest reach is F-K4 — both containers already own their
+as they were, and so does the visual question of a hide-keyboard control inside a field (section
+6.3). The next smallest step with the widest reach is F-K4 — both containers already own their
 dismissal callback, so clearing focus there covers ~25 of the remaining call sites at once.
