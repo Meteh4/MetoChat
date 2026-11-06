@@ -51,6 +51,9 @@ playback after the app had paused.
   and decrypted copies remain preferred. Native audio errors and start timeouts are also surfaced in
   the viewer, where retry resolves again and the user then presses play. Player error messages are
   not logged because they can contain signed URLs. Unsupported codecs may continue to fail.
+  ComposeMediaPlayer 0.11.4 also logs the full opened URI at debug level on iOS if its global
+  internal logging is enabled; that upstream logging is disabled by default and must stay disabled
+  or be redacted before being enabled.
 - A stalled seek is watched for at most two seconds while paused. Its requested thumb position is
   retained rather than treating a timeout as proof of seek completion; playback resumes sampling the
   player's clock. Rapid new seeks cancel earlier watchdogs. The platform still exposes no reliable

@@ -73,7 +73,8 @@ internal class SupabaseMediaRepository(
                     AppResult.Success(url)
                 },
                 onFailure = { error ->
-                    log.w(error) { "Creating a playback URL failed" }
+                    // Transport exceptions can include signed URLs or query parameters.
+                    log.w { "Creating a playback URL failed" }
                     AppResult.Failure(error.toMediaError())
                 },
             )
