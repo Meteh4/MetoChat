@@ -32,6 +32,10 @@ playback after the app had paused.
   is resumed and its page is current; a user-paused video does not resume solely because the app
   returned to the foreground. The underlying player also has lifecycle observers, so interaction
   with them must be tested on each platform.
+- A stalled seek is watched for at most two seconds while paused. Its requested thumb position is
+  retained rather than treating a timeout as proof of seek completion; playback resumes sampling the
+  player's clock. Rapid new seeks cancel earlier watchdogs. The platform still exposes no reliable
+  seek-completion callback here, so late paused seeks require device validation.
 
 ## Validation required
 

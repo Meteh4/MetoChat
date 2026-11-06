@@ -37,8 +37,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * by playing or by a seek landing, so the first change is the seek's or playback resumed from it,
  * and nothing the player still reports from before the seek can reach the bar. Then the position
  * is the **player's**, read from its clock every frame while it plays, or the end once it has
- * ended. A paused player whose clock never moves leaves the position pending, which is where the
- * thumb is; no timeout ever hands the bar to a clock that did not move.
+ * ended. A paused player whose clock never moves keeps the pending thumb but stops polling after
+ * a bounded wait; it checks the clock again when playback resumes. A timeout is not proof that a
+ * seek completed, so the requested thumb is not replaced by a stale clock on timeout.
  *
  * The desktop player seeks with AVPlayer's default tolerance and lands on the nearest keyframe,
  * so there a seek can land seconds before its target ([videoSeeksAreExact]). The bar then shows
@@ -70,12 +71,17 @@ internal class VideoPlayback(
     private var owner: Owner by mutableStateOf<Owner>(Owner.Player)
 
     /** A seek is in flight: the clock must be watched for it to land even while paused. */
-    private val awaitsClock: Boolean
-        get() = owner is Owner.Pending || owner is Owner.Looping
+    internal val awaitsClock: Boolean
+        get() = when (val current = owner) {
+            is Owner.Pending -> current.watching
+            is Owner.Looping -> current.watching
+            else -> false
+        }
 
     /** Snapshot state, as the desktop player reports the end from a background thread. */
     private var ended: Boolean by mutableStateOf(false)
     private var live: Job? = null
+    private var pendingWatch: Job? = null
 
     /** Whether the video plays — a video paused for a scrub still does: it plays on when the finger lifts. */
     val isPlaying: Boolean
@@ -127,6 +133,7 @@ internal class VideoPlayback(
         fraction = value
         ended = false
         if (owner === Owner.Finger) return
+        pendingWatch?.cancel()
         owner = Owner.Finger
         live = scope.launch { followLive() }
     }
@@ -153,7 +160,7 @@ internal class VideoPlayback(
         live = null
         ended = false
         val target = fraction
-        owner = Owner.Pending(clockBefore = player.currentTime)
+        watchSeek(Owner.Pending(clockBefore = player.currentTime))
         player.seekTo(target * SEEK_RANGE)
         if (!resumesOnRelease) return
         resumesOnRelease = false
@@ -184,7 +191,7 @@ internal class VideoPlayback(
         if (ended || fraction < start || fraction >= windowEnd) {
             ended = false
             fraction = start
-            owner = Owner.Pending(clockBefore = player.currentTime)
+            watchSeek(Owner.Pending(clockBefore = player.currentTime))
             player.seekTo(start * SEEK_RANGE)
         }
         player.play()
@@ -205,6 +212,7 @@ internal class VideoPlayback(
         player.onPlaybackEnded = {
             ended = true
             if (owner !== Owner.Finger) {
+                pendingWatch?.cancel()
                 owner = Owner.Player
                 fraction = 1f
             }
@@ -221,6 +229,7 @@ internal class VideoPlayback(
         } finally {
             player.onPlaybackEnded = null
             live?.cancel()
+            pendingWatch?.cancel()
         }
     }
 
@@ -233,11 +242,13 @@ internal class VideoPlayback(
             is Owner.Pending -> {
                 // Still what the player read before the seek: it has not landed, nothing has played.
                 if (clock.isNaN() || clock == now.clockBefore) return
+                pendingWatch?.cancel()
                 owner = Owner.Player
             }
             is Owner.Looping -> {
                 // The clock reads outside the window until the seek lands inside it.
                 if (clock.isNaN() || clock < now.from || clock >= now.until) return
+                pendingWatch?.cancel()
                 owner = Owner.Player
             }
             Owner.Player -> Unit
@@ -253,8 +264,25 @@ internal class VideoPlayback(
         val end = windowEnd
         if (window != null && player.isPlaying && ((fraction >= end && end < 1f) || fraction < start)) {
             fraction = start
-            owner = Owner.Looping(from = start * length, until = end * length)
+            watchSeek(Owner.Looping(from = start * length, until = end * length))
             player.seekTo(start * SEEK_RANGE)
+        }
+    }
+
+    /** Stop polling an unresponsive paused clock without pretending that the seek landed. */
+    private fun watchSeek(pending: Owner) {
+        pendingWatch?.cancel()
+        owner = pending
+        pendingWatch = scope.launch {
+            delay(SEEK_WATCH_TIMEOUT_MS.milliseconds)
+            // Identity prevents an older timeout from touching a newer seek to the same position.
+            if (owner === pending) {
+                owner = when (pending) {
+                    is Owner.Pending -> pending.copy(watching = false)
+                    is Owner.Looping -> pending.copy(watching = false)
+                    else -> pending
+                }
+            }
         }
     }
 
@@ -267,10 +295,10 @@ internal class VideoPlayback(
         data object Finger : Owner
 
         /** Seeked, not yet seen there: [clockBefore] is the clock as it read before the seek. */
-        data class Pending(val clockBefore: Double) : Owner
+        data class Pending(val clockBefore: Double, val watching: Boolean = true) : Owner
 
         /** Seeked to the window's start; the clock reads outside [from]..[until] (seconds) until it lands. */
-        data class Looping(val from: Double, val until: Double) : Owner
+        data class Looping(val from: Double, val until: Double, val watching: Boolean = true) : Owner
 
         data object Player : Owner
     }
@@ -287,6 +315,9 @@ internal class VideoPlayback(
 
         /** The least time between two live seeks: the player decodes to each from a keyframe. */
         const val LIVE_SEEK_INTERVAL_MS = 100L
+
+        /** A stalled paused seek must not keep the display clock awake indefinitely. */
+        const val SEEK_WATCH_TIMEOUT_MS = 2_000L
 
         /** The most the first live seek waits for the player to know it is paused. */
         const val PAUSE_TIMEOUT_MS = 300L
