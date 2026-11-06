@@ -2,8 +2,11 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.media
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -45,6 +48,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import me.saket.telephoto.zoomable.zoomable
 import org.jetbrains.compose.resources.stringResource
@@ -56,6 +60,9 @@ private const val PHOTO_LOADING_INDICATOR_DELAY_MS = 400L
 
 /** How much smaller the stand-in decode is than the photo it stands in for. */
 private const val PREVIEW_DIVISOR = 2
+
+/** How long the sharp copy takes to fade in over the stand-in. */
+private const val SHARP_REVEAL_MS = 160
 
 /**
  * How much larger than the drawn edge the sharp decode is asked for: room for the 3× zoom cap
@@ -103,6 +110,12 @@ internal fun ZoomablePhoto(
         mutableStateOf(if (photo.width != null && photo.height != null) Size(photo.width.toFloat(), photo.height.toFloat()) else null)
     }
     var isLoaded by remember(photo.source) { mutableStateOf(false) }
+    // The sharp copy fades in over the stand-in: they are the same picture at two sizes, and a
+    // one-frame swap between them is a visible flicker.
+    val sharpAlpha = remember(photo.source) { Animatable(0f) }
+    LaunchedEffect(isLoaded) {
+        if (isLoaded) sharpAlpha.animateTo(1f, tween(durationMillis = SHARP_REVEAL_MS))
+    }
     var isFailed by remember(photo.source) { mutableStateOf(false) }
     // A spinner on every cached photo would be a flash, so it waits: by then the black canvas has
     // already been read as a fault (ADR 0063).
@@ -194,7 +207,7 @@ internal fun ZoomablePhoto(
                 modifier = Modifier
                     .fillMaxSize()
                     .metoSharedElement(sharedKey)
-                    .graphicsLayer { alpha = if (revealImmediatelyDuringShare && decoded) 1f else reveal.value },
+                    .graphicsLayer { alpha = sharpAlpha.value },
             )
         }
         when {

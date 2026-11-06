@@ -1,4 +1,6 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+// `setCategory(…, error = null)` and `setActive(…, error = null)` take an `NSError` out-pointer.
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.metoly.metochat.feature.chat.impl.platform
 

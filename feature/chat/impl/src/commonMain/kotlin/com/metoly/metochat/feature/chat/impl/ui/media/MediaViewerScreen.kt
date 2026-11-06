@@ -52,7 +52,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -503,10 +502,19 @@ private val DISMISS_VELOCITY = 1200.dp
 private const val DISMISS_SCALE_DROP = 0.12f
 private const val DISMISS_ALPHA_DROP = 0.4f
 
-/** Keeps the per-page rotation across a saved viewer state (a restored process, a turned device). */
-private val RotationsSaver: Saver<SnapshotStateMap<String, Int>, Any> = mapSaver(
+/**
+ * Keeps the per-page rotation across a saved viewer state (a restored process, a turned device).
+ * The saved value is a plain `Map<String, Int>`, which every platform's state saver can hold.
+ */
+private val RotationsSaver: Saver<SnapshotStateMap<String, Int>, Any> = Saver(
     save = { rotations -> rotations.toMap() },
-    restore = { saved -> mutableStateMapOf<String, Int>().apply { putAll(saved) } },
+    restore = { saved ->
+        mutableStateMapOf<String, Int>().apply {
+            (saved as? Map<*, *>)?.forEach { (key, turns) ->
+                if (key is String && turns is Int) put(key, turns)
+            }
+        }
+    },
 )
 
 private suspend fun MediaViewerEffect.message(): String = when (this) {

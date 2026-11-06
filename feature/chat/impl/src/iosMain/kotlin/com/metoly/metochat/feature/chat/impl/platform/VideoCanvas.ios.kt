@@ -47,8 +47,11 @@ import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemVideoOutput
 import platform.AVFoundation.addOutput
+import platform.AVFoundation.asset
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
+import platform.AVFoundation.naturalSize
+import platform.AVFoundation.preferredTransform
 import platform.AVFoundation.removeOutput
 import platform.AVFoundation.tracksWithMediaType
 import platform.CoreFoundation.CFRelease
