@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -128,9 +129,11 @@ internal fun ZoomablePhoto(
         if (loadFailed) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(MetoSpacing.md)) {
                 Text(stringResource(Res.string.media_viewer_photo_error), style = MaterialTheme.typography.bodyLarge, color = Color.White)
-                TextButton(onClick = { loading = true; loadFailed = false; attempt++ }) {
-                    Text(stringResource(Res.string.chat_message_retry))
-                }
+                MetoSecondaryButton(
+                    text = stringResource(Res.string.chat_message_retry),
+                    onClick = { loading = true; loadFailed = false; attempt++ },
+                    modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
+                )
             }
         } else if (loading) {
             CircularProgressIndicator(color = Color.White)

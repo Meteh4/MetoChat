@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoIconDiscDefaults
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -193,7 +193,11 @@ private fun AudioTransport(
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
-            TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
+            MetoSecondaryButton(
+                text = stringResource(Res.string.chat_message_retry),
+                onClick = onRetry,
+                modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
+            )
         } else {
             val playLabel = stringResource(Res.string.media_viewer_play)
             AudioControlButton(

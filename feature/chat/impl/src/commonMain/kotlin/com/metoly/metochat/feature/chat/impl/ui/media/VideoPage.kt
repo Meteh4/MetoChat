@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.platform.KeepScreenAwake
 import com.metoly.metochat.feature.chat.impl.platform.VideoCanvas
@@ -255,7 +256,11 @@ private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, h
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(stringResource(Res.string.media_viewer_video_error), style = MaterialTheme.typography.bodyLarge, color = Color.White)
-            TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
+            MetoSecondaryButton(
+                text = stringResource(Res.string.chat_message_retry),
+                onClick = onRetry,
+                modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
+            )
         }
         video.playableUri == null || showsLoading -> CircularProgressIndicator(color = Color.White)
     }
