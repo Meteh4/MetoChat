@@ -18,10 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
-import co.touchlab.kermit.Logger
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeLogger
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
@@ -38,19 +36,6 @@ import dev.chrisbanes.haze.glass.material3.material3
  * shaders; without them its fallback would show the backdrop unblurred behind the content.
  */
 internal expect val isGlassRenderingSupported: Boolean
-
-private val glassLog = Logger.withTag("Glass")
-
-/**
- * Haze's own diagnostic logging, which says for every glass surface what it sampled — the sources
- * it observed, whether they had capture demand, and why an effect drew nothing. Call it from a
- * **debug** build only (the iOS entry does, through `Platform.isDebugBinary`); a release build never
- * turns it on. It answers the one question a screenshot cannot: is the glass missing a backdrop, or
- * is the backdrop there and unsampled?
- */
-public fun MetoGlassDiagnostics(enabled: Boolean) {
-    HazeLogger.enabled = enabled
-}
 
 /**
  * Which captured sources a glass surface samples.
@@ -133,17 +118,9 @@ internal fun glassFill(
     litContent: Boolean = false,
     ownLayer: Boolean = false,
 ): GlassFill = when {
-    backdrop == null -> {
-        // The failure that looks exactly like "the glass does not work": no backdrop, so the
-        // surface is the opaque container color. Say so once per decision instead of guessing.
-        remember(Unit) { glassLog.d { "Glass drawn opaque: no backdrop in scope" } }
-        GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
-    }
+    backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
     !isGlassRenderingSupported -> {
         val input = remember(backdrop, sourceSelection, ownLayer) {
-            glassLog.d {
-                "Glass frosted: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)} state=${backdrop.hashCode()}"
-            }
             HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
         val frostedColor = tint?.compositeOver(containerColor) ?: containerColor
@@ -157,9 +134,6 @@ internal fun glassFill(
     }
     else -> {
         val input = remember(backdrop, sourceSelection, ownLayer) {
-            glassLog.d {
-                "Glass liquid: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)} state=${backdrop.hashCode()}"
-            }
             HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
         val material = GlassStyle.regular.material3(containerColor = containerColor, tint = tint)
