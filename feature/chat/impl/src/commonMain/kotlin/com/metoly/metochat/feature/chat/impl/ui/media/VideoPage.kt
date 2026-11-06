@@ -124,7 +124,16 @@ internal fun VideoPage(
     DisposableEffect(playback) {
         onDispose { currentOnActiveChange(playback, false) }
     }
-    PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = isCurrent)
+    // A video that failed to open stays failed until it is asked again: a tap on its pill (or a
+    // fresh streaming URL, which changes [MediaContentUi.Video.playableUri]) bumps this, and
+    // [PlayWhileCurrent] opens it once more without the viewer having to be closed.
+    var openRequests by remember(playback) { mutableStateOf(0) }
+    PlayWhileCurrent(
+        playback = playback,
+        streamUri = video.playableUri,
+        openRequests = openRequests,
+        isCurrent = isCurrent,
+    )
     val description = if (positionCount > 0) {
         stringResource(Res.string.chat_media_video_with_position, position, positionCount)
     } else {
@@ -160,7 +169,12 @@ internal fun VideoPage(
                 if (!hasPlayed) VideoPoster(video, description = description)
             }
         }
-        VideoStatus(video, player, onRetry = currentOnNeedPlayableUri)
+        VideoStatus(
+            video = video,
+            player = player,
+            onRetry = currentOnNeedPlayableUri,
+            onReopen = { openRequests++ },
+        )
     }
 }
 
@@ -168,12 +182,25 @@ internal fun VideoPage(
  * Opens the video the first time the page is current and plays it. It plays on when the page is
  * current again (an ended video from its start, through [VideoPlayback.play]) and pauses when it
  * is swiped away or the app goes to the background.
+ *
+ * A **new [streamUri]** (`null` → a URL, or one URL → a refetched one) and a bumped
+ * [openRequests] both mean "open again": the marker starts over and the player is given the URL
+ * a second time. A player error on its own is *not* one of those — reopening by itself would be a
+ * loop against a file that will never play — only the user's tap is.
  */
 @Composable
-private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurrent: () -> Boolean) {
+private fun PlayWhileCurrent(
+    playback: VideoPlayback,
+    streamUri: String?,
+    openRequests: Int,
+    isCurrent: () -> Boolean,
+) {
     var opened by remember(playback) { mutableStateOf(false) }
-    LaunchedEffect(playback, streamUri) {
+    LaunchedEffect(playback, streamUri, openRequests) {
         val uri = streamUri ?: return@LaunchedEffect
+        // Reaching here at all means something asked for an open: the first URL, a refetched one,
+        // or the retry pill. The marker does not, so a failure of that open is not retried silently.
+        opened = false
         snapshotFlow { isCurrent() }.collect { current ->
             when {
                 current && !opened -> {
@@ -225,10 +252,17 @@ private fun VideoPoster(video: MediaContentUi.Video, description: String?) {
 /**
  * What stands over the video: an error, or a spinner once loading has lasted
  * ([rememberDelayedLoading]). An error that came from fetching the streaming URL says why and is
- * **tappable**: asking again is the retry, and the page goes back to its spinner.
+ * **tappable**: asking again is the retry, and the page goes back to its spinner. An error the
+ * player itself reported (a codec, a file the decoder will not take) is tappable too: [onReopen]
+ * gives the player the URL again, so one bad moment is not the end of the video.
  */
 @Composable
-private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, onRetry: () -> Unit) {
+private fun VideoStatus(
+    video: MediaContentUi.Video,
+    player: VideoPlayerState,
+    onRetry: () -> Unit,
+    onReopen: () -> Unit,
+) {
     val showsLoading = rememberDelayedLoading(player)
     val failure = video.failure
     when {
@@ -241,7 +275,11 @@ private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, o
             hint = stringResource(Res.string.media_viewer_retry),
             onClick = onRetry,
         )
-        player.error != null -> StatusPill(message = stringResource(Res.string.media_viewer_video_error))
+        player.error != null -> StatusPill(
+            message = stringResource(Res.string.media_viewer_video_error),
+            hint = stringResource(Res.string.media_viewer_retry),
+            onClick = onReopen,
+        )
         video.playableUri == null || showsLoading -> CircularProgressIndicator(color = Color.White)
     }
 }

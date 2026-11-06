@@ -160,6 +160,23 @@ the round trip and a list that no longer looks like pairs. The lesson outlives t
 `Saver`'s **output** is the saved value, so it is the saver's job to return something the platform's
 saved state takes (PROJECT_RULES §11.3).
 
+### 11. A video that failed to open is opened again, not just refetched
+
+§4 gave a page whose URL fetch failed a way to ask again. A page whose **player** failed had none.
+`PlayWhileCurrent` opened the video once — an `opened` flag set inside a
+`LaunchedEffect(playback, streamUri)` — and after that the flag was never cleared: the player was
+never handed a URL again, so a decoder error, a file the platform player would not take, or a URL
+that expired between the fetch and the open left the page showing *This video can't be played.* for
+as long as the viewer stayed open. A refetched URL did not help either: the effect restarted, saw
+`opened == true`, and only called `play()` on a player with nothing to play.
+
+The open is now asked for, not latched. `PlayWhileCurrent` takes the URL, an `openRequests`
+counter, and clears its marker whenever either changes — a first URL, a refetched one, or a tap on
+the failure pill all open the video again. A player error on its own does **not** reopen (that
+would be a loop against a file that will never play); the pill's tap is the request, and it is the
+only one. The pill text is unchanged: it still says the video can't be played, and now says it can
+be tried again.
+
 ## Alternatives considered
 
 - **A custom root view controller for the status bar** — rejected in §1: more UIKit to own, and no
@@ -239,3 +256,6 @@ saved state takes (PROJECT_RULES §11.3).
   photo set (the rule is asserted structurally; the win is a memory figure nobody has taken yet).
 - A retry affordance in the *audio* page comes from the same `onRetry` seam the video page uses,
   but only the video's failure is asserted here.
+- §11 is a behaviour that needs a viewer in front of a user: reopen a video that failed (an
+  airplane-mode open followed by a tap on the pill, and an expired URL that is refetched while the
+  page is current), on both platforms.
