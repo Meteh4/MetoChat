@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
@@ -229,6 +230,13 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val contentTopInset = if (chromeVisible && topBarHeight > 0) with(density) { topBarHeight.toDp() } else statusBarInset
     val contentBottomInset = if (replyBarHeight > 0) with(density) { replyBarHeight.toDp() } else navigationBarInset
+    // What a photo or a video fits into: the window minus the system bars. Media whose shape is
+    // close to the screen's — a screenshot, a screen recording, a portrait video — would otherwise
+    // be fitted to the whole window, with its top edge under the status bar and its bottom edge
+    // under the home indicator, so the viewer opens looking zoomed in and the media is never seen
+    // whole (ADR 0062). The chrome is deliberately not subtracted: it floats over the media, so
+    // tapping it away must not resize it, and the keyboard is not either, for the same reason.
+    val mediaInsets = WindowInsets.systemBars.only(WindowInsetsSides.Vertical)
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
@@ -247,6 +255,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     photo = content,
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
+                    modifier = Modifier.windowInsetsPadding(mediaInsets),
                     // The same key the bubble's tile carries: the photo the user tapped becomes
                     // the photo they are looking at, one element (P5).
                     sharedKey = page.key,
@@ -258,6 +267,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     onTap = toggleChrome,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
                     onActiveChange = onVideoActiveChange,
+                    modifier = Modifier.windowInsetsPadding(mediaInsets),
                 )
                 is MediaContentUi.Audio -> AudioPage(
                     pageKey = page.key,

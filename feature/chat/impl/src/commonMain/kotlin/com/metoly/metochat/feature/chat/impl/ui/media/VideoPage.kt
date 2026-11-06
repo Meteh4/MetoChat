@@ -63,7 +63,8 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
  * composition, so it is the poster the glass chrome's blur source captures (see [VideoPoster]).
  * A seek (especially a live scrub's seeks, every hundred milliseconds) loads briefly and
  * must never flash the poster or the spinner over the frame being chosen. The media editor
- * previews a trim through [window] and a mute through [muted] (ADR 0028).
+ * previews a trim through [window] and a mute through [muted] (ADR 0028). [modifier] sizes the
+ * page, so the viewer can fit the video inside the area the system bars leave visible (ADR 0062).
  */
 @Composable
 internal fun VideoPage(
@@ -75,6 +76,7 @@ internal fun VideoPage(
     onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
     window: PlaybackWindow? = null,
     muted: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val player = rememberVideoPlayerState()
     val playback = rememberVideoPlayback(player)
@@ -109,7 +111,7 @@ internal fun VideoPage(
     }
     PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = isCurrent)
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
