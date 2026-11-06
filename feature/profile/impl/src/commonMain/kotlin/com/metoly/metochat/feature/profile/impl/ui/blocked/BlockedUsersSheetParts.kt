@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +25,7 @@ import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -66,7 +65,7 @@ internal fun BlockedUsersList(
         onLoadMore = { onAction(BlockedUsersAction.LoadMore) },
     )
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.dismissKeyboardOnDrag(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

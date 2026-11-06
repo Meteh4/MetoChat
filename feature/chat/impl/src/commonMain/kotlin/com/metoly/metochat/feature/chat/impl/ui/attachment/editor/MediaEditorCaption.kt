@@ -71,6 +71,8 @@ internal fun MediaEditorBottomBar(
             placeholder = stringResource(Res.string.chat_input_caption_placeholder),
             inputTransformation = CaptionInputTransformation,
             glassTint = MetoGlassDefaults.chromeTint,
+            // A tap on the preview puts the keyboard away (MediaEditorPreview), not a control here.
+            hideKeyboardButton = false,
             modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
             action = {
                 FilledIconButton(

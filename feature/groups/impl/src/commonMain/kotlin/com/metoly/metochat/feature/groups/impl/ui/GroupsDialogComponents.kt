@@ -30,8 +30,10 @@ import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.OnTextEdited
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_choose_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
@@ -116,8 +118,9 @@ private fun CreateGroupContent(
     )
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        // Dragging the members puts the name field's keyboard away (iOS, the platform's own gesture).
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().dismissKeyboardOnDrag(),
             state = listState,
             contentPadding = PaddingValues(bottom = MetoSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
@@ -220,6 +223,7 @@ private fun GroupNameField(
     }
     OnTextEdited(state) { onValueChange(state.text.toString()) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     MetoTextField(
         state = state,
         label = stringResource(Res.string.groups_group_name),
@@ -228,7 +232,7 @@ private fun GroupNameField(
         enabled = enabled,
         leadingIcon = MetoIcons.Groups,
         keyboardOptions = GroupNameKeyboardOptions,
-        onKeyboardAction = { keyboard?.hide() },
+        onKeyboardAction = { dismissKeyboard() },
         inputTransformation = GroupNameInputTransformation,
     )
 }

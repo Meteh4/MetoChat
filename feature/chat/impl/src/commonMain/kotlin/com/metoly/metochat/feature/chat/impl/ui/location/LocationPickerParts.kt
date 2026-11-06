@@ -38,6 +38,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_clear_search
@@ -67,6 +68,7 @@ internal fun PlaceSearchField(
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val hasText by remember(fieldState) { derivedStateOf { fieldState.text.isNotEmpty() } }
     Box(modifier = modifier.padding(horizontal = MetoSpacing.sm)) {
         MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
@@ -87,7 +89,7 @@ internal fun PlaceSearchField(
                     fieldState = fieldState,
                     onSearch = {
                         // The results take the panel; the keyboard would only cover them.
-                        keyboard?.hide()
+                        dismissKeyboard()
                         onSearch(fieldState.text.toString())
                     },
                     onFocusChanged = onFocusChanged,

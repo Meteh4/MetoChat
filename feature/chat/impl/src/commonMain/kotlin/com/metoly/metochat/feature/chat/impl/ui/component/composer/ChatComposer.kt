@@ -347,6 +347,9 @@ internal fun ChatComposer(
                     },
                 )
             },
+            // The chat's way out is the round button in the slot above the composer
+            // (composerFloatingAction), not one inside the pill.
+            hideKeyboardButton = false,
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)

@@ -30,10 +30,12 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.KeyBackupError
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.MetoPasswordField
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -80,10 +82,11 @@ internal fun KeyRestoreSheet(
     val passwordState = rememberTextFieldState()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
 
     val submit = {
         if (passwordState.text.isNotEmpty() && !isRestoring) {
-            keyboard?.hide()
+            dismissKeyboard()
             failure = null
             isRestoring = true
             scope.launch {
@@ -113,6 +116,8 @@ internal fun KeyRestoreSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the password field puts the keyboard away.
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
         )
     }

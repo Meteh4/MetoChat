@@ -43,6 +43,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.keyboard.DismissKeyboardOnDispose
 import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
@@ -114,6 +115,9 @@ public fun MetoAlertDialog(
         val transitionController = LocalThemeTransitionController.current
         val targetBarsDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
         SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: targetBarsDark)
+        // The dialog's field takes focus with it when the card goes; the keyboard would stay over
+        // the screen underneath (a tap outside, a back gesture) unless it is dismissed here.
+        DismissKeyboardOnDispose()
         CompositionLocalProvider(LocalMetoToastLayer provides layer) {
             Box(
                 // A tap outside the card dismisses (no semantics of its own: the card has them).

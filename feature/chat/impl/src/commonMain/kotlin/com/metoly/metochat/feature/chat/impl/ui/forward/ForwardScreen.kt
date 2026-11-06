@@ -47,11 +47,13 @@ import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
@@ -162,6 +164,7 @@ internal fun ForwardMessagesScreen(
     val searchState = rememberTextFieldState()
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
 
     // The keystrokes stay in the text field (R-PERF-10): the ViewModel hears one query per pause,
     // and that query is what the server searches for.
@@ -196,7 +199,7 @@ internal fun ForwardMessagesScreen(
             OfflineBanner(isOffline = state.isOffline)
             ForwardSearchField(
                 state = searchState,
-                onSearch = { keyboard?.hide() },
+                onSearch = { dismissKeyboard() },
                 onClear = { searchState.clearText() },
             )
             ForwardTargetList(
@@ -240,8 +243,9 @@ private fun ForwardTargetList(
             onAction(ForwardAction.LoadMore)
         }
     }
+    // Dragging the chats puts the search keyboard away (iOS, the platform's own gesture).
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.dismissKeyboardOnDrag(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

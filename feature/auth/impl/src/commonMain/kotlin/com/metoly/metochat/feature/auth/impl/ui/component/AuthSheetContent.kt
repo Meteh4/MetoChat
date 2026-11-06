@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.auth.impl.resources.Res
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_close
@@ -31,7 +32,9 @@ import org.jetbrains.compose.resources.stringResource
  * shell (it hosts the auth `NavDisplay`), so destinations only provide a header and a form; the
  * sheet resizes and the content animates when the user navigates.
  *
- * The content wraps its height and scrolls when it does not fit (small screens, open keyboard).
+ * The content wraps its height and scrolls when it does not fit (small screens, open keyboard). A
+ * tap on the sheet's own body (not on a field or a button) puts the keyboard away: the numbers of a
+ * verification code have no return key to press.
  *
  * @param onClose When set, a close button is shown next to the title (secondary destinations).
  */
@@ -47,6 +50,10 @@ internal fun AuthSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            // The sheet's own body is the tap-outside surface: a number pad has no return key, and
+            // the auth graph has no drag to dismiss with (this column scrolls first). A tap on a
+            // field still lands on the field.
+            .tapToDismissKeyboardOn()
             .padding(MetoSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
     ) {

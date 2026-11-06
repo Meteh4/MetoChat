@@ -28,6 +28,7 @@ import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -102,9 +103,10 @@ internal fun PollOptionField(
         }
     }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val removeDescription = stringResource(Res.string.chat_poll_remove_option)
     val lastAction: KeyboardActionHandler? = if (isLast) {
-        KeyboardActionHandler { if (canAddAnother) onAddAnother() else keyboard?.hide() }
+        KeyboardActionHandler { if (canAddAnother) onAddAnother() else dismissKeyboard() }
     } else {
         null
     }

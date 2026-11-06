@@ -33,10 +33,12 @@ import androidx.compose.ui.text.input.ImeAction
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.MetoPasswordField
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.feature.profile.impl.resources.Res
@@ -86,6 +88,7 @@ internal fun KeyBackupSheet(
     val confirmState = rememberTextFieldState()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val focusManager = LocalFocusManager.current
 
     val canSubmit by remember {
@@ -96,7 +99,7 @@ internal fun KeyBackupSheet(
     }
     val submit = {
         if (canSubmit && !isSaving) {
-            keyboard?.hide()
+            dismissKeyboard()
             focusManager.clearFocus()
             didFail = false
             isSaving = true
@@ -130,6 +133,8 @@ internal fun KeyBackupSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the two password fields puts the keyboard away.
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
         )
     }
@@ -148,6 +153,7 @@ internal fun KeyBackupSheetContent(
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     // Nothing above the first character yet: an error before the user typed anything would be noise.
     val showsMismatch = confirmState.text.isNotEmpty() && !confirmState.text.contentEquals(passwordState.text)
 
@@ -180,7 +186,7 @@ internal fun KeyBackupSheetContent(
             errorText = stringResource(Res.string.profile_e2ee_passwords_dont_match).takeIf { showsMismatch },
             isNewPassword = true,
             imeAction = ImeAction.Done,
-            onKeyboardAction = { if (canSubmit) onSubmit() else keyboard?.hide() },
+            onKeyboardAction = { if (canSubmit) onSubmit() else dismissKeyboard() },
         )
         KeySheetNotice(text = stringResource(Res.string.profile_e2ee_backup_warning))
         // The blob sits on the server and can be attacked offline: the password is the only thing

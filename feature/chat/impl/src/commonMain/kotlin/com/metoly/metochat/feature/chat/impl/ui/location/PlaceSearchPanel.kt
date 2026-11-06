@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.location.Place
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_no_results
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_no_results_hint
@@ -82,8 +83,9 @@ internal fun PlaceSearchPanel(
 
 @Composable
 private fun ResultTiles(results: ImmutableList<Place>, onSelect: (Place) -> Unit) {
+    // Dragging the results puts the place search keyboard away (iOS, the platform's own gesture).
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnDrag(),
         contentPadding = PaddingValues(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {

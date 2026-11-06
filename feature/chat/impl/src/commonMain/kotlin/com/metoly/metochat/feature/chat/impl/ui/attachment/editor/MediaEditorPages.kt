@@ -40,6 +40,9 @@ internal fun MediaEditorPage(
     attachment: StagedAttachmentUi,
     isCurrent: () -> Boolean,
     onVideoActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    // The preview has no scrolling behind the caption, so a tap on the page is the way out of the
+    // keyboard there; the editor's page has no tap of its own to lose.
+    onTap: () -> Unit = {},
 ) {
     val uri = attachment.file.uri
     when (attachment.kind) {
@@ -47,7 +50,7 @@ internal fun MediaEditorPage(
             video = remember(uri) { MediaContentUi.Video(thumbnail = null, playableUri = uri) },
             isCurrent = isCurrent,
             quarterTurns = 0,
-            onTap = {},
+            onTap = onTap,
             onNeedPlayableUri = {},
             onActiveChange = onVideoActiveChange,
             window = attachment.videoEdits?.playbackWindow,
@@ -56,7 +59,7 @@ internal fun MediaEditorPage(
         else -> ZoomablePhoto(
             photo = remember(uri) { MediaContentUi.Photo(MediaSource.Local(uri), width = null, height = null) },
             quarterTurns = 0,
-            onTap = {},
+            onTap = onTap,
         )
     }
 }

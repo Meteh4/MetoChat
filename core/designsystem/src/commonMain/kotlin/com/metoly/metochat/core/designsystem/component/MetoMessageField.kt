@@ -23,14 +23,27 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
+import com.metoly.metochat.core.designsystem.keyboard.escapesFieldOnEscapeKey
+import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
+import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 private const val DEFAULT_MAX_LINES = 6
@@ -52,6 +65,13 @@ private val TextStartPadding = 20.dp
  *
  * The buttons sit inside the pill and stay at its bottom as it grows, centered on the last line.
  *
+ * A field that nothing else can take the keyboard out of — one floating over content with no
+ * scrolling behind it, on iOS — carries [MetoHideKeyboardButton] just inside its end cap, so the way
+ * out is part of the field rather than a control over the app. It appears only while this field
+ * holds focus and the screen has not asked to be tapped instead ([LocalKeyboardTapToDismiss]), and
+ * a caller that already offers its own way out (the chat's slot above the composer) turns it off
+ * with `hideKeyboardButton = false`. A [trailingIcon] keeps that place when it is down.
+ *
  * @param header Shown inside the glass above the text, e.g. the quoted message or picked files.
  * @param replacement Shown instead of the text input while not null, e.g. a voice recording.
  *   The text is kept.
@@ -71,10 +91,16 @@ public fun MetoMessageField(
     trailingIcon: (@Composable () -> Unit)? = null,
     action: (@Composable () -> Unit)? = null,
     glassTint: Color? = null,
+    hideKeyboardButton: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val glowStrength = rememberFocusGlowStrength(interactionSource)
     val colors = MaterialTheme.colorScheme
+    // Where iOS learns the keyboard is up at all (it cannot be asked), and whether this field shows
+    // the way out: its own focus, and the screen's choice between a control and a tap.
+    val dismissKeyboard = rememberKeyboardDismisser()
+    var isFocused by remember { mutableStateOf(false) }
+    val showsExit = hideKeyboardButton && softwareKeyboardCanDismiss && !LocalKeyboardTapToDismiss.current
 
     // Fully diffused glass, like the iOS message field; untinted unless the caller needs it.
     MetoGlassSurface(
@@ -99,10 +125,18 @@ public fun MetoMessageField(
                             inputTransformation = inputTransformation,
                             maxLines = maxLines,
                             interactionSource = interactionSource,
+                            onFocusChange = { isFocused = it },
                         )
                     }
                 }
-                if (trailingIcon != null) {
+                // One place in the end cap: the way out while the keyboard is up (where the screen
+                // has no tap to dismiss with), the caller's own control otherwise.
+                if (isFocused && showsExit) {
+                    MetoHideKeyboardButton(
+                        modifier = Modifier.padding(vertical = ActionInset),
+                        keyboardIsOpen = true,
+                    )
+                } else if (trailingIcon != null) {
                     Box(modifier = Modifier.height(FieldMinHeight), contentAlignment = Alignment.Center) {
                         trailingIcon()
                     }
@@ -130,6 +164,7 @@ private fun MessageInput(
     inputTransformation: InputTransformation?,
     maxLines: Int,
     interactionSource: MutableInteractionSource,
+    onFocusChange: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge
@@ -137,7 +172,22 @@ private fun MessageInput(
 
     BasicTextField(
         state = state,
-        modifier = Modifier.fillMaxWidth(),
+        // Where the keyboard's being up is noted, for the platforms that cannot be asked
+        // (isKeyboardOpen): this field's exit control and the screens' tap-to-dismiss read it here.
+        // It reports only changes: the field's own content recomposes on every keystroke, and a
+        // notification per keystroke would recompose the pill's end cap with it.
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                noteKeyboardFocus(it.isFocused)
+                onFocusChange(it.isFocused)
+            }
+            // Desktop: Escape leaves the field, the way it leaves a field anywhere on a desktop.
+            .onPreviewKeyEvent { event ->
+                val isEscape = event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                if (isEscape && escapesFieldOnEscapeKey) dismissKeyboard()
+                isEscape && escapesFieldOnEscapeKey
+            },
         inputTransformation = inputTransformation,
         textStyle = textStyle.copy(color = colors.onSurface),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

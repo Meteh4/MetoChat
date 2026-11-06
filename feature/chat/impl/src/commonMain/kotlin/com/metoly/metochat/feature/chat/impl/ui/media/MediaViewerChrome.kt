@@ -207,6 +207,9 @@ private fun MediaOptionsMenu(
 /**
  * The chat's message field and send button, floating above the photo, the navigation bar and the
  * keyboard; tinted glass like the top bar.
+ *
+ * The way out of the keyboard is a tap on the photo (`rememberTapToDismissKeyboard` in the pager),
+ * not a control over the picture, so the field is told to keep its own control off.
  */
 @Composable
 internal fun MediaReplyBar(
@@ -241,6 +244,7 @@ internal fun MediaReplyBar(
                 }
             },
             glassTint = ChromeGlassTint,
+            hideKeyboardButton = false,
             modifier = Modifier.weight(1f),
         )
     }

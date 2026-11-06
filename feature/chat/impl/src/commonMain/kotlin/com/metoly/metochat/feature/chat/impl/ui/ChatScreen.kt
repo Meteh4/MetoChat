@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
@@ -72,6 +71,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.MetoHideKeyboardButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -82,6 +82,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
@@ -95,11 +96,11 @@ import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
-import com.metoly.metochat.feature.chat.impl.platform.showsHideKeyboardButton
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
@@ -138,7 +139,6 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
 import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
@@ -398,6 +398,7 @@ internal fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
@@ -797,14 +798,15 @@ internal fun ChatScreen(
                                     val unseenCount = unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
-                                        canHideKeyboard = showsHideKeyboardButton,
+                                        canHideKeyboard = softwareKeyboardCanDismiss,
                                         isScrolledUp = isScrolledUp,
                                     )
                                     HideKeyboardButton(
                                         visible = floatingAction == ComposerFloatingAction.HideKeyboard,
+                                        keyboardIsOpen = isComposerFocused && !isRecording,
                                         onHide = {
                                             focusManager.clearFocus()
-                                            keyboard?.hide()
+                                            dismissKeyboard()
                                         },
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
@@ -1203,27 +1205,23 @@ private val NewMessageBadgeOverhang = 2.dp
 private const val NEW_MESSAGE_BADGE_ENTER_SCALE = 0.4f
 
 /**
- * The round glass button that puts the software keyboard away where the system offers no
- * dismissal of its own (iOS, [showsHideKeyboardButton]): tapping it clears the message field's
- * focus and hides the keyboard. It shares the slot above the composer with [ScrollToBottomButton]
- * through [composerFloatingAction].
+ * The chat's slot for the shared [MetoHideKeyboardButton]: it appears while the message field holds
+ * focus (iOS, [softwareKeyboardCanDismiss]), telling the button when the field took focus, and its
+ * tap is the same dismissal the back gesture runs. It shares the slot above the composer with
+ * [ScrollToBottomButton] through [composerFloatingAction].
  */
 @Composable
-private fun HideKeyboardButton(visible: Boolean, onHide: () -> Unit, modifier: Modifier = Modifier) {
-    val motion = MaterialTheme.motionScheme
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
-        exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
+private fun HideKeyboardButton(
+    visible: Boolean,
+    keyboardIsOpen: Boolean,
+    onHide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetoHideKeyboardButton(
         modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
-    ) {
-        MetoGlassFab(onClick = onHide, shape = CircleShape) {
-            Icon(
-                painter = painterResource(MetoIcons.KeyboardHide),
-                contentDescription = stringResource(Res.string.chat_action_hide_keyboard),
-            )
-        }
-    }
+        keyboardIsOpen = keyboardIsOpen,
+        onDismiss = onHide,
+    )
 }
 
 @Composable

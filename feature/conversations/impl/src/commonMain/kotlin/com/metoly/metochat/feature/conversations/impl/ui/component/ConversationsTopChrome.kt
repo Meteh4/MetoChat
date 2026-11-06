@@ -52,6 +52,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.conversations.impl.resources.Res
@@ -181,6 +182,7 @@ private fun ConversationsSearchField(
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.text.toString() }
@@ -213,7 +215,7 @@ private fun ConversationsSearchField(
             SearchFieldText(
                 fieldState = fieldState,
                 focusRequester = focusRequester,
-                onDone = { keyboard?.hide() },
+                onDone = { dismissKeyboard() },
                 modifier = Modifier.weight(1f),
             )
             AnimatedVisibility(

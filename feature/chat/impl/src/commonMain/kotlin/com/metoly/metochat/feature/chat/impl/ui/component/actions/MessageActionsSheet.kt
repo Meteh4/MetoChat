@@ -39,6 +39,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
@@ -63,13 +64,14 @@ internal fun MessageActionsSheet(
 ) {
     val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     var isPickerExpanded by rememberSaveable(actions.key) { mutableStateOf(false) }
 
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = isPickerExpanded,
         onBackCompleted = {
-            keyboard?.hide()
+            dismissKeyboard()
             isPickerExpanded = false
         },
     )

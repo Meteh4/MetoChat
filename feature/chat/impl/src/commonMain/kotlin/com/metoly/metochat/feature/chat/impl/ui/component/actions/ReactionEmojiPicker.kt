@@ -50,6 +50,7 @@ import com.metoly.metochat.core.designsystem.component.MetoFilterChip
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_reaction_category_activities
@@ -88,6 +89,7 @@ internal fun ReactionEmojiPicker(
     searchField: TextFieldState = rememberTextFieldState(),
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val categories = remember(recentReactions) { ReactionEmojiCatalog.visibleCategories(recentReactions) }
     var selectedCategory by rememberSaveable {
         mutableStateOf(ReactionEmojiCatalog.initialCategory(recentReactions))
@@ -115,7 +117,7 @@ internal fun ReactionEmojiPicker(
             categories = categories,
             selectedCategory = selectedCategory,
             onSelectCategory = { selectedCategory = it },
-            onSearchSubmit = { keyboard?.hide() },
+            onSearchSubmit = { dismissKeyboard() },
         )
         Spacer(Modifier.height(MetoSpacing.xs))
         ReactionEmojiGrid(
@@ -125,7 +127,7 @@ internal fun ReactionEmojiPicker(
             state = gridState,
             onClearSearch = { searchField.clearText() },
             onSelectEmoji = { emoji ->
-                keyboard?.hide()
+                dismissKeyboard()
                 onSelectEmoji(emoji)
             },
             modifier = Modifier.fillMaxWidth().weight(1f),

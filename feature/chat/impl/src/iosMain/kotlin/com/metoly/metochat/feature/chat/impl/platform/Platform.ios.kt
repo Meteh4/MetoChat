@@ -34,9 +34,6 @@ internal actual val videoSeeksAreExact: Boolean = true
 
 internal actual val sendsOnEnterKey: Boolean = false
 
-/** iOS has no back button and no other system dismissal: the button is the only way. */
-internal actual val showsHideKeyboardButton: Boolean = true
-
 internal actual suspend fun shareFile(path: String) {
     FileKit.shareFile(PlatformFile(path))
 }

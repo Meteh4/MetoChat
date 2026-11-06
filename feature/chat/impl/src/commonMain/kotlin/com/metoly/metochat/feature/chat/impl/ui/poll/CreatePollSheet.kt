@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -72,8 +73,9 @@ internal fun CreatePollSheet(
     )
     val canSend by remember(draft) { derivedStateOf { draft.canSend } }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val send = {
-        keyboard?.hide()
+        dismissKeyboard()
         onSend(draft.question.text.toString().trim(), draft.trimmedOptions, draft.multiple)
     }
 
