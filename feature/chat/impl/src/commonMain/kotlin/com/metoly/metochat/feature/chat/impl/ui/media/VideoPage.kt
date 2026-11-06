@@ -83,7 +83,7 @@ internal fun VideoPage(
     var viewport by remember { mutableStateOf(Size.Zero) }
     // The video's own size: its box for the zoom bounds, and the size the rotation fits.
     val contentSize = frameSize ?: videoZoomContentSize(player)
-    val zoomState = rememberMediaZoom(contentSize, quarterTurns)
+    val zoomState = rememberMediaZoom(contentSize, quarterTurns, contentAlreadyFitted = true)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),

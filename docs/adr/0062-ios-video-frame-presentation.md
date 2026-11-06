@@ -49,3 +49,12 @@ the assumption that output frames are presentation-oriented must be tested on th
   and desktop for poster, playback and zoom regressions.
 - Profile 1080p and 4K, 30/60 fps, long playback, memory, thermal load, dropped frames and colors
   on representative iPhones. Avoid logging media paths, keys or decrypted frame data.
+
+### Fit and zoom bounds
+
+The video canvas already fits each frame to the viewport, including upscaling small videos.
+Telephoto must be told the already-fitted visual bounds, not `ContentScale.Inside` bounds based on
+raw pixels: the latter are smaller than the painted image for low-resolution video and cause its
+base Fit transform to scale the canvas again. The video uses Telephoto's fit-aligned location;
+photo zoom keeps its existing behavior. Device validation must include small and large portrait,
+landscape and square videos, plus rotation, pinch and double-tap zoom.
