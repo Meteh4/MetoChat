@@ -43,6 +43,7 @@ import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import me.saket.telephoto.zoomable.zoomable
@@ -55,6 +56,19 @@ private const val PHOTO_LOADING_INDICATOR_DELAY_MS = 400L
 
 /** How much smaller the stand-in decode is than the photo it stands in for. */
 private const val PREVIEW_DIVISOR = 2
+
+/**
+ * How much larger than the drawn edge the sharp decode is asked for: room for the 3× zoom cap
+ * without asking for pixels the page can never show. Zooming past this stays sharp up to the
+ * message's own maximum, and a phone's screen is already past it (see [viewerDecodeEdge]).
+ */
+private const val DECODE_HEADROOM = 2f
+
+/** The smallest sharp decode: below this a page is a thumbnail pretending to be full screen. */
+private const val MIN_DECODE_EDGE = 640
+
+/** The step the decode edge snaps up to, so a resized window reuses one cache entry per step. */
+private const val DECODE_EDGE_STEP = 64
 
 /** How far the status pill darkens the photo behind it. */
 private const val STATUS_ALPHA = 0.5f
@@ -110,10 +124,6 @@ internal fun ZoomablePhoto(
     )
 
     val context = LocalPlatformContext.current
-    val request = remember(context, photo.source) {
-        // Sharp when zoomed in, yet bounded: a photo still being sent may be a large original.
-        ImageRequest.Builder(context).data(photo.source).size(MessageLimits.MAX_IMAGE_DIMENSION).build()
-    }
     val description = if (positionCount > 0) {
         stringResource(Res.string.chat_media_photo_with_position, position, positionCount)
     } else {
@@ -122,6 +132,15 @@ internal fun ZoomablePhoto(
     BoxWithConstraints(modifier = modifier.fillMaxSize().zoomable(state = zoomState, onClick = { onTap() })) {
         val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val fitted = fittedPhotoSize(viewport, photoSize)
+        // The sharp decode is sized for the screen, not for the file: this page shows the photo
+        // fitted inside the viewport, so that edge — not the file's own — decides how many pixels
+        // are worth decoding. It is read from the viewport alone, so the answer does not change
+        // when the photo's own size lands: one request, one decode.
+        val decodeEdge = viewerDecodeEdge(max(viewport.width, viewport.height))
+        val request = remember(context, photo.source, decodeEdge) {
+            // Sharp when zoomed in, yet bounded: a photo still being sent may be a large original.
+            ImageRequest.Builder(context).data(photo.source).size(decodeEdge).build()
+        }
         val density = LocalDensity.current
         val drawnWidth = with(density) { fitted.width.toDp() }
         val drawnHeight = with(density) { fitted.height.toDp() }
@@ -196,6 +215,25 @@ internal fun ZoomablePhoto(
             )
         }
     }
+}
+
+/**
+ * The long edge, in pixels, a page that draws a photo inside a [viewportLongEdge]-px viewport asks
+ * the loader for: [DECODE_HEADROOM]× the edge the page can show, never past the message's own
+ * maximum (a photo is at most `MessageLimits.MAX_IMAGE_DIMENSION` px on its long edge, ADR 0063)
+ * and never under [MIN_DECODE_EDGE]. The answer is rounded up to [DECODE_EDGE_STEP] so a resized
+ * desktop window reuses one cache entry per step instead of decoding again for every pixel.
+ *
+ * The fixed 2048 it replaces decoded ~12.6 MB for every photo, whatever the screen: a 900-px-tall
+ * desktop window now decodes what it shows, and a phone — whose viewport is already taller than
+ * the cap once doubled — keeps the cap it needs for its 3× zoom.
+ */
+internal fun viewerDecodeEdge(viewportLongEdge: Float): Int {
+    if (!viewportLongEdge.isFinite() || viewportLongEdge <= 0f) return MIN_DECODE_EDGE
+    val wanted = (viewportLongEdge * DECODE_HEADROOM).roundToInt()
+        .coerceIn(MIN_DECODE_EDGE, MessageLimits.MAX_IMAGE_DIMENSION)
+    val steps = (wanted + DECODE_EDGE_STEP - 1) / DECODE_EDGE_STEP
+    return (steps * DECODE_EDGE_STEP).coerceAtMost(MessageLimits.MAX_IMAGE_DIMENSION)
 }
 
 /** The visible Fit rectangle inside a viewer viewport, used as the shared element's resting bounds. */
