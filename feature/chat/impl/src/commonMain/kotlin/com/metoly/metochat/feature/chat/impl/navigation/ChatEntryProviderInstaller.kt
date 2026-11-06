@@ -18,6 +18,7 @@ import com.metoly.metochat.core.navigation.SceneMetadata
 import com.metoly.metochat.core.domain.widget.PendingMessageJump
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.feature.chat.api.ChatSearchRoute
+import com.metoly.metochat.feature.chat.api.StickerPickerRoute
 import com.metoly.metochat.feature.chat.impl.ui.ChatSearchDestination
 import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.chat.api.ContactInfoRoute
@@ -31,6 +32,7 @@ import com.metoly.metochat.feature.groups.api.GroupInfoRoute
 import com.metoly.metochat.feature.chat.impl.ui.ChatDestination
 import com.metoly.metochat.feature.chat.impl.ui.ChatNavigation
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
+import com.metoly.metochat.feature.chat.impl.ui.sticker.picker.StickerPickerDestination
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoDestination
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoNavigation
 import com.metoly.metochat.feature.chat.impl.ui.forward.ForwardMessagesDestination
@@ -71,6 +73,9 @@ internal class ChatEntryProviderInstaller(
                     onOpenLocation = navigator::navigate,
                     onPickLocation = { navigator.navigate(LocationPickerRoute(route.conversationId)) },
                     onOpenSearch = { navigator.navigate(ChatSearchRoute(route.conversationId)) },
+                    onOpenStickerPicker = { packId, saved ->
+                        navigator.navigate(StickerPickerRoute(route.conversationId, packId, saved))
+                    },
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
                     onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                     onOpenGroup = { navigator.navigate(GroupInfoRoute(route.conversationId)) },
@@ -121,6 +126,14 @@ internal class ChatEntryProviderInstaller(
                     chatOpenIntents.requestJumpToMessage(ConversationId(route.conversationId), messageId, clock.now())
                     showConversation(route.conversationId)
                 },
+            )
+        }
+        entry<StickerPickerRoute>(metadata = SceneMetadata.bottomSheet()) { route ->
+            StickerPickerDestination(
+                conversationId = route.conversationId,
+                initialPackId = route.initialPackId,
+                showSavedToast = route.stickerSaved,
+                onBack = goBack,
             )
         }
         entry<StarredMessagesRoute> {

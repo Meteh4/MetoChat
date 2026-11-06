@@ -5,12 +5,15 @@ package com.metoly.metochat.feature.chat.impl.ui.sticker.picker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,13 +26,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_picker_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_picker_subtitle_no_packs
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_picker_title
@@ -37,24 +41,12 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ChatSheetHeader
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import kotlinx.collections.immutable.ImmutableList
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** How much of the screen the picker takes: nearly all, as the other full sheets do. */
-private const val SHEET_HEIGHT_FRACTION = 0.88f
-
-/**
- * The sticker picker: a glass sheet with the covers along the top, the open section's stickers
- * in a grid under its caption, and the pack's actions as the first two cells. A tap sends and
- * closes; a long press previews. Packs are created, renamed and deleted from here, each
- * confirmed in a dialog, and the sheet hosts its own toasts — a screen toast would be hidden
- * behind the modal.
- *
- * The open section is remembered across configuration changes. When it is a pack, the view model
- * is told, so a sticker cut out of a photo lands back in that pack.
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Sticker library in a modal sheet over the chat; creating a sticker still opens the editor screen. */
 @Composable
-internal fun StickerPickerSheet(
+internal fun StickerPickerScreen(
     packs: ImmutableList<StickerPackUi>,
     recents: ImmutableList<StickerRef>,
     backupStatus: StickerBackupStatus,
@@ -70,7 +62,7 @@ internal fun StickerPickerSheet(
     onRemoveSticker: (packId: String, stickerId: String) -> Unit,
     onPickSticker: (StickerPackItemUi) -> Unit,
     onPickBundled: (id: String) -> Unit,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val open = rememberOpenSection(packs, recents, activePackId, onSelectPack)
     val dialogs = remember { PickerDialogs() }
@@ -81,7 +73,7 @@ internal fun StickerPickerSheet(
         }
     }
 
-    MetoGlassModalBottomSheet(onDismissRequest = onDismiss) {
+    Box(Modifier.fillMaxSize()) {
         PickerBody(
             packs = packs,
             recents = recents,
@@ -97,6 +89,7 @@ internal fun StickerPickerSheet(
             onCreateFromPhoto = onCreateFromPhoto,
             onPick = send,
             onPreview = { dialogs.preview = it },
+            onBack = onBack,
         )
     }
     PickerDialogHost(
@@ -230,8 +223,9 @@ private fun PickerBody(
     onCreateFromPhoto: (packId: String) -> Unit,
     onPick: (StickerTile) -> Unit,
     onPreview: (StickerTile) -> Unit,
+    onBack: () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(SHEET_HEIGHT_FRACTION)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -246,16 +240,28 @@ private fun PickerBody(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
             ) {
-                ChatSheetHeader(
-                    title = stringResource(Res.string.chat_sticker_picker_title),
-                    subtitle = stringResource(
-                        if (packs.isEmpty()) {
-                            Res.string.chat_sticker_picker_subtitle_no_packs
-                        } else {
-                            Res.string.chat_sticker_picker_subtitle
-                        },
-                    ),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            painter = painterResource(MetoIcons.ArrowBack),
+                            contentDescription = stringResource(Res.string.chat_navigate_back),
+                        )
+                    }
+                    ChatSheetHeader(
+                        title = stringResource(Res.string.chat_sticker_picker_title),
+                        subtitle = stringResource(
+                            if (packs.isEmpty()) {
+                                Res.string.chat_sticker_picker_subtitle_no_packs
+                            } else {
+                                Res.string.chat_sticker_picker_subtitle
+                            },
+                        ),
+                    )
+                }
                 if (backupStatus !is StickerBackupStatus.UpToDate) {
                     StickerBackupStatusRow(status = backupStatus, onRetry = onRetryBackup)
                 }

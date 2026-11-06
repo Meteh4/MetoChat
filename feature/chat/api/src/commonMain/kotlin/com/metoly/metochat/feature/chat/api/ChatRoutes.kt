@@ -43,6 +43,14 @@ public data class LocationViewerRoute(val latitude: Double, val longitude: Doubl
 @Serializable
 public data class ChatSearchRoute(val conversationId: String) : NavKey
 
+/** The sticker-library bottom sheet belonging to one conversation. */
+@Serializable
+public data class StickerPickerRoute(
+    val conversationId: String,
+    val initialPackId: String? = null,
+    val stickerSaved: Boolean = false,
+) : NavKey
+
 /** The signed-in user's starred messages across all conversations. */
 @Serializable
 public data object StarredMessagesRoute : NavKey
@@ -70,6 +78,7 @@ public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
         subclass(ChatSearchRoute::class, ChatSearchRoute.serializer())
+        subclass(StickerPickerRoute::class, StickerPickerRoute.serializer())
         subclass(MediaViewerRoute::class, MediaViewerRoute.serializer())
         subclass(LocationPickerRoute::class, LocationPickerRoute.serializer())
         subclass(LocationViewerRoute::class, LocationViewerRoute.serializer())

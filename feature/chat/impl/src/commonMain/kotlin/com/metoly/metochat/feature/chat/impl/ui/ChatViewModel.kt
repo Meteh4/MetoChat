@@ -266,6 +266,7 @@ internal class ChatViewModel(
     private val openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
     /** Ephemeral message-jump and share requests from other destinations. */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
+    private val stickerHandoff: ChatStickerHandoff = ChatStickerHandoff(),
     /**
      * The camera, for reading the peer's safety number off their screen instead of typing thirty-two
      * characters by hand (ADR 0048 §2.2). Platforms without a scanner UI bind an implementation
@@ -656,6 +657,7 @@ internal class ChatViewModel(
         retrySealedFirstContact()
         restoreComposerDraft()
         answerOpenIntents()
+        observeStickerHandoff()
         writeDraftWhileTyping()
         observeComposerLinks()
     }
@@ -1310,6 +1312,25 @@ internal class ChatViewModel(
     }
 
     /** What another screen asked of this chat, taken once and only while fresh. */
+    private fun observeStickerHandoff() {
+        viewModelScope.launch {
+            stickerHandoff.observe(conversationId).collect { event ->
+                when (event) {
+                    is ChatStickerHandoff.Event.SelectPack ->
+                        localState.update { it.copy(activeStickerPackId = event.packId) }
+                    is ChatStickerHandoff.Event.ClearPack -> localState.update { state ->
+                        if (state.activeStickerPackId == event.packId) state.copy(activeStickerPackId = null) else state
+                    }
+                    is ChatStickerHandoff.Event.Send -> sendSticker(event.draft, event.ref)
+                    is ChatStickerHandoff.Event.CreateFromPhoto -> {
+                        localState.update { it.copy(activeStickerPackId = event.packId) }
+                        createStickerFromPhoto(event.packId, event.file)
+                    }
+                }
+            }
+        }
+    }
+
     private fun answerOpenIntents() {
         viewModelScope.launch {
             draftReady.await()

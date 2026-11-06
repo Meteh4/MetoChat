@@ -6,36 +6,59 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.toSize
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.Brush
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ImageEditState
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.measureOverlay
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.shorterSide
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.shownRotation
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.sourceRotationDelta
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.toCanvas
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.toSource
+import com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerCrop
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * The editor canvas' one gesture loop. A single finger performs the selected tool's action: it
- * traces a lasso, paints, draws a crop rectangle, or moves the image with the Move tool. The
- * moment a second finger lands, the stroke is dropped and the fingers pinch and pan the viewport
- * instead so zooming in to work on a detail never leaves a stray mark. A double tap toggles
- * between the fitted view and a close-up around the tap, except with the brushes, where a tap is
- * a dab. [livePoints] is the stroke in progress, in source pixels, for the canvas to draw.
+ * The editor canvas' one gesture loop. Draw paints or erases overlay strokes; Text selects, edits,
+ * moves, scales and turns labels; the other tools edit the cutout, crop or viewport. A second
+ * finger on a label transforms it, and a second finger elsewhere pinches and pans the photo.
  */
 internal suspend fun PointerInputScope.stickerEditorGestures(
     state: StickerEditorState,
     livePoints: SnapshotStateList<Offset>,
     density: Float,
-    onStrokeStarted: () -> Unit,
+    textMeasurer: TextMeasurer,
     onStrokeCommitted: () -> Unit,
+    onEditText: (id: String) -> Unit,
 ) {
     var lastTapMillis = 0L
     var lastTapPosition = Offset.Zero
     awaitEachGesture {
         val canvas = size.toSize()
         val first = awaitFirstDown(requireUnconsumed = false)
+        livePoints.clear()
+        if (state.tool == StickerEditorTool.Text) {
+            textGesture(state, first, canvas, textMeasurer, onEditText, onStrokeCommitted)
+            return@awaitEachGesture
+        }
+
         val tool = state.tool
         val startSource = toSource(state, first.position, canvas, clamp = false)
         var transforming = tool == StickerEditorTool.Move || startSource == null
@@ -44,10 +67,7 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
         var pointerCount = 1
         var lastUptimeMillis = first.uptimeMillis
         livePoints.clear()
-        if (stroking && startSource != null) {
-            livePoints += startSource
-            onStrokeStarted()
-        }
+        if (stroking && startSource != null) livePoints += startSource
         do {
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
@@ -82,8 +102,8 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
             (first.position - lastTapPosition).getDistance() < DOUBLE_TAP_SLOP_PX * density
         lastTapMillis = if (isTap && !isDoubleTap) lastUptimeMillis else 0L
         lastTapPosition = first.position
-        val brush = tool == StickerEditorTool.Erase || tool == StickerEditorTool.Restore
-        if (isDoubleTap && !brush) {
+        val isBrush = tool == StickerEditorTool.Draw || tool == StickerEditorTool.Erase || tool == StickerEditorTool.Restore
+        if (isDoubleTap && !isBrush) {
             if (state.viewport.isFitted) state.zoomBy(DOUBLE_TAP_ZOOM, first.position, canvas) else state.fitToCanvas()
         } else if (stroking) {
             commitStroke(state, tool, livePoints.toList(), canvas, density)
@@ -91,6 +111,104 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
         }
         livePoints.clear()
     }
+}
+
+private suspend fun AwaitPointerEventScope.textGesture(
+    state: StickerEditorState,
+    first: PointerInputChange,
+    canvas: Size,
+    textMeasurer: TextMeasurer,
+    onEditText: (id: String) -> Unit,
+    onCommitted: () -> Unit,
+) {
+    val (shownWidth, shownHeight) = state.shownSize
+    val footprint = state.viewport.imageRect(canvas, shownWidth, shownHeight)
+    if (footprint.isEmpty) return
+    val hit = state.textAt(first.position, footprint, textMeasurer, this)
+    val wasSelected = hit != null && hit.id == state.selectedTextId
+    if (hit != null) state.selectText(hit.id)
+
+    var moved = false
+    var pointerCount = 1
+    do {
+        val event = awaitPointerEvent()
+        val pressed = event.changes.filter { it.pressed }
+        if (pressed.size >= 2) {
+            if (pressed.size == pointerCount) {
+                val zoom = event.calculateZoom()
+                val turn = event.calculateRotation()
+                val pan = event.calculatePan()
+                if (hit != null) {
+                    state.dragText(hit.id) { it.transformed(zoom, turn, pan, state, footprint) }
+                } else {
+                    if (zoom != 1f) state.zoomBy(zoom, event.calculateCentroid(useCurrent = true), canvas)
+                    if (pan != Offset.Zero) state.panBy(pan, canvas)
+                }
+                moved = true
+            }
+        } else if (pressed.size == 1) {
+            val change = pressed.first()
+            val delta = change.positionChange()
+            if ((change.position - first.position).getDistance() > viewConfiguration.touchSlop) moved = true
+            if (delta != Offset.Zero && moved) {
+                if (hit != null) {
+                    state.dragText(hit.id) { it.transformed(1f, 0f, delta, state, footprint) }
+                } else {
+                    state.panBy(delta, canvas)
+                }
+            }
+        }
+        pointerCount = max(pointerCount, pressed.size)
+        event.changes.forEach { it.consume() }
+    } while (pressed.isNotEmpty())
+
+    if (state.endTextDrag()) onCommitted()
+    if (!moved && pointerCount == 1) {
+        when {
+            hit == null -> state.selectText(null)
+            wasSelected -> onEditText(hit.id)
+        }
+    }
+}
+
+/** Hit-testing uses the actual laid-out text bounds, including its screen rotation and finger slop. */
+private fun StickerEditorState.textAt(
+    position: Offset,
+    footprint: androidx.compose.ui.geometry.Rect,
+    textMeasurer: TextMeasurer,
+    density: Density,
+): TextOverlayUi? {
+    val slop = TEXT_HIT_SLOP_DP * density.density
+    return overlays.texts.lastOrNull { text ->
+        val layout = measureOverlay(text, footprint, textMeasurer, density)
+        val center = orientation.toCanvas(Offset(text.x, text.y), footprint)
+        val local = (position - center).rotatedBy(-orientation.shownRotation(text.rotation))
+        abs(local.x) <= layout.size.width / 2f + slop && abs(local.y) <= layout.size.height / 2f + slop
+    }
+}
+
+private fun TextOverlayUi.transformed(
+    zoom: Float,
+    turn: Float,
+    pan: Offset,
+    state: StickerEditorState,
+    footprint: androidx.compose.ui.geometry.Rect,
+): TextOverlayUi {
+    val center = state.orientation.toCanvas(Offset(x, y), footprint) + pan
+    val moved = state.orientation.toSource(center, footprint) ?: Offset(x, y)
+    return copy(
+        x = moved.x,
+        y = moved.y,
+        scale = (scale * zoom).coerceIn(ImageEditState.MIN_TEXT_SCALE, ImageEditState.MAX_TEXT_SCALE),
+        rotation = rotation + state.orientation.sourceRotationDelta(turn),
+    )
+}
+
+private fun Offset.rotatedBy(degrees: Float): Offset {
+    val radians = degrees * PI.toFloat() / HALF_TURN_DEGREES
+    val cosine = cos(radians)
+    val sine = sin(radians)
+    return Offset(x * cosine - y * sine, x * sine + y * cosine)
 }
 
 private fun commitStroke(
@@ -112,7 +230,16 @@ private fun commitStroke(
         StickerEditorTool.Crop -> {
             if (points.size > 1) state.cropShown(cropBetween(state, points.first(), points.last()))
         }
-        StickerEditorTool.Move -> Unit
+        StickerEditorTool.Draw -> {
+            val rect = state.viewport.imageRect(canvas, state.shownSize.first, state.shownSize.second)
+            if (state.drawBrush == Brush.Eraser) {
+                state.eraseStrokes(points, radius = ERASER_RADIUS_DP * density / rect.shorterSide.coerceAtLeast(1f))
+            } else {
+                val width = state.drawBrushWidthDp * density / rect.shorterSide.coerceAtLeast(1f)
+                state.addStroke(points, width)
+            }
+        }
+        StickerEditorTool.Text, StickerEditorTool.Move -> Unit
     }
 }
 
@@ -145,3 +272,6 @@ private const val DOUBLE_TAP_SLOP_PX = 32f
 private const val DOUBLE_TAP_ZOOM = 2.5f
 private const val MIN_POINT_DISTANCE_SQUARED = 2.25f
 private const val MAX_GESTURE_POINTS = 4_096
+private const val ERASER_RADIUS_DP = 14f
+private const val TEXT_HIT_SLOP_DP = 24f
+private const val HALF_TURN_DEGREES = 180f

@@ -12,6 +12,8 @@ import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstall
 import com.metoly.metochat.feature.chat.impl.ui.ChatComposerDraftUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
+import com.metoly.metochat.feature.chat.impl.ui.ChatStickerHandoff
+import com.metoly.metochat.feature.chat.impl.ui.sticker.picker.StickerPickerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpeningCache
 import com.metoly.metochat.feature.chat.impl.ui.ChatPeerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatStickerUseCases
@@ -97,7 +99,16 @@ val chatFeatureModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             openingCache = get(),
             chatIntents = get(),
+            stickerHandoff = get(),
             qrCodeScanner = get(),
+        )
+    }
+    viewModel { (conversationId: String, initialPackId: String) ->
+        StickerPickerViewModel(
+            conversationId = ConversationId(conversationId),
+            initialPackId = initialPackId.takeIf(String::isNotEmpty),
+            useCases = get(),
+            handoff = get(),
         )
     }
     viewModel { (conversationId: String) ->
@@ -137,6 +148,7 @@ val chatFeatureModule: Module = module {
     }
     // What another screen asks of a chat (the contact info's "search in chat"): one for the app.
     single { ChatOpenIntents() }
+    single { ChatStickerHandoff() }
     single { com.metoly.metochat.feature.chat.impl.ui.ExternalChatShare(get()) }
     factory {
         ContactInfoUseCases(

@@ -35,6 +35,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
@@ -57,8 +59,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save_
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save_title
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSheetHeader
-import com.metoly.metochat.feature.chat.impl.ui.sticker.encodeEditedStickerPng
-import com.metoly.metochat.feature.chat.impl.ui.sticker.renderEditedSticker
+import com.metoly.metochat.feature.chat.impl.ui.sticker.encodeEditedStickerWithOverlaysPng
+import com.metoly.metochat.feature.chat.impl.ui.sticker.renderEditedStickerWithOverlays
 import com.metoly.metochat.feature.chat.impl.ui.sticker.toComposeImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,15 +91,16 @@ internal fun StickerSaveSheet(
     val keyboard = LocalSoftwareKeyboardController.current
     val dismissKeyboard = rememberKeyboardDismisser()
     var isEncoding by remember { mutableStateOf(false) }
+    val textMeasurer = rememberTextMeasurer()
     val locked = editor.isSaving || isEncoding
     val canSave = !locked && nameState.text.isNotBlank()
-    val preview by rememberStickerPreview(state)
+    val preview by rememberStickerPreview(state, textMeasurer)
     val save = {
         if (canSave) {
             dismissKeyboard()
             isEncoding = true
             scope.launch {
-                val bytes = encodeOrNull(state)
+                val bytes = encodeOrNull(state, textMeasurer)
                 isEncoding = false
                 if (bytes == null) {
                     toastState.show(getString(Res.string.chat_sticker_editor_save_failed), MetoToastKind.Error)
@@ -211,17 +214,28 @@ private fun StickerPreviewTile(preview: ImageBitmap?, modifier: Modifier = Modif
 
 /** Renders the sticker as it will be saved whenever an edit or the outline changes. */
 @Composable
-private fun rememberStickerPreview(state: StickerEditorState) = produceState<ImageBitmap?>(
+private fun rememberStickerPreview(
+    state: StickerEditorState,
+    textMeasurer: TextMeasurer,
+) = produceState<ImageBitmap?>(
     initialValue = null,
     state.crop,
     state.mask,
     state.orientation,
     state.outline,
+    state.overlays,
 ) {
     value = withContext(Dispatchers.Default) {
         try {
-            renderEditedSticker(state.source, state.crop, state.mask, state.orientation, state.outline)
-                .toComposeImageBitmap()
+            renderEditedStickerWithOverlays(
+                state.source,
+                state.crop,
+                state.mask,
+                state.orientation,
+                state.outline,
+                state.overlays,
+                textMeasurer,
+            ).toComposeImageBitmap()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
@@ -230,9 +244,20 @@ private fun rememberStickerPreview(state: StickerEditorState) = produceState<Ima
     }
 }
 
-private suspend fun encodeOrNull(state: StickerEditorState): ByteArray? = withContext(Dispatchers.Default) {
+private suspend fun encodeOrNull(
+    state: StickerEditorState,
+    textMeasurer: TextMeasurer,
+): ByteArray? = withContext(Dispatchers.Default) {
     try {
-        encodeEditedStickerPng(state.source, state.crop, state.mask, state.orientation, state.outline)
+        encodeEditedStickerWithOverlaysPng(
+            state.source,
+            state.crop,
+            state.mask,
+            state.orientation,
+            state.outline,
+            state.overlays,
+            textMeasurer,
+        )
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (_: Exception) {

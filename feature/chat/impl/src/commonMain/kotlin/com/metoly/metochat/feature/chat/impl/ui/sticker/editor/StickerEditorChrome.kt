@@ -17,14 +17,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoLabeledIconButton
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.Brush
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.BrushWidthSlider
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ChoicePillRow
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ColorPaletteRow
+import com.metoly.metochat.feature.chat.impl.ui.model.TextStyleUi
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_clear_crop
@@ -36,12 +45,21 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_redo
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_reset
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_add_text
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_brush_eraser
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_brush_marker
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_brush_pen
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_remove_text
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_plain
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_pill
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_outline
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_undo
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingCard
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTitlePill
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -95,10 +113,12 @@ internal fun StickerEditorCard(
     editor: StickerEditorUi,
     onAutoCutout: () -> Unit,
     onContinue: () -> Unit,
+    onAddText: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val locked = editor.isSaving || editor.isCuttingOut
-    val usesBrush = state.tool == StickerEditorTool.Erase || state.tool == StickerEditorTool.Restore
+    val usesBrush = state.tool == StickerEditorTool.Erase || state.tool == StickerEditorTool.Restore ||
+        state.tool == StickerEditorTool.Draw
     FloatingCard(modifier = modifier) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
@@ -112,7 +132,75 @@ internal fun StickerEditorCard(
                     }
                 }
             }
-            AnimatedVisibility(visible = usesBrush) {
+            AnimatedVisibility(visible = state.tool == StickerEditorTool.Draw) {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    ChoicePillRow(
+                        options = Brush.entries,
+                        selected = state.drawBrush,
+                        enabled = !locked,
+                        label = { brush -> stringResource(brush.label) },
+                        onSelect = { state.drawBrush = it },
+                    )
+                    AnimatedVisibility(visible = state.drawBrush != Brush.Eraser) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                            BrushWidthSlider(
+                                value = state.drawBrushWidthDp,
+                                color = Color(state.drawColor),
+                                enabled = !locked,
+                                onValueChange = { state.drawBrushWidthDp = it },
+                            )
+                            ColorPaletteRow(
+                                selected = state.drawColor,
+                                enabled = !locked,
+                                onSelect = { state.drawColor = it },
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(visible = state.tool == StickerEditorTool.Text) {
+                val selected = state.selectedText
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    ChoicePillRow(
+                        options = TextStyleUi.entries,
+                        selected = selected?.style ?: state.textStyle,
+                        enabled = !locked,
+                        label = { style -> stringResource(style.label) },
+                        onSelect = state::chooseTextStyle,
+                    )
+                    ColorPaletteRow(
+                        selected = selected?.color ?: state.textColor,
+                        enabled = !locked,
+                        onSelect = state::chooseTextColor,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MetoLabeledIconButton(
+                            icon = MetoIcons.Add,
+                            label = stringResource(Res.string.chat_media_editor_add_text),
+                            tint = MetoAttachmentColors.Location,
+                            onClick = onAddText,
+                            enabled = !locked,
+                            modifier = Modifier.width(72.dp),
+                        )
+                        AnimatedVisibility(visible = selected != null) {
+                            TextButton(
+                                onClick = { selected?.let { state.removeText(it.id) } },
+                                enabled = !locked,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.chat_media_editor_remove_text),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(visible = usesBrush && state.tool != StickerEditorTool.Draw) {
                 BrushSizeControl(state = state, enabled = !locked)
             }
             StickerToolRow(
@@ -132,6 +220,20 @@ internal fun StickerEditorCard(
         }
     }
 }
+
+private val Brush.label: StringResource
+    get() = when (this) {
+        Brush.Pen -> Res.string.chat_media_editor_brush_pen
+        Brush.Marker -> Res.string.chat_media_editor_brush_marker
+        Brush.Eraser -> Res.string.chat_media_editor_brush_eraser
+    }
+
+private val TextStyleUi.label: StringResource
+    get() = when (this) {
+        TextStyleUi.Plain -> Res.string.chat_media_editor_text_style_plain
+        TextStyleUi.Pill -> Res.string.chat_media_editor_text_style_pill
+        TextStyleUi.Outline -> Res.string.chat_media_editor_text_style_outline
+    }
 
 /** Asks before edits are thrown away (R-FB-7); keeping them is the safe default. */
 @Composable
