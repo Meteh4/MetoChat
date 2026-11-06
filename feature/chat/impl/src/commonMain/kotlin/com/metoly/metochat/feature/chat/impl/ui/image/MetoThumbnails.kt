@@ -4,8 +4,8 @@ package com.metoly.metochat.feature.chat.impl.ui.image
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LocalDensity
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Scale
@@ -53,5 +53,5 @@ internal fun rememberThumbnail(
 internal fun Dp.pixels(): Int {
     if (value.isNaN() || value.isInfinite() || value <= 0f) return 0
     val density = LocalDensity.current
-    return with(density) { roundToPx() }
+    return with(density) { this@pixels.roundToPx() }
 }
