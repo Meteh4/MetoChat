@@ -27,15 +27,56 @@ import platform.UIKit.UIWindowScene
 
 private const val MAX_APP_WINDOW_LEVEL = 10_000.0
 
+/**
+ * The dark / light requests of the surfaces on screen, innermost last: the same [WindowBarStack]
+ * the Android chrome uses. An iOS app has one window per scene and no per-window bar styling, so
+ * a single stack serves every window.
+ */
+private val chromeBars = WindowBarStack()
+
+/** The topmost surface's resolved theme; `null` until a theme has composed. */
+private var chromeBarsDark: Boolean? = null
+
+/** The user's theme preference (`null`: follow the system), as the theme transition shows it. */
+private var themePreference: Boolean? = null
+
+/**
+ * iOS draws the status bar glyphs, the home indicator and the keyboard itself, and takes their
+ * colour from the window's interface style. A dark surface therefore has to say so here, or the
+ * system draws **black glyphs on the black media viewer** (and a black home indicator), which is
+ * what the viewer did while this effect was a no-op: Android had [SystemBarsEffect], iOS had
+ * nothing.
+ *
+ * The topmost surface decides, so a dark viewer over a light chat lifts the chrome to light
+ * glyphs and closing it puts them back (the same nesting [WindowBarStack] models for Android).
+ */
 @Composable
-internal actual fun SystemBarsEffect(darkTheme: Boolean): Unit = Unit
+internal actual fun SystemBarsEffect(darkTheme: Boolean) {
+    val token = remember { Any() }
+    SideEffect {
+        chromeBarsDark = chromeBars.set(token, darkTheme)
+        applyIosChrome()
+    }
+    DisposableEffect(token) {
+        onDispose {
+            chromeBarsDark = chromeBars.remove(token)
+            applyIosChrome()
+        }
+    }
+}
+
+/** Applies the interface style the surfaces ask for, the user's preference standing in for none. */
+private fun applyIosChrome() {
+    applyIosUserInterfaceStyle(chromeBarsDark ?: themePreference)
+}
 
 @Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
     val currentOverride by rememberUpdatedState(darkThemeOverride)
 
     SideEffect {
-        applyIosUserInterfaceStyle(darkThemeOverride)
+        themePreference = currentOverride
+        applyIosChrome()
     }
 
     DisposableEffect(Unit) {
@@ -45,12 +86,12 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
-            applyIosUserInterfaceStyle(currentOverride)
+            applyIosChrome()
             // Skiko attaches `CAMetalLayer` during initial subview layout right after the window
             // becomes visible; re-apply on the next main-queue turn so sheet swapchains are
             // allocated with `framebufferOnly = false` from their very first drawable.
             NSOperationQueue.mainQueue.addOperationWithBlock {
-                applyIosUserInterfaceStyle(currentOverride)
+                applyIosChrome()
             }
         }
         onDispose {
