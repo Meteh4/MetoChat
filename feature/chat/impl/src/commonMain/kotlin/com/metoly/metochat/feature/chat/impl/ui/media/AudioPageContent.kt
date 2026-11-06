@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,9 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,10 +48,13 @@ import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio_error
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_pause
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_play
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_retry
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_voice
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioSeekBar
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoiceWaveform
@@ -71,6 +78,8 @@ internal fun AudioPageContent(
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    /** Asks for the streaming URL again: what a page whose fetch failed offers. */
+    onRetry: () -> Unit = {},
 ) {
     val accent = if (audio.isVoice) MaterialTheme.colorScheme.primary else MetoAttachmentColors.Audio
     val breath = rememberPageBreath(active = isPlaying)
@@ -96,7 +105,7 @@ internal fun AudioPageContent(
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight, Modifier.weight(1f))
                     AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek, Modifier.weight(1.4f))
+                        durationMillis, accent, onTogglePlay, onSeek, Modifier.weight(1.4f), onRetry)
                 }
             } else {
                 Column(
@@ -106,7 +115,7 @@ internal fun AudioPageContent(
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight)
                     AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek)
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry = onRetry)
                 }
             }
         }
@@ -170,6 +179,7 @@ private fun AudioTransport(
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     var scrubFraction by remember(pageKey) { mutableStateOf<Float?>(null) }
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -181,12 +191,33 @@ private fun AudioTransport(
         PlaybackTimes(positionMillis, durationMillis, scrubFraction)
         Spacer(Modifier.height(MetoSpacing.lg))
         if (audio.isUnavailable) {
-            Text(
-                text = stringResource(Res.string.media_viewer_audio_error),
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
+            // The message is also the retry: a page that could not fetch its URL is asked again by
+            // tapping it, rather than staying unusable for as long as the viewer is open.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(onClick = onRetry)
+                    .padding(MetoSpacing.sm)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                Text(
+                    text = when (audio.failure) {
+                        MediaPlaybackFailure.Network -> stringResource(Res.string.chat_error_network)
+                        MediaPlaybackFailure.NotFound -> stringResource(Res.string.chat_error_media_not_found)
+                        MediaPlaybackFailure.Unknown, null -> stringResource(Res.string.media_viewer_audio_error)
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = stringResource(Res.string.media_viewer_retry),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = SECONDARY_ALPHA),
+                    textAlign = TextAlign.Center,
+                )
+            }
         } else {
             val playLabel = stringResource(Res.string.media_viewer_play)
             AudioControlButton(

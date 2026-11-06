@@ -268,7 +268,66 @@ class MediaViewerViewModelTest {
         viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
         advanceUntilIdle()
 
-        assertEquals(MediaContentUi.Video(thumbnail = video.thumbnail, isUnavailable = true), viewModel.page("video:0").content)
+        assertEquals(
+            MediaContentUi.Video(
+                thumbnail = video.thumbnail,
+                isUnavailable = true,
+                failure = MediaPlaybackFailure.NotFound,
+            ),
+            viewModel.page("video:0").content,
+        )
+    }
+
+    /**
+     * A page whose URL fetch failed is not lost: asking again is the retry, and the answer the
+     * bucket gives the second time is the page's.
+     */
+    @Test
+    fun aFailedPlaybackIsAskedAgainAndPlaysOnceItsUrlArrives() = runTest(dispatcher) {
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertEquals(MediaPlaybackFailure.Network, (viewModel.page("video:0").content as MediaContentUi.Video).failure)
+
+        media.playbackResult = AppResult.Success("https://storage.test/signed")
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+
+        assertEquals(
+            MediaContentUi.Video(thumbnail = video.thumbnail, playableUri = "https://storage.test/signed"),
+            viewModel.page("video:0").content,
+        )
+    }
+
+    /** The network coming back retries the pages that could not fetch their URL while it was gone. */
+    @Test
+    fun pagesThatFailedOfflineAskAgainWhenTheNetworkReturns() = runTest(dispatcher) {
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertTrue((viewModel.page("video:0").content as MediaContentUi.Video).isUnavailable)
+
+        media.playbackResult = AppResult.Success("https://storage.test/signed")
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        // The page asks for its URL again by itself; here the answer is given straight to it.
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+
+        assertEquals(
+            "https://storage.test/signed",
+            (viewModel.page("video:0").content as MediaContentUi.Video).playableUri,
+        )
     }
 
     @Test

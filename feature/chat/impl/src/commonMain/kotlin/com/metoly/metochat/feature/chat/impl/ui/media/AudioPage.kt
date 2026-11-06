@@ -102,6 +102,8 @@ internal fun AudioPage(
             onSeek = { fraction ->
                 playback.seekOrStart(pageKey, fraction, currentAudio.durationMillis ?: 0L, onPrepare = startPrepared)
             },
+            // Asking again after a failed fetch: the page returns to its spinner.
+            onRetry = currentOnNeedPlayableUri,
         )
     }
 }

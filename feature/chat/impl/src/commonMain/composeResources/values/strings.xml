@@ -68,7 +68,9 @@
     <string name="chat_audio_seek_backward">Seek backward 10 percent</string>
     <string name="chat_audio_seek_forward">Seek forward 10 percent</string>
     <string name="chat_media_photo">Photo</string>
+    <string name="chat_media_photo_with_position">Photo, %1$d of %2$d</string>
     <string name="chat_media_video">Video</string>
+    <string name="chat_media_video_with_position">Video, %1$d of %2$d</string>
     <string name="chat_media_more">+%1$d</string>
     <string name="chat_media_cancel_upload">Cancel sending</string>
     <string name="chat_media_download">Download</string>
@@ -176,6 +178,7 @@
     <string name="media_viewer_audio_error">This audio can’t be played.</string>
     <string name="media_viewer_video_error">This video can't be played.</string>
     <string name="media_viewer_photo_error">This photo can't be shown.</string>
+    <string name="media_viewer_retry">Tap to try again</string>
     <string name="location_picker_title">Send location</string>
     <string name="location_picker_search_placeholder">Search for a place</string>
     <string name="location_picker_clear_search">Clear search</string>

@@ -112,6 +112,8 @@ internal class MediaViewerViewModel(
 
     private var currentKey: String? = null
     private var olderJob: Job? = null
+    /** Pages whose URL is being fetched, so a re-request while one is in flight starts no second. */
+    private val resolving = mutableSetOf<String>()
     private var olderFailed = false
     private var fruitlessLoads = 0
 
@@ -143,6 +145,7 @@ internal class MediaViewerViewModel(
         viewModelScope.launch {
             useCases.observeConnectivity().collect { isOnline ->
                 local.update { it.copy(isOffline = !isOnline) }
+                if (isOnline) retryFailedPlaybacks()
             }
         }
         viewModelScope.launch {
@@ -289,14 +292,33 @@ internal class MediaViewerViewModel(
 
     private fun resolvePlayback(key: String) {
         val item = item(key) ?: return
-        if (item.file is MediaFile.Photo || key in playbacks.value) return
+        if (item.file is MediaFile.Photo) return
+        // A URL that resolved stays: a page shown a second time costs no second request. A page
+        // that failed asks again — by itself when the network returns, or by the user's tap.
+        if (playbacks.value[key]?.uri != null) return
+        if (!resolving.add(key)) return
+        playbacks.update { it - key }
         viewModelScope.launch {
-            val resolved = when (val result = useCases.getPlayableUrl(item.source)) {
-                is AppResult.Success -> ResolvedPlayback(uri = result.data)
-                is AppResult.Failure -> ResolvedPlayback(uri = null)
+            try {
+                val resolved = when (val result = useCases.getPlayableUrl(item.source)) {
+                    is AppResult.Success -> ResolvedPlayback(uri = result.data)
+                    is AppResult.Failure -> ResolvedPlayback(uri = null, failure = result.error.toPlaybackFailure())
+                }
+                playbacks.update { it + (key to resolved) }
+            } finally {
+                resolving.remove(key)
             }
-            playbacks.update { it + (key to resolved) }
         }
+    }
+
+    /**
+     * Drops the pages whose URL could not be fetched, so they ask again: the fetch is cheap and a
+     * page must not stay unusable because one attempt met no network.
+     */
+    private fun retryFailedPlaybacks() {
+        val failed = playbacks.value.filterValues { it.uri == null }.keys
+        if (failed.isEmpty()) return
+        playbacks.update { current -> current - failed }
     }
 
     private fun save(key: String) {
@@ -455,6 +477,7 @@ internal class MediaViewerViewModel(
                 thumbnail = file.video.thumbnail,
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                failure = playback?.failure,
             )
             is MediaFile.Voice -> MediaContentUi.Audio(
                 isVoice = true,
@@ -464,6 +487,7 @@ internal class MediaViewerViewModel(
                 waveform = file.audio.waveform.toImmutableList(),
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                failure = playback?.failure,
             )
             is MediaFile.Audio -> MediaContentUi.Audio(
                 isVoice = false,
@@ -473,8 +497,15 @@ internal class MediaViewerViewModel(
                 waveform = persistentListOf(),
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                failure = playback?.failure,
             )
         }
+    }
+
+    private fun MediaError.toPlaybackFailure(): MediaPlaybackFailure = when (this) {
+        MediaError.Network -> MediaPlaybackFailure.Network
+        MediaError.NotFound -> MediaPlaybackFailure.NotFound
+        MediaError.SessionExpired, MediaError.Unknown -> MediaPlaybackFailure.Unknown
     }
 
     private fun MediaError.toSaveError(): MediaSaveError = when (this) {
@@ -485,7 +516,7 @@ internal class MediaViewerViewModel(
 
     /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
     @Serializable
-    private data class ResolvedPlayback(val uri: String?)
+    private data class ResolvedPlayback(val uri: String?, val failure: MediaPlaybackFailure? = null)
 
     /** The conversation's media with the store's answer about what this device already saved. */
     private class MediaAndSaved(val media: ConversationMedia?, val savedPaths: Set<String>)

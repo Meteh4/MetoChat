@@ -76,13 +76,15 @@ internal sealed interface MediaContentUi {
     /**
      * @property thumbnail shown until the first frame is ready.
      * @property playableUri `null` while the streaming URL is fetched.
-     * @property isUnavailable the URL could not be fetched.
+     * @property isUnavailable the URL could not be fetched; [failure] says why, and tapping the
+     *   page asks again.
      */
     @Serializable
     data class Video(
         val thumbnail: MediaSource?,
         val playableUri: String? = null,
         val isUnavailable: Boolean = false,
+        val failure: MediaPlaybackFailure? = null,
     ) : MediaContentUi
 
     /**
@@ -104,8 +106,17 @@ internal sealed interface MediaContentUi {
         val waveform: ImmutableList<Int>,
         val playableUri: String? = null,
         val isUnavailable: Boolean = false,
+        val failure: MediaPlaybackFailure? = null,
     ) : MediaContentUi
 }
+
+/**
+ * Why a video or a sound page has no URL to play: the network it needed, the file the bucket no
+ * longer holds, or something else. The page says which and offers the request again — a page that
+ * failed once must not stay unusable for as long as the viewer is open.
+ */
+@Serializable
+internal enum class MediaPlaybackFailure { Network, NotFound, Unknown }
 
 /**
  * Confirmation of deleting the message of page [key].
@@ -127,7 +138,10 @@ internal sealed interface MediaViewerAction {
     @Serializable
     data class PageSettled(val key: String) : MediaViewerAction
 
-    /** A video, voice or audio page became visible and needs its streaming URL. */
+    /**
+     * A video, voice or audio page became visible and needs its streaming URL; asking again after
+     * a failure is the user's retry.
+     */
     @Serializable
     data class ResolvePlayback(val key: String) : MediaViewerAction
 
