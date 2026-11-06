@@ -44,6 +44,8 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_load_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_title
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.TextEntry
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.TextOverlayEntry
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import org.jetbrains.compose.resources.stringResource
 
