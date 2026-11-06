@@ -162,3 +162,23 @@ attempt:
 
 No code changes accompany this document; it is the research artifact the next implementation pass
 should start from.
+
+---
+
+## 6. Implementation (follow-up, same branch)
+
+Recommendation items 1–2 from §5 were implemented after this research:
+
+- `MediaSource.stableCacheKey` (`core:model`) — a pure, I/O-free string derived from `Remote.path` /
+  `Local.uri` only (not the encryption key or declared size), so it can be computed synchronously
+  from the domain value the UI already holds, before any interceptor work runs.
+- `ResolvingPhoto` now builds its `ImageRequest` with that key set explicitly as both
+  `memoryCacheKey` and `diskCacheKey`, and asks `SingletonImageLoader.get(context).memoryCache` for
+  it directly at first composition — Coil's own ground truth — instead of a hand-rolled "seen this
+  session" set. A hit snaps the photo in with no fade; a miss keeps the existing arrival fade
+  unchanged.
+- Items 3 (stickers/video thumbnails unchanged) and 4 (BlurHash — out of scope) stand as written.
+
+**Deliberately no CI/CD was added for this change** (explicit instruction for this task); the
+author is compiling and running the test suite locally and will report results back.
+
