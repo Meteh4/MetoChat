@@ -71,6 +71,20 @@ The build reads Supabase and Firebase values from `local.properties` **or** envi
 Only the **publishable** Supabase key may ever be a secret here: the build fails if the value looks
 like a `service_role` key.
 
+## When a job goes red
+
+Every Gradle job tees its output to `gradle.log` and then runs `scripts/ci-report-errors.sh`, which
+turns the lines that say *what* broke (`e: …`, `error:`, `FAILED`, `Execution failed`,
+`Could not resolve`, the first `Caused by:`) into **check-run annotations** and prints the last 40
+lines in the job log. Read the annotations first: they are visible on the pull request's Checks tab
+without downloading anything.
+
+`scripts/ci-android-sdk.sh` runs before every Gradle job — including the JVM and the iOS ones —
+because every module configures an `androidLibrary { compileSdk = … }` target, so *configuring* the
+project needs that platform on the machine even when the job builds nothing Android. The runner
+images usually ship it; the script installs it when they do not, and warns (rather than fails) when
+the SDK channel does not have it — AGP then downloads it itself.
+
 ## Running it locally
 
 ```bash
