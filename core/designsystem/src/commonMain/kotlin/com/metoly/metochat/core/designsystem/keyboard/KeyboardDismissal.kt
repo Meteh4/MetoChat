@@ -41,6 +41,15 @@ public expect val dismissesKeyboardOnDrag: Boolean
 public expect fun isKeyboardOpen(): Boolean
 
 /**
+ * The platform's own answer to [isKeyboardOpen], where reading it needs a composition (Android reads
+ * a composable-local inset). The drag's nested-scroll callback is not composable, so it goes through
+ * this; a control in a composition asks [isKeyboardOpen] directly. The flag-based platforms return
+ * their constant.
+ */
+@Composable
+internal expect fun isImeVisible(): Boolean
+
+/**
  * Records, for the platforms that cannot be asked ([isKeyboardOpen]), that the keyboard is up: a
  * field took focus. Call it from the field's `onFocusChanged`.
  */
@@ -182,13 +191,15 @@ private fun rememberKeyboardDragDismissConnection(): NestedScrollConnection {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val threshold = with(LocalDensity.current) { DragDismissThreshold.toPx() }
-    return remember(focusManager, keyboard, threshold) {
+    // Read from the composition: the nested-scroll callback runs outside it (see isImeVisible).
+    val keyboardIsOpen = isImeVisible()
+    return remember(focusManager, keyboard, threshold, keyboardIsOpen) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val isDragToDismiss = shouldDismissKeyboardOnDrag(
                     deltaY = available.y,
                     isUserInput = source == NestedScrollSource.UserInput,
-                    isKeyboardOpen = isKeyboardOpen(),
+                    isKeyboardOpen = keyboardIsOpen,
                     thresholdPx = threshold,
                 )
                 // The focus goes with the keyboard: a hidden IME over a focused field comes back on

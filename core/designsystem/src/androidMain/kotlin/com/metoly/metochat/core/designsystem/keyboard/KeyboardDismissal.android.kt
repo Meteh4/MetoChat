@@ -2,8 +2,10 @@
 
 package com.metoly.metochat.core.designsystem.keyboard
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
 
@@ -14,11 +16,19 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 public actual val dismissesKeyboardOnDrag: Boolean = false
 
 /** The IME inset is the keyboard: Android reports it directly. */
-public actual fun isKeyboardOpen(): Boolean =
-    WindowInsets.isImeVisible
+public actual fun isKeyboardOpen(): Boolean = isImeVisible()
 
 /** Nothing to remember: the platform already answers [isKeyboardOpen]. */
 public actual fun noteKeyboardShown() = Unit
+
+/**
+ * `WindowInsets.isImeVisible` reads a composable-local inset, so it only works from a composition;
+ * this hop keeps the read where the inset exists and lets the caller be any function (the drag's
+ * nested-scroll callback is one). The read itself is annotated experimental.
+ */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+internal actual fun isImeVisible(): Boolean = WindowInsets.isImeVisible
 
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()

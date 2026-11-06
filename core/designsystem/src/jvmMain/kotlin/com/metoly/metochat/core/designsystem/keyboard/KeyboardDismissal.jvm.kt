@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.designsystem.keyboard
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
 
@@ -16,6 +17,10 @@ public actual fun isKeyboardOpen(): Boolean = false
 
 /** Nothing to remember: desktop has no software keyboard. */
 public actual fun noteKeyboardShown() = Unit
+
+/** No software keyboard to read; the drag does not run here either. */
+@Composable
+internal actual fun isImeVisible(): Boolean = false
 
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()

@@ -19,6 +19,7 @@ import com.metoly.metochat.core.designsystem.keyboard.dismissesKeyboardOnDrag
 import com.metoly.metochat.core.designsystem.keyboard.isKeyboardOpen
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardShown
 import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
+import com.metoly.metochat.core.designsystem.resources.Res
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 

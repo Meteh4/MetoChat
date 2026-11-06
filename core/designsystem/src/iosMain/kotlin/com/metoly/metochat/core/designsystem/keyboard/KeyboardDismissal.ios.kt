@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.designsystem.keyboard
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
 
@@ -25,6 +26,10 @@ public actual fun isKeyboardOpen(): Boolean = isKeyboardUp
 public actual fun noteKeyboardShown() {
     isKeyboardUp = true
 }
+
+/** The flag above: iOS has no inset to read (see [isKeyboardOpen]). */
+@Composable
+internal actual fun isImeVisible(): Boolean = isKeyboardUp
 
 /** The one dismissal path, so the flag above and the two focus/IME calls never drift apart. */
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
