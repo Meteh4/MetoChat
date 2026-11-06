@@ -144,7 +144,10 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<VideoFrame?
         var misses = 0
         try {
             while (isActive) {
-                withFrameNanos { }
+                awaitVideoFrameOpportunity(
+                    isPlaying = { playerState.isPlaying },
+                    awaitDisplayFrame = { withFrameNanos { } },
+                )
                 try {
                     val item = player.currentItem
                     if (attached != item) {
@@ -177,6 +180,10 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<VideoFrame?
                     val seconds = CMTimeGetSeconds(time)
                     val needFrame = playerState.isPlaying || frame.value == null || seconds != lastSeconds
                     if (!needFrame) continue
+                    // Display refresh may exceed the decoded video frame rate. Once a frame is
+                    // visible, avoid copying the same decoded buffer again while playing. Paused
+                    // seeks still try copy directly so a delayed seek frame can arrive.
+                    if (playerState.isPlaying && frame.value != null && !output.hasNewPixelBufferForItemTime(time)) continue
                     val buffer = output.copyPixelBufferForItemTime(time, null)
                     if (buffer == null) {
                         misses++

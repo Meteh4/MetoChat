@@ -28,6 +28,13 @@ frame is obtained and keeps the previous frame until then. Android and desktop r
 existing `isPlaying` handoff because that API does not expose a first-frame callback here. They
 need regression checks: this change does not claim their handoff is frame-accurate.
 
+While paused, the pump polls item/clock changes every 100 ms instead of requesting every display
+frame, waking earlier when playback resumes. It must still poll because native item and paused-seek
+clocks are not reliably observable Compose state. While playing, it skips copying when
+`AVPlayerItemVideoOutput` reports no new pixel buffer. This is a reduction in requested work, not a
+measured FPS, power or thermal improvement; first frames, slow seeks and rapid resume require device
+validation.
+
 The pixel pump still copies video frames to CPU bitmaps. This change does not solve HDR/color,
 performance, dropped frames, DRM, PiP, subtitles, or prove that double buffering is safe across
 all renderer schedules. Reconsider a native layer or a Metal texture pipeline after measuring real
