@@ -174,6 +174,7 @@
     <string name="media_viewer_voice">Voice message</string>
     <string name="media_viewer_audio_error">This audio can’t be played.</string>
     <string name="media_viewer_video_error">This video can't be played.</string>
+    <string name="media_viewer_photo_error">This photo can't be shown.</string>
     <string name="location_picker_title">Send location</string>
     <string name="location_picker_search_placeholder">Search for a place</string>
     <string name="location_picker_clear_search">Clear search</string>

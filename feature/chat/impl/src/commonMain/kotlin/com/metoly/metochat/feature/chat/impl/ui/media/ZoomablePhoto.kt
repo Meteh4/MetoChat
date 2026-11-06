@@ -3,11 +3,16 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -22,9 +28,12 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_photo_error
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
@@ -34,6 +43,12 @@ import org.jetbrains.compose.resources.stringResource
 
 internal const val QUARTER_TURN_DEGREES = 90f
 
+/** How long a photo must be loading before its spinner shows: a cached one never flashes it. */
+private const val PHOTO_LOADING_INDICATOR_DELAY_MS = 400L
+
+/** How far the status pill darkens the photo behind it. */
+private const val STATUS_ALPHA = 0.5f
+
 /**
  * A photo with Telephoto zoom ([rememberMediaZoom], R-VIEW-3): pinch, double tap (cycles fit /
  * zoomed), one-finger zoom (double tap and drag), flings with rubber banding, mouse wheel on
@@ -42,6 +57,10 @@ internal const val QUARTER_TURN_DEGREES = 90f
  *
  * [quarterTurns] rotates the photo for viewing only (the file is unchanged), animated; the zoom
  * resets and its bounds follow the rotated photo.
+ *
+ * A photo that is still arriving shows a spinner once it has taken a moment, and one that never
+ * arrives says so: the page sits on the viewer's black canvas, so silence looks like a bug
+ * (ADR 0063).
  */
 @Composable
 internal fun ZoomablePhoto(
@@ -55,6 +74,19 @@ internal fun ZoomablePhoto(
     // Known up front for sent photos; otherwise read from the decoded image.
     var photoSize by remember(photo.source) {
         mutableStateOf(if (photo.width != null && photo.height != null) Size(photo.width.toFloat(), photo.height.toFloat()) else null)
+    }
+    var isLoaded by remember(photo.source) { mutableStateOf(false) }
+    var isFailed by remember(photo.source) { mutableStateOf(false) }
+    // A spinner on every cached photo would be a flash, so it waits: by then the black canvas has
+    // already been read as a fault (ADR 0063).
+    var showsProgress by remember(photo.source) { mutableStateOf(false) }
+    LaunchedEffect(photo.source, isLoaded, isFailed) {
+        if (isLoaded || isFailed) {
+            showsProgress = false
+            return@LaunchedEffect
+        }
+        delay(PHOTO_LOADING_INDICATOR_DELAY_MS)
+        showsProgress = true
     }
     val zoomState = rememberMediaZoom(photoSize, quarterTurns)
     val rotation by animateFloatAsState(
@@ -76,7 +108,11 @@ internal fun ZoomablePhoto(
             model = request,
             contentDescription = stringResource(Res.string.chat_media_photo),
             contentScale = ContentScale.Fit,
-            onSuccess = { success -> if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() } },
+            onSuccess = { success ->
+                if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+                isLoaded = true
+            },
+            onError = { isFailed = true },
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
@@ -91,6 +127,21 @@ internal fun ZoomablePhoto(
                     scaleY = scale
                 },
         )
+        when {
+            isFailed -> Text(
+                text = stringResource(Res.string.media_viewer_photo_error),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = STATUS_ALPHA), MaterialTheme.shapes.small)
+                    .padding(MetoSpacing.md),
+            )
+            showsProgress -> CircularProgressIndicator(
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
     }
 }
 
@@ -108,7 +159,7 @@ internal fun fittedPhotoSize(viewport: Size, content: Size?): Size {
     return Size(content.width * scale, content.height * scale)
 }
 
-private fun Size.isUsable(): Boolean = width.isFinite() && height.isFinite() && width > 0f && height > 0f
+internal fun Size.isUsable(): Boolean = width.isFinite() && height.isFinite() && width > 0f && height > 0f
 
 /**
  * The extra scale that keeps content of [content] size fitting the [viewport] while it is rotated
