@@ -3,11 +3,20 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -17,6 +26,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.navigationBars
@@ -33,21 +44,28 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
@@ -217,8 +235,9 @@ private fun MediaPager(
     val pagerState = rememberPagerState(initialPage = state.startPage) { pages.size }
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     val toggleChrome = remember { { chromeVisible = !chromeVisible } }
-    // View-only rotation per page, in quarter turns.
-    val rotations = remember { mutableStateMapOf<String, Int>() }
+    // View-only rotation per page, in quarter turns; saved, so a viewer the system recreated (or a
+    // device turned by the user, on Android) keeps the rotation the user gave its photos.
+    val rotations = rememberSaveable(saver = RotationsSaver) { mutableStateMapOf<String, Int>() }
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
     var topBarHeight by remember { mutableIntStateOf(0) }
@@ -244,7 +263,44 @@ private fun MediaPager(
     // tapping it away must not resize it, and the keyboard is not either, for the same reason.
     val mediaInsets = WindowInsets.systemBars.only(WindowInsetsSides.Vertical)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Swipe down to leave, the way a phone's photo viewer closes: the page follows the finger and
+    // the viewer closes past a short distance or with a flick (iOS has no edge-swipe back here,
+    // and the pager already owns horizontal drags).
+    val pull = remember { Animatable(0f) }
+    val dragScope = rememberCoroutineScope()
+    var dragAllowed by remember { mutableStateOf(true) }
+    var pageHeight by remember { mutableIntStateOf(0) }
+    val dismissDistance = with(density) { DISMISS_DISTANCE.toPx() }
+    val dismissVelocity = with(density) { DISMISS_VELOCITY.toPx() }
+    // The reply field keeps its own gestures: a drag that starts inside it never closes the viewer.
+    val replyBarTop = (pageHeight - replyBarHeight).toFloat()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { pageHeight = it.height }
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    if (dragAllowed) dragScope.launch { pull.snapTo((pull.value + delta).coerceAtLeast(0f)) }
+                },
+                onDragStarted = { start ->
+                    dragAllowed = !(chromeVisible && replyBarHeight > 0 && start.y > replyBarTop)
+                },
+                onDragStopped = { velocity ->
+                    val leaves = dragAllowed && (pull.value >= dismissDistance || velocity >= dismissVelocity)
+                    if (leaves) actions.onBack() else pull.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                },
+            )
+            .graphicsLayer {
+                translationY = pull.value
+                val progress = (pull.value / dismissDistance).coerceIn(0f, 1f)
+                val scale = 1f - DISMISS_SCALE_DROP * progress
+                scaleX = scale
+                scaleY = scale
+                alpha = 1f - DISMISS_ALPHA_DROP * progress
+            },
+    ) {
         HorizontalPager(
             state = pagerState,
             // Black included, so letterboxed photos blur into black rather than nothing.
@@ -256,37 +312,48 @@ private fun MediaPager(
             key = { index -> pages[index].key },
         ) { index ->
             val page = pages[index]
-            when (val content = page.content) {
-                // The copy on this device when there is one: a photo the app has downloaded must
-                // not be fetched from Storage again, which is what opened black on a device that
-                // was holding the file (ADR 0063).
-                is MediaContentUi.Photo -> ZoomablePhoto(
-                    photo = content.copy(source = downloads.displayed(content.source)),
-                    quarterTurns = rotations[page.key] ?: 0,
-                    onTap = toggleChrome,
-                    modifier = Modifier.windowInsetsPadding(mediaInsets),
-                    // The same key the bubble's tile carries: the photo the user tapped becomes
-                    // the photo they are looking at, one element (P5).
-                    sharedKey = page.key,
-                )
-                is MediaContentUi.Video -> VideoPage(
-                    video = content.copy(thumbnail = content.thumbnail?.let(downloads::displayed)),
-                    isCurrent = { pagerState.settledPage == index },
-                    quarterTurns = rotations[page.key] ?: 0,
-                    onTap = toggleChrome,
-                    onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
-                    onActiveChange = onVideoActiveChange,
-                    modifier = Modifier.windowInsetsPadding(mediaInsets),
-                )
-                is MediaContentUi.Audio -> AudioPage(
-                    pageKey = page.key,
-                    audio = content,
-                    isCurrent = { pagerState.settledPage == index },
-                    topInset = contentTopInset,
-                    bottomInset = contentBottomInset,
-                    onTap = toggleChrome,
-                    onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
-                )
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (val content = page.content) {
+                    // The copy on this device when there is one: a photo the app has downloaded must
+                    // not be fetched from Storage again, which is what opened black on a device that
+                    // was holding the file (ADR 0063).
+                    is MediaContentUi.Photo -> ZoomablePhoto(
+                        photo = content.copy(source = downloads.displayed(content.source)),
+                        quarterTurns = rotations[page.key] ?: 0,
+                        onTap = toggleChrome,
+                        modifier = Modifier.windowInsetsPadding(mediaInsets),
+                        // The same key the bubble's tile carries: the photo the user tapped becomes
+                        // the photo they are looking at, one element (P5).
+                        sharedKey = page.key,
+                        position = index + 1,
+                        positionCount = pages.size,
+                    )
+                    is MediaContentUi.Video -> VideoPage(
+                        video = content.copy(thumbnail = content.thumbnail?.let(downloads::displayed)),
+                        isCurrent = { pagerState.settledPage == index },
+                        quarterTurns = rotations[page.key] ?: 0,
+                        onTap = toggleChrome,
+                        onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                        onActiveChange = onVideoActiveChange,
+                        modifier = Modifier.windowInsetsPadding(mediaInsets),
+                        position = index + 1,
+                        positionCount = pages.size,
+                    )
+                    is MediaContentUi.Audio -> AudioPage(
+                        pageKey = page.key,
+                        audio = content,
+                        isCurrent = { pagerState.settledPage == index },
+                        topInset = contentTopInset,
+                        bottomInset = contentBottomInset,
+                        onTap = toggleChrome,
+                        onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                    )
+                }
+                // The media is fitted inside the system bars, so a tap on the strips above and
+                // below it reached nothing and the chrome could not be toggled there. These
+                // answer taps only: drags pass through to the pager and the zoom.
+                PageTapStrip(alignment = Alignment.TopCenter, height = statusBarInset, onClick = toggleChrome)
+                PageTapStrip(alignment = Alignment.BottomCenter, height = navigationBarInset, onClick = toggleChrome)
             }
         }
 
@@ -401,6 +468,44 @@ private fun SettledPageReporter(
         }
     }
 }
+
+/**
+ * A strip that answers a tap with [onClick] and lets every drag through: the space above and below
+ * the media, where the system bars are, has no media to tap.
+ */
+@Composable
+private fun BoxScope.PageTapStrip(alignment: Alignment, height: Dp, onClick: () -> Unit) {
+    if (height <= 0.dp) return
+    Box(
+        modifier = Modifier
+            .align(alignment)
+            .fillMaxWidth()
+            .height(height)
+            .pointerInput(onClick) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    // A drag (a swipe to the next page, a pan of a zoomed photo) cancels the tap.
+                    if (waitForUpOrCancellation() != null) onClick()
+                }
+            },
+    )
+}
+
+/** How far a page travels before the viewer closes on release. */
+private val DISMISS_DISTANCE = 96.dp
+
+/** The flick that closes the viewer however short the travel was. */
+private val DISMISS_VELOCITY = 1200.dp
+
+/** How much the page shrinks and fades on the way out, at [DISMISS_DISTANCE]. */
+private const val DISMISS_SCALE_DROP = 0.12f
+private const val DISMISS_ALPHA_DROP = 0.4f
+
+/** Keeps the per-page rotation across a saved viewer state (a restored process, a turned device). */
+private val RotationsSaver: Saver<SnapshotStateMap<String, Int>, Any> = mapSaver(
+    save = { rotations -> rotations.toMap() },
+    restore = { saved -> mutableStateMapOf<String, Int>().apply { putAll(saved) } },
+)
 
 private suspend fun MediaViewerEffect.message(): String = when (this) {
     MediaViewerEffect.Saved -> getString(Res.string.media_viewer_saved)

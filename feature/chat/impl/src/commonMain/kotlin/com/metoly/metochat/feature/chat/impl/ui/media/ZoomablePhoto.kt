@@ -23,17 +23,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import co.touchlab.kermit.Logger
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.size.Scale
 import coil3.request.ImageRequest
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo_with_position
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_photo_error
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -46,6 +52,9 @@ internal const val QUARTER_TURN_DEGREES = 90f
 
 /** How long a photo must be loading before its spinner shows: a cached one never flashes it. */
 private const val PHOTO_LOADING_INDICATOR_DELAY_MS = 400L
+
+/** How much smaller the stand-in decode is than the photo it stands in for. */
+private const val PREVIEW_DIVISOR = 2
 
 /** How far the status pill darkens the photo behind it. */
 private const val STATUS_ALPHA = 0.5f
@@ -71,6 +80,9 @@ internal fun ZoomablePhoto(
     modifier: Modifier = Modifier,
     /** The media viewer's page key: the photo grows out of the bubble that carried it (P5). */
     sharedKey: Any? = null,
+    /** This page's place in the viewer (1-based) and how many pages it has; `0` outside a pager. */
+    position: Int = 0,
+    positionCount: Int = 0,
 ) {
     // Known up front for sent photos; otherwise read from the decoded image.
     var photoSize by remember(photo.source) {
@@ -102,37 +114,70 @@ internal fun ZoomablePhoto(
         // Sharp when zoomed in, yet bounded: a photo still being sent may be a large original.
         ImageRequest.Builder(context).data(photo.source).size(MessageLimits.MAX_IMAGE_DIMENSION).build()
     }
+    val description = if (positionCount > 0) {
+        stringResource(Res.string.chat_media_photo_with_position, position, positionCount)
+    } else {
+        stringResource(Res.string.chat_media_photo)
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize().zoomable(state = zoomState, onClick = { onTap() })) {
         val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val fitted = fittedPhotoSize(viewport, photoSize)
         val density = LocalDensity.current
-        AsyncImage(
-            model = request,
-            contentDescription = stringResource(Res.string.chat_media_photo),
-            contentScale = ContentScale.Fit,
-            onSuccess = { success ->
-                if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
-                isLoaded = true
-            },
-            onError = { error ->
-                // A black page on a device leaves no trace otherwise: say which file failed and why.
-                log.w(error.result.throwable) { "A photo could not be loaded: ${photo.source}" }
-                isFailed = true
-            },
+        val drawnWidth = with(density) { fitted.width.toDp() }
+        val drawnHeight = with(density) { fitted.height.toDp() }
+        // The same photo at a fraction of the sharp decode's cost, drawn under it: the loader
+        // answers it from the memory cache for a photo the chat has shown, so the page has pixels
+        // on its first frame instead of black, and the sharp copy crossfades in over them.
+        val previewWidth = with(density) { drawnWidth.roundToPx() } / PREVIEW_DIVISOR
+        val previewHeight = with(density) { drawnHeight.roundToPx() } / PREVIEW_DIVISOR
+        // No size yet means no stand-in: a request without a size would decode the file whole,
+        // which is the cost this exists to avoid.
+        val preview = if (previewWidth > 0 && previewHeight > 0) {
+            rememberThumbnail(model = photo.source, widthPx = previewWidth, heightPx = previewHeight, scale = Scale.FIT)
+        } else {
+            null
+        }
+        Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
-                // Share the *visible photo*, not its full-screen (often letterboxed) zoom viewport.
-                // On return the bubble's Crop then starts at the photo's own aspect ratio rather
-                // than briefly painting a fullscreen crop before the bounds shrink.
-                .metoSharedElement(sharedKey)
+                .size(drawnWidth, drawnHeight)
                 .graphicsLayer {
                     rotationZ = rotation
                     val scale = sidewaysScale(viewport, photoSize, rotation)
                     scaleX = scale
                     scaleY = scale
                 },
-        )
+        ) {
+            if (preview != null) {
+                AsyncImage(
+                    model = preview,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = description,
+                contentScale = ContentScale.Fit,
+                onSuccess = { success ->
+                    if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+                    isLoaded = true
+                },
+                onError = { error ->
+                    // A black page on a device leaves no trace otherwise: say which file failed and why.
+                    log.w(error.result.throwable) { "A photo could not be loaded: ${photo.source}" }
+                    isFailed = true
+                },
+                // Share the *visible photo*, not its full-screen (often letterboxed) zoom viewport.
+                // On return the bubble's Crop then starts at the photo's own aspect ratio rather
+                // than briefly painting a fullscreen crop before the bounds shrink.
+                modifier = Modifier
+                    .fillMaxSize()
+                    .metoSharedElement(sharedKey)
+                    .graphicsLayer { alpha = if (revealImmediatelyDuringShare && decoded) 1f else reveal.value },
+            )
+        }
         when {
             isFailed -> Text(
                 text = stringResource(Res.string.media_viewer_photo_error),
@@ -141,7 +186,9 @@ internal fun ZoomablePhoto(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .background(Color.Black.copy(alpha = STATUS_ALPHA), MaterialTheme.shapes.small)
-                    .padding(MetoSpacing.md),
+                    .padding(MetoSpacing.md)
+                    // A screen reader is told the photo failed, rather than left on a silent canvas.
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             showsProgress -> CircularProgressIndicator(
                 color = Color.White,
