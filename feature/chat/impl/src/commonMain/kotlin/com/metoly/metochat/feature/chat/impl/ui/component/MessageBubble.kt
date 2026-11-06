@@ -668,6 +668,7 @@ private fun BubbleBody(
                         enabled = interactive,
                         onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
                         onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
+                        onCancelDownload = { image -> callbacks.onCancelDownloadMedia(image.source) },
                         modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                         // The tiles carry the viewer's own page keys, so the photo the user taps is
                         // the element the viewer opens with (P5).
@@ -684,6 +685,7 @@ private fun BubbleBody(
                     enabled = interactive && !isSending,
                     onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
                     onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    onCancelDownload = { callbacks.onCancelDownloadMedia(body.source) },
                     isOwn = message.isMine,
                     modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                     overlay = uploadOverlay,
@@ -699,6 +701,7 @@ private fun BubbleBody(
                     isSending = isSending,
                     uploadProgress = message.uploadProgress,
                     onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    onCancelDownload = { callbacks.onCancelDownloadMedia(body.source) },
                     onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
                     isOwn = message.isMine,
                     shape = mediaShape,
@@ -723,6 +726,7 @@ private fun BubbleBody(
                     isSending = isSending,
                     uploadProgress = message.uploadProgress,
                     onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    onCancelDownload = { callbacks.onCancelDownloadMedia(body.source) },
                     onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
                     isOwn = message.isMine,
                     shape = mediaShape,

@@ -1439,6 +1439,49 @@ class ChatViewModelTest {
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaError(MediaError.Network)), effects)
     }
 
+    /**
+     * A download the user stopped: nothing is fetched further, it is not reported as a failure, and
+     * the bubble is offered the file again — a tap on the ring must be an answer, not a dead end
+     * (ADR 0065 §4).
+     */
+    @Test
+    fun aDownloadTheUserStopsIsOfferedAgainAndNotAFailure() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.mp4")
+        mediaFiles.downloadGate = CompletableDeferred()
+
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        runCurrent()
+        assertEquals(MediaDownloadUi.Downloading(null), viewModel.downloads.stateOf(source))
+
+        viewModel.onAction(ChatAction.CancelDownload(source))
+        runCurrent()
+
+        assertEquals(MediaDownloadUi.NotDownloaded, viewModel.downloads.stateOf(source))
+        assertTrue(viewModel.downloads.wasCancelled(source))
+        assertEquals(listOf("c/u/1/0.mp4"), mediaFiles.downloads)
+        assertTrue(effects.isEmpty())
+    }
+
+    /** Asking again is how the user changes their mind: a stopped file downloads when it is asked for. */
+    @Test
+    fun aStoppedDownloadStartsAgainWhenItIsAskedFor() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.mp4")
+        mediaFiles.downloadGate = CompletableDeferred()
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        runCurrent()
+        viewModel.onAction(ChatAction.CancelDownload(source))
+        runCurrent()
+
+        mediaFiles.downloadGate = null
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        advanceUntilIdle()
+
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/c_u_1_0.pdf/file.pdf"), viewModel.downloads.stateOf(source))
+        assertFalse(viewModel.downloads.wasCancelled(source))
+    }
+
     @Test
     fun aPhotoThatAskedForItselfFailsQuietly() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()

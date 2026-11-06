@@ -68,6 +68,9 @@ internal class MediaDownloads {
 
     private var storeAnswered by mutableStateOf(false)
 
+    /** The files whose download the user stopped: an automatic fetch must not start them again. */
+    private var cancelledKeys by mutableStateOf<Set<String>>(emptySet())
+
     /**
      * Whether the device's store has been read at least once ([publish]). Until it has, "not
      * downloaded" only means "nobody said": a bubble draws the photo it was given instead of
@@ -96,10 +99,28 @@ internal class MediaDownloads {
     fun displayed(source: MediaSource): MediaSource =
         (stateOf(source) as? MediaDownloadUi.Downloaded)?.localPath?.let { MediaSource.Local(it) } ?: source
 
-    /** A download of [key] starts: from here on the bubble shows a ring, and no second one begins. */
+    /**
+     * A download of [key] starts: from here on the bubble shows a ring, and no second one begins.
+     * Asking again is also the answer to an earlier "stop": the user changed their mind.
+     */
     fun begin(key: String) {
+        cancelledKeys = cancelledKeys - key
         states[key] = MediaDownloadUi.Downloading(null)
     }
+
+    /**
+     * The user stopped the download of [key]. It is not a failure — the bubble offers the download
+     * again, and an automatic fetch does not take the decision back ([wasCancelled]), because a
+     * photo asking for itself must not restart what the user stopped.
+     */
+    fun cancel(key: String) {
+        if (states[key] is MediaDownloadUi.Downloading) states.remove(key)
+        cancelledKeys = cancelledKeys + key
+    }
+
+    /** Whether the user stopped the download of [source] and nothing has been asked for since. */
+    fun wasCancelled(source: MediaSource): Boolean =
+        (source as? MediaSource.Remote)?.path?.let { it in cancelledKeys } ?: false
 
     /**
      * How much of [key] arrived.
@@ -129,6 +150,7 @@ internal class MediaDownloads {
     }
 
     fun complete(key: String, localPath: String) {
+        cancelledKeys = cancelledKeys - key
         states[key] = MediaDownloadUi.Downloaded(localPath)
     }
 

@@ -95,12 +95,14 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -282,6 +284,8 @@ internal class ChatViewModel(
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
+    /** The download of each file that is running, so the user can stop it ([cancelDownload]). */
+    private val downloadJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
 
@@ -1405,6 +1409,7 @@ internal class ChatViewModel(
             is ChatAction.StopRecording -> stopRecording(send = action.send)
             ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
             is ChatAction.DownloadMedia -> downloadMedia(action.source, action.file, action.isAutomatic)
+            is ChatAction.CancelDownload -> cancelDownload(action.source)
             is ChatAction.PrepareAudio -> prepareAudio(action.key, action.source)
             is ChatAction.OpenDocument -> openDocument(action)
             ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
@@ -2406,7 +2411,9 @@ internal class ChatViewModel(
         val key = source.fileKey
         if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
         downloads.begin(key)
-        applicationScope.launch {
+        // Started lazily so the job is registered before it can finish: a download the user stops
+        // in the first frame must be stoppable (ADR 0065 §4).
+        val job = applicationScope.launch(start = CoroutineStart.LAZY) {
             var settled = false
             try {
                 val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
@@ -2423,9 +2430,25 @@ internal class ChatViewModel(
                     }
                 }
             } finally {
-                if (!settled) downloads.fail(key)
+                downloadJobs.update { it - key }
+                // A download the user stopped is not a failure: the bubble offers the file again.
+                if (!settled && isActive) downloads.fail(key)
             }
         }
+        downloadJobs.update { it + (key to job) }
+        job.start()
+    }
+
+    /**
+     * Stops a download of a file the user asked for. Nothing is left behind — the repository
+     * deletes its partial copy — and the file is offered again, while an automatic fetch does not
+     * start it over: what the user stopped stays stopped until they ask again.
+     */
+    private fun cancelDownload(source: MediaSource) {
+        val key = source.fileKey
+        downloadJobs.value[key]?.cancel()
+        downloadJobs.update { it - key }
+        downloads.cancel(key)
     }
 
     /**

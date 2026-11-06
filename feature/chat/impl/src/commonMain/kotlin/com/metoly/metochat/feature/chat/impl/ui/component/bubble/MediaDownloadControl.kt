@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -11,10 +13,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +31,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_cancel_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_download_again
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_downloading
@@ -86,9 +91,15 @@ internal fun MediaDownloadControl(
     enabled: Boolean,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Offered while a download runs: a ring the user can stop (ADR 0065 §4). */
+    onCancel: (() -> Unit)? = null,
 ) {
     when (state) {
-        is MediaDownloadUi.Downloading -> DownloadingControl(progress = state.progress, modifier = modifier)
+        is MediaDownloadUi.Downloading -> DownloadingControl(
+            progress = state.progress,
+            onCancel = onCancel.takeIf { enabled },
+            modifier = modifier,
+        )
 
         is MediaDownloadUi.Downloaded -> Unit
 
@@ -112,14 +123,28 @@ internal fun MediaDownloadControl(
     }
 }
 
-/** The ring inside its glass: filling when the size is known, turning without one when it is not. */
+/**
+ * The ring inside its glass: filling when the size is known, turning without one when it is not.
+ *
+ * With [onCancel] the ring is also the way out of a download the user no longer wants — the glass
+ * answers a tap, and says so to a screen reader, instead of being a surface that ignores it.
+ */
 @Composable
-private fun DownloadingControl(progress: Float?, modifier: Modifier = Modifier) {
-    val label = stringResource(Res.string.chat_media_downloading)
+private fun DownloadingControl(progress: Float?, onCancel: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val label = stringResource(
+        if (onCancel != null) Res.string.chat_media_cancel_download else Res.string.chat_media_downloading,
+    )
 
     MetoGlassSurface(
         modifier = modifier
             .size(ControlSize)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = onCancel != null,
+                role = Role.Button,
+                onClick = { onCancel?.invoke() },
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = label
                 progressBarRangeInfo = progress

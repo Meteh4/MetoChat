@@ -26,6 +26,11 @@ internal class MessageCallbacks(
      * because it is on screen. Its progress is read from `MediaDownloads`, not returned here.
      */
     val onDownloadMedia: (source: MediaSource, file: MediaFileUi, isAutomatic: Boolean) -> Unit,
+    /**
+     * Stops a download of a message's file: what a tap on a running download's ring asks for. The
+     * file is offered again and no automatic fetch takes the decision back (ADR 0065 §4).
+     */
+    val onCancelDownloadMedia: (source: MediaSource) -> Unit,
     /** Long press, or tap while selecting: toggles message [key] in the selection. */
     val onToggleSelection: (key: String) -> Unit,
     /** Swipe to reply. */

@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -27,6 +28,9 @@ class FakeMediaFileRepository : MediaFileRepository {
      * gallery save keep it truthful, exactly as the store they stand for does.
      */
     val stored = MutableStateFlow<List<StoredMediaFile>>(emptyList())
+
+    /** When set, a download waits for it before finishing, so a test can stop one midway. */
+    var downloadGate: CompletableDeferred<Unit>? = null
 
     val downloads = mutableListOf<String>()
     val downloadNames = mutableListOf<String>()
@@ -53,6 +57,7 @@ class FakeMediaFileRepository : MediaFileRepository {
         downloadNames += fileName
         downloadKinds += kind
         onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
+        downloadGate?.await()
         val result = downloadResult
         if (result is AppResult.Success) {
             localCopies[path] = result.data

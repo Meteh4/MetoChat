@@ -503,6 +503,7 @@ internal fun ChatScreen(
             onDownloadMedia = { source, file, isAutomatic ->
                 onAction(ChatAction.DownloadMedia(source = source, file = file, isAutomatic = isAutomatic))
             },
+            onCancelDownloadMedia = { source -> onAction(ChatAction.CancelDownload(source)) },
             onToggleSelection = onToggleMessageSelection,
             onReply = { key ->
                 onAction(ChatAction.StartReply(key))

@@ -92,6 +92,7 @@ internal fun ImageAlbum(
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
+    onCancelDownload: (image: ImageUi) -> Unit,
     modifier: Modifier = Modifier,
     /**
      * The message's client id: the tiles are then the same elements the media viewer pages, so a
@@ -111,6 +112,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
+                    onCancelDownload = { onCancelDownload(images[0]) },
                     modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
                     clipShape = albumTileShape(images.size, 0),
@@ -125,6 +127,7 @@ internal fun ImageAlbum(
                 enabled = enabled,
                 onOpen = onOpen,
                 onDownload = onDownload,
+                onCancelDownload = onCancelDownload,
                 sharedKeyPrefix = sharedKeyPrefix,
             )
             3 -> {
@@ -135,6 +138,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
+                    onCancelDownload = { onCancelDownload(images[0]) },
                     modifier = Modifier.fillMaxWidth().height(TallCell),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
                     clipShape = albumTileShape(images.size, 0),
@@ -148,6 +152,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    onCancelDownload = onCancelDownload,
                     sharedKeyPrefix = sharedKeyPrefix,
                 )
             }
@@ -161,6 +166,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    onCancelDownload = onCancelDownload,
                     sharedKeyPrefix = sharedKeyPrefix,
                 )
                 AlbumRow(
@@ -172,6 +178,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    onCancelDownload = onCancelDownload,
                     sharedKeyPrefix = sharedKeyPrefix,
                     hiddenCount = images.size - MAX_TILES,
                 )
@@ -213,6 +220,7 @@ private fun AlbumRow(
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
+    onCancelDownload: (image: ImageUi) -> Unit,
     sharedKeyPrefix: String? = null,
     hiddenCount: Int = 0,
 ) {
@@ -227,6 +235,7 @@ private fun AlbumRow(
                     enabled = enabled,
                     onClick = { onOpen(index) },
                     onDownload = { automatic -> onDownload(image, automatic) },
+                    onCancelDownload = { onCancelDownload(image) },
                     modifier = Modifier.fillMaxSize(),
                     sharedKey = sharedKey(sharedKeyPrefix, index),
                     clipShape = albumTileShape(images.size, index),
@@ -324,6 +333,7 @@ private fun AlbumTile(
     enabled: Boolean,
     onClick: () -> Unit,
     onDownload: (isAutomatic: Boolean) -> Unit,
+    onCancelDownload: () -> Unit,
     modifier: Modifier,
     sharedKey: Any? = null,
     clipShape: RoundedCornerShape,
@@ -335,7 +345,9 @@ private fun AlbumTile(
     // may already hold — a ring over a photo that is right there is the same lie as a black page.
     val isWaiting = autoDownload && localPath == null && downloads.hasAnswered
     // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
-    val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
+    // A download the user stopped is theirs to restart: a tile that scrolls back into view does
+    // not start it again over their head (ADR 0065 §4).
+    val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded && !downloads.wasCancelled(image.source)
     LaunchedEffect(needsFetch) {
         if (needsFetch) onDownload(true)
     }
@@ -367,6 +379,12 @@ private fun AlbumTile(
             }
         },
     ) {
-        MediaDownloadControl(state = download, enabled = enabled, onDownload = { onDownload(false) })
+        MediaDownloadControl(
+            state = download,
+            enabled = enabled,
+            onDownload = { onDownload(false) },
+            // A ring that is running can be stopped, the way every other download in the app can.
+            onCancel = onCancelDownload.takeIf { download is MediaDownloadUi.Downloading },
+        )
     }
 }

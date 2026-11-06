@@ -54,6 +54,7 @@ internal fun VideoPreview(
     enabled: Boolean,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     isOwn: Boolean,
     modifier: Modifier = Modifier,
     overlay: (@Composable () -> Unit)? = null,
@@ -87,7 +88,12 @@ internal fun VideoPreview(
                     )
                 }
             } else {
-                MediaDownloadControl(state = download, enabled = enabled, onDownload = onDownload)
+                MediaDownloadControl(
+                    state = download,
+                    enabled = enabled,
+                    onDownload = onDownload,
+                    onCancel = onCancelDownload,
+                )
             }
         }
         if (overlay != null) {

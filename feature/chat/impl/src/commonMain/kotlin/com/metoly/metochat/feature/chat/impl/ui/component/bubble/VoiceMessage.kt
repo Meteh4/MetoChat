@@ -42,6 +42,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_cancel_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_pause
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_play
@@ -73,6 +74,7 @@ internal fun VoiceMessage(
     playback: AudioPlayback,
     isSending: Boolean,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onPrepare: () -> Unit,
     isOwn: Boolean,
     shape: RoundedCornerShape,
@@ -107,10 +109,17 @@ internal fun VoiceMessage(
                 download = stringResource(Res.string.chat_voice_download),
                 play = stringResource(Res.string.chat_voice_play),
                 pause = stringResource(Res.string.chat_voice_pause),
+                cancel = stringResource(Res.string.chat_media_cancel_download),
             ),
             onDownload = {
                 playWhenDownloaded = true
                 onDownload()
+            },
+            // A download the user no longer wants is stopped by tapping the turning disc, and the
+            // play it was waiting for is dropped with it (ADR 0065 §4).
+            onCancel = {
+                playWhenDownloaded = false
+                onCancelDownload()
             },
             onPlay = { playback.toggle(messageKey, audio.durationMillis, onPrepare) },
             isOwn = isOwn,

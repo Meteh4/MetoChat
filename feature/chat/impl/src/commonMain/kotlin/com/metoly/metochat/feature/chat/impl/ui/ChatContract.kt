@@ -399,6 +399,16 @@ internal sealed interface ChatAction {
         val isAutomatic: Boolean = false,
     ) : ChatAction
 
+    /**
+     * Stop the download of a message's file that is running: what a tap on its ring asks for.
+     *
+     * A user decides a download they started is not wanted — the wrong file, a connection that is
+     * not coming back — and today the only way out is to wait. Stopping it is not a failure: the
+     * bubble offers the file again, and an automatic fetch does not take the decision back.
+     */
+    @Serializable
+    data class CancelDownload(val source: MediaSource) : ChatAction
+
     /** Play the voice message of message [key]: its file arrives as [ChatEffect.PlayAudio]. */
     @Serializable
     data class PrepareAudio(val key: String, val source: MediaSource) : ChatAction

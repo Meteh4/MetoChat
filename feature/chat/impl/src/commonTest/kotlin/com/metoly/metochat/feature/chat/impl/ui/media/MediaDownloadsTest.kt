@@ -224,4 +224,53 @@ class MediaDownloadsTest {
 
         assertEquals(Remote, downloads.displayed(Remote))
     }
+
+    /**
+     * The user stops a download. It is not a failure (no red disc, nothing to explain): the file is
+     * offered again, and an automatic fetch that comes back does not start it over (ADR 0065 §4).
+     */
+    @Test
+    fun aStoppedDownloadIsOfferedAgain() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+        downloads.progress(PATH, 0.4f)
+
+        downloads.cancel(PATH)
+
+        assertEquals(MediaDownloadUi.NotDownloaded, downloads.stateOf(Remote))
+        assertFalse(downloads.isBusy(PATH))
+        assertTrue(downloads.wasCancelled(Remote))
+    }
+
+    /** Asking again is how a stop is undone: the user changed their mind, not the app. */
+    @Test
+    fun askingAgainUndoesTheStop() {
+        val downloads = MediaDownloads()
+        downloads.cancel(PATH)
+
+        downloads.begin(PATH)
+
+        assertFalse(downloads.wasCancelled(Remote))
+    }
+
+    /** A tick that was already on its way when the user stopped cannot bring the ring back. */
+    @Test
+    fun aStoppedDownloadReportsNothingFurther() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+        downloads.cancel(PATH)
+
+        downloads.progress(PATH, 0.5f)
+
+        assertEquals(MediaDownloadUi.NotDownloaded, downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun aFileOnTheDeviceIsNeverAStoppedDownload() {
+        val downloads = MediaDownloads()
+
+        downloads.cancel(PATH)
+
+        assertFalse(downloads.wasCancelled(MediaSource.Local("/picked/clip.mp4")))
+    }
 }

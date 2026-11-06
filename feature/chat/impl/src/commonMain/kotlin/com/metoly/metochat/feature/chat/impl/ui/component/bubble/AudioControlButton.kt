@@ -68,9 +68,18 @@ private const val INDETERMINATE_SWEEP = 105f
 private const val FULL_CIRCLE_DEGREES = 360f
 private const val TOP_START_ANGLE = -90f
 
-/** What the states of the control say out loud; a voice message and an audio file word them apart. */
+/**
+ * What the states of the control say out loud; a voice message and an audio file word them apart.
+ * [cancel] is what a running download's disc does when it is tapped (ADR 0065 §4).
+ */
 @Immutable
-internal class AudioControlWords(val download: String, val play: String, val pause: String)
+internal class AudioControlWords(
+    val download: String,
+    val play: String,
+    val pause: String,
+    /** Never spoken by a control that offers no [AudioControlButton.onCancel]. */
+    val cancel: String = download,
+)
 
 private enum class AudioControlKind { Upload, Busy, Downloading, Download, Play }
 
@@ -88,6 +97,8 @@ internal fun AudioControlButton(
     onDownload: () -> Unit,
     onPlay: () -> Unit,
     isOwn: Boolean,
+    /** Offered while a download runs: tapping the turning disc stops it. */
+    onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.primary,
     size: Dp = ButtonBoxSize,
@@ -101,7 +112,11 @@ internal fun AudioControlButton(
     val kind = resolveControlKind(download, isOwn, uploadProgress, isBusy)
     val isFailed = kind == AudioControlKind.Download && download is MediaDownloadUi.Failed
     val isSpinning = kind == AudioControlKind.Upload || kind == AudioControlKind.Busy || kind == AudioControlKind.Downloading
-    val canClick = enabled && (kind == AudioControlKind.Play || kind == AudioControlKind.Download)
+    // A turning download's disc is not inert: it is the way out of a download the user stopped
+    // wanting (ADR 0065 §4).
+    val isCancellable = kind == AudioControlKind.Downloading && onCancel != null
+    val canClick = enabled &&
+        (kind == AudioControlKind.Play || kind == AudioControlKind.Download || isCancellable)
     val effectiveTint by animateColorAsState(
         targetValue = if (isFailed) colors.error else tint,
         animationSpec = motion.defaultEffectsSpec(),
@@ -122,10 +137,14 @@ internal fun AudioControlButton(
         modifier = modifier
             .size(size)
             .audioControlPressClick(interactionSource, isPressed, enabled, canClick) {
-                if (kind == AudioControlKind.Download) onDownload() else onPlay()
+                when (kind) {
+                    AudioControlKind.Download -> onDownload()
+                    AudioControlKind.Downloading -> onCancel?.invoke()
+                    else -> onPlay()
+                }
             }
             .audioControlProgressRing(isSpinning, isPlaying, rawProgress, effectiveTint)
-            .audioControlSemantics(kind, isPlaying, isSpinning, rawProgress, words),
+            .audioControlSemantics(kind, isPlaying, isSpinning, isCancellable, rawProgress, words),
         contentAlignment = Alignment.Center,
     ) {
         AudioControlDiscContent(kind, isPlaying, effectiveTint, size) { baseIntensity * playingBreath() }
@@ -161,11 +180,14 @@ private fun Modifier.audioControlSemantics(
     kind: AudioControlKind,
     isPlaying: Boolean,
     isSpinning: Boolean,
+    isCancellable: Boolean,
     rawProgress: Float?,
     words: AudioControlWords,
 ): Modifier = semantics(mergeDescendants = true) {
-    contentDescription = when (kind) {
-        AudioControlKind.Download, AudioControlKind.Downloading -> words.download
+    contentDescription = when {
+        // What the disc does next, which for a running download is stopping it.
+        isCancellable -> words.cancel
+        kind == AudioControlKind.Download || kind == AudioControlKind.Downloading -> words.download
         else -> if (isPlaying) words.pause else words.play
     }
     if (isSpinning) {

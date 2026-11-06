@@ -74,6 +74,7 @@
     <string name="chat_media_download">Download</string>
     <string name="chat_media_download_again">Download failed. Try again</string>
     <string name="chat_media_downloading">Downloading</string>
+    <string name="chat_media_cancel_download">Cancel download</string>
     <string name="chat_document_open">Open document</string>
     <string name="chat_link_open_action">Open link</string>
     <string name="chat_link_open_domain">Open link on %1$s</string>
