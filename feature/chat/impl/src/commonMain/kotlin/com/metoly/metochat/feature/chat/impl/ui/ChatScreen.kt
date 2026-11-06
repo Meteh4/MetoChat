@@ -212,7 +212,7 @@ internal class ChatNavigation(
     val onPickLocation: () -> Unit,
     val onOpenStarred: () -> Unit,
     val onOpenSearch: () -> Unit = {},
-    /** Open the sticker library as its own navigation destination. */
+    /** Open the sticker library in a bottom sheet over this chat. */
     val onOpenStickerPicker: (packId: String?, stickerSaved: Boolean) -> Unit = { _, _ -> },
     /** The contact info of the peer of a direct chat (ADR 0029). */
     val onOpenContact: (userId: String) -> Unit,

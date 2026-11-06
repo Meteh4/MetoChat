@@ -2,7 +2,6 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.sticker.picker
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +44,7 @@ import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Full-screen sticker library. The chat is a separate, non-interactive navigation entry below. */
+/** Sticker library in a modal sheet over the chat; creating a sticker still opens the editor screen. */
 @Composable
 internal fun StickerPickerScreen(
     packs: ImmutableList<StickerPackUi>,
@@ -75,7 +73,7 @@ internal fun StickerPickerScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(Modifier.fillMaxSize()) {
         PickerBody(
             packs = packs,
             recents = recents,

@@ -2,14 +2,10 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.sticker.picker
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +45,9 @@ import org.jetbrains.compose.resources.getString
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
-/** A full-screen destination; the owning chat is not composed as an interactive overlay. */
+/** The sticker library is a sheet over the still-composed chat; the photo editor stays a screen. */
+private const val PICKER_SHEET_HEIGHT = 0.92f
+
 @Composable
 internal fun StickerPickerDestination(
     conversationId: String,
@@ -106,10 +104,7 @@ internal fun StickerPickerDestination(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+        modifier = Modifier.fillMaxWidth().fillMaxHeight(PICKER_SHEET_HEIGHT),
         contentAlignment = Alignment.Center,
     ) {
         if (state.loaded) {

@@ -43,7 +43,7 @@ public data class LocationViewerRoute(val latitude: Double, val longitude: Doubl
 @Serializable
 public data class ChatSearchRoute(val conversationId: String) : NavKey
 
-/** The full-screen sticker library belonging to one conversation. */
+/** The sticker-library bottom sheet belonging to one conversation. */
 @Serializable
 public data class StickerPickerRoute(
     val conversationId: String,

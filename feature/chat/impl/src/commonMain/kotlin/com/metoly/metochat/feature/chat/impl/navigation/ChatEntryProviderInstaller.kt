@@ -128,7 +128,7 @@ internal class ChatEntryProviderInstaller(
                 },
             )
         }
-        entry<StickerPickerRoute> { route ->
+        entry<StickerPickerRoute>(metadata = SceneMetadata.bottomSheet()) { route ->
             StickerPickerDestination(
                 conversationId = route.conversationId,
                 initialPackId = route.initialPackId,
