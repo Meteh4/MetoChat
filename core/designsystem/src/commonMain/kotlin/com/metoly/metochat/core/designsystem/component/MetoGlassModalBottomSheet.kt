@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.keyboard.metoKeyboardDismissOnTapOutside
 import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
@@ -119,7 +120,9 @@ private fun SheetBody(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val contentBackdrop = rememberMetoBackdropState()
-    Box(modifier = Modifier.fillMaxWidth()) {
+    // A tap nobody wanted puts the keyboard away here too: the sheet is a window of its own, so the
+    // shell's root never sees these taps (ADR 0061).
+    Box(modifier = Modifier.fillMaxWidth().metoKeyboardDismissOnTapOutside()) {
         // The content is captured for the toast's glass only while a toast is shown over it.
         Column(modifier = Modifier.fillMaxWidth().metoBackdropSource(contentBackdrop)) {
             Box(

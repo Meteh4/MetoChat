@@ -12,6 +12,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,10 +38,13 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdrop
 import com.metoly.metochat.core.designsystem.decoration.MetoStarBackdrop
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.keyboard.LocalMetoKeyboardDismissal
+import com.metoly.metochat.core.designsystem.keyboard.metoKeyboardDismissOnTapOutside
 import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedTransition
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.LocalNavEntryProvider
 import com.metoly.metochat.core.navigation.Navigator
+import com.metoly.metochat.core.ui.keyboard.hasSystemKeyboardDismissal
 import org.koin.compose.getKoin
 
 /**
@@ -178,27 +183,47 @@ private fun GraphContainer(
     root: RootState,
     content: @Composable (contentAlignment: Alignment) -> Unit,
 ) {
-    when (root) {
-        RootState.Auth -> {
-            val backdropState = rememberMetoBackdropState()
-            Box(modifier = Modifier.fillMaxSize()) {
-                MetoStarBackdrop(state = backdropState)
-                CompositionLocalProvider(LocalMetoBackdropState provides backdropState) {
-                    MetoGlassSheet {
-                        content(Alignment.TopCenter)
+    // The dismissal iOS does not have, provided once for the whole app: a tap that no element
+    // wanted puts the software keyboard away, so every screen answers it without wiring anything of
+    // its own — the forms, the pickers, the sheets the nav host draws as scenes, and (through the
+    // same local, which crosses their window) the bottom sheets (ADR 0061). A field, a button, a
+    // bubble or a drag handle takes its own taps, so only the empty part of the screen answers.
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dismissal: () -> Unit = remember(focusManager, keyboard) {
+        {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    CompositionLocalProvider(
+        LocalMetoKeyboardDismissal provides if (hasSystemKeyboardDismissal) null else dismissal,
+    ) {
+        when (root) {
+            RootState.Auth -> {
+                val backdropState = rememberMetoBackdropState()
+                Box(modifier = Modifier.fillMaxSize().metoKeyboardDismissOnTapOutside()) {
+                    MetoStarBackdrop(state = backdropState)
+                    CompositionLocalProvider(LocalMetoBackdropState provides backdropState) {
+                        MetoGlassSheet {
+                            content(Alignment.TopCenter)
+                        }
                     }
                 }
             }
-        }
-        RootState.Loading, RootState.Main -> {
-            // Captures the whole graph so menus and popups (own windows) can blur what lies under them.
-            val overlayBackdropState = rememberMetoBackdropState()
-            Box(
-                modifier = Modifier.fillMaxSize().metoBackdropSource(overlayBackdropState),
-                propagateMinConstraints = true,
-            ) {
-                CompositionLocalProvider(LocalMetoOverlayBackdropState provides overlayBackdropState) {
-                    content(Alignment.TopStart)
+
+            RootState.Loading, RootState.Main -> {
+                // Captures the whole graph so menus and popups (own windows) can blur what lies under them.
+                val overlayBackdropState = rememberMetoBackdropState()
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .metoBackdropSource(overlayBackdropState)
+                        .metoKeyboardDismissOnTapOutside(),
+                    propagateMinConstraints = true,
+                ) {
+                    CompositionLocalProvider(LocalMetoOverlayBackdropState provides overlayBackdropState) {
+                        content(Alignment.TopStart)
+                    }
                 }
             }
         }
