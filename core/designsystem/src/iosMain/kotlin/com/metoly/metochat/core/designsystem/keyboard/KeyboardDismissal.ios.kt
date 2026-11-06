@@ -3,6 +3,9 @@
 package com.metoly.metochat.core.designsystem.keyboard
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
 
@@ -19,8 +22,9 @@ public actual val dismissesKeyboardOnDrag: Boolean = true
  * with the field's focus and goes with the dismissal — the case the control exists for — and a
  * keyboard the user closed another way costs at most one tap that finds nothing to close.
  */
-private var isKeyboardUp: Boolean = false
+private var isKeyboardUp: Boolean by mutableStateOf(false)
 
+@Composable
 public actual fun isKeyboardOpen(): Boolean = isKeyboardUp
 
 public actual fun noteKeyboardShown() {
@@ -31,13 +35,13 @@ public actual fun noteKeyboardShown() {
 @Composable
 internal actual fun isImeVisible(): Boolean = isKeyboardUp
 
-/** The one dismissal path, so the flag above and the two focus/IME calls never drift apart. */
 /** iOS has no dismissal key and no back button: a field's own control is the only way out. */
 public actual val softwareKeyboardCanDismiss: Boolean = true
 
 /** iOS is touch first: its ways out are the control and the gestures, not a key. */
 public actual val escapesFieldOnEscapeKey: Boolean = false
 
+/** The one dismissal path, so the flag and the two focus/IME calls never drift apart. */
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     isKeyboardUp = false
     focusManager.clearFocus()

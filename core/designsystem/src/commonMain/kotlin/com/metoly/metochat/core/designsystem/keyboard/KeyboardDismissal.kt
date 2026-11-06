@@ -56,13 +56,12 @@ public expect val escapesFieldOnEscapeKey: Boolean
  * value follows the focus a [dismissKeyboardOnDrag] dismissal clears; on Android it is the IME
  * inset; desktop never has one.
  */
+@Composable
 public expect fun isKeyboardOpen(): Boolean
 
 /**
- * The platform's own answer to [isKeyboardOpen], where reading it needs a composition (Android reads
- * a composable-local inset). The drag's nested-scroll callback is not composable, so it goes through
- * this; a control in a composition asks [isKeyboardOpen] directly. The flag-based platforms return
- * their constant.
+ * The platform's own answer to [isKeyboardOpen]. Android reads a composition-local inset; callers
+ * capture the value from composition before using it in non-composable gesture callbacks.
  */
 @Composable
 internal expect fun isImeVisible(): Boolean
@@ -71,7 +70,7 @@ internal expect fun isImeVisible(): Boolean
  * Records, for the platforms that cannot be asked ([isKeyboardOpen]), that the keyboard is up: a
  * field took focus. Call it from the field's `onFocusChanged`.
  */
-public expect fun noteKeyboardShown()
+public expect fun noteKeyboardShown(): Unit
 
 /**
  * A field that is above no scrollable content has no drag to dismiss it with, so it says when its
@@ -99,11 +98,13 @@ public fun noteKeyboardFocus(isFocused: Boolean) {
 @Composable
 public fun rememberTapToDismissKeyboard(onTap: () -> Unit): () -> Unit {
     val dismiss = dismisser()
+    // Callbacks are not composable; read the latest visibility sampled in composition.
+    val keyboardIsOpen = rememberUpdatedState(isKeyboardOpen())
     // The latest handler: the viewer's tap changes with the chrome, the editor's is a constant.
     val current = rememberUpdatedState(onTap)
     return remember(dismiss) {
         {
-            if (softwareKeyboardCanDismiss && isKeyboardOpen()) dismiss() else current.value()
+            if (softwareKeyboardCanDismiss && keyboardIsOpen.value) dismiss() else current.value()
         }
     }
 }
@@ -184,8 +185,9 @@ public val LocalKeyboardTapToDismiss: ProvidableCompositionLocal<Boolean> =
 public fun Modifier.tapToDismissKeyboardOn(): Modifier {
     if (!softwareKeyboardCanDismiss) return this
     val dismiss = dismisser()
+    val keyboardIsOpen = rememberUpdatedState(isKeyboardOpen())
     return pointerInput(dismiss) {
-        detectTapGestures { if (isKeyboardOpen()) dismiss() }
+        detectTapGestures { if (keyboardIsOpen.value) dismiss() }
     }
 }
 
