@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Color
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.keyboard.dismissesKeyboardOnDrag
 import com.metoly.metochat.core.designsystem.keyboard.isKeyboardOpen
-import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardShown
 import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.designsystem_hide_keyboard
@@ -67,14 +66,4 @@ public fun MetoHideKeyboardButton(
             )
         }
     }
-}
-
-/**
- * A field that is above no scrollable content has no drag to dismiss it with, so it says when its
- * keyboard came up: [isKeyboardOpen] on iOS knows it no other way, and both the button above and the
- * tap-to-dismiss ([rememberTapToDismissKeyboard]) read it. Wire it to the field's `onFocusChanged`:
- * `Modifier.onFocusChanged { noteKeyboardFocus(it.isFocused) }`.
- */
-public fun noteKeyboardFocus(isFocused: Boolean) {
-    if (isFocused) noteKeyboardShown()
 }

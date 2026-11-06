@@ -14,7 +14,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoTextField
-import com.metoly.metochat.core.designsystem.component.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.domain.validation.OtpCodeValidator
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
+import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 private const val DEFAULT_MAX_LINES = 6

@@ -56,6 +56,16 @@ internal expect fun isImeVisible(): Boolean
 public expect fun noteKeyboardShown()
 
 /**
+ * A field that is above no scrollable content has no drag to dismiss it with, so it says when its
+ * keyboard came up: [isKeyboardOpen] on iOS knows it no other way, and both the button above and the
+ * tap-to-dismiss ([rememberTapToDismissKeyboard]) read it. Wire it to the field's `onFocusChanged`:
+ * `Modifier.onFocusChanged { noteKeyboardFocus(it.isFocused) }`.
+ */
+public fun noteKeyboardFocus(isFocused: Boolean) {
+    if (isFocused) noteKeyboardShown()
+}
+
+/**
  * Wraps a tap handler so that a tap puts the keyboard away whenever it is up, and otherwise does
  * exactly what the handler did before ([onTap]).
  *
