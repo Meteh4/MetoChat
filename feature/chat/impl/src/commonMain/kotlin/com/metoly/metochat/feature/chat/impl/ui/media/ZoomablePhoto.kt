@@ -5,8 +5,10 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -22,9 +25,11 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_photo_error
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
@@ -56,6 +61,7 @@ internal fun ZoomablePhoto(
     var photoSize by remember(photo.source) {
         mutableStateOf(if (photo.width != null && photo.height != null) Size(photo.width.toFloat(), photo.height.toFloat()) else null)
     }
+    var loadFailed by remember(photo.source) { mutableStateOf(false) }
     val zoomState = rememberMediaZoom(photoSize, quarterTurns)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
@@ -76,7 +82,12 @@ internal fun ZoomablePhoto(
             model = request,
             contentDescription = stringResource(Res.string.chat_media_photo),
             contentScale = ContentScale.Fit,
-            onSuccess = { success -> if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() } },
+            onLoading = { loadFailed = false },
+            onError = { loadFailed = true },
+            onSuccess = { success ->
+                loadFailed = false
+                if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+            },
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
@@ -91,6 +102,14 @@ internal fun ZoomablePhoto(
                     scaleY = scale
                 },
         )
+        if (loadFailed) {
+            Text(
+                text = stringResource(Res.string.media_viewer_photo_error),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
+            )
+        }
     }
 }
 

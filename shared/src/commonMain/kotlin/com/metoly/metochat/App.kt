@@ -42,6 +42,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
@@ -71,7 +72,8 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun App() {
     val mediaRepository = koinInject<MediaRepository>()
-    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
+    val mediaFiles = koinInject<MediaFileRepository>()
+    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository, mediaFiles) }
     val appViewModel = koinViewModel<AppViewModel>()
     val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
     val systemDark = rememberDeviceSystemDarkTheme()
