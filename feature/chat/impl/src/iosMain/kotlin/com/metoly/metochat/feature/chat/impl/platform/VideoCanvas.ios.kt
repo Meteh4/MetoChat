@@ -129,9 +129,9 @@ private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentS
 }
 
 /**
- * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled once
- * per display tick and copied into a double-buffered Skia bitmap (one buffer is always safe for
- * Compose to draw while the other fills). A pull happens while the video plays, before the first
+ * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled at
+ * most once per 1/60 s (see [MIN_FRAME_PULL_NANOS]) and copied into a double-buffered Skia bitmap
+ * (one buffer is always safe for Compose to draw while the other fills). A pull happens while the video plays, before the first
  * frame, and whenever the item time moves (a seek while paused); a steady pause pulls nothing.
  * `hasNewPixelBufferForItemTime` is deliberately not consulted — it is documented to return
  * `false` forever in some setups (Apple Radar-era bug reports), and `copyPixelBufferForItemTime`
@@ -147,10 +147,14 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
         val buffers = FrameBitmaps()
         var attached: AVPlayerItem? = null
         var lastSeconds = Double.NaN
+        // When the last frame was pulled, in frame time: a pull copies a whole frame, so the pump
+        // keeps to the rate a 60 fps video needs even on a 120 Hz ProMotion display.
+        var lastPullNanos = Long.MIN_VALUE
         var misses = 0
         try {
             while (isActive) {
-                withFrameNanos { }
+                val nanos = withFrameNanos { it }
+                if (lastPullNanos != Long.MIN_VALUE && nanos - lastPullNanos < MIN_FRAME_PULL_NANOS) continue
                 try {
                     val item = player.currentItem
                     if (item == null) continue
@@ -168,6 +172,7 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
                     val needFrame = playerState.isPlaying || frame.value == null || seconds != lastSeconds
                     lastSeconds = seconds
                     if (!needFrame) continue
+                    lastPullNanos = nanos
                     val buffer = output.copyPixelBufferForItemTime(time, null)
                     if (buffer == null) {
                         misses++
@@ -200,6 +205,13 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
     return frame
 }
 
+/**
+ * The least time between two frame pulls: one frame per 1/60 s. Each pull copies the frame — about
+ * 8 MB for 1080p — and a ProMotion display would otherwise ask for twice that work every frame,
+ * half of which the screen never shows.
+ */
+private const val MIN_FRAME_PULL_NANOS = 1_000_000_000L / 61L
+
 /** Frames arrive as BGRA pixels — the same layout the desktop surfaces copy into Skia bitmaps. */
 private fun pixelBufferAttributes(): Map<Any?, *> = mapOf(
     kCVPixelBufferPixelFormatTypeKey to kCVPixelFormatType_32BGRA.toInt(),
@@ -218,6 +230,9 @@ private class FrameBitmaps {
     private var width = 0
     private var height = 0
 
+    /** Bitmaps replaced by a new size, freed once a frame has been drawn since (see [copyFrom]). */
+    private val replaced = ArrayList<Bitmap>(2)
+
     private var transferSession: CPointer<ByteVar>? = null
     private var scratch: CVPixelBufferRef? = null
     private var scratchWidth = 0
@@ -225,6 +240,12 @@ private class FrameBitmaps {
 
     /** Copies [buffer]'s rows — converted to BGRA first if needed — and returns the bitmap. */
     fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
+        // A replaced bitmap may still be inside the frame Compose drew last: it is freed here, a
+        // frame later, rather than the moment the new size is allocated.
+        if (replaced.isNotEmpty()) {
+            replaced.forEach { it.close() }
+            replaced.clear()
+        }
         val width = CVPixelBufferGetWidth(buffer).toInt()
         val height = CVPixelBufferGetHeight(buffer).toInt()
         if (width <= 0 || height <= 0) return null
@@ -244,6 +265,7 @@ private class FrameBitmaps {
                 this.width = width
                 this.height = height
                 repeat(2) { i ->
+                    bitmaps[i]?.let { replaced += it }
                     val bitmap = Bitmap().apply {
                         allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
                     }
@@ -317,6 +339,12 @@ private class FrameBitmaps {
     }
 
     fun close() {
+        // The bitmaps in use are left to the collector: the frame Compose drew last may still be
+        // reading the one the state points at.
+        if (replaced.isNotEmpty()) {
+            replaced.forEach { it.close() }
+            replaced.clear()
+        }
         scratch?.let { CFRelease(it.reinterpret()) }
         scratch = null
         transferSession?.let {

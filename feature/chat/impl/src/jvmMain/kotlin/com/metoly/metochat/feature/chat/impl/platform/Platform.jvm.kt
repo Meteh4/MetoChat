@@ -35,3 +35,9 @@ internal actual val sendsOnEnterKey: Boolean = true
 internal actual suspend fun shareFile(path: String) {
     throw UnsupportedOperationException("Desktop has no share sheet")
 }
+
+@Suppress("unused") // Desktop has no audio session to configure.
+internal actual fun startVideoSound(onInterruption: () -> Unit): Unit = Unit
+
+@Suppress("unused") // Desktop has no audio session to give back.
+internal actual fun stopVideoSound(): Unit = Unit

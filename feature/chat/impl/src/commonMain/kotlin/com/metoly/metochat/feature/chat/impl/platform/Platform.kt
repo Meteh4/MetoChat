@@ -52,3 +52,16 @@ internal expect val sendsOnEnterKey: Boolean
  * the sheet cannot be shown.
  */
 internal expect suspend fun shareFile(path: String)
+
+/**
+ * Starts the platform's audio setup for a video that is playing: on iOS the audio session moves to
+ * a playback category, so the sound is not silenced by the Ring/Silent switch and an incoming call
+ * pauses the video instead of talking over it ([onInterruption]).
+ *
+ * ExoPlayer takes audio focus by itself on Android and the desktop player has no session to
+ * configure, so there this is a no-op.
+ */
+internal expect fun startVideoSound(onInterruption: () -> Unit)
+
+/** Gives the audio session back, so other apps' music may resume (iOS). */
+internal expect fun stopVideoSound()

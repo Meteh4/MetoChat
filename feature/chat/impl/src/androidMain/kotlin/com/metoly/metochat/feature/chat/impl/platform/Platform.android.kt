@@ -37,3 +37,9 @@ internal actual val sendsOnEnterKey: Boolean = false
 internal actual suspend fun shareFile(path: String) {
     FileKit.shareFile(PlatformFile(path))
 }
+
+@Suppress("unused") // ExoPlayer takes audio focus by itself.
+internal actual fun startVideoSound(onInterruption: () -> Unit): Unit = Unit
+
+@Suppress("unused") // Nothing to give back: ExoPlayer owns the audio focus.
+internal actual fun stopVideoSound(): Unit = Unit
