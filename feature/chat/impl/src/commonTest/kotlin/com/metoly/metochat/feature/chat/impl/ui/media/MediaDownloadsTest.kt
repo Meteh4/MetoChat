@@ -49,19 +49,38 @@ class MediaDownloadsTest {
         assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
     }
 
+    /**
+     * The moment the user taps Download: nothing has arrived, so there is no fraction to draw. The
+     * ring must keep turning — a zero-degree arc is the empty track, which is the "the button did
+     * not react" the user reported (ADR 0065).
+     */
     @Test
-    fun aRingOnlyMovesWhenItIsWorthRedrawing() {
+    fun aRingTurnsUntilItHasAFractionToDraw() {
         val downloads = MediaDownloads()
         downloads.begin(PATH)
 
         downloads.progress(PATH, 0f)
-        assertEquals(MediaDownloadUi.Downloading(0f), downloads.stateOf(Remote))
+        assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
+        assertTrue(downloads.isBusy(PATH))
 
-        downloads.progress(PATH, 0.004f) // Less than a hundredth of the file: the ring would not move.
-        assertEquals(MediaDownloadUi.Downloading(0f), downloads.stateOf(Remote))
+        downloads.progress(PATH, 0.004f) // Less than a hundredth of the file: an arc nobody can see.
+        assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
 
+        downloads.progress(PATH, 0.02f) // The first fraction worth drawing takes over from the turning.
+        assertEquals(MediaDownloadUi.Downloading(0.02f), downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun aRingOnlyMovesWhenItIsWorthRedrawing() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
         downloads.progress(PATH, 0.5f)
+
+        downloads.progress(PATH, 0.504f) // Under a hundredth: no redraw.
         assertEquals(MediaDownloadUi.Downloading(0.5f), downloads.stateOf(Remote))
+
+        downloads.progress(PATH, 0.51f)
+        assertEquals(MediaDownloadUi.Downloading(0.51f), downloads.stateOf(Remote))
 
         downloads.progress(PATH, 1f) // The last tick always lands.
         assertEquals(MediaDownloadUi.Downloading(1f), downloads.stateOf(Remote))

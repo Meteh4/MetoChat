@@ -102,18 +102,30 @@ internal class MediaDownloads {
     }
 
     /**
-     * How much of [key] arrived. A download reports every buffer it writes, so a tick too small to
-     * move the ring is dropped here rather than written a thousand times for nothing (R-PERF-9);
-     * the tick that finishes it always lands. A late report cannot undo a download that already
-     * finished, and one for a file nobody is fetching is ignored.
+     * How much of [key] arrived.
+     *
+     * A download that has not received a byte yet reports `0f` (and an unknown size reports
+     * `null`): both are *no fraction*, and the ring keeps turning instead of becoming an arc of
+     * zero degrees — which is the empty track, and reads as a button that never reacted. That is
+     * why the first fraction has to be worth drawing, not merely non-zero (ADR 0065).
+     *
+     * A download reports every buffer it writes, so a tick too small to move the ring is dropped
+     * here rather than written a thousand times for nothing (R-PERF-9); the tick that finishes it
+     * always lands. A late report cannot undo a download that already finished, and one for a file
+     * nobody is fetching is ignored.
      */
     fun progress(key: String, fraction: Float?) {
         val current = states[key] as? MediaDownloadUi.Downloading ?: return
+        val arrived = fraction?.coerceIn(0f, 1f) ?: return
         val previous = current.progress
-        // The first fraction a ring gets and the last one always land; those between have to be
-        // worth a redraw.
-        val movesTheRing = previous == null || fraction == null || fraction >= 1f || fraction - previous >= PROGRESS_STEP
-        if (movesTheRing) states[key] = MediaDownloadUi.Downloading(fraction)
+        val movesTheRing = when {
+            arrived >= 1f -> true
+            // Still turning: nothing to interpolate from yet, so only a fraction that draws a
+            // visible arc starts the determinate one.
+            previous == null -> arrived >= PROGRESS_STEP
+            else -> arrived - previous >= PROGRESS_STEP
+        }
+        if (movesTheRing) states[key] = MediaDownloadUi.Downloading(arrived)
     }
 
     fun complete(key: String, localPath: String) {
