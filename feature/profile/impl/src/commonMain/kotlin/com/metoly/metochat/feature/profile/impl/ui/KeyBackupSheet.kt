@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.MetoPasswordField
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
@@ -132,6 +133,8 @@ internal fun KeyBackupSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the two password fields puts the keyboard away.
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
         )
     }
