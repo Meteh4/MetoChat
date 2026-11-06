@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import co.touchlab.kermit.Logger
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.math.min
@@ -32,8 +33,16 @@ public class MetoBackdropState internal constructor() {
     internal val hazeState: HazeState = HazeState()
 }
 
+private val glassLog = Logger.withTag("Glass")
+
 @Composable
-public fun rememberMetoBackdropState(): MetoBackdropState = remember { MetoBackdropState() }
+public fun rememberMetoBackdropState(): MetoBackdropState {
+    val state = remember { MetoBackdropState() }
+    // Which state this is, so a device log can match a glass surface to the state it was given:
+    // the shell's overlay capture and a screen's own capture are different instances.
+    remember(state) { glassLog.d { "Backdrop state ${state.hashCode()} in use" } }
+    return state
+}
 
 /**
  * Captures everything this element draws as the blur source of [state], so glass surfaces drawn

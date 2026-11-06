@@ -142,7 +142,7 @@ internal fun glassFill(
     !isGlassRenderingSupported -> {
         val input = remember(backdrop, sourceSelection, ownLayer) {
             glassLog.d {
-                "Glass frosted: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)}"
+                "Glass frosted: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)} state=${backdrop.hashCode()}"
             }
             HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
@@ -158,7 +158,7 @@ internal fun glassFill(
     else -> {
         val input = remember(backdrop, sourceSelection, ownLayer) {
             glassLog.d {
-                "Glass liquid: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)}"
+                "Glass liquid: ownLayer=$ownLayer selection=${glassSelection(sourceSelection, ownLayer)} state=${backdrop.hashCode()}"
             }
             HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
