@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -89,12 +90,12 @@ internal fun VideoPage(
     val playback = rememberVideoPlayback(player)
     SideEffect { playback.window = window }
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
-    var hasFrame by remember(player) { mutableStateOf(false) }
-    var frameSize by remember(player) { mutableStateOf<Size?>(null) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     var localRetry by remember(player) { mutableStateOf(0L) }
+    val frameKey = VideoFrameSessionKey(video.playableUri, video.playbackRevision, localRetry)
+    val frameSession = remember(player, frameKey) { VideoFrameSession() }
     // The video's own size: its box for the zoom bounds, and the size the rotation fits.
-    val contentSize = frameSize ?: videoZoomContentSize(player)
+    val contentSize = frameSession.size ?: videoZoomContentSize(player)
     val zoomState = rememberMediaZoom(contentSize, quarterTurns, contentAlreadyFitted = true)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
@@ -149,23 +150,24 @@ internal fun VideoPage(
             ) {
                 // Only one poster: once a frame is available it must not show through the
                 // letterbox around the video. A seek keeps the last frame rather than flashing it.
-                VideoCanvas(
-                    playerState = player,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                    onFrameState = { ready, size -> hasFrame = ready; frameSize = size },
-                )
-                if (!hasFrame) VideoPoster(video)
+                key(player, frameKey) {
+                    VideoCanvas(
+                        playerState = player,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                        onFrameState = frameSession::report,
+                    )
+                }
+                if (!frameSession.hasFrame) VideoPoster(video)
             }
         }
-        VideoStatus(video, player, hasFrame, onRetry = {
+        VideoStatus(video, player, frameSession.hasFrame, onRetry = {
             if (video.isUnavailable) {
                 currentOnNeedPlayableUri()
             } else {
                 playback.pause()
                 player.clearError()
-                hasFrame = false
-                frameSize = null
+                frameSession.reset()
                 if (onRetryPlayback != null) onRetryPlayback() else localRetry++
             }
         })

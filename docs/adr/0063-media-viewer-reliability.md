@@ -48,7 +48,9 @@ playback after the app had paused.
   and reopens the player even when the returned URL is unchanged. The trim editor reopens its local
   URI directly. For an unsealed remote stream the retry bypasses and invalidates the signed-URL
   cache, serializing per-path sign requests so an older request cannot overwrite the refresh. Local
-  and decrypted copies remain preferred. Native audio errors and start timeouts are also surfaced in
+  and decrypted copies remain preferred. Each source/reopen has its own video surface and frame
+  readiness session, including same-URL retries; late callbacks cannot mark a replacement ready.
+  Native audio errors and start timeouts are also surfaced in
   the viewer, where retry resolves again and the user then presses play. Player error messages are
   not logged because they can contain signed URLs. Unsupported codecs may continue to fail.
   ComposeMediaPlayer 0.11.4 also logs the full opened URI at debug level on iOS if its global
