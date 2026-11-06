@@ -196,6 +196,7 @@ private fun AudioTransport(
             MetoSecondaryButton(
                 text = stringResource(Res.string.chat_message_retry),
                 onClick = onRetry,
+                loading = isPreparing,
                 modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
             )
         } else {

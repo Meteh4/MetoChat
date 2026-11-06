@@ -458,6 +458,33 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun audioRetryCarriesItsGenerationAcrossASourceReplacement() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(songMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        advanceUntilIdle()
+        val original = viewModel.page("song:0").content as MediaContentUi.Audio
+        val gate = CompletableDeferred<Unit>()
+        media.playbackGate = gate
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0", force = true))
+        advanceUntilIdle()
+
+        val updatedSong = songMessage.copy(
+            content = MessageContent.AudioFile(song.copy(source = MediaSource.Remote("new-song.mp3")), caption = "Listen"),
+        )
+        messages.timeline.emit(timeline(updatedSong))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val recovered = viewModel.page("song:0").content as MediaContentUi.Audio
+        assertEquals(original.playableUri, recovered.playableUri)
+        assertTrue(recovered.playbackRevision > original.playbackRevision)
+        assertEquals(listOf("c/jane/song.mp3", "c/jane/song.mp3", "new-song.mp3"), media.playbackRequests)
+        assertEquals(listOf(false, true, false), media.playbackRefreshRequests)
+    }
+
+    @Test
     fun aFailedSoundUrlCanBeExplicitlyRetried() = runTest(dispatcher) {
         media.playbackResult = AppResult.Failure(MediaError.Network)
         val (viewModel, _) = createViewModel(clientId = "song")

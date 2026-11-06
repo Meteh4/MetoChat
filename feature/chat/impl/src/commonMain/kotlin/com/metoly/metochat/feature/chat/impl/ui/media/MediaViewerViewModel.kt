@@ -114,6 +114,8 @@ internal class MediaViewerViewModel(
     private var olderJob: Job? = null
     private var mediaObserver: Job? = null
     private val resolving = mutableSetOf<String>()
+    // A retry's generation survives source replacement while its request is in flight.
+    private var playbackRevision = 0L
     private var olderFailed = false
     private var fruitlessLoads = 0
 
@@ -329,7 +331,8 @@ internal class MediaViewerViewModel(
         val item = item(key) ?: return
         val cached = playbacks.value[key]
         if (item.file is MediaFile.Photo || (!force && cached?.let { it.source == item.source && it.uri != null } == true) || !resolving.add(key)) return
-        val revision = (cached?.takeIf { it.source == item.source }?.revision ?: 0L) + if (force) 1L else 0L
+        if (force) playbackRevision++
+        val revision = playbackRevision
         // Clear an earlier failure while this explicit retry is in flight.
         playbacks.update { it - key }
         viewModelScope.launch {
@@ -526,6 +529,7 @@ internal class MediaViewerViewModel(
                 waveform = file.audio.waveform.toImmutableList(),
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                playbackRevision = playback?.revision ?: 0,
             )
             is MediaFile.Audio -> MediaContentUi.Audio(
                 isVoice = false,
@@ -535,6 +539,7 @@ internal class MediaViewerViewModel(
                 waveform = persistentListOf(),
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                playbackRevision = playback?.revision ?: 0,
             )
         }
     }

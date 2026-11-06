@@ -51,7 +51,9 @@ playback after the app had paused.
   and decrypted copies remain preferred. Each source/reopen has its own video surface and frame
   readiness session, including same-URL retries; late callbacks cannot mark a replacement ready.
   Native audio errors and start timeouts are also surfaced in
-  the viewer, where retry resolves again and the user then presses play. Player error messages are
+  the viewer, where retry resolves again and the user then presses play. During a player retry the
+  audio controls wait for a newly resolved generation (or a failure) so the old URL cannot be played
+  again while signing is in flight; the generation also survives a source replacement. Player error messages are
   not logged because they can contain signed URLs. Unsupported codecs may continue to fail.
   ComposeMediaPlayer 0.11.4 also logs the full opened URI at debug level on iOS if its global
   internal logging is enabled; that upstream logging is disabled by default and must stay disabled

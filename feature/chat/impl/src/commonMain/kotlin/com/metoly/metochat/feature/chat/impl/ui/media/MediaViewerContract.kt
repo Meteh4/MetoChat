@@ -79,7 +79,7 @@ internal sealed interface MediaContentUi {
      * @property thumbnail shown until the first frame is ready.
      * @property playableUri `null` while the streaming URL is fetched.
      * @property isUnavailable the URL could not be fetched.
-     * @property playbackRevision changes on an explicit player retry, even if the URL is unchanged.
+     * @property playbackRevision changes after an explicit player retry, even if the URL is unchanged.
      */
     @Serializable
     data class Video(
@@ -98,6 +98,7 @@ internal sealed interface MediaContentUi {
      * @property waveform loudness bars of a voice message (0..100), empty otherwise.
      * @property playableUri `null` while the streaming URL is fetched.
      * @property isUnavailable the URL could not be fetched.
+     * @property playbackRevision identifies the retry generation of the resolved URL.
      */
     @Serializable
     data class Audio(
@@ -108,6 +109,7 @@ internal sealed interface MediaContentUi {
         val waveform: ImmutableList<Int>,
         val playableUri: String? = null,
         val isUnavailable: Boolean = false,
+        val playbackRevision: Long = 0,
     ) : MediaContentUi
 }
 
