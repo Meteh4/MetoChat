@@ -1,0 +1,149 @@
+<!--suppress SpellCheckingInspection -->
+# ADR 0066: The media viewer, platform by platform
+
+- **Status:** Accepted; device validation pending (iOS checklist at the end)
+- **Date:** 2026-11-06
+- **Scope:** The full-screen media viewer (`ui/media`) and the two platform seams it grew: the
+  system chrome (`SystemBarsEffect`), the audio session of a playing video, the screen waking, and
+  the image loader's memory budget. No data, network or storage model changes.
+
+## Context
+
+The viewer was reviewed end to end, iOS first, and the review found one class of problem over and
+over: **the viewer is a Compose surface that behaves as if every platform's chrome were Android's**.
+The photo and video surfaces themselves (Telephoto zoom bounds, the iOS frame pump that draws
+`AVPlayer` frames into the composition so glass can blur them, the safe-area fit of ADR 0062, the
+device-copy resolution of ADR 0063) held up. What did not was everything the *system* owns:
+
+1. the status bar and the home indicator had no idea the screen is black,
+2. no gesture leaves the viewer the way iOS users expect,
+3. a video's sound obeyed the Ring/Silent switch, and a call talked over it instead of pausing it,
+4. the iOS frame pump copied a full frame on every display tick of a 120 Hz ProMotion display,
+5. the screen locked halfway through a video,
+6. a page whose URL fetch failed **never asked again** — one offline moment made a video
+   permanently unplayable for as long as the viewer was open,
+7. a photo page had nothing to show until its 2048 px decode finished, although the chat bubble had
+   already decoded the same file.
+
+## Decision
+
+### 1. The system chrome is told which surface is on screen — on iOS too
+
+`SystemBarsEffect` was `Unit` on iOS while Android implemented it with a per-window
+`WindowBarStack`. The viewer is **always dark** (`MetoChatTheme(darkTheme = true)`), so on an iPhone
+in light mode it showed **black status bar glyphs and a black home indicator on a black canvas**.
+
+iOS now keeps the same stack (one app-wide, because a scene has one window that the app styles):
+`SideEffect` registers the composed surface's resolved `darkTheme`, `DisposableEffect` removes it,
+and the top of the stack — else the user's theme preference, as `PlatformThemeOverrideEffect`
+shows it during a theme transition — decides `overrideUserInterfaceStyle` on every window and root
+view controller. The nesting rule is the Android one: a dark viewer over a light chat lifts the
+chrome, and closing it puts the chrome back.
+
+*Why not `preferredStatusBarStyle`*: it needs a custom root `UIViewController` wrapper under
+`MainViewController`, and it cannot style the home indicator. *Why not only the theme preference*:
+the preference says what the app looks like, not what the **surface on top** looks like.
+
+### 2. A drag down closes the viewer
+
+The viewer had no way out but its back button, and iOS has no edge-swipe back for a pager screen
+(horizontal drags belong to the pager, and a left-edge gesture would fight the zoom). A vertical
+drag moves the page with the finger — translated, shrunk to 88 % and faded to 60 % at 96 dp —
+and releasing past 96 dp, or with a 1200 dp/s flick, closes it. Nothing else changes: a drag the
+zoom (a zoomed photo panning) or the pager consumed never reaches it, because the gesture is the
+parent's and Compose delivers a drag to the innermost consumer first; a drag that **starts** inside
+the reply field is ignored outright.
+
+### 3. A playing video owns the session and the screen
+
+`startVideoSound` / `stopVideoSound` (expect/actual) put iOS's audio session into its playback
+category while a video plays: the sound is heard with the Ring/Silent switch on (a video player's
+behaviour, unlike a voice message's), and an `AVAudioSessionInterruptionNotification` pauses the
+video instead of the system mixing with it. The session is deactivated when the video pauses, so
+music the video interrupted resumes. Android and the desktop do nothing: ExoPlayer takes audio
+focus itself.
+
+`KeepScreenOnEffect` (a new `core:ui` seam) holds `keepScreenOn` on Android and
+`idleTimerDisabled` on iOS while the video plays — a photo or a paused video does not keep the
+screen awake.
+
+### 4. A page that could not fetch its URL asks again
+
+`ResolvePlayback` used to return early for any key already in `playbacks`, and a failure was
+stored as `ResolvedPlayback(uri = null)`, so a page that failed once stayed "This video can't be
+played" until the viewer was closed. Now:
+
+- a **failure is not terminal**: the page carries `MediaPlaybackFailure` (network, missing object,
+  anything else), says which, and is **tappable** — "Tap to try again" — which asks again;
+- the network **coming back** drops every failed entry, so the pages retry by themselves;
+- a URL that **resolved** is still fetched once per key, and only one request per key is ever in
+  flight (`resolving`), because dropping the entry re-triggers the page's own request effect.
+
+### 5. A photo page starts from what the chat already decoded
+
+Bubble tiles decode at the size they draw (ADR 0064); the viewer decodes at 2048. Two different
+memory-cache keys, so the page opened on a photo the user was *looking at* still waited for a full
+decode. A page now draws a **stand-in decode at half the size it is drawn** (`Scale.FIT`) under the
+sharp copy and lets the sharp one crossfade in over it (the reveal of ADR 0063 unchanged). With no
+size yet there is no stand-in: an unsized request would decode the file whole, the very cost this
+avoids.
+
+### 6. Two smaller platform truths
+
+- **The frame pump keeps to 60 pulls a second.** `CADisableMinimumFrameDurationOnPhone` is on in
+  `Info.plist`, so the pump ran up to 120 times a second, each pull copying a whole BGRA frame
+  (about 8 MB at 1080p) on the main thread. Frames are now pulled at most once per 1/60 s; a seek
+  while paused still pulls, because the item time moved.
+- **The image loader's memory budget is per platform.** Coil's `maxSizePercent` measures the
+  process heap on Android but the **device's** physical memory on iOS, where a quarter of 6 GB is
+  1.5 GB of bitmaps — a budget the system kills an app for crossing. iOS uses 2 % (about 120 MB on
+  a 6 GB phone, 60 MB on a 3 GB one); Android and the desktop keep 25 % of the heap.
+
+## Alternatives considered
+
+- **A custom root view controller for the status bar** — rejected in §1: more UIKit to own, and no
+  home indicator.
+- **Edge-swipe back on iOS** — rejected: the pager owns horizontal drags at 1× zoom and Telephoto
+  owns them when zoomed; a left-edge gesture would be a third claimant to the same finger.
+- **Keeping the ambient category for video sound** — rejected: a video plays its sound the way
+  YouTube or Telegram do; a *voice message* keeps respecting the switch.
+- **Closing replaced frame bitmaps immediately on a size change** — rejected: the frame Compose
+  drew last may still read the old bitmap, so they are freed one copy later.
+- **Asking for BGRA frames through an `NSDictionary`** (the documented reason the pump converts
+  every frame through `VTPixelTransferSession`) — deferred, not rejected: it removes a per-frame
+  pass, but it needs a measurement on a device before it is called a win.
+- **Not retrying failed playback URLs automatically** — rejected: the fetch is cheap and a page
+  must not stay dead because one attempt met no network.
+
+## Tests
+
+`feature/chat/impl/src/commonTest/.../ui/media/MediaViewerViewModelTest.kt`:
+
+- `aFailedPlaybackIsAskedAgainAndPlaysOnceItsUrlArrives` — a network failure is carried into the
+  page as `MediaPlaybackFailure.Network`, and the second request's URL reaches the page.
+- `pagesThatFailedOfflineAskAgainWhenTheNetworkReturns` — the connectivity coming back drops the
+  failed entry, and the page resolves again.
+- `aVideoWithoutUrlIsUnavailable` — now also asserts the failure kind.
+
+## Device checklist (iOS)
+
+1. Light mode, open a photo: the clock and battery are **white**, the home indicator is visible.
+   Close the viewer: the chat's chrome is light again.
+2. Drag a photo down and release: it follows the finger and closes past ~96 dp; a flick closes it
+   from further; a drag starting in the reply field does not.
+3. Ring/Silent **on**: a video has sound. A call arrives: the video pauses, and does **not** resume
+   by itself.
+4. A 1080p 60 fps video for five minutes: the screen stays awake; check Energy/Time Profiler for
+   the pump (before/after the 1/60 s budget).
+5. Airplane mode, open a video, wait for "Tap to try again", turn the network on, tap: it plays.
+6. Open the same photo twice: the second open shows the stand-in immediately.
+7. iPad: the share sheet opens (popover anchor), the viewer rotates with the device.
+
+## Still open (measured, not guessed)
+
+- The BGRA bridge of the frame pump (see alternatives) and a cap from the track's nominal frame
+  rate rather than a flat 60 Hz.
+- VoiceOver: photos and videos announce their place ("Photo, 3 of 12"); the audio page does not
+  yet.
+- A page position and a retry affordance in the *audio* page come from the same `onRetry` seam, but
+  only the video's is asserted here.
