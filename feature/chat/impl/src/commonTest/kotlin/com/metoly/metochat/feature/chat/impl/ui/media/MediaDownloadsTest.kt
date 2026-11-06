@@ -108,6 +108,30 @@ class MediaDownloadsTest {
         assertFalse(downloads.isBusy(PATH))
     }
 
+    /**
+     * A bubble opens before the store has been read: "not downloaded" then only means "nobody
+     * said", and a photo the user can see must not be offered as a download (ADR 0064).
+     */
+    @Test
+    fun theStoreHasNotAnsweredUntilItIsRead() {
+        val downloads = MediaDownloads()
+
+        assertFalse(downloads.hasAnswered)
+
+        downloads.publish(emptyList())
+
+        assertTrue(downloads.hasAnswered)
+    }
+
+    @Test
+    fun aFailedDownloadIsNotTheStoreAnswering() {
+        val downloads = MediaDownloads()
+
+        downloads.fail(PATH)
+
+        assertFalse(downloads.hasAnswered)
+    }
+
     @Test
     fun theStoreSaysWhatIsAlreadyHere() {
         val downloads = MediaDownloads()

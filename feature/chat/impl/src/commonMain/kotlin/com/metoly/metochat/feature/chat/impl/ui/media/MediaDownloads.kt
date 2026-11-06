@@ -4,7 +4,10 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import kotlinx.serialization.Serializable
@@ -62,6 +65,15 @@ internal val MediaSource.fileKey: String
 internal class MediaDownloads {
 
     private val states = mutableStateMapOf<String, MediaDownloadUi>()
+
+    private var storeAnswered by mutableStateOf(false)
+
+    /**
+     * Whether the device's store has been read at least once ([publish]). Until it has, "not
+     * downloaded" only means "nobody said": a bubble draws the photo it was given instead of
+     * offering a download for a file this device may already hold.
+     */
+    val hasAnswered: Boolean get() = storeAnswered
 
     /**
      * The state of the file [source] points at. A file that is already on this device — one the
@@ -121,6 +133,7 @@ internal class MediaDownloads {
      * it yet, and the download itself will report how it ended.
      */
     fun publish(stored: List<StoredMediaFile>) {
+        storeAnswered = true
         val ready = stored.associate { it.path to it.localPath }
         ready.forEach { (path, localPath) ->
             if (states[path] !is MediaDownloadUi.Downloading) states[path] = MediaDownloadUi.Downloaded(localPath)

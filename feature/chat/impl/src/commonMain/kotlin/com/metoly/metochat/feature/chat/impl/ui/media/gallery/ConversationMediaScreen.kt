@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -61,6 +62,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_gallery_load_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_gallery_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_gallery_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import com.metoly.metochat.feature.chat.impl.ui.starred.ChatHeroState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -236,12 +239,15 @@ private fun GalleryTile(item: GalleryItemUi, onClick: () -> Unit) {
             .clickable(onClickLabel = description, onClick = onClick),
     ) {
         item.source?.let { source ->
-            AsyncImage(
-                model = source,
-                contentDescription = description,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            // A square of a grid, decoded at that square and not at the photo's own size (R-IMG-4).
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = rememberThumbnail(source, maxWidth.pixels(), maxHeight.pixels()),
+                    contentDescription = description,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         if (item.isVideo) {
             Icon(

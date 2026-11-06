@@ -2,13 +2,13 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,15 +21,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
-import coil3.compose.AsyncImagePainter
-import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedElements
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -40,9 +41,12 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
 import com.metoly.metochat.feature.chat.impl.ui.component.BubbleCornerRadius
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 private val Gap = MetoSpacing.xxs
@@ -52,6 +56,9 @@ private const val MIN_SINGLE_RATIO = 0.75f
 private const val MAX_SINGLE_RATIO = 1.9f
 private const val MAX_TILES = 4
 private const val MORE_SCRIM_ALPHA = 0.5f
+
+/** A photo that arrives faster than this is drawn without a fade: there is nothing to hide. */
+private const val REVEAL_AFTER_MS = 120L
 
 // The outer corners belong to the album, not each interior edge. During a shared-element pop the
 // tile leaves its parent clip, so its overlay must carry exactly the corners it had in the album.
@@ -248,6 +255,14 @@ private fun AlbumRow(
  * container colour the tile was given; there is no thumbnail to blur up from in the message model,
  * and inventing one would make the fade a promise the data cannot keep.
  *
+ * Two things keep this from reading as "loading" every time the list scrolls:
+ *
+ * - the photo is decoded at **the size of the tile** ([rememberThumbnail]) instead of the file's
+ *   own 2048 px, which is up to ~24× the pixels the screen can show and what used to empty the
+ *   loader's memory cache between two scrolls (R-IMG-4, ADR 0064);
+ * - the fade is only for a photo that took a while: one that is in memory, or decodes at once, is
+ *   drawn at once ([REVEAL_AFTER_MS]).
+ *
  * Reduce motion keeps the fade — it is an alpha effect at rest, not movement (R-MOT-8).
  */
 @Composable
@@ -257,27 +272,43 @@ private fun ResolvingPhoto(
     modifier: Modifier = Modifier,
     revealImmediatelyDuringShare: Boolean = false,
 ) {
-    val painter = rememberAsyncImagePainter(model)
-    val state by painter.state.collectAsStateWithLifecycle()
-    val decoded = state is AsyncImagePainter.State.Success
-    val motion = MaterialTheme.motionScheme
-    val reduceMotion = rememberMetoReduceMotion()
-    // Effects spec either way: a still image never travels (R-MOT-1), and reduce motion only makes
-    // the same fade shorter.
-    val appear = animateFloatAsState(
-        targetValue = if (decoded) 1f else 0f,
-        animationSpec = if (reduceMotion) motion.fastEffectsSpec() else motion.defaultEffectsSpec(),
-        label = "photoResolve",
-    )
-    Image(
-        painter = painter,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Crop,
-        // Read in the layer phase: the photo is not recomposed on every frame of its own fade.
-        // A returning shared element must not fade its already-decoded pixels in *again* while
-        // shrinking: the viewer's copy is hidden as soon as the target bubble begins drawing.
-        modifier = modifier.graphicsLayer { alpha = if (revealImmediatelyDuringShare && decoded) 1f else appear.value },
-    )
+    BoxWithConstraints(modifier = modifier) {
+        val request = rememberThumbnail(model = model, widthPx = maxWidth.pixels(), heightPx = maxHeight.pixels())
+        var decoded by remember(model) { mutableStateOf(false) }
+        // Set once the photo has taken longer than a couple of frames to arrive: only then is there
+        // something a fade could hide.
+        var arrivedSlowly by remember(model) { mutableStateOf(false) }
+        val reveal = remember(model) { Animatable(0f) }
+        val motion = MaterialTheme.motionScheme
+        val reduceMotion = rememberMetoReduceMotion()
+        LaunchedEffect(model) {
+            delay(REVEAL_AFTER_MS)
+            arrivedSlowly = true
+        }
+        // Effects spec either way: a still image never travels (R-MOT-1), and reduce motion only
+        // makes the same fade shorter.
+        LaunchedEffect(decoded, arrivedSlowly) {
+            if (!decoded) return@LaunchedEffect
+            if (arrivedSlowly) {
+                reveal.animateTo(1f, if (reduceMotion) motion.fastEffectsSpec() else motion.defaultEffectsSpec())
+            } else {
+                reveal.snapTo(1f)
+            }
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            onSuccess = { decoded = true },
+            onError = { decoded = false },
+            // Read in the layer phase: the photo is not recomposed on every frame of its own fade.
+            // A returning shared element must not fade its already-decoded pixels in *again* while
+            // shrinking: the viewer's copy is hidden as soon as the target bubble begins drawing.
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (revealImmediatelyDuringShare && decoded) 1f else reveal.value },
+        )
+    }
 }
 
 /**
@@ -299,7 +330,10 @@ private fun AlbumTile(
 ) {
     val download = downloads.stateOf(image.source)
     val localPath = (download as? MediaDownloadUi.Downloaded)?.localPath
-    val isWaiting = autoDownload && localPath == null
+    // What the device holds is answered by the store a few frames after a chat opens. Until it has
+    // answered, a tile draws the photo it was given and offers no download for a file this device
+    // may already hold — a ring over a photo that is right there is the same lie as a black page.
+    val isWaiting = autoDownload && localPath == null && downloads.hasAnswered
     // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
     val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
     LaunchedEffect(needsFetch) {

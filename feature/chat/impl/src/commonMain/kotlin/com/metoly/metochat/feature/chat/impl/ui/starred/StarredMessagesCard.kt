@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoFilterChip
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
@@ -290,7 +292,8 @@ private fun StarredThumbnail(source: MediaSource, isVideo: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = source,
+            // A 52 dp square, decoded at that and not at the file's own size (R-IMG-4).
+            model = rememberThumbnail(source, ThumbnailSize.pixels(), ThumbnailSize.pixels()),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

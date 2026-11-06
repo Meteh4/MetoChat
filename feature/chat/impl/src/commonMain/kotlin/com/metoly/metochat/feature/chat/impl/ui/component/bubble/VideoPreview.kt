@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,8 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_video
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
@@ -105,15 +108,20 @@ internal fun VideoPreview(
     }
 }
 
-/** The poster frame; a video whose sending device made none shows the black behind it. */
+/**
+ * The poster frame; a video whose sending device made none shows the black behind it. Decoded at
+ * the size the poster is drawn, not the file's own (R-IMG-4, ADR 0064).
+ */
 @Composable
 private fun VideoPoster(thumbnail: MediaSource?) {
     thumbnail?.let { poster ->
-        AsyncImage(
-            model = poster,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            AsyncImage(
+                model = rememberThumbnail(poster, maxWidth.pixels(), maxHeight.pixels()),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }

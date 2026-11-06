@@ -6,10 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import coil3.compose.AsyncImage
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageKind
@@ -94,12 +98,15 @@ internal fun ReplyQuote(
             ReplySummary(reply)
         }
         reply.thumbnail?.let { thumbnail ->
-            AsyncImage(
-                model = thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(ThumbnailSize),
-            )
+            // A quote's thumbnail is a few dozen dp: decode it at that, not at the photo's own size.
+            BoxWithConstraints(modifier = Modifier.size(ThumbnailSize)) {
+                AsyncImage(
+                    model = rememberThumbnail(thumbnail, maxWidth.pixels(), maxHeight.pixels()),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

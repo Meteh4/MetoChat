@@ -755,11 +755,13 @@ val dataModule = module {
 | **R-IMG-1** | Images are loaded **only with Coil 3** (`io.coil-kt.coil3:coil-compose` + `coil-network-ktor3`). |
 | **R-IMG-2** | There is **a single `ImageLoader`** app-wide, set up in `:shared` via `setSingletonImageLoaderFactory`. Memory cache (~25% of app memory) and disk cache (~100 MB) are configured. |
 | **R-IMG-3** | Supabase Storage images are requested with the domain model `MediaSource` (`Remote(path)` / `Local(uri)`); the app-wide `StoredMediaInterceptor` in `:shared` turns remote paths into authenticated Storage requests. supabase-kt types never reach UI modules ([ADR 0003](docs/adr/0003-media-messages.md)). |
-| **R-IMG-4** | `AsyncImage` in list items MUST have a **fixed size** (`Modifier.size(...)`) so Coil resolves the target size accordingly and avoids full-resolution decoding. |
+| **R-IMG-4** | A thumbnail MUST ask the loader for **the pixels it draws**: the request carries the size (`ImageRequest.Builder.size(wPx, hPx)`, `rememberThumbnail` for chat tiles, `rememberAvatarRequest` for avatars), with `Scale.FILL` where the image is cropped. A `Modifier.size(...)` alone does **not** size a decode — Coil reads the size from the request, never from the layout — so a fixed-size tile without one is still decoded at the file's own 2048 px and evicts the memory cache on every scroll ([ADR 0064](docs/adr/0064-images-decode-at-the-size-they-draw.md)). |
 | **R-IMG-5** | `ImageRequest` objects MUST NOT be recreated on every recomposition; use `remember(url) { … }` when needed. For simple cases `model = url` is sufficient. |
 | **R-IMG-6** | Every image MUST have a placeholder/error state and a meaningful English `contentDescription` (`null` if decorative). |
 | **R-IMG-7** | `crossfade` is enabled only for large images; it is disabled in avatar lists. |
 | **R-IMG-8** | The avatar component is a single `MetoAvatar` composable in `core:ui` (placeholder glyph, optional presence dot cut out of the image); features never write their own image-loading logic. |
+| **R-IMG-9** | A thumbnail's reveal is **paid once per slow load**: a photo that is in the loader's cache, or decodes within 120 ms, is drawn at once; only a photo that took longer fades in. A tile that scrolls back into view MUST NOT replay a blank-then-fade, which reads as loading forever ([ADR 0064](docs/adr/0064-images-decode-at-the-size-they-draw.md) §2). |
+| **R-IMG-10** | A bubble answers with what it has: `MediaDownloads.hasAnswered` is false until the device's store has been read once, and until then a tile draws the photo it was given instead of offering a download for a file the device may already hold ([ADR 0064](docs/adr/0064-images-decode-at-the-size-they-draw.md) §3). |
 
 ---
 

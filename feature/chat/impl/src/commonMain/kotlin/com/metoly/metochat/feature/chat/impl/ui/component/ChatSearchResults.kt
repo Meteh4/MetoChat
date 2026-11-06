@@ -40,6 +40,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.feature.chat.impl.ui.image.pixels
+import com.metoly.metochat.feature.chat.impl.ui.image.rememberThumbnail
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
@@ -235,7 +237,7 @@ private fun ChatSearchResultCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         AsyncImage(
-                            model = source,
+                            model = rememberThumbnail(source, ThumbnailSize.pixels(), ThumbnailSize.pixels()),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
