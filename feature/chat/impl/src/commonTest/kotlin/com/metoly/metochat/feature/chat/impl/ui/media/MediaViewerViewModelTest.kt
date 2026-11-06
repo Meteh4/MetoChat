@@ -400,6 +400,42 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun forcedRetryDuringAnExistingResolutionRunsAfterItCompletes() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        media.playbackGate = gate
+        val (viewModel, _) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(songMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0", force = true))
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0", force = true))
+        assertEquals(listOf(false), media.playbackRefreshRequests)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val result = viewModel.page("song:0").content as MediaContentUi.Audio
+        assertEquals(listOf(false, true), media.playbackRefreshRequests)
+        assertEquals(1L, result.playbackRevision)
+        assertEquals("https://storage.test/signed", result.playableUri)
+    }
+
+    @Test
+    fun retryingADifferentPageDoesNotChangeAResolutionGeneration() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        media.playbackGate = gate
+        val (viewModel, _) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(songMessage, videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0", force = true))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(0L, (viewModel.page("song:0").content as MediaContentUi.Audio).playbackRevision)
+        assertEquals(1L, (viewModel.page("video:0").content as MediaContentUi.Video).playbackRevision)
+    }
+
+    @Test
     fun aSourceChangedDuringResolutionIsResolvedAgain() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         media.playbackGate = gate

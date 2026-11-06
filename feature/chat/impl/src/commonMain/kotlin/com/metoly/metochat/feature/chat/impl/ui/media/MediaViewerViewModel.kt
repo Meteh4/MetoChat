@@ -114,8 +114,9 @@ internal class MediaViewerViewModel(
     private var olderJob: Job? = null
     private var mediaObserver: Job? = null
     private val resolving = mutableSetOf<String>()
-    // A retry's generation survives source replacement while its request is in flight.
-    private var playbackRevision = 0L
+    // Per-page generations survive source replacement without unrelated pages completing a retry.
+    private val playbackRevisions = mutableMapOf<String, Long>()
+    private val pendingForcedResolutions = mutableSetOf<String>()
     private var olderFailed = false
     private var fruitlessLoads = 0
 
@@ -330,9 +331,13 @@ internal class MediaViewerViewModel(
     private fun resolvePlayback(key: String, force: Boolean = false) {
         val item = item(key) ?: return
         val cached = playbacks.value[key]
-        if (item.file is MediaFile.Photo || (!force && cached?.let { it.source == item.source && it.uri != null } == true) || !resolving.add(key)) return
-        if (force) playbackRevision++
-        val revision = playbackRevision
+        if (item.file is MediaFile.Photo || (!force && cached?.let { it.source == item.source && it.uri != null } == true)) return
+        if (!resolving.add(key)) {
+            if (force) pendingForcedResolutions.add(key)
+            return
+        }
+        val revision = (playbackRevisions[key] ?: 0L) + if (force) 1L else 0L
+        playbackRevisions[key] = revision
         // Clear an earlier failure while this explicit retry is in flight.
         playbacks.update { it - key }
         viewModelScope.launch {
@@ -355,7 +360,10 @@ internal class MediaViewerViewModel(
             }
             // A send can replace a temporary local source while the old request was in flight.
             val current = this@MediaViewerViewModel.item(key)
-            if (current != null && current.source != item.source) resolvePlayback(key)
+            val forceAgain = pendingForcedResolutions.remove(key)
+            if (current != null && (forceAgain || current.source != item.source)) {
+                resolvePlayback(key, force = forceAgain)
+            }
         }
     }
 
