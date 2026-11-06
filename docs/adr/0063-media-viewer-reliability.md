@@ -24,6 +24,9 @@ playback after the app had paused.
   requests and associate cached results with the media source, so a pending local file is not reused
   after its message is confirmed with a different source. Audio retry prepares the URL; the user
   presses play to start it.
+- The viewer exposes labelled show/hide-controls accessibility actions on media surfaces; the video
+  seek control has a label and ten-percent accessibility actions, alongside its progress semantics.
+  This is not a substitute for TalkBack and VoiceOver testing of gestures, focus and announcements.
 - Draw photo loading/error/retry outside the zoom transform; treat invalid dimensions as unknown and
   report the already Fit-scaled photo bounds to Telephoto. Until a usable size is available, the
   zoom bounds match the centered-square fallback rather than hiding content. This does not change

@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -59,6 +61,7 @@ internal fun ZoomablePhoto(
     photo: MediaContentUi.Photo,
     quarterTurns: Int,
     onTap: () -> Unit,
+    onTapLabel: String? = null,
     modifier: Modifier = Modifier,
     /** The media viewer's page key: the photo grows out of the bubble that carried it (P5). */
     sharedKey: Any? = null,
@@ -84,7 +87,10 @@ internal fun ZoomablePhoto(
         ImageRequest.Builder(context).data(photo.source).size(MessageLimits.MAX_IMAGE_DIMENSION).build()
     }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().zoomable(state = zoomState, onClick = { onTap() })) {
+        val accessibleTap = if (onTapLabel != null) Modifier.semantics(mergeDescendants = true) {
+            onClick(label = onTapLabel) { onTap(); true }
+        } else Modifier
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().then(accessibleTap).zoomable(state = zoomState, onClick = { onTap() })) {
             val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             val fitted = fittedPhotoSize(viewport, photoSize)
             val density = LocalDensity.current

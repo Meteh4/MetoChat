@@ -29,6 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -75,6 +78,7 @@ internal fun VideoPage(
     isCurrent: () -> Boolean,
     quarterTurns: Int,
     onTap: () -> Unit,
+    onTapLabel: String? = null,
     onNeedPlayableUri: () -> Unit,
     onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
     onRetryPlayback: (() -> Unit)? = null,
@@ -120,10 +124,15 @@ internal fun VideoPage(
     )
     KeepScreenAwake(foreground && currentIsCurrent() && player.isPlaying && player.error == null)
 
+    val videoLabel = stringResource(Res.string.chat_media_video)
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = videoLabel
+                    if (onTapLabel != null) onClick(label = onTapLabel) { onTap(); true }
+                }
                 .onSizeChanged { viewport = it.toSize() }
                 .zoomable(state = zoomState, onClick = { onTap() }),
             contentAlignment = Alignment.Center,
@@ -227,7 +236,7 @@ private fun VideoPoster(video: MediaContentUi.Video) {
     val thumbnail = video.thumbnail ?: return
     AsyncImage(
         model = thumbnail,
-        contentDescription = stringResource(Res.string.chat_media_video),
+        contentDescription = null, // The video surface supplies the accessible label.
         contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxSize(),
     )

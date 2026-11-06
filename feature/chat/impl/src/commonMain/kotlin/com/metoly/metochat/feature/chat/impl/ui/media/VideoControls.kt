@@ -18,6 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
@@ -30,6 +34,9 @@ import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_pause
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_play
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_video_progress
+import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_backward
+import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_forward
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -95,8 +102,30 @@ private fun SeekBar(playback: VideoPlayback) {
     ) {
         Column(modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm)) {
             // Within the playback window, which is the whole video unless a trim is previewed.
+            val positionLabel = stringResource(Res.string.media_viewer_video_progress)
+            val backwardLabel = stringResource(Res.string.chat_audio_seek_backward)
+            val forwardLabel = stringResource(Res.string.chat_audio_seek_forward)
+            val seekEnabled = playback.shownDurationMillis > 0L
             MetoSlider(
                 value = playback.shownFraction,
+                enabled = seekEnabled,
+                modifier = Modifier.semantics {
+                    contentDescription = positionLabel
+                    if (seekEnabled) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(backwardLabel) {
+                                playback.scrubShown((playback.shownFraction - 0.1f).coerceIn(0f, 1f))
+                                playback.finish()
+                                true
+                            },
+                            CustomAccessibilityAction(forwardLabel) {
+                                playback.scrubShown((playback.shownFraction + 0.1f).coerceIn(0f, 1f))
+                                playback.finish()
+                                true
+                            },
+                        )
+                    }
+                },
                 onValueChange = playback::scrubShown,
                 onValueChangeFinished = playback::finish,
             )

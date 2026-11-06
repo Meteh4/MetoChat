@@ -84,6 +84,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_foun
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_back
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_show_controls
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_hide_controls
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_delete_album
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_save_access
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_save_failed
@@ -248,6 +250,9 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     // Nothing behind the photo scrolls, so there is no drag to put the keyboard away with: a tap on
     // the photo does it while the keyboard is up, and toggles the chrome when it is not.
     val toggleChrome = rememberTapToDismissKeyboard { chromeVisible = !chromeVisible }
+    val toggleChromeLabel = stringResource(
+        if (chromeVisible) Res.string.media_viewer_hide_controls else Res.string.media_viewer_show_controls,
+    )
     // View-only rotation per page, in quarter turns.
     val rotations = remember { mutableStateMapOf<String, Int>() }
     // Drafts belong to stable page keys, not to a pager index or an in-flight swipe.
@@ -288,6 +293,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     photo = content,
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
+                    onTapLabel = toggleChromeLabel,
                     // The same key the bubble's tile carries: the photo the user tapped becomes
                     // the photo they are looking at, one element (P5).
                     sharedKey = page.key,
@@ -297,6 +303,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     isCurrent = { pagerState.settledPage == index },
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
+                    onTapLabel = toggleChromeLabel,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
                     onRetryPlayback = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key, force = true)) },
                     onActiveChange = onVideoActiveChange,
@@ -308,6 +315,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     topInset = contentTopInset,
                     bottomInset = contentBottomInset,
                     onTap = toggleChrome,
+                    onTapLabel = toggleChromeLabel,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
                 )
             }

@@ -44,6 +44,7 @@ internal fun AudioPage(
     topInset: Dp,
     bottomInset: Dp,
     onTap: () -> Unit,
+    onTapLabel: String,
     onNeedPlayableUri: () -> Unit,
 ) {
     val playback = rememberAudioPlayback()
@@ -80,7 +81,7 @@ internal fun AudioPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = onTapLabel, onClick = onTap)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(top = topInset, bottom = bottomInset)
             .padding(horizontal = MetoSpacing.xl),
