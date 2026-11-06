@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -67,8 +68,9 @@ internal fun ProfileBioSheet(
     }
     val canSave = hasChanges && !sheet.isSaving
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val save = {
-        keyboard?.hide()
+        dismissKeyboard()
         onAction(ProfileAction.SaveBio(bioState.text.toString()))
     }
 

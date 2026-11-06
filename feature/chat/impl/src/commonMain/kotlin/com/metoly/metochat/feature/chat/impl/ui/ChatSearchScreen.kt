@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import org.koin.compose.viewmodel.koinViewModel
@@ -52,6 +53,7 @@ internal fun ChatSearchScreen(
     onOpenResult: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val field = rememberTextFieldState()
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
@@ -70,7 +72,7 @@ internal fun ChatSearchScreen(
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
                 ChatSearchResults(
-                    state = state, listState = list, onOpenResult = { keyboard?.hide(); onOpenResult(it) },
+                    state = state, listState = list, onOpenResult = { dismissKeyboard(); onOpenResult(it) },
                     onLoadMore = { onAction(ChatSearchAction.LoadMore) },
                     onRetry = { onAction(ChatSearchAction.Retry) }, topInset = inset,
                 )
@@ -80,7 +82,7 @@ internal fun ChatSearchScreen(
                     resultCount = state.results.size.takeIf { state.isLoaded && state.results.isNotEmpty() },
                     hasMoreResults = state.hasMore, isSearching = state.isSearching,
                     fieldState = field, focusRequester = focus,
-                    onQueryChange = { onAction(ChatSearchAction.QueryChanged(it)) }, onClose = { keyboard?.hide(); onBack() },
+                    onQueryChange = { onAction(ChatSearchAction.QueryChanged(it)) }, onClose = { dismissKeyboard(); onBack() },
                     modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
                 )
             }

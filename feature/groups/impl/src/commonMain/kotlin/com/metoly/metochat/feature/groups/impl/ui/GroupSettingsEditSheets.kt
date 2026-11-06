@@ -32,6 +32,7 @@ import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -126,8 +127,9 @@ internal fun GroupNameSheet(
     }
     val canSave = hasChanges && !dialog.isSavingTitle
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val save = {
-        keyboard?.hide()
+        dismissKeyboard()
         onAction(GroupsAction.SaveTitle(nameState.text.toString()))
     }
 
@@ -160,7 +162,7 @@ internal fun GroupNameSheet(
                     enabled = !dialog.isSavingTitle,
                     leadingIcon = MetoIcons.Groups,
                     keyboardOptions = GroupNameKeyboardOptions,
-                    onKeyboardAction = { if (canSave) save() else keyboard?.hide() },
+                    onKeyboardAction = { if (canSave) save() else dismissKeyboard() },
                     inputTransformation = GroupNameInputTransformation,
                 )
                 MetoPrimaryButton(

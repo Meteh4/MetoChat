@@ -34,6 +34,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.invite.UserInviteLink
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
@@ -169,6 +170,7 @@ internal fun AddFriendScreen(
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val clipboard = LocalClipboard.current
     val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
@@ -184,7 +186,7 @@ internal fun AddFriendScreen(
     }
     val submitSearch = {
         // The result shows under the field, where the keyboard would cover it.
-        keyboard?.hide()
+        dismissKeyboard()
         onAction(AddFriendAction.SearchClicked(nicknameState.text.toString()))
     }
     // The native scanner sheet lives outside Compose: pass the theme and resource copy across.

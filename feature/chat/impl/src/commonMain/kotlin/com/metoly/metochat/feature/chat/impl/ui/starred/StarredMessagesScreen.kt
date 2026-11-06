@@ -70,6 +70,7 @@ import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -242,6 +243,7 @@ private fun StarredTopBar(
     val searchFieldState = rememberTextFieldState(initialText = state.query)
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
 
     LaunchedEffect(state.isSearchOpen) {
         if (state.isSearchOpen) {
@@ -279,7 +281,7 @@ private fun StarredTopBar(
                     StarredSearchInput(
                         fieldState = searchFieldState,
                         focusRequester = focusRequester,
-                        onDone = { keyboard?.hide() },
+                        onDone = { dismissKeyboard() },
                     )
                 } else {
                     Row(

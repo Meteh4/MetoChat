@@ -47,6 +47,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
@@ -163,6 +164,7 @@ internal fun ForwardMessagesScreen(
     val searchState = rememberTextFieldState()
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
 
     // The keystrokes stay in the text field (R-PERF-10): the ViewModel hears one query per pause,
     // and that query is what the server searches for.
@@ -197,7 +199,7 @@ internal fun ForwardMessagesScreen(
             OfflineBanner(isOffline = state.isOffline)
             ForwardSearchField(
                 state = searchState,
-                onSearch = { keyboard?.hide() },
+                onSearch = { dismissKeyboard() },
                 onClear = { searchState.clearText() },
             )
             ForwardTargetList(

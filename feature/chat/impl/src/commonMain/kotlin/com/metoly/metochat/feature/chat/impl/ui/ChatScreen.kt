@@ -82,6 +82,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
@@ -397,6 +398,7 @@ internal fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
@@ -804,7 +806,7 @@ internal fun ChatScreen(
                                         keyboardIsOpen = isComposerFocused && !isRecording,
                                         onHide = {
                                             focusManager.clearFocus()
-                                            keyboard?.hide()
+                                            dismissKeyboard()
                                         },
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )

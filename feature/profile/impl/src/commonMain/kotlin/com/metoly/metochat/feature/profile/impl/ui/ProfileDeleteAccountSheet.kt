@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
@@ -88,9 +89,10 @@ internal fun ProfileDeleteAccountSheet(
     val canSubmit = hasRequiredInputs && !sheet.isDeleting && !sheet.isResendingCode
     val canResend = sheet.resendSecondsRemaining == 0 && !sheet.isResendingCode && !sheet.isDeleting
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val submit = {
         if (canSubmit) {
-            keyboard?.hide()
+            dismissKeyboard()
             onAction(
                 ProfileAction.ConfirmDeleteAccount(
                     email = emailState.text.toString(),
@@ -141,6 +143,7 @@ internal fun ProfileDeleteAccountSheetContent(
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
@@ -188,7 +191,7 @@ internal fun ProfileDeleteAccountSheetContent(
                 keyboardType = KeyboardType.NumberPassword,
                 imeAction = ImeAction.Done,
             ),
-            onKeyboardAction = { if (canSubmit) onSubmit() else keyboard?.hide() },
+            onKeyboardAction = { if (canSubmit) onSubmit() else dismissKeyboard() },
             inputTransformation = DeleteAccountCodeInputTransformation,
             lineLimits = TextFieldLineLimits.SingleLine,
         )

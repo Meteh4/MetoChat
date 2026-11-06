@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
@@ -222,6 +223,7 @@ private fun GroupNameField(
     }
     OnTextEdited(state) { onValueChange(state.text.toString()) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     MetoTextField(
         state = state,
         label = stringResource(Res.string.groups_group_name),
@@ -230,7 +232,7 @@ private fun GroupNameField(
         enabled = enabled,
         leadingIcon = MetoIcons.Groups,
         keyboardOptions = GroupNameKeyboardOptions,
-        onKeyboardAction = { keyboard?.hide() },
+        onKeyboardAction = { dismissKeyboard() },
         inputTransformation = GroupNameInputTransformation,
     )
 }

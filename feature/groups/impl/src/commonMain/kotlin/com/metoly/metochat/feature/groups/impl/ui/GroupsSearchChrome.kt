@@ -44,6 +44,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -102,6 +103,7 @@ internal fun GroupsSearchChrome(
                     Icon(painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.groups_search_close))
                 }
                 val keyboard = LocalSoftwareKeyboardController.current
+                val dismissKeyboard = rememberKeyboardDismisser()
                 MetoGlassSurface(
                     modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
                     shape = CircleShape,
@@ -126,7 +128,7 @@ internal fun GroupsSearchChrome(
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 lineLimits = TextFieldLineLimits.SingleLine,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                onKeyboardAction = { keyboard?.hide() },
+                                onKeyboardAction = { dismissKeyboard() },
                             )
                         }
                         AnimatedVisibility(

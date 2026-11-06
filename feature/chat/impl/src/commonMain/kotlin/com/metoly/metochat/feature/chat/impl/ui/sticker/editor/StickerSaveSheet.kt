@@ -45,6 +45,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_name
@@ -86,13 +87,14 @@ internal fun StickerSaveSheet(
     val nameState = rememberTextFieldState(editor.name.take(MAX_STICKER_NAME_LENGTH))
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     var isEncoding by remember { mutableStateOf(false) }
     val locked = editor.isSaving || isEncoding
     val canSave = !locked && nameState.text.isNotBlank()
     val preview by rememberStickerPreview(state)
     val save = {
         if (canSave) {
-            keyboard?.hide()
+            dismissKeyboard()
             isEncoding = true
             scope.launch {
                 val bytes = encodeOrNull(state)

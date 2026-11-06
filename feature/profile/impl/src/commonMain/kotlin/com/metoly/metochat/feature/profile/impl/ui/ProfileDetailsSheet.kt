@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -98,9 +99,10 @@ internal fun ProfileDetailsSheet(
     val canSave = hasChanges && !sheet.isSaving && sheet.usernameAvailability != UsernameAvailabilityUi.Taken
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     val accountFieldFocus = ProfileSectionColors.readableOnSurface(ProfileSectionColors.Account)
     val save = {
-        keyboard?.hide()
+        dismissKeyboard()
         onAction(
             ProfileAction.SaveDetails(
                 firstName = firstNameState.text.toString(),
@@ -172,7 +174,7 @@ internal fun ProfileDetailsSheet(
                     keyboardType = KeyboardType.Ascii,
                     imeAction = ImeAction.Done,
                 ),
-                onKeyboardAction = { if (canSave) save() else keyboard?.hide() },
+                onKeyboardAction = { if (canSave) save() else dismissKeyboard() },
                 inputTransformation = UsernameInputTransformation,
                 trailingIcon = { UsernameAvailabilityBadge(sheet.usernameAvailability) },
             )

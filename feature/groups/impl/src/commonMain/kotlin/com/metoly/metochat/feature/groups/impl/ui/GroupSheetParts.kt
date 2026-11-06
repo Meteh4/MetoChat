@@ -33,6 +33,7 @@ import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -98,6 +99,7 @@ internal fun FriendQueryEffect(state: TextFieldState, onAction: (GroupsAction) -
 internal fun FriendSearchField(state: TextFieldState, enabled: Boolean) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotEmpty() } }
     val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberKeyboardDismisser()
     MetoTextField(
         state = state,
         label = stringResource(Res.string.groups_friend_search),
@@ -105,7 +107,7 @@ internal fun FriendSearchField(state: TextFieldState, enabled: Boolean) {
         enabled = enabled,
         leadingIcon = MetoIcons.Search,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        onKeyboardAction = { keyboard?.hide() },
+        onKeyboardAction = { dismissKeyboard() },
         trailingIcon = if (hasText) {
             {
                 IconButton(onClick = { state.clearText() }) {
