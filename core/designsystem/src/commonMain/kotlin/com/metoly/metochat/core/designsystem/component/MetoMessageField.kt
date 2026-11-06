@@ -125,6 +125,7 @@ public fun MetoMessageField(
                             inputTransformation = inputTransformation,
                             maxLines = maxLines,
                             interactionSource = interactionSource,
+                            dismissKeyboard = dismissKeyboard,
                             onFocusChange = { isFocused = it },
                         )
                     }
@@ -164,6 +165,7 @@ private fun MessageInput(
     inputTransformation: InputTransformation?,
     maxLines: Int,
     interactionSource: MutableInteractionSource,
+    dismissKeyboard: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
