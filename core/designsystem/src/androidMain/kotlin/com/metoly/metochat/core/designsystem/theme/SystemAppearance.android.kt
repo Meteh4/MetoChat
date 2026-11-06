@@ -59,6 +59,11 @@ internal actual fun SystemBarsEffect(darkTheme: Boolean) {
 }
 
 @Composable
+public actual fun MetoSystemBarsOverride(darkTheme: Boolean) {
+    SystemBarsEffect(darkTheme)
+}
+
+@Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?): Unit = Unit
 
 @Composable

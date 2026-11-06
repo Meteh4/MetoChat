@@ -70,8 +70,9 @@ media editor's caption float over a photo with nothing behind them to scroll.
 - The keyboard's state is a platform fact, not a guess. On iOS it is focus-driven, so a keyboard the
   user closed another way (a hardware keyboard, a floating keyboard) can leave a control visible for
   one tap that finds nothing to close; that is stated in the code rather than hidden.
-- `isKeyboardOpen()` on Android reads a composition-local inset, so anything outside a composition
-  (the drag's nested-scroll callback) reads it through the internal `isImeVisible()` hop.
+- `isKeyboardOpen()` is composable: on Android it reads the composition-local IME inset. Gesture
+  callbacks use the latest value captured from composition, rather than invoking a composable
+  outside composition. On iOS the focus-driven flag is observable Compose state.
 - The in-field control shifts the place of a caller's trailing icon while the keyboard is up. It is
   the same touch target in the same place, and the caller's own control returns with the keyboard;
   a screen that would rather not have the swap dismisses by tap instead.

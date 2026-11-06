@@ -17,6 +17,13 @@ import androidx.compose.runtime.Composable
 internal expect fun SystemBarsEffect(darkTheme: Boolean)
 
 /**
+ * Temporarily requests bar contrast for a full-screen surface independent of the root theme
+ * transition. Nested owners restore the current outer setting when disposed.
+ */
+@Composable
+public expect fun MetoSystemBarsOverride(darkTheme: Boolean)
+
+/**
  * Applies an explicit platform window appearance override at the application root:
  * - `null` follows the operating system (`UIUserInterfaceStyleUnspecified`) so `isSystemInDarkTheme()`
  *   stays live when the user toggles the OS Control Center switch;

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoIconDiscDefaults
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -44,6 +45,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio_error
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_pause
@@ -65,12 +67,14 @@ internal fun AudioPageContent(
     audio: MediaContentUi.Audio,
     isPlaying: Boolean,
     isPreparing: Boolean,
+    isPlayerFailed: Boolean = false,
     progress: () -> Float,
     positionMillis: () -> Long,
     durationMillis: () -> Long?,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     val accent = if (audio.isVoice) MaterialTheme.colorScheme.primary else MetoAttachmentColors.Audio
     val breath = rememberPageBreath(active = isPlaying)
@@ -95,8 +99,8 @@ internal fun AudioPageContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight, Modifier.weight(1f))
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek, Modifier.weight(1.4f))
+                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry, Modifier.weight(1.4f))
                 }
             } else {
                 Column(
@@ -105,8 +109,8 @@ internal fun AudioPageContent(
                     verticalArrangement = Arrangement.spacedBy(if (compact) MetoSpacing.lg else MetoSpacing.xxl),
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight)
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek)
+                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry)
                 }
             }
         }
@@ -163,29 +167,37 @@ private fun AudioTransport(
     audio: MediaContentUi.Audio,
     isPlaying: Boolean,
     isPreparing: Boolean,
+    isPlayerFailed: Boolean,
     progress: () -> Float,
     positionMillis: () -> Long,
     durationMillis: () -> Long?,
     accent: Color,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var scrubFraction by remember(pageKey) { mutableStateOf<Float?>(null) }
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         AudioPageSeekControl(
             audio = audio, progress = progress(), accentColor = accent,
-            enabled = !audio.isUnavailable && !isPreparing, isPlaying = isPlaying,
+            enabled = !audio.isUnavailable && !isPlayerFailed && !isPreparing, isPlaying = isPlaying,
             onScrub = { scrubFraction = it }, onSeek = onSeek,
         )
         PlaybackTimes(positionMillis, durationMillis, scrubFraction)
         Spacer(Modifier.height(MetoSpacing.lg))
-        if (audio.isUnavailable) {
+        if (audio.isUnavailable || isPlayerFailed) {
             Text(
                 text = stringResource(Res.string.media_viewer_audio_error),
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.White,
                 textAlign = TextAlign.Center,
+            )
+            MetoSecondaryButton(
+                text = stringResource(Res.string.chat_message_retry),
+                onClick = onRetry,
+                loading = isPreparing,
+                modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
             )
         } else {
             val playLabel = stringResource(Res.string.media_viewer_play)

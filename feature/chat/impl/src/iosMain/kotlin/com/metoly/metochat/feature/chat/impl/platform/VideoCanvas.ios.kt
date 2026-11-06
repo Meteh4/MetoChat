@@ -5,11 +5,11 @@ package com.metoly.metochat.feature.chat.impl.platform
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,9 +20,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import co.touchlab.kermit.Logger
 import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
@@ -35,17 +34,18 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.value
+import kotlinx.cinterop.useContents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
-import platform.AVFoundation.AVPlayerItem
-import platform.AVFoundation.AVPlayerItemVideoOutput
-import platform.AVFoundation.addOutput
-import platform.AVFoundation.currentItem
-import platform.AVFoundation.currentTime
-import platform.AVFoundation.removeOutput
+// Category members (e.g. tracksWithMediaType) are Kotlin extensions.
+import platform.AVFoundation.*
 import platform.CoreFoundation.CFRelease
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreVideo.CVPixelBufferCreate
@@ -64,135 +64,148 @@ import platform.VideoToolbox.VTPixelTransferSessionCreate
 import platform.VideoToolbox.VTPixelTransferSessionInvalidate
 import platform.VideoToolbox.VTPixelTransferSessionTransferImage
 import platform.posix.memcpy
-import kotlin.math.roundToInt
+import kotlin.coroutines.resume
 
 /** Frame-pump diagnostics; a pump error is a warning, the rest is chatter. */
 private val log = Logger.withTag("VideoFrames")
 
 /**
- * The iOS video canvas (ADR 0031).
- *
- * The library's `VideoPlayerSurface` sizes its canvas from `VideoPlayerState.aspectRatio`, and
- * its iOS state computes that **once** — a `val` initialized from the 16:9 default — and never
- * again when the video's size lands: every video that is not 16:9 blows past its rectangle. This
- * canvas sizes itself from [liveVideoAspectRatio] instead — the shared measure the chat screen
- * already trusts — and keeps the source's aspect while `zoomable` reports 0 video size.
- *
- * It also **draws the video into the composition** (`AVPlayerItemVideoOutput` → Skia bitmap →
- * [Canvas]) instead of hosting an `AVPlayerLayer` in a `UIKitView`. Haze captures the pixels
- * Compose draws; a UIKit interop view is composited outside that layer and Compose punches a
- * transparent cut-out where it sits, so an `AVPlayerLayer` can never be a glass source and the
- * glass loses its subject the moment playback starts (ADR 0031, "Glass over a platform player").
- * Frame pixels drawn by Compose are captured like any other content, so the glass over the video
- * blurs the live picture. The library's `UIProgressIndicator` is dropped (unused: the caller draws
- * the seek bar), and `player.controls` is never shown, exactly as before.
+ * Pull video frames into Compose so the viewer's glass can capture the live image. Frame pixels
+ * are in the output's coordinate space, not necessarily the track's presentation orientation.
  */
 @Composable
 internal actual fun VideoCanvas(
     playerState: VideoPlayerState,
     modifier: Modifier,
     contentScale: ContentScale,
+    onFrameState: (Boolean, Size?) -> Unit,
 ) {
     val frame by rememberVideoFrame(playerState)
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .aspectRatio(liveVideoAspectRatio(playerState)),
-        ) {
-            val image = frame ?: return@Canvas
-            drawFittedImage(image, contentScale)
+    val callback = rememberUpdatedState(onFrameState)
+    val displayedSize = frame?.let { it.transform.displaySize(Size(it.image.width.toFloat(), it.image.height.toFloat())) }
+    LaunchedEffect(frame != null, displayedSize) { callback.value(frame != null, displayedSize) }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            frame?.let { drawFittedImage(it, contentScale) }
         }
     }
 }
 
-/** Draws [image] scaled and centered in this [DrawScope] the way [contentScale] maps its frames. */
-private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentScale) {
-    val srcW = image.width.toFloat()
-    val srcH = image.height.toFloat()
-    if (srcW <= 0f || srcH <= 0f || size.width <= 0f || size.height <= 0f) return
-    val scale = contentScale.computeScaleFactor(Size(srcW, srcH), size)
-    val dstW = srcW * scale.scaleX
-    val dstH = srcH * scale.scaleY
-    drawImage(
-        image = image,
-        srcSize = IntSize(image.width, image.height),
-        dstOffset = IntOffset(
-            ((size.width - dstW) / 2f).roundToInt(),
-            ((size.height - dstH) / 2f).roundToInt(),
-        ),
-        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
-    )
+private data class VideoFrame(val image: ImageBitmap, val transform: VideoFrameTransform)
+
+private fun DrawScope.drawFittedImage(frame: VideoFrame, contentScale: ContentScale) {
+    val image = frame.image
+    val source = Size(image.width.toFloat(), image.height.toFloat())
+    if (source.width <= 0f || source.height <= 0f || size.width <= 0f || size.height <= 0f) return
+    val matrix = frame.transform.fittedMatrix(source, size, contentScale)
+    withTransform({ transform(matrix) }) { drawImage(image) }
+}
+
+/** Load metadata away from the display loop. A composition already owns its own transforms. */
+private suspend fun videoTransform(item: AVPlayerItem): VideoFrameTransform {
+    if (item.videoComposition != null) return VideoFrameTransform.Identity
+    val asset = item.asset
+    awaitVideoKey { complete -> asset.loadValuesAsynchronouslyForKeys(listOf("tracks"), complete) }
+    if (asset.statusOfValueForKey("tracks", error = null) != AVKeyValueStatusLoaded) return VideoFrameTransform.Identity
+    val track = asset.tracksWithMediaType(AVMediaTypeVideo ?: "vide").firstOrNull() as? AVAssetTrack
+        ?: return VideoFrameTransform.Identity
+    awaitVideoKey { complete -> track.loadValuesAsynchronouslyForKeys(listOf("preferredTransform"), complete) }
+    if (track.statusOfValueForKey("preferredTransform", error = null) != AVKeyValueStatusLoaded) {
+        return VideoFrameTransform.Identity
+    }
+    return track.preferredTransform.useContents {
+        VideoFrameTransform.validOrIdentity(a.toFloat(), b.toFloat(), c.toFloat(), d.toFloat())
+    }
+}
+
+/** AVFoundation's asynchronous key loading avoids synchronous asset I/O on the render thread. */
+private suspend fun awaitVideoKey(load: (() -> Unit) -> Unit) {
+    suspendCancellableCoroutine<Unit> { continuation ->
+        load { if (continuation.isActive) continuation.resume(Unit) }
+    }
 }
 
 /**
- * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled once
- * per display tick and copied into a double-buffered Skia bitmap (one buffer is always safe for
- * Compose to draw while the other fills). A pull happens while the video plays, before the first
- * frame, and whenever the item time moves (a seek while paused); a steady pause pulls nothing.
- * `hasNewPixelBufferForItemTime` is deliberately not consulted — it is documented to return
- * `false` forever in some setups (Apple Radar-era bug reports), and `copyPixelBufferForItemTime`
- * is the call that actually vends frames.
+ * One frame pump per player. Paused seeks retry until a frame actually arrives; an item change
+ * drops the old image and its orientation before attaching to the next item.
  */
 @Composable
-private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap?> {
-    val frame = remember { mutableStateOf<ImageBitmap?>(null) }
+private fun rememberVideoFrame(playerState: VideoPlayerState): State<VideoFrame?> {
+    val frame = remember(playerState) { mutableStateOf<VideoFrame?>(null) }
     val player = (playerState as? DefaultVideoPlayerState)?.player
     LaunchedEffect(player) {
         if (player == null) return@LaunchedEffect
         val output = AVPlayerItemVideoOutput(pixelBufferAttributes = pixelBufferAttributes())
         val buffers = FrameBitmaps()
         var attached: AVPlayerItem? = null
+        var orientation: VideoFrameTransform? = null
+        var orientationJob: kotlinx.coroutines.Job? = null
         var lastSeconds = Double.NaN
         var misses = 0
         try {
             while (isActive) {
-                withFrameNanos { }
+                awaitVideoFrameOpportunity(
+                    isPlaying = { playerState.isPlaying },
+                    awaitDisplayFrame = { withFrameNanos { } },
+                )
                 try {
                     val item = player.currentItem
-                    if (item == null) continue
-                    // equals (ObjC isEqual:), never reference identity: a Kotlin wrapper per
-                    // ObjC object need not be the same instance across calls, and a mismatch
-                    // would re-add the output every frame and starve it of frames.
                     if (attached != item) {
+                        orientationJob?.cancel()
                         attached?.removeOutput(output)
-                        item.addOutput(output)
                         attached = item
-                        log.d { "Video output attached to the item" }
+                        frame.value = null
+                        orientation = null
+                        lastSeconds = Double.NaN
+                        if (item != null) {
+                            item.addOutput(output)
+                            orientationJob = launch {
+                                // A failed or unavailable track must not prevent playback forever.
+                                val loaded = try {
+                                    withTimeoutOrNull(5_000) { videoTransform(item) }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    log.w(error) { "Reading video orientation failed" }
+                                    null
+                                }
+                                orientation = loaded ?: VideoFrameTransform.Identity
+                            }
+                            log.d { "Video output attached to the item" }
+                        }
                     }
+                    if (item == null) continue
+                    val transform = orientation ?: continue
                     val time = player.currentTime()
                     val seconds = CMTimeGetSeconds(time)
                     val needFrame = playerState.isPlaying || frame.value == null || seconds != lastSeconds
-                    lastSeconds = seconds
                     if (!needFrame) continue
+                    // Display refresh may exceed the decoded video frame rate. Once a frame is
+                    // visible, avoid copying the same decoded buffer again while playing. Paused
+                    // seeks still try copy directly so a delayed seek frame can arrive.
+                    if (playerState.isPlaying && frame.value != null && !output.hasNewPixelBufferForItemTime(time)) continue
                     val buffer = output.copyPixelBufferForItemTime(time, null)
                     if (buffer == null) {
                         misses++
-                        if (misses == 60 || misses % 600 == 0) {
-                            log.d { "No video frame yet after $misses tries" }
-                        }
+                        if (misses == 60 || misses % 600 == 0) log.d { "No video frame yet after $misses tries" }
                         continue
                     }
                     try {
                         buffers.copyFrom(buffer)?.let { image ->
-                            if (frame.value == null) {
-                                log.d { "First video frame ${image.width}x${image.height}" }
-                            }
-                            frame.value = image
+                            if (frame.value == null) log.d { "First video frame ${image.width}x${image.height}" }
+                            frame.value = VideoFrame(image, transform)
+                            lastSeconds = seconds
                         }
                     } finally {
                         CFRelease(buffer.reinterpret())
                     }
                     misses = 0
                 } catch (t: Throwable) {
-                    // One bad frame must not end the pump; the next tick tries again.
                     log.w(t) { "Reading a video frame failed" }
                 }
             }
         } finally {
+            orientationJob?.cancel()
             attached?.removeOutput(output)
             buffers.close()
         }

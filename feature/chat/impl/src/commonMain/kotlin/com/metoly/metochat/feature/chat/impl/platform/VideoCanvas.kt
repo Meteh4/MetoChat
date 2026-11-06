@@ -11,13 +11,16 @@ import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 /**
  * The platform's video canvas: the player's frames inside [modifier], aspect-fitted and centered
  * like a gallery's full-screen player — the video's own box, black around it (ADR 0031).
- * [contentScale] picks the fit; the viewer passes [ContentScale.Fit].
+ * [contentScale] picks the fit; the viewer passes [ContentScale.Fit]. [onFrameState] reports
+ * readiness and, when available, the frame's displayed size. On iOS readiness reflects a frame;
+ * the library surfaces on Android and desktop currently approximate it with playback state.
  */
 @Composable
 internal expect fun VideoCanvas(
     playerState: VideoPlayerState,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    onFrameState: (Boolean, Size?) -> Unit = { _, _ -> },
 )
 
 /**

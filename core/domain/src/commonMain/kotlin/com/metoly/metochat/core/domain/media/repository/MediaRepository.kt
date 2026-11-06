@@ -24,9 +24,10 @@ public interface MediaRepository {
 
     /**
      * A temporary URL that works without headers, for media players. Reused while it stays valid
-     * for a while, so asking again is cheap.
+     * for a while, so asking again is cheap. [forceRefresh] discards a cached URL rejected by a
+     * player and requests a new one instead.
      */
-    public suspend fun playbackUrl(path: String): AppResult<String, MediaError>
+    public suspend fun playbackUrl(path: String, forceRefresh: Boolean = false): AppResult<String, MediaError>
 
     /** Reads a small image from the local device or the private message-media bucket. */
     public suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError>

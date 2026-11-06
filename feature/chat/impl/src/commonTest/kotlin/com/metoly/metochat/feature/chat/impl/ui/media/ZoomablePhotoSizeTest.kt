@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 import androidx.compose.ui.geometry.Size
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ZoomablePhotoSizeTest {
     @Test
@@ -22,6 +23,14 @@ class ZoomablePhotoSizeTest {
         assertEquals(Size(400f, 400f), fittedPhotoSize(Size(400f, 800f), null))
         assertEquals(Size(400f, 400f), fittedPhotoSize(Size(400f, 800f), Size.Unspecified))
         assertEquals(Size(400f, 400f), fittedPhotoSize(Size(400f, 800f), Size(0f, 250f)))
+    }
+
+    @Test
+    fun invalidMetadataIsTreatedAsUnknownUntilTheImageIsDecoded() {
+        assertNull(photoSizeFromMetadata(null, 100))
+        assertNull(photoSizeFromMetadata(0, 100))
+        assertNull(photoSizeFromMetadata(100, -1))
+        assertEquals(Size(100f, 200f), photoSizeFromMetadata(100, 200))
     }
 
     @Test

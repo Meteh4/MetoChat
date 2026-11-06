@@ -37,8 +37,9 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
             created.setOnErrorListener(
                 object : ErrorListener {
                     override fun onError(message: String?) {
-                        Logger.withTag(TAG).w { "Audio playback failed: $message" }
-                        stop()
+                        // Player messages may contain a signed URL; never log them.
+                        Logger.withTag(TAG).w { "Audio playback failed" }
+                        activeKey?.let(::reportFailure)
                     }
                 },
             )
@@ -57,6 +58,20 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
 
     var isPlaying: Boolean by mutableStateOf(false)
         private set
+
+    /** Last item whose native playback failed, distinct from URL-resolution failure. */
+    var failedKey: String? by mutableStateOf(null)
+        private set
+
+    fun clearFailure(key: String) {
+        if (failedKey == key) failedKey = null
+    }
+
+    internal fun reportFailure(key: String) {
+        if (key != activeKey && key != preparingKey) return
+        stop()
+        failedKey = key
+    }
 
     /** 0..1 of the active message. */
     var progress: Float by mutableFloatStateOf(0f)
@@ -90,6 +105,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      * resumes, or asks for its URL via [onPrepare] and plays it once [start] is called.
      */
     fun toggle(key: String, durationMillis: Long, onPrepare: () -> Unit) {
+        clearFailure(key)
         when (key) {
             activeKey -> if (isPlaying) pause() else resume()
             preparingKey -> Unit
@@ -158,6 +174,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      * [fraction] when it is ready on this device but not yet active.
      */
     fun seekOrStart(key: String, fraction: Float, durationMillis: Long, onPrepare: () -> Unit) {
+        clearFailure(key)
         val clamped = fraction.coerceIn(0f, 1f)
         if (key == activeKey || key == preparingKey) {
             seek(key, clamped)
@@ -178,8 +195,10 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     }
 
     fun stop() {
-        if (activeKey != null) playerOrNull?.stop()
+        val hadActivePlayer = activeKey != null
         activeKey = null
+        preparingKey = null
+        if (hadActivePlayer) playerOrNull?.stop()
         isPlaying = false
         progress = 0f
         activeDurationMillis = 0L
@@ -232,7 +251,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
                 stop()
             } else if (++waitingTicks > START_TIMEOUT_TICKS) {
                 Logger.withTag(TAG).w { "Audio playback did not start" }
-                stop()
+                activeKey?.let(::reportFailure)
             }
         }
     }

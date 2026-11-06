@@ -23,6 +23,9 @@ internal class WindowBarStack {
     val isEmpty: Boolean
         get() = entries.isEmpty()
 
+    val current: Boolean?
+        get() = entries.lastOrNull()?.darkTheme
+
     /** Inserts or updates [token] and returns the effective `darkTheme` of the topmost active layer. */
     fun set(token: Any, darkTheme: Boolean): Boolean {
         val existing = entries.firstOrNull { it.token === token }

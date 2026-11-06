@@ -20,7 +20,7 @@ public class GetPlayableUrlUseCase(
     private val repository: MediaRepository,
     private val mediaFiles: MediaFileRepository,
 ) {
-    public suspend operator fun invoke(source: MediaSource): AppResult<String, MediaError> = when (source) {
+    public suspend operator fun invoke(source: MediaSource, forceRefresh: Boolean = false): AppResult<String, MediaError> = when (source) {
         is MediaSource.Local -> AppResult.Success(source.uri)
         is MediaSource.Remote -> {
             val localCopy = mediaFiles.localFileFor(source.path)
@@ -34,7 +34,7 @@ public class GetPlayableUrlUseCase(
                     is AppResult.Success -> copy.data?.let { AppResult.Success(it) } ?: AppResult.Failure(MediaError.Unknown)
                     is AppResult.Failure -> AppResult.Failure(copy.error)
                 }
-                else -> repository.playbackUrl(source.path)
+                else -> repository.playbackUrl(source.path, forceRefresh = forceRefresh)
             }
         }
     }

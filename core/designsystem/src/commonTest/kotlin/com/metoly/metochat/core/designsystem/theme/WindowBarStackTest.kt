@@ -39,4 +39,21 @@ class WindowBarStackTest {
         // 3. Closing the media viewer resolves to the updated outer Dark theme, never stale Light.
         assertEquals(true, stack.remove(viewerToken))
     }
+    @Test
+    fun `nested overrides update in place and reveal the latest remaining owner`() {
+        val stack = WindowBarStack()
+        val viewer = Any()
+        val dialog = Any()
+        assertNull(stack.current)
+        stack.set(viewer, true)
+        stack.set(dialog, false)
+        assertFalse(stack.current!!)
+        stack.set(viewer, false)
+        stack.set(viewer, true)
+        assertFalse(stack.current!!)
+        stack.remove(dialog)
+        assertTrue(stack.current!!)
+        stack.remove(viewer)
+        assertNull(stack.current)
+    }
 }

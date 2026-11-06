@@ -7,6 +7,7 @@ import coil3.PlatformContext
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import okio.Path
 
@@ -17,10 +18,14 @@ private const val DISK_CACHE_MAX_BYTES = 100L * 1024 * 1024
  * The app's single Coil [ImageLoader] (R-IMG-2), installed by `App` with `setSingletonImageLoaderFactory`.
  * Message photos are loaded as [com.metoly.metochat.core.model.media.MediaSource] (see [StoredMediaInterceptor]).
  */
-internal fun createMetoImageLoader(context: PlatformContext, mediaRepository: MediaRepository): ImageLoader =
+internal fun createMetoImageLoader(
+    context: PlatformContext,
+    mediaRepository: MediaRepository,
+    mediaFiles: MediaFileRepository,
+): ImageLoader =
     ImageLoader.Builder(context)
         .components {
-            add(StoredMediaInterceptor(mediaRepository))
+            add(StoredMediaInterceptor(mediaRepository, mediaFiles))
             add(KtorNetworkFetcherFactory())
         }
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, MEMORY_CACHE_PERCENT).build() }

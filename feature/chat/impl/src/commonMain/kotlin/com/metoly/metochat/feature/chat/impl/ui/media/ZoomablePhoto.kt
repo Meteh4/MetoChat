@@ -3,28 +3,42 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_photo_error
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
@@ -48,15 +62,20 @@ internal fun ZoomablePhoto(
     photo: MediaContentUi.Photo,
     quarterTurns: Int,
     onTap: () -> Unit,
+    onTapLabel: String? = null,
     modifier: Modifier = Modifier,
     /** The media viewer's page key: the photo grows out of the bubble that carried it (P5). */
     sharedKey: Any? = null,
 ) {
     // Known up front for sent photos; otherwise read from the decoded image.
     var photoSize by remember(photo.source) {
-        mutableStateOf(if (photo.width != null && photo.height != null) Size(photo.width.toFloat(), photo.height.toFloat()) else null)
+        mutableStateOf(photoSizeFromMetadata(photo.width, photo.height))
     }
-    val zoomState = rememberMediaZoom(photoSize, quarterTurns)
+    var loadFailed by remember(photo.source) { mutableStateOf(false) }
+    var loading by remember(photo.source) { mutableStateOf(true) }
+    var attempt by remember(photo.source) { mutableStateOf(0) }
+    // AsyncImage is already laid out at the Fit size; report the actual painted bounds.
+    val zoomState = rememberMediaZoom(photoSize, quarterTurns, contentAlreadyFitted = true)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -68,29 +87,57 @@ internal fun ZoomablePhoto(
         // Sharp when zoomed in, yet bounded: a photo still being sent may be a large original.
         ImageRequest.Builder(context).data(photo.source).size(MessageLimits.MAX_IMAGE_DIMENSION).build()
     }
-    BoxWithConstraints(modifier = modifier.fillMaxSize().zoomable(state = zoomState, onClick = { onTap() })) {
-        val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val fitted = fittedPhotoSize(viewport, photoSize)
-        val density = LocalDensity.current
-        AsyncImage(
-            model = request,
-            contentDescription = stringResource(Res.string.chat_media_photo),
-            contentScale = ContentScale.Fit,
-            onSuccess = { success -> if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() } },
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
-                // Share the *visible photo*, not its full-screen (often letterboxed) zoom viewport.
-                // On return the bubble's Crop then starts at the photo's own aspect ratio rather
-                // than briefly painting a fullscreen crop before the bounds shrink.
-                .metoSharedElement(sharedKey)
-                .graphicsLayer {
-                    rotationZ = rotation
-                    val scale = sidewaysScale(viewport, photoSize, rotation)
-                    scaleX = scale
-                    scaleY = scale
-                },
-        )
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val accessibleTap = if (onTapLabel != null) Modifier.semantics(mergeDescendants = true) {
+            onClick(label = onTapLabel) { onTap(); true }
+        } else Modifier
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().then(accessibleTap).zoomable(state = zoomState, onClick = { onTap() })) {
+            val viewport = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+            val fitted = fittedPhotoSize(viewport, photoSize)
+            val density = LocalDensity.current
+            // Recreate the painter on an explicit retry, including when request data is unchanged.
+            key(attempt) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = stringResource(Res.string.chat_media_photo),
+                    contentScale = ContentScale.Fit,
+                    onLoading = { loading = true; loadFailed = false },
+                    onError = { loading = false; loadFailed = true },
+                    onSuccess = { success ->
+                        loading = false
+                        loadFailed = false
+                        if (photoSize == null) {
+                            photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+                                ?: photoSizeFromMetadata(success.result.image.width, success.result.image.height)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(with(density) { fitted.width.toDp() }, with(density) { fitted.height.toDp() })
+                        // Share the visible photo, not its letterboxed zoom viewport.
+                        .metoSharedElement(sharedKey)
+                        .graphicsLayer {
+                            rotationZ = rotation
+                            val scale = sidewaysScale(viewport, photoSize, rotation)
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                )
+            }
+        }
+        // Outside zoomable: unknown dimensions must not hide loading or error feedback.
+        if (loadFailed) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(MetoSpacing.md)) {
+                Text(stringResource(Res.string.media_viewer_photo_error), style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                MetoSecondaryButton(
+                    text = stringResource(Res.string.chat_message_retry),
+                    onClick = { loading = true; loadFailed = false; attempt++ },
+                    modifier = Modifier.widthIn(max = MetoSpacing.messageMediaWidth),
+                )
+            }
+        } else if (loading) {
+            CircularProgressIndicator(color = Color.White)
+        }
     }
 }
 
@@ -107,6 +154,9 @@ internal fun fittedPhotoSize(viewport: Size, content: Size?): Size {
     val scale = min(viewport.width / content.width, viewport.height / content.height)
     return Size(content.width * scale, content.height * scale)
 }
+
+internal fun photoSizeFromMetadata(width: Int?, height: Int?): Size? =
+    if (width != null && height != null && width > 0 && height > 0) Size(width.toFloat(), height.toFloat()) else null
 
 private fun Size.isUsable(): Boolean = width.isFinite() && height.isFinite() && width > 0f && height > 0f
 

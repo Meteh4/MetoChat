@@ -13,10 +13,11 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 public actual val dismissesKeyboardOnDrag: Boolean = false
 
 /** No software keyboard on desktop. */
+@Composable
 public actual fun isKeyboardOpen(): Boolean = false
 
 /** Nothing to remember: desktop has no software keyboard. */
-public actual fun noteKeyboardShown() = Unit
+public actual fun noteKeyboardShown(): Unit = Unit
 
 /** No software keyboard to read; the drag does not run here either. */
 @Composable

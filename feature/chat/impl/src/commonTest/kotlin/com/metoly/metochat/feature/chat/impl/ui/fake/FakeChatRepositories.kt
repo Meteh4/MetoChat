@@ -315,12 +315,20 @@ class FakePresenceRepository : PresenceRepository {
 
 class FakeMediaRepository : MediaRepository {
     var playbackResult: AppResult<String, MediaError> = AppResult.Success("https://storage.test/signed")
+    val playbackRequests = mutableListOf<String>()
+    val playbackRefreshRequests = mutableListOf<Boolean>()
+    var playbackGate: CompletableDeferred<Unit>? = null
     var imageBytesResult: AppResult<ByteArray, MediaError> = AppResult.Success(byteArrayOf(1, 2, 3))
     val loadedImages = mutableListOf<MediaSource>()
 
     override fun authorizedUrl(path: String): AuthorizedUrl = error("Not used")
 
-    override suspend fun playbackUrl(path: String): AppResult<String, MediaError> = playbackResult
+    override suspend fun playbackUrl(path: String, forceRefresh: Boolean): AppResult<String, MediaError> {
+        playbackRequests += path
+        playbackRefreshRequests += forceRefresh
+        playbackGate?.await()
+        return playbackResult
+    }
 
     override suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError> {
         loadedImages += source

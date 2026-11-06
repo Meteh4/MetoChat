@@ -16,15 +16,15 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 public actual val dismissesKeyboardOnDrag: Boolean = false
 
 /** The IME inset is the keyboard: Android reports it directly. */
+@Composable
 public actual fun isKeyboardOpen(): Boolean = isImeVisible()
 
 /** Nothing to remember: the platform already answers [isKeyboardOpen]. */
-public actual fun noteKeyboardShown() = Unit
+public actual fun noteKeyboardShown(): Unit = Unit
 
 /**
  * `WindowInsets.isImeVisible` reads a composable-local inset, so it only works from a composition;
- * this hop keeps the read where the inset exists and lets the caller be any function (the drag's
- * nested-scroll callback is one). The read itself is annotated experimental.
+ * gesture callbacks use a value captured from composition. The read itself is experimental.
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)

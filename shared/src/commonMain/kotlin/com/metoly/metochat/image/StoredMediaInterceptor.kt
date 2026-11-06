@@ -7,7 +7,9 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageResult
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSource
 import okio.Path.Companion.toPath
 
@@ -20,16 +22,18 @@ import okio.Path.Companion.toPath
  *   loader is handed the plain local copy.
  * - [MediaSource.Local] becomes the file (absolute path) or content URI.
  */
-internal class StoredMediaInterceptor(private val mediaRepository: MediaRepository) : Interceptor {
+internal class StoredMediaInterceptor(
+    private val mediaRepository: MediaRepository,
+    private val mediaFiles: MediaFileRepository,
+) : Interceptor {
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val request = chain.request
         val mapped = when (val data = request.data) {
             is MediaSource.Remote -> {
-                // A sealed object (ADR 0048 §2.6) is ciphertext: the loader gets a decrypted local
-                // copy instead of a URL it could not decode.
-                val localCopy = if (data.isSealed) mediaRepository.decryptedCopy(data) else null
-                val decrypted = (localCopy as? AppResult.Success)?.data
+                // Reuse the same persistent plaintext copy the bubble displays before attempting
+                // another download. This also makes the viewer work offline.
+                val decrypted = resolveImageLocalCopy(data, mediaFiles::localFileFor, mediaRepository::decryptedCopy)
                 if (decrypted != null) {
                     request.newBuilder().data(decrypted.toPath()).build()
                 } else {
@@ -52,5 +56,20 @@ internal class StoredMediaInterceptor(private val mediaRepository: MediaReposito
 
     private companion object {
         val WINDOWS_PATH = Regex("^[A-Za-z]:[\\\\/].*")
+    }
+}
+
+/** Return a local plaintext copy, or null only when an unsealed remote can be loaded directly. */
+internal suspend fun resolveImageLocalCopy(
+    source: MediaSource.Remote,
+    localFileFor: suspend (String) -> String?,
+    decryptedCopy: suspend (MediaSource.Remote) -> AppResult<String?, MediaError>,
+): String? {
+    localFileFor(source.path)?.let { return it }
+    if (!source.isSealed) return null
+    return when (val result = decryptedCopy(source)) {
+        is AppResult.Success -> result.data ?: throw IllegalStateException("Sealed image has no decrypted copy")
+        // Never send ciphertext to an image decoder as a fallback for a failed decryption.
+        is AppResult.Failure -> throw IllegalStateException("Unable to open sealed image: ${result.error}")
     }
 }
