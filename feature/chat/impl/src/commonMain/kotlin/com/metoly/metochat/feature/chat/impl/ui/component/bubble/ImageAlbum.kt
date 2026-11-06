@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,13 +30,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
 import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedElements
 import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.stableCacheKey
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
@@ -249,6 +256,14 @@ private fun AlbumRow(
  * and inventing one would make the fade a promise the data cannot keep.
  *
  * Reduce motion keeps the fade — it is an alpha effect at rest, not movement (R-MOT-8).
+ *
+ * A photo Coil's own memory cache already holds (R-IMG-2) skips the fade entirely: it would
+ * otherwise replay on every fresh composition of this tile — a list row virtualization recycled
+ * and brought back, or the chat reopened — as though the photo had just come in over the network,
+ * which is exactly what R-MOT-3 (lazy rows never replay an entrance on reuse) rules out. [model]'s
+ * [stableCacheKey] is set explicitly as the request's cache keys so the check does not depend on
+ * the resolved, token-bearing URL `StoredMediaInterceptor` substitutes in for a single fetch (see
+ * docs/reviews/2026-11-06-media-reentry-cache-analysis.md).
  */
 @Composable
 private fun ResolvingPhoto(
@@ -257,16 +272,37 @@ private fun ResolvingPhoto(
     modifier: Modifier = Modifier,
     revealImmediatelyDuringShare: Boolean = false,
 ) {
-    val painter = rememberAsyncImagePainter(model)
+    val context = LocalPlatformContext.current
+    val request = remember(context, model) {
+        val cacheKey = model.stableCacheKey
+        ImageRequest.Builder(context)
+            .data(model)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(request)
     val state by painter.state.collectAsStateWithLifecycle()
     val decoded = state is AsyncImagePainter.State.Success
+    // Asked once per model, straight from the loader's own cache, not a parallel "have I shown
+    // this before" flag the app would have to keep from drifting out of sync with the real cache
+    // (e.g. after an eviction under memory pressure it would wrongly skip the fade for something
+    // that genuinely has to re-fetch).
+    val alreadyCached = remember(context, model) {
+        SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(model.stableCacheKey)) != null
+    }
     val motion = MaterialTheme.motionScheme
     val reduceMotion = rememberMetoReduceMotion()
     // Effects spec either way: a still image never travels (R-MOT-1), and reduce motion only makes
-    // the same fade shorter.
+    // the same fade shorter. A photo already in the memory cache snaps in instead: there is no
+    // "arrival" left to perform a second time.
     val appear = animateFloatAsState(
         targetValue = if (decoded) 1f else 0f,
-        animationSpec = if (reduceMotion) motion.fastEffectsSpec() else motion.defaultEffectsSpec(),
+        animationSpec = when {
+            alreadyCached -> snap()
+            reduceMotion -> motion.fastEffectsSpec()
+            else -> motion.defaultEffectsSpec()
+        },
         label = "photoResolve",
     )
     Image(
