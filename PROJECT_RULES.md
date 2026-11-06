@@ -831,6 +831,7 @@ section; where the two disagree, this document wins.
 - Composables are designed to be **stateless**; state is hoisted.
 - Composable parameters are **stable** types only (primitives, `String`, `@Immutable` models, `ImmutableList`, lambdas).
 - Side effects happen only through `LaunchedEffect`, `DisposableEffect`, `rememberCoroutineScope`, with **correct keys**.
+- What `rememberSaveable` keeps must be a value the platform's saved state can hold — a primitive, `String`, `Parcelable` or `Serializable` — and with a custom `Saver` that means **the saver's output**: the value it was given is never stored. `SnapshotStateMap.toMap()` is a member function, not the stdlib one: it returns the immutable map Compose keeps inside the state (neither `Serializable` nor `Parcelable`, printing as `{}` when empty), which crashed the media viewer on Android the moment it opened — flatten it into a list instead ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §10).
 - Flow collection: `collectAsStateWithLifecycle()` is mandatory; `collectAsState()` is **forbidden**.
 
 ### 11.4 Motion

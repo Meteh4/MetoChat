@@ -143,6 +143,23 @@ states its place on the page itself — `chat_media_voice_with_position` or
 outside a pager — and the viewer passes the position to it the way it already did for photos and
 videos.
 
+### 10. What the viewer saves for its rotations is a list
+
+The rotate action gives a page a view-only quarter turn, kept per page in a `rememberSaveable` state
+map so a viewer the system recreated — or a device the user turned — still shows it. Its `Saver`
+first returned `SnapshotStateMap.toMap()`, and that is a **member** function, not the stdlib one: it
+hands back the immutable map Compose keeps *inside* the state. That map is neither `Serializable`
+nor `Parcelable`, and it is empty — printing as `{}` — the moment the viewer opens, so Android's
+saved-state registry refused it and **opening any photo or video crashed**:
+`java.lang.IllegalArgumentException: {} cannot be saved using the current SaveableStateRegistry`.
+iOS has no such check, which is why only Android showed it.
+
+The saver now writes a flat list of `key, turns` pairs and rebuilds the map from it
+(`flattenRotations` / `rotationsFromSaved`), and `MediaViewerRotationsTest` covers the empty case,
+the round trip and a list that no longer looks like pairs. The lesson outlives the viewer: a
+`Saver`'s **output** is the saved value, so it is the saver's job to return something the platform's
+saved state takes (PROJECT_RULES §11.3).
+
 ## Alternatives considered
 
 - **A custom root view controller for the status bar** — rejected in §1: more UIKit to own, and no
@@ -182,6 +199,14 @@ videos.
   step; a tiny window never decodes under the floor.
 - `theSharpDecodeNeverPassesTheMessageMaximum` — a tall window or a huge one stops at 2048.
 - `anUnknownViewportFallsBackToTheFloor` — 0, NaN and ∞ all give the floor.
+
+`feature/chat/impl/src/commonTest/.../ui/media/MediaViewerRotationsTest.kt`:
+
+- `an opened viewer saves a list, never a map` — the saved value is a `List`, and an empty one at
+  that, so no platform can be asked to hold the state map's own view.
+- `the quarter turns come back as they were` — a save/restore round trip keeps every page's turns.
+- `anything that is not a pair list is ignored instead of crashing` — null, a string and a
+  half-written list restore to nothing instead of throwing.
 
 `feature/chat/impl/src/commonTest/.../platform/VideoCanvasTest.kt`:
 

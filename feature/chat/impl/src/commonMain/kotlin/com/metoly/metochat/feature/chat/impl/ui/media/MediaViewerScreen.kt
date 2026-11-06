@@ -504,18 +504,40 @@ private const val DISMISS_ALPHA_DROP = 0.4f
 
 /**
  * Keeps the per-page rotation across a saved viewer state (a restored process, a turned device).
- * The saved value is a plain `Map<String, Int>`, which every platform's state saver can hold.
+ * The saved value is a flat list of `key, turns` pairs ([flattenRotations]), which is what a
+ * platform's saved state can hold — see the note there for why the map could not be.
  */
 private val RotationsSaver: Saver<SnapshotStateMap<String, Int>, Any> = Saver(
-    save = { rotations -> rotations.toMap() },
-    restore = { saved ->
-        mutableStateMapOf<String, Int>().apply {
-            (saved as? Map<*, *>)?.forEach { (key, turns) ->
-                if (key is String && turns is Int) put(key, turns)
-            }
-        }
-    },
+    save = { rotations -> flattenRotations(rotations) },
+    restore = { saved -> mutableStateMapOf<String, Int>().apply { putAll(rotationsFromSaved(saved)) } },
 )
+
+/**
+ * The quarter turns as a flat list of `key, turns` pairs — what the saved state can hold.
+ *
+ * Not the state map itself, and not `SnapshotStateMap.toMap()` either: that returns the immutable
+ * map Compose keeps *inside* the state, which is neither `Serializable` nor `Parcelable`, and it is
+ * empty (and prints as `{}`) the moment the viewer opens. Android's registry refused it, so opening
+ * any photo or video crashed with `{} cannot be saved using the current SaveableStateRegistry`;
+ * iOS has no such registry check, which is why only Android showed it. A list of strings and ints
+ * is what a `Bundle` takes, and [rotationsFromSaved] puts it back together.
+ */
+internal fun flattenRotations(rotations: Map<String, Int>): List<Any> =
+    rotations.flatMap { (key, turns) -> listOf(key, turns) }
+
+/** Reads what [flattenRotations] wrote, ignoring anything that no longer looks like a pair. */
+internal fun rotationsFromSaved(saved: Any?): Map<String, Int> {
+    if (saved !is List<*>) return emptyMap()
+    val rotations = LinkedHashMap<String, Int>(saved.size / 2)
+    var index = 0
+    while (index + 1 < saved.size) {
+        val key = saved[index]
+        val turns = saved[index + 1]
+        if (key is String && turns is Int) rotations[key] = turns
+        index += 2
+    }
+    return rotations
+}
 
 private suspend fun MediaViewerEffect.message(): String = when (this) {
     MediaViewerEffect.Saved -> getString(Res.string.media_viewer_saved)
