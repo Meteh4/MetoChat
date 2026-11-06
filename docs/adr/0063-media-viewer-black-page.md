@@ -86,6 +86,33 @@ message changes and a download that lands while the viewer is open is picked up 
 The viewer still does not *start* downloads of its own: a file that is not on the device is fetched
 by Coil, which keeps its own cache, exactly as before.
 
+### 5. Storage is not asked for a file the device already has
+
+The copy a user downloaded on purpose lives in the app's media directory, which the OS does not
+clear; the copies the image loader reads live under the cache directory, which the OS may clear at
+any moment. So the same photo can be *there* — the bubble paints it from the device — while the
+loader's own copy is gone, and the loader then asks Storage for it again. When the object is no
+longer in the bucket, that request cannot succeed: `SupabaseMediaRemoteDataSource.download` refuses
+it up front with `StorageRejectedException(Reason.NotFound)`, and the page falls back to a
+"can't be shown" pill even though the photo is on the device.
+
+Three things follow, and all three are in the code:
+
+1. `SupabaseMediaRepository.downloadToCache` asks `MediaFileRepository.localFileFor(path)` before it
+   downloads anything, and hands back the copy the device keeps. Every consumer of a plain copy —
+   the image loader, sticker rendering, playback — reads it, and a file this device holds is never
+   requested again.
+2. `MediaPager` never asks for a downloaded file in the first place (§4): the page is handed the
+   local path, so no loader, no key and no bucket are involved.
+3. When a sealed object cannot be turned into a plain copy, `StoredMediaInterceptor` **throws**
+   `SealedMediaUnavailableException` instead of falling back to the object's plain URL. The plain URL
+   leads to ciphertext the loader could never draw, so the fallback only produced a second, doomed
+   request — and the loader's error handler, not a black page, now reports it.
+
+'Not found' is therefore a real, named outcome: the object is not in the bucket (a deleted file, an
+upload that rolled back, or one the reader is no longer allowed to see), and only a copy on a device
+that already holds it can show it.
+
 ## Alternatives considered
 
 - **Keeping `scaledInsideAndCenterAligned` and adding only the spinner.** The most likely report
@@ -113,6 +140,10 @@ by Coil, which keeps its own cache, exactly as before.
   `ZoomablePhotoSizeTest` still covers `fittedPhotoSize`, which both now share.
 - `MediaDownloadsTest` covers `displayed`: a downloaded file, one that is not on the device, a
   local file, a download in flight and a refused one.
+- `SupabaseMediaRepositoryTest` covers the copy that wins: a sealed photo the device kept is handed
+  over without a request to Storage (with the bucket emptied first), one the bucket lost fails with
+  `MediaError.NotFound` and leaves no partial copy, and one the device does not hold is downloaded
+  and opened into the cache once.
 - On a device: open a photo the app has downloaded (the bubble shows it), turn the network off and
   open it full screen — it opens; then delete the copy from the device's store and open it again
   with the network off — the page says it can't be shown instead of staying black.

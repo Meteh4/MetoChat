@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.FileKey
@@ -31,11 +32,14 @@ import kotlinx.coroutines.withContext
  * Files of the private `chat-media` bucket. Stored files never change, so signed URLs are reused
  * while valid, and the small images it reads for rendering are kept in the cache directory (the OS
  * may clear it). Files a user downloads on purpose live in [PersistentMediaFileRepository] instead,
- * which keeps them where the OS does not clear them.
+ * which keeps them where the OS does not clear them — and those copies are preferred over a
+ * download, because they are the one that survives both the OS clearing the cache and the bucket
+ * losing the object.
  */
 internal class SupabaseMediaRepository(
     private val remote: MediaRemoteDataSource,
     private val files: LocalFileStore,
+    private val mediaFiles: MediaFileRepository,
     private val clock: Clock,
     private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
@@ -119,6 +123,11 @@ internal class SupabaseMediaRepository(
     /**
      * Copies a stored file into the cache once, so reading it again is a file read.
      *
+     * A file this device downloaded on purpose is read from its own copy ([MediaFileRepository]):
+     * that copy lives where the OS does not clear it, and for an object the bucket no longer has it
+     * is the only copy in existence (ADR 0063 §5). Asking Storage for such a file again is a
+     * request that cannot succeed, so it is never made.
+     *
      * A sealed object ([key]) is downloaded as ciphertext into a partial file and opened into the
      * target: the plaintext never exists under a Storage path, and a failed open leaves nothing
      * behind to be picked up later by mistake.
@@ -134,6 +143,7 @@ internal class SupabaseMediaRepository(
         withContext(ioDispatcher) {
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
+                mediaFiles.localFileFor(path)?.let { kept -> return@withLock AppResult.Success(kept) }
                 val directory = files.child(files.downloadsDirectory(), path.replace('/', '_'))
                 val target = files.child(directory, SafeMediaFileNames.of(fileName))
                 if (files.exists(target)) return@withLock AppResult.Success(target)

@@ -363,6 +363,7 @@ public val dataModule: Module = module {
         SupabaseMediaRepository(
             remote = get(),
             files = get(),
+            mediaFiles = get(),
             clock = get(),
             crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
