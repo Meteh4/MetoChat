@@ -71,18 +71,21 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    rim on liquid glass, and frosted and opaque bars draw the 2dp border.
    The system's increase contrast and show borders settings still bring Glass's rim back.
 
-8. **Overlays sample the capture they enclose** (decided after a device check; corrects decision
-   6). Decision 6 assumed every overlay is a popup in a window of its own, which is true on
-   Android and on the desktop — and false on **iOS**, where Compose draws popups and dialogs inside
-   the same window. There the whole-screen capture the shell provides for overlays
-   (`LocalMetoOverlayBackdropState`, `RootNavigation`) is an *ancestor* of the menu and of the
-   sheet's glass, and Haze's default `HazeSourceSelection.Behind` treats an enclosing source as the
-   boundary it must stop at: no source was left to sample, so the menu pills and the sheet drew as
-   if they had no backdrop at all. They now ask for the state's sources explicitly
-   (`glassFill(ownLayer = true)` → `HazeSourceSelection.All`), which is correct because the overlay
-   layer draws *after* the screen finished — the capture no longer contains it. Glass drawn inside
-   the capture's own pass (a toast, a bar within a screen) keeps `Behind`: sampling the source it is
-   drawing into is the feedback loop Haze refuses to render.
+8. **Overlays say which sources they sample** (decided with decision 6). A surface Material
+   presents in a layer of its own — a menu popup, a modal sheet, a dialog — finishes after the
+   screen it covers, so it asks its state for the capture it encloses
+   (`glassFill(ownLayer = true)` → `HazeSourceSelection.All`) instead of relying on Haze's ancestor
+   discovery, which is written for glass drawn *inside* the pass it samples. Glass drawn inside the
+   capture's own pass (a toast, a bar within a screen) keeps the default `Behind`: sampling the
+   source it is drawing into is the feedback loop Haze refuses to render.
+
+   The first iOS report — the kebab menu and every bottom sheet with no glass at all — was **not**
+   this. It was the app-wide outside-tap keyboard rule that had been put on the shell's capture
+   node, and the glass returned when that rule was removed ([ADR 0061](0061-keyboard-dismissal.md),
+   R-COMP in §11.2). Both decisions stay and they answer different questions: this one says which
+   pixels a covering layer samples, the other keeps a capture node a node that only draws. The
+   internal reason a pointer handler there could empty a capture was never proven; the correlation
+   was a device result, and it is recorded as one.
 
 ## Consequences
 

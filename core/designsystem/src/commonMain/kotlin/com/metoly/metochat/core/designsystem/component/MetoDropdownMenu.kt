@@ -240,8 +240,8 @@ private fun MenuPill(
         // Labels over whatever is under the menu: fully diffused, like iOS menus.
         fullyBlurred = true,
         interactionSource = interactionSource,
-        // The pills live in a popup, which iOS draws inside the same window as the capture it
-        // encloses; sampling it is what makes the menu glass there instead of flat.
+        // The pills live in a popup and draw after the screen behind them: a covering layer, so
+        // they sample the capture they enclose (iOS draws the popup inside the same window).
         ownLayer = overlayBackdrop != null,
     )
     // Liquid glass answers a press itself: light gathers under the finger. Menu rows do not swell

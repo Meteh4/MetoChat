@@ -72,6 +72,13 @@ applied to the keyboard: the way out is **visible**, where the typing happens.
 The chat's floating slot above the list goes back to one action, the jump to the latest message,
 which was the only thing it ever showed on the platforms that have a keyboard dismissal of their own.
 
+**What the rule cost.** The outside-tap rule was applied to the shell's root — the same node that
+captures the whole graph as the backdrop overlays blur ([ADR 0010](0010-liquid-glass.md) decision
+8). On iOS the kebab menu and every bottom sheet lost their glass with it, and got it back when the
+rule was removed. The internal reason was never proven; the device result was, twice: the surfaces
+were flat with the rule and are glass without it. A capture node draws, and nothing that exists only
+to read the finger belongs on it.
+
 ### 4. The search bars keep their own way out
 
 `ChatSearchBar` — the glass search field of the chat, the Chats tab and the Groups tab — is a

@@ -41,13 +41,12 @@ internal expect val isGlassRenderingSupported: Boolean
  * Which captured sources a glass surface samples.
  *
  * [ownLayer] is for glass that is drawn in a layer of its own — a Material bottom sheet, a dialog,
- * a menu popup — and finishes after the screen it covers. Android gives those their own window, so
- * Haze's default [HazeSourceSelection.Behind] finds no source enclosing the effect and samples the
- * screen's capture. iOS has no separate windows: there the popup is *inside* the same window, the
- * capture the shell provides **is** one of its ancestors, and `Behind` treats an enclosing source as
- * the boundary to stop at — so the glass sampled nothing and the surface drew as if it had no
- * backdrop at all. Sampling every source of that state ([HazeSourceSelection.All]) is correct
- * there: the covering layer draws after the screen finished, so the capture no longer contains it.
+ * a menu popup — and finishes after the screen it covers. Haze's default
+ * [HazeSourceSelection.Behind] discovers a source by walking the effect's ancestors, which is what
+ * glass drawn *inside* the pass it samples wants. A covering layer instead asks its state for the
+ * capture it encloses ([HazeSourceSelection.All]), because it draws after that capture is complete:
+ * the pixels it samples are already on the screen, wherever in the tree the source sits — and it
+ * does sit in the same window on iOS, where a popup is not a window of its own.
  *
  * Glass that draws *within* the capture's own pass (a toast, a bar inside a screen) must keep
  * [HazeSourceSelection.Behind]: sampling the source it is drawing into would be the feedback loop
