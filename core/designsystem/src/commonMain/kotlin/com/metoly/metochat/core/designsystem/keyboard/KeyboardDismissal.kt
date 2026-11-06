@@ -43,8 +43,6 @@ public expect val dismissesKeyboardOnDrag: Boolean
  */
 public expect val softwareKeyboardCanDismiss: Boolean
 
-public expect val softwareKeyboardCanDismiss: Boolean
-
 /**
  * Whether Escape leaves a focused field: the desktop convention (`Esc` deselects, as it does in
  * every desktop form). Android and iOS never had it and keep their own ways out, so a hardware
