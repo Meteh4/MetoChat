@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -249,6 +251,11 @@ private fun AlbumRow(
  * and inventing one would make the fade a promise the data cannot keep.
  *
  * Reduce motion keeps the fade — it is an alpha effect at rest, not movement (R-MOT-8).
+ *
+ * A photo [SeenPhotoSources] remembers as already shown this session skips the fade entirely: it
+ * is already in Coil's memory/disk cache (R-IMG-2), so a tile recomposed from scratch — a row list
+ * virtualization recycled and brought back, or the chat reopened — must show it again at once
+ * instead of replaying the arrival fade as though it had just come in over the network.
  */
 @Composable
 private fun ResolvingPhoto(
@@ -260,13 +267,22 @@ private fun ResolvingPhoto(
     val painter = rememberAsyncImagePainter(model)
     val state by painter.state.collectAsStateWithLifecycle()
     val decoded = state is AsyncImagePainter.State.Success
+    val alreadySeen = remember(model) { SeenPhotoSources.hasAppeared(model) }
+    if (decoded) {
+        LaunchedEffect(model) { SeenPhotoSources.markAppeared(model) }
+    }
     val motion = MaterialTheme.motionScheme
     val reduceMotion = rememberMetoReduceMotion()
     // Effects spec either way: a still image never travels (R-MOT-1), and reduce motion only makes
-    // the same fade shorter.
+    // the same fade shorter. A photo already seen this session snaps in instead: there is no
+    // "arrival" left to perform a second time.
     val appear = animateFloatAsState(
         targetValue = if (decoded) 1f else 0f,
-        animationSpec = if (reduceMotion) motion.fastEffectsSpec() else motion.defaultEffectsSpec(),
+        animationSpec = when {
+            alreadySeen -> snap()
+            reduceMotion -> motion.fastEffectsSpec()
+            else -> motion.defaultEffectsSpec()
+        },
         label = "photoResolve",
     )
     Image(
