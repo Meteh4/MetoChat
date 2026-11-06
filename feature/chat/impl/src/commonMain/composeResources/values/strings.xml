@@ -62,6 +62,9 @@
     <string name="chat_audio_file_play">Play audio file</string>
     <string name="chat_audio_file_pause">Pause audio file</string>
     <string name="chat_audio_file_download">Download audio file</string>
+    <string name="chat_audio_downloading">Downloading</string>
+    <string name="chat_audio_finishing_download">Preparing audio</string>
+    <string name="chat_audio_download_failed">Download failed. Try again</string>
     <string name="chat_voice_seek_position">Voice message progress</string>
     <string name="chat_audio_seek_position">Audio file progress</string>
     <string name="chat_audio_seek_backward">Seek backward 10 percent</string>

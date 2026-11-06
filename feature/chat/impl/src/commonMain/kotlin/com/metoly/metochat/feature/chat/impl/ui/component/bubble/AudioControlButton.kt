@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoIconDiscDefaults
@@ -51,8 +52,13 @@ import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_audio_download_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_audio_downloading
+import com.metoly.metochat.feature.chat.impl.resources.chat_audio_finishing_download
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 private val ButtonBoxSize = MetoSpacing.touchTarget
 private const val PRESSED_SCALE = 0.9f
@@ -113,9 +119,19 @@ internal fun AudioControlButton(
         label = "audioControlLight",
     )
     val playingBreath = rememberPlayingBreath(active = isPlaying || isSpinning)
+    val downloadProgress = (download as? MediaDownloadUi.Downloading)?.progress
+    val ringDownloadProgress = audioDownloadRingProgress(downloadProgress)
+    val downloadStatus = when {
+        kind == AudioControlKind.Downloading && downloadProgress != null && downloadProgress >= 1f ->
+            stringResource(Res.string.chat_audio_finishing_download)
+        kind == AudioControlKind.Downloading && ringDownloadProgress == null ->
+            stringResource(Res.string.chat_audio_downloading)
+        isFailed -> stringResource(Res.string.chat_audio_download_failed)
+        else -> null
+    }
     val rawProgress = when (kind) {
         AudioControlKind.Upload -> uploadProgress
-        AudioControlKind.Downloading -> (download as? MediaDownloadUi.Downloading)?.progress
+        AudioControlKind.Downloading -> ringDownloadProgress
         else -> null
     }
     Box(
@@ -125,7 +141,7 @@ internal fun AudioControlButton(
                 if (kind == AudioControlKind.Download) onDownload() else onPlay()
             }
             .audioControlProgressRing(isSpinning, isPlaying, rawProgress, effectiveTint)
-            .audioControlSemantics(kind, isPlaying, isSpinning, rawProgress, words),
+            .audioControlSemantics(kind, isPlaying, isSpinning, rawProgress, words, downloadStatus),
         contentAlignment = Alignment.Center,
     ) {
         AudioControlDiscContent(kind, isPlaying, effectiveTint, size) { baseIntensity * playingBreath() }
@@ -163,17 +179,25 @@ private fun Modifier.audioControlSemantics(
     isSpinning: Boolean,
     rawProgress: Float?,
     words: AudioControlWords,
+    downloadStatus: String?,
 ): Modifier = semantics(mergeDescendants = true) {
     contentDescription = when (kind) {
         AudioControlKind.Download, AudioControlKind.Downloading -> words.download
         else -> if (isPlaying) words.pause else words.play
     }
+    if (downloadStatus != null) stateDescription = downloadStatus
     if (isSpinning) {
         progressBarRangeInfo = rawProgress
             ?.let { ProgressBarRangeInfo(it.coerceIn(0f, 1f), 0f..1f) }
             ?: ProgressBarRangeInfo.Indeterminate
     }
 }
+
+/** The reported fraction measures network bytes, not the final file preparation. A zero-byte
+ * initial report must not replace the visible spinner with an empty arc; after the last byte the
+ * spinner remains until the repository publishes the playable file. */
+internal fun audioDownloadRingProgress(progress: Float?): Float? =
+    progress?.takeIf { it.isFinite() && it > 0f && it < 1f }
 
 private fun resolveControlKind(
     download: MediaDownloadUi,
