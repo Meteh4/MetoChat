@@ -20,10 +20,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.Brush
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawLiveStroke
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawStroke
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawTextOverlay
-import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.toComposeImageBitmap
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +41,8 @@ internal fun StickerEditorCanvas(
     state: StickerEditorState,
     enabled: Boolean,
     onStrokeCommitted: () -> Unit,
-    onTextRequested: (existing: com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi?, at: Offset) -> Unit,
+    hiddenTextId: String?,
+    onEditText: (id: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
@@ -66,9 +67,9 @@ internal fun StickerEditorCanvas(
                     state = state,
                     livePoints = livePoints,
                     density = density,
-                    onStrokeStarted = {},
+                    textMeasurer = textMeasurer,
                     onStrokeCommitted = onStrokeCommitted,
-                    onTextRequested = onTextRequested,
+                    onEditText = onEditText,
                 )
             },
     ) {
@@ -80,13 +81,13 @@ internal fun StickerEditorCanvas(
         }
         clipRect(rect.left, rect.top, rect.right, rect.bottom) {
             state.overlays.strokes.forEach { stroke -> drawStroke(stroke, rect, state.orientation) }
-            state.overlays.texts.forEach { text ->
+            state.overlays.texts.filterNot { it.id == hiddenTextId }.forEach { text ->
                 drawTextOverlay(
                     text = text,
                     footprint = rect,
                     orientation = state.orientation,
                     textMeasurer = textMeasurer,
-                    selected = text.id == state.selectedTextId,
+                    selected = state.tool == StickerEditorTool.Text && text.id == state.selectedTextId,
                 )
             }
             when (state.tool) {
@@ -114,10 +115,15 @@ internal fun StickerEditorCanvas(
                 }
                 StickerEditorTool.Draw -> {
                     val points = livePoints.map(toCanvas)
-                    val color = Color(state.drawColor).let {
-                        if (state.drawTool == DrawToolUi.Marker) it.copy(alpha = 0.5f) else it
+                    val (color, width) = when (state.drawBrush) {
+                        Brush.Eraser -> Color.White.copy(alpha = ERASER_TRAIL_ALPHA) to ERASER_TRAIL_WIDTH.toPx()
+                        Brush.Marker -> {
+                            val marker = (state.drawColor and 0x00FFFFFF) or MARKER_ALPHA
+                            Color(marker) to state.drawBrushWidthDp * density
+                        }
+                        Brush.Pen -> Color(state.drawColor) to state.drawBrushWidthDp * density
                     }
-                    drawLiveStroke(points, color, state.brushSizeDp * density)
+                    drawLiveStroke(points, color, width)
                 }
                 StickerEditorTool.Text, StickerEditorTool.Move -> Unit
             }
@@ -144,3 +150,6 @@ private fun KiteBitmap.withStickerMask(mask: ByteArray): KiteBitmap {
 private const val CROP_SHADE_ALPHA = 0.5f
 private const val IDLE_CROP_SHADE_ALPHA = 0.3f
 private const val BRUSH_PREVIEW_ALPHA = 0.55f
+private const val ERASER_TRAIL_ALPHA = 0.4f
+private const val MARKER_ALPHA = 0x80000000.toInt()
+private val ERASER_TRAIL_WIDTH = 28.dp

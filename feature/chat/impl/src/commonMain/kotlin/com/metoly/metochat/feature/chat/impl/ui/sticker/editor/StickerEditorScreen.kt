@@ -44,7 +44,6 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_load_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_title
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
-import com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import org.jetbrains.compose.resources.stringResource
 
@@ -117,7 +116,6 @@ private fun StickerEditorContent(
     var isSaveSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isDiscardDialogVisible by rememberSaveable { mutableStateOf(false) }
     var textEntry by remember { mutableStateOf<TextEntry?>(null) }
-    var textPosition by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     val requestClose = { if (state.hasEdits) isDiscardDialogVisible = true else onClose() }
 
     ApplyAutoCutout(cutout = editor.cutout, source = source, state = state, haptics = haptics)
@@ -142,10 +140,14 @@ private fun StickerEditorContent(
         onAutoCutout = onAutoCutout,
         onContinue = { isSaveSheetOpen = true },
         onBack = requestClose,
-        onTextRequested = { existing, at ->
-            textPosition = at
-            state.selectText(existing?.id)
-            textEntry = TextEntry(existing?.id, existing?.text.orEmpty())
+        hiddenTextId = textEntry?.id,
+        onEditText = { id ->
+            state.selectText(id)
+            textEntry = TextEntry(id, state.overlays.texts.first { it.id == id }.text)
+        },
+        onAddText = {
+            state.selectText(null)
+            textEntry = TextEntry(id = null, initialText = "")
         },
     )
     textEntry?.let { entry ->
@@ -157,7 +159,7 @@ private fun StickerEditorContent(
                 style = existing?.style ?: state.textStyle,
                 onDone = { text ->
                     if (entry.id == null) {
-                        state.selectText(state.addText(text, textPosition)?.id)
+                        state.selectText(state.addText(text, Offset(0.5f, 0.5f))?.id)
                     } else {
                         state.updateText(entry.id, text)
                         state.selectText(entry.id.takeIf { text.isNotBlank() })
@@ -201,7 +203,9 @@ private fun StickerEditorLayout(
     onAutoCutout: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
-    onTextRequested: (existing: TextOverlayUi?, at: Offset) -> Unit,
+    hiddenTextId: String?,
+    onEditText: (id: String) -> Unit,
+    onAddText: () -> Unit,
 ) {
     val haptics = rememberMetoHaptics()
     val backdrop = rememberMetoBackdropState()
@@ -220,7 +224,8 @@ private fun StickerEditorLayout(
             topInset = with(density) { topHeightPx.toDp() },
             bottomInset = cardHeight,
             onStrokeCommitted = { haptics.selectionChanged() },
-            onTextRequested = onTextRequested,
+            hiddenTextId = hiddenTextId,
+            onEditText = onEditText,
         )
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             StickerEditorTopBar(
@@ -240,6 +245,7 @@ private fun StickerEditorLayout(
                     editor = editor,
                     onAutoCutout = onAutoCutout,
                     onContinue = onContinue,
+                    onAddText = onAddText,
                     modifier = Modifier.onSizeChanged { cardHeightPx = it.height },
                 )
             }
@@ -262,7 +268,8 @@ private fun StickerEditorBackdrop(
     topInset: Dp,
     bottomInset: Dp,
     onStrokeCommitted: () -> Unit,
-    onTextRequested: (existing: TextOverlayUi?, at: Offset) -> Unit,
+    hiddenTextId: String?,
+    onEditText: (id: String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val checkerLight = colors.surfaceContainerLow
@@ -277,7 +284,8 @@ private fun StickerEditorBackdrop(
             state = state,
             enabled = enabled,
             onStrokeCommitted = onStrokeCommitted,
-            onTextRequested = onTextRequested,
+            hiddenTextId = hiddenTextId,
+            onEditText = onEditText,
             modifier = Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset),
         )
     }

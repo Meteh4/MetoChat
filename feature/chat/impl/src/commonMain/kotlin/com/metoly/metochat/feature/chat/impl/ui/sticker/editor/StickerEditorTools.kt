@@ -33,8 +33,6 @@ import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ChoicePillRow
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ColorPaletteRow
-import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
-import com.metoly.metochat.feature.chat.impl.ui.model.TextStyleUi
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_auto
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_brush_size

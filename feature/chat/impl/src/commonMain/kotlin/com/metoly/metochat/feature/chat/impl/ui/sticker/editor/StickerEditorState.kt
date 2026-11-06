@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerCrop
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ImageEditState
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.Brush
 import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StrokeUi
@@ -22,8 +23,6 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.applyStickerLasso
 import com.metoly.metochat.feature.chat.impl.ui.sticker.paintStickerMask
 import kotlinx.collections.immutable.toImmutableList
 import io.github.yuroyami.imagekodec.KiteBitmap
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.min
 
 /** What the editor does with a single-finger drag. */
@@ -39,9 +38,9 @@ private class StickerEditSnapshot(
 
 /**
  * The editor's working document for one decoded [source]: the visibility mask and crop in source
- * space, the orientation it is shown and saved in, the undo/redo history, and the viewport. The
- * pixels of [source] never change; every tool writes the mask or the crop, so undo is a copy of
- * the mask (one byte a pixel, at most 1 MiB) and never of the image.
+ * space, normalized drawing and text overlays, the orientation it is shown and saved in, the
+ * undo/redo history, and the viewport. The source pixels never change, so history never copies the
+ * image itself.
  */
 @Stable
 internal class StickerEditorState(val source: KiteBitmap) {
@@ -74,13 +73,15 @@ internal class StickerEditorState(val source: KiteBitmap) {
     var overlays: ImageEditsUi by mutableStateOf(ImageEditsUi())
         private set
     var drawColor: Int by mutableStateOf(ImageEditState.DEFAULT_COLOR)
-    var drawTool: DrawToolUi by mutableStateOf(DrawToolUi.Pen)
+    var drawBrush: Brush by mutableStateOf(Brush.Pen)
+    var drawBrushWidthDp: Float by mutableStateOf(ImageEditState.DEFAULT_BRUSH_DP)
     var textColor: Int by mutableStateOf(ImageEditState.DEFAULT_COLOR)
     var textStyle: TextStyleUi by mutableStateOf(TextStyleUi.Plain)
     var selectedTextId: String? by mutableStateOf(null)
         private set
 
     private var nextTextId = 1
+    private var textDragStart: ImageEditsUi? = null
     private val undoStack = mutableStateListOf<StickerEditSnapshot>()
     private val redoStack = mutableStateListOf<StickerEditSnapshot>()
 
@@ -133,11 +134,25 @@ internal class StickerEditorState(val source: KiteBitmap) {
             coordinates[index * 2] = point.x / source.width
             coordinates[index * 2 + 1] = point.y / source.height
         }
-        val color = if (drawTool == DrawToolUi.Marker) {
+        val color = if (drawBrush == Brush.Marker) {
             (drawColor and 0x00FFFFFF) or MARKER_ALPHA
         } else drawColor
-        val stroke = StrokeUi(drawTool, color, width, coordinates)
+        val tool = if (drawBrush == Brush.Marker) DrawToolUi.Marker else DrawToolUi.Pen
+        val stroke = StrokeUi(tool, color, width, coordinates)
         commit { overlays = overlays.copy(strokes = (overlays.strokes + stroke).toImmutableList()) }
+    }
+
+    /** Erases drawn strokes near a source-space gesture; [radius] is relative to the short side. */
+    fun eraseStrokes(points: List<Offset>, radius: Float): Boolean {
+        if (points.isEmpty() || overlays.strokes.isEmpty()) return false
+        val shorterSide = min(source.width, source.height).toFloat()
+        val eraserPoints = points.map { Offset(it.x / shorterSide, it.y / shorterSide) }
+        val kept = overlays.strokes.filterNot { stroke ->
+            stroke.passesNear(eraserPoints, radius + stroke.width / 2f, source.width / shorterSide, source.height / shorterSide)
+        }
+        if (kept.size == overlays.strokes.size) return false
+        commit { overlays = overlays.copy(strokes = kept.toImmutableList()) }
+        return true
     }
 
     fun addText(text: String, at: Offset): TextOverlayUi? {
@@ -157,14 +172,23 @@ internal class StickerEditorState(val source: KiteBitmap) {
         return overlay
     }
 
-    fun moveText(id: String, at: Offset) {
+    /** Applies a live text transform; all pointer updates become one undoable step at gesture end. */
+    fun dragText(id: String, change: (TextOverlayUi) -> TextOverlayUi) {
         if (overlays.texts.none { it.id == id }) return
-        selectText(id)
-        commit {
-            overlays = overlays.copy(texts = overlays.texts.map { item ->
-                if (item.id == id) item.copy(x = at.x, y = at.y) else item
-            }.toImmutableList())
-        }
+        if (textDragStart == null) textDragStart = overlays
+        overlays = overlays.copy(texts = overlays.texts.map { item ->
+            if (item.id == id) change(item) else item
+        }.toImmutableList())
+    }
+
+    fun endTextDrag(): Boolean {
+        val start = textDragStart ?: return false
+        textDragStart = null
+        val result = overlays
+        if (result == start) return false
+        overlays = start
+        commit { overlays = result }
+        return true
     }
 
     fun updateText(id: String, text: String) {
@@ -206,24 +230,6 @@ internal class StickerEditorState(val source: KiteBitmap) {
         }
     }
 
-    fun textAt(point: Offset): TextOverlayUi? = overlays.texts.asReversed().firstOrNull { text ->
-        val shorterSide = min(source.width, source.height).toFloat()
-        val fontSize = text.scale * shorterSide
-        val maximumTextWidth = shorterSide * MAX_TEXT_WIDTH
-        val estimatedLines = text.text.split('\n').sumOf { line ->
-            ceil((line.length * fontSize * AVERAGE_GLYPH_WIDTH / maximumTextWidth).toDouble())
-                .toInt()
-                .coerceAtLeast(1)
-        }
-        val horizontalPadding = fontSize * TEXT_HIT_PADDING
-        val verticalPadding = fontSize * TEXT_HIT_PADDING
-        val halfWidth = (min(text.text.length * fontSize * AVERAGE_GLYPH_WIDTH, maximumTextWidth) + horizontalPadding) / 2f
-        val halfHeight = (estimatedLines * fontSize * LINE_HEIGHT + verticalPadding) / 2f
-        val dx = (point.x - text.x) * source.width
-        val dy = (point.y - text.y) * source.height
-        abs(dx) <= halfWidth && abs(dy) <= halfHeight
-    }
-
     fun removeText(id: String) {
         if (overlays.texts.none { it.id == id }) return
         if (selectedTextId == id) selectedTextId = null
@@ -232,6 +238,7 @@ internal class StickerEditorState(val source: KiteBitmap) {
 
     fun reset() {
         if (!hasEdits) return
+        textDragStart = null
         commit {
             crop = StickerCrop()
             mask = opaqueMask
@@ -284,6 +291,7 @@ internal class StickerEditorState(val source: KiteBitmap) {
     private fun snapshot() = StickerEditSnapshot(crop, mask, orientation, overlays)
 
     private fun restore(snapshot: StickerEditSnapshot) {
+        textDragStart = null
         crop = snapshot.crop
         mask = snapshot.mask
         orientation = snapshot.orientation
@@ -295,13 +303,48 @@ internal class StickerEditorState(val source: KiteBitmap) {
         const val MAX_UNDO_STEPS = 24
         const val DEFAULT_BRUSH_DP = 22f
         const val DEFAULT_TEXT_SCALE = 0.08f
-        const val AVERAGE_GLYPH_WIDTH = 0.56f
-        const val MAX_TEXT_WIDTH = 0.9f
-        const val LINE_HEIGHT = 1.15f
-        const val TEXT_HIT_PADDING = 0.7f
         const val MARKER_ALPHA = 0x80000000.toInt()
         const val MIN_CROP_FRACTION = 0.05f
     }
+}
+
+private fun StrokeUi.passesNear(
+    eraserPoints: List<Offset>,
+    radius: Float,
+    xScale: Float,
+    yScale: Float,
+): Boolean {
+    if (points.size < 2 || eraserPoints.isEmpty()) return false
+    val radiusSquared = radius * radius
+    val left = eraserPoints.minOf { it.x } - radius
+    val right = eraserPoints.maxOf { it.x } + radius
+    val top = eraserPoints.minOf { it.y } - radius
+    val bottom = eraserPoints.maxOf { it.y } + radius
+    val pointCount = points.size / 2
+    val segmentCount = (pointCount - 1).coerceAtLeast(1)
+    for (segment in 0 until segmentCount) {
+        val first = (segment * 2).coerceAtMost(points.size - 2)
+        val second = ((segment + 1) * 2).coerceAtMost(points.size - 2)
+        val ax = points[first] * xScale
+        val ay = points[first + 1] * yScale
+        val bx = points[second] * xScale
+        val by = points[second + 1] * yScale
+        if (maxOf(ax, bx) < left || minOf(ax, bx) > right || maxOf(ay, by) < top || minOf(ay, by) > bottom) {
+            continue
+        }
+        val vx = bx - ax
+        val vy = by - ay
+        val lengthSquared = vx * vx + vy * vy
+        for (eraser in eraserPoints) {
+            val wx = eraser.x - ax
+            val wy = eraser.y - ay
+            val projection = if (lengthSquared == 0f) 0f else ((wx * vx + wy * vy) / lengthSquared).coerceIn(0f, 1f)
+            val dx = eraser.x - (ax + projection * vx)
+            val dy = eraser.y - (ay + projection * vy)
+            if (dx * dx + dy * dy <= radiusSquared) return true
+        }
+    }
+    return false
 }
 
 @Composable

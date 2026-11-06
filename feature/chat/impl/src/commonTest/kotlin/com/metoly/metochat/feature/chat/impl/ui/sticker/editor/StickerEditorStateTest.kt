@@ -3,7 +3,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.sticker.editor
 
 import androidx.compose.ui.geometry.Offset
-import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.Brush
 import com.metoly.metochat.feature.chat.impl.ui.model.TextStyleUi
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.Test
@@ -14,6 +14,18 @@ import kotlin.test.assertTrue
 internal class StickerEditorStateTest {
 
     @Test
+    fun drawEraserRemovesIntersectingStrokesAsOneUndoableChange() {
+        val state = StickerEditorState(KiteBitmap(20, 20, IntArray(400) { 0xFFFFFFFF.toInt() }))
+        state.addStroke(listOf(Offset(3f, 10f), Offset(17f, 10f)), width = 0.05f)
+        state.addStroke(listOf(Offset(3f, 3f), Offset(17f, 3f)), width = 0.05f)
+
+        assertTrue(state.eraseStrokes(listOf(Offset(10f, 10f)), radius = 0.02f))
+        assertEquals(1, state.overlays.strokes.size)
+        state.undo()
+        assertEquals(2, state.overlays.strokes.size)
+    }
+
+    @Test
     fun selectedTextCanBeRestyledAndRepositionedWithUndo() {
         val state = StickerEditorState(KiteBitmap(20, 20, IntArray(400) { 0xFFFFFFFF.toInt() }))
         val text = assertNotNull(state.addText("hello", Offset(0.5f, 0.5f)))
@@ -21,7 +33,8 @@ internal class StickerEditorStateTest {
 
         state.chooseTextColor(green)
         state.chooseTextStyle(TextStyleUi.Pill)
-        state.moveText(text.id, Offset(0.7f, 0.4f))
+        state.dragText(text.id) { it.copy(x = 0.7f, y = 0.4f) }
+        assertTrue(state.endTextDrag())
 
         assertEquals(green, state.selectedText?.color)
         assertEquals(TextStyleUi.Pill, state.selectedText?.style)
@@ -40,7 +53,7 @@ internal class StickerEditorStateTest {
     @Test
     fun drawingAndTextAreUndoableAndRedoableWithTheStickerDocument() {
         val state = StickerEditorState(KiteBitmap(20, 20, IntArray(400) { 0xFFFFFFFF.toInt() }))
-        state.drawTool = DrawToolUi.Pen
+        state.drawBrush = Brush.Pen
         state.addStroke(listOf(Offset(3f, 4f), Offset(8f, 9f)), width = 0.1f)
         val text = assertNotNull(state.addText("hello", Offset(0.5f, 0.5f)))
 
