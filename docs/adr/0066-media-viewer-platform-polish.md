@@ -23,7 +23,10 @@ device-copy resolution of ADR 0063) held up. What did not was everything the *sy
 6. a page whose URL fetch failed **never asked again** — one offline moment made a video
    permanently unplayable for as long as the viewer was open,
 7. a photo page had nothing to show until its 2048 px decode finished, although the chat bubble had
-   already decoded the same file.
+   already decoded the same file,
+8. a video whose track carries a rotation — every portrait video recorded on a phone — opened
+   **on its side**: the pump drew the stored frame and nobody applied the track's
+   `preferredTransform`.
 
 ## Decision
 
@@ -99,6 +102,23 @@ avoids.
   1.5 GB of bitmaps — a budget the system kills an app for crossing. iOS uses 2 % (about 120 MB on
   a 6 GB phone, 60 MB on a 3 GB one); Android and the desktop keep 25 % of the heap.
 
+### 7. The video canvas turns the frames the way the track asks
+
+`AVPlayerItemVideoOutput` vends **stored** frames; a player applies the track's
+`preferredTransform` on top of them. Every iPhone portrait video is a *landscape* frame plus a
+quarter turn, so the viewer drew it on its side — while the bubble's poster, made by
+`AVAssetImageGenerator` with `appliesPreferredTrackTransform`, and the poster the page draws behind
+the canvas both stood upright. The pager's box (from `metadata`) is portrait, the frame inside it
+landscape, so the picture arrived rotated with black bars.
+
+The canvas now reads the track — `videoDisplaySize` (the stored size turned by the transform, an
+`expect` that is `null` on Android and the desktop, whose players draw upright themselves) and the
+quarter turns from `atan2(transform.b, transform.a)` — and draws the fitted frame turned about its
+centre, with the box and the zoom bounds taken from the **same** display size. Both are read once
+per item: the track is not observable, so the library's metadata landing and the first frame are
+the two moments that re-read it. The stored frame and the shown frame are now one source of truth,
+so the zoom cap (3× the pixels) is right for a portrait video too.
+
 ## Alternatives considered
 
 - **A custom root view controller for the status bar** — rejected in §1: more UIKit to own, and no
@@ -112,6 +132,9 @@ avoids.
 - **Asking for BGRA frames through an `NSDictionary`** (the documented reason the pump converts
   every frame through `VTPixelTransferSession`) — deferred, not rejected: it removes a per-frame
   pass, but it needs a measurement on a device before it is called a win.
+- **Drawing the frames as they arrive and letting the view rotate** — rejected: the library's
+  iOS surface sizes itself from `aspectRatio`, a `val` fixed at 16:9 (ADR 0031), and the rotation
+  must follow the *track's* angle, not the page's.
 - **Not retrying failed playback URLs automatically** — rejected: the fetch is cheap and a page
   must not stay dead because one attempt met no network.
 
@@ -124,6 +147,12 @@ avoids.
 - `pagesThatFailedOfflineAskAgainWhenTheNetworkReturns` — the connectivity coming back drops the
   failed entry, and the page resolves again.
 - `aVideoWithoutUrlIsUnavailable` — now also asserts the failure kind.
+
+`feature/chat/impl/src/commonTest/.../platform/VideoCanvasTest.kt`:
+
+- `the size the track shows beats the metadata's stored shape` — a stored landscape size with a
+  portrait display size gives a portrait box and portrait zoom bounds.
+- `an unusable display size falls back to the metadata` — `Size.Zero` and a NaN size are ignored.
 
 ## Device checklist (iOS)
 
@@ -138,6 +167,9 @@ avoids.
 5. Airplane mode, open a video, wait for "Tap to try again", turn the network on, tap: it plays.
 6. Open the same photo twice: the second open shows the stand-in immediately.
 7. iPad: the share sheet opens (popover anchor), the viewer rotates with the device.
+8. A **portrait** video recorded on the phone opens upright, fills the portrait box without black
+   bars on the sides, and its zoom stops at 3× the pixels; a **landscape** one still fills the
+   screen upright. (A video with no turn on its track must not move — the rotation is 0.)
 
 ## Still open (measured, not guessed)
 

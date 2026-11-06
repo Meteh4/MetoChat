@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -34,19 +35,24 @@ import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.useContents
 import kotlinx.cinterop.value
 import kotlinx.coroutines.isActive
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
+import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemVideoOutput
 import platform.AVFoundation.addOutput
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.removeOutput
+import platform.AVFoundation.tracksWithMediaType
 import platform.CoreFoundation.CFRelease
+import platform.CoreGraphics.CGSizeApplyAffineTransform
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreVideo.CVPixelBufferCreate
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
@@ -64,6 +70,9 @@ import platform.VideoToolbox.VTPixelTransferSessionCreate
 import platform.VideoToolbox.VTPixelTransferSessionInvalidate
 import platform.VideoToolbox.VTPixelTransferSessionTransferImage
 import platform.posix.memcpy
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 /** Frame-pump diagnostics; a pump error is a warning, the rest is chatter. */
@@ -94,6 +103,20 @@ internal actual fun VideoCanvas(
     contentScale: ContentScale,
 ) {
     val frame by rememberVideoFrame(playerState)
+    // The track's shape, read once per item: the frames arrive as they are *stored*, so a phone's
+    // portrait video — a landscape frame with a quarter turn on its track — would otherwise be
+    // drawn sideways into the box its own size asks for (ADR 0066 §7). The track is not an
+    // observable value, so the two moments it can be read are the keys: the library's metadata
+    // lands with the item's size, and the first frame means the item is attached.
+    val hasFrame = frame != null
+    val metadataWidth = playerState.metadata.width
+    val metadataHeight = playerState.metadata.height
+    val shown = remember(playerState, metadataWidth, metadataHeight, hasFrame) {
+        ShownVideo(
+            displaySize = videoDisplaySize(playerState),
+            rotationDegrees = videoRotationDegrees(playerState),
+        )
+    }
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -101,31 +124,89 @@ internal actual fun VideoCanvas(
         Canvas(
             Modifier
                 .fillMaxSize()
-                .aspectRatio(liveVideoAspectRatio(playerState)),
+                .aspectRatio(liveVideoAspectRatio(playerState, shown.displaySize)),
         ) {
             val image = frame ?: return@Canvas
-            drawFittedImage(image, contentScale)
+            drawFittedImage(image, contentScale, shown.rotationDegrees)
         }
     }
 }
 
-/** Draws [image] scaled and centered in this [DrawScope] the way [contentScale] maps its frames. */
-private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentScale) {
-    val srcW = image.width.toFloat()
-    val srcH = image.height.toFloat()
-    if (srcW <= 0f || srcH <= 0f || size.width <= 0f || size.height <= 0f) return
-    val scale = contentScale.computeScaleFactor(Size(srcW, srcH), size)
-    val dstW = srcW * scale.scaleX
-    val dstH = srcH * scale.scaleY
-    drawImage(
-        image = image,
-        srcSize = IntSize(image.width, image.height),
-        dstOffset = IntOffset(
-            ((size.width - dstW) / 2f).roundToInt(),
-            ((size.height - dstH) / 2f).roundToInt(),
-        ),
-        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
-    )
+/** How the track wants its frames shown: the size ([displaySize]) and the [rotationDegrees]. */
+private data class ShownVideo(val displaySize: Size?, val rotationDegrees: Int)
+
+/**
+ * The size the frames are shown at: the stored size turned by the track's `preferredTransform`,
+ * which is also what a quarter turn swaps. `null` until the item carries a video track.
+ */
+internal actual fun videoDisplaySize(playerState: VideoPlayerState): Size? {
+    val track = videoTrack(playerState) ?: return null
+    val size = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform)
+    return size.useContents {
+        val shownWidth = abs(width).roundToInt()
+        val shownHeight = abs(height).roundToInt()
+        if (shownWidth > 0 && shownHeight > 0) Size(shownWidth.toFloat(), shownHeight.toFloat()) else null
+    }
+}
+
+/**
+ * The quarter turns the track asks for — 0, 90, 180 or 270 — the rotation a player applies to the
+ * stored frame before showing it. The matrix's linear part is that angle's cosine and sine in `a`
+ * and `b`, so `atan2(b, a)` is the angle itself; anything that is not a quarter turn (a mirrored
+ * transform, a slightly off one) snaps to the nearest, because a frame can only be turned that
+ * way. A positive angle turns the frame clockwise on screen, where y points down.
+ */
+private fun videoRotationDegrees(playerState: VideoPlayerState): Int {
+    val transform = videoTrack(playerState)?.preferredTransform ?: return 0
+    val degrees = transform.useContents { atan2(b, a) * DEGREES_PER_RADIAN }
+    if (!degrees.isFinite()) return 0
+    val quarters = (degrees / QUARTER_TURN_DEGREES).roundToInt()
+    return (quarters * QUARTER_TURN_DEGREES % FULL_TURN + FULL_TURN) % FULL_TURN
+}
+
+/** The item's video track: what the frames are decoded from, and what the transform is on. */
+private fun videoTrack(playerState: VideoPlayerState): AVAssetTrack? {
+    val player = (playerState as? DefaultVideoPlayerState)?.player ?: return null
+    val item = player.currentItem ?: return null
+    val tracks = item.asset.tracksWithMediaType(AVMediaTypeVideo ?: "vide")
+    return tracks.firstOrNull() as? AVAssetTrack
+}
+
+/**
+ * Draws [image] scaled and centered in this [DrawScope] the way [contentScale] maps its frames,
+ * turned by [rotationDegrees] — the rotation the video's track asks for and the pixel buffer does
+ * not carry (ADR 0066 §7). The turn happens about the centre, so the turned frame lands exactly on
+ * the centred rectangle the fit chose.
+ */
+private fun DrawScope.drawFittedImage(
+    image: ImageBitmap,
+    contentScale: ContentScale,
+    rotationDegrees: Int,
+) {
+    // The frame's size on screen: a quarter turn puts the stored frame on its side.
+    val quarterTurn = rotationDegrees % HALF_TURN != 0
+    val shownWidth = if (quarterTurn) image.height.toFloat() else image.width.toFloat()
+    val shownHeight = if (quarterTurn) image.width.toFloat() else image.height.toFloat()
+    if (shownWidth <= 0f || shownHeight <= 0f || size.width <= 0f || size.height <= 0f) return
+    val scale = contentScale.computeScaleFactor(Size(shownWidth, shownHeight), size)
+    val dstWidth = shownWidth * scale.scaleX
+    val dstHeight = shownHeight * scale.scaleY
+    // Before the turn the frame fills the transposed rectangle; turning it about the centre makes
+    // it fill the dstWidth × dstHeight rectangle instead.
+    val boxWidth = if (quarterTurn) dstHeight else dstWidth
+    val boxHeight = if (quarterTurn) dstWidth else dstHeight
+    val pivot = center
+    withTransform({ rotate(degrees = rotationDegrees.toFloat(), pivot = pivot) }) {
+        drawImage(
+            image = image,
+            srcSize = IntSize(image.width, image.height),
+            dstOffset = IntOffset(
+                ((size.width - boxWidth) / 2f).roundToInt(),
+                ((size.height - boxHeight) / 2f).roundToInt(),
+            ),
+            dstSize = IntSize(boxWidth.roundToInt(), boxHeight.roundToInt()),
+        )
+    }
 }
 
 /**
@@ -211,6 +292,12 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
  * half of which the screen never shows.
  */
 private const val MIN_FRAME_PULL_NANOS = 1_000_000_000L / 61L
+
+/** Rotation arithmetic: whole quarter turns, in degrees, and radians to degrees. */
+private const val QUARTER_TURN_DEGREES = 90
+private const val HALF_TURN = 180
+private const val FULL_TURN = 360
+private const val DEGREES_PER_RADIAN = 180.0 / PI
 
 /** Frames arrive as BGRA pixels — the same layout the desktop surfaces copy into Skia bitmaps. */
 private fun pixelBufferAttributes(): Map<Any?, *> = mapOf(
