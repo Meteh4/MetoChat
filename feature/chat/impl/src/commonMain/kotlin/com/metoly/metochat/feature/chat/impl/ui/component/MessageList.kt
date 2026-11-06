@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -320,7 +321,9 @@ internal fun MessageList(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // Dragging the messages puts the composer's keyboard away (iOS, the platform's own gesture);
+    // the chat's own hide-keyboard button stays for the case where the list is too short to drag.
+    Box(modifier = modifier.fillMaxSize().dismissKeyboardOnDrag()) {
         LazyColumn(
             // Retire the arrival frame after measure, when its rows have read their flags; a row
             // that only scrolls into view later must never see one.

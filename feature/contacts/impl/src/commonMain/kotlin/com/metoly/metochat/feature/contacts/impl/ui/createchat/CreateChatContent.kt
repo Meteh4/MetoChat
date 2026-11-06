@@ -21,6 +21,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
@@ -93,8 +94,9 @@ internal fun CreateChatContent(
         }
     }
 
+    // Dragging the friends puts the search keyboard away (iOS, the platform's own gesture).
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().dismissKeyboardOnDrag(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

@@ -48,6 +48,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.time.asString
@@ -104,7 +105,8 @@ internal fun ChatSearchResults(
     topInset: () -> Dp = { 0.dp },
 ) {
     val contentPadding = remember(topInset) { SearchListPadding(topInset) }
-    Box(modifier = modifier.fillMaxSize()) {
+    // Dragging the results puts the search keyboard away (iOS, the platform's own gesture).
+    Box(modifier = modifier.fillMaxSize().dismissKeyboardOnDrag()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,

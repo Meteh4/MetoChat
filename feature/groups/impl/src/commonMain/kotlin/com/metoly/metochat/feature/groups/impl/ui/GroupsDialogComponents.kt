@@ -32,6 +32,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.OnTextEdited
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_choose_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
@@ -116,8 +117,9 @@ private fun CreateGroupContent(
     )
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        // Dragging the members puts the name field's keyboard away (iOS, the platform's own gesture).
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().dismissKeyboardOnDrag(),
             state = listState,
             contentPadding = PaddingValues(bottom = MetoSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

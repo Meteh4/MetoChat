@@ -74,6 +74,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
@@ -410,9 +411,10 @@ private fun StarredList(
             onAction(StarredMessagesAction.LoadMore)
         }
     }
+    // Dragging the stars puts the search keyboard away (iOS, the platform's own gesture).
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().dismissKeyboardOnDrag(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {

@@ -40,6 +40,7 @@ import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.effect.OnTextEdited
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -255,8 +256,9 @@ private fun AddFriendList(
 ) {
     val search = state.search
     val incoming = state.incomingRequests
+    // Dragging the results puts the nickname field's keyboard away (iOS, the platform's own gesture).
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().dismissKeyboardOnDrag(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.xxxl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),

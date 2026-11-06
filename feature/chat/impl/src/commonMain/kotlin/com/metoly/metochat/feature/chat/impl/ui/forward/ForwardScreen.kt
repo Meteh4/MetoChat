@@ -52,6 +52,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
@@ -240,8 +241,9 @@ private fun ForwardTargetList(
             onAction(ForwardAction.LoadMore)
         }
     }
+    // Dragging the chats puts the search keyboard away (iOS, the platform's own gesture).
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.dismissKeyboardOnDrag(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
