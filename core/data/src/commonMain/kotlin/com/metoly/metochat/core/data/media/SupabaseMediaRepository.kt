@@ -47,26 +47,53 @@ internal class SupabaseMediaRepository(
     private val log = Logger.withTag("MediaRepository")
     private val signedUrls = MutableStateFlow<Map<String, SignedUrl>>(emptyMap())
     private val downloadLocks = MutableStateFlow<Map<String, Mutex>>(emptyMap())
+    private class SigningLock(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val signingLocks = mutableMapOf<String, SigningLock>()
+    private val signingLocksGuard = Mutex()
 
     override fun authorizedUrl(path: String): AuthorizedUrl =
         AuthorizedUrl(url = remote.authenticatedUrl(path), headers = remote.authorizationHeaders())
 
-    override suspend fun playbackUrl(path: String): AppResult<String, MediaError> {
-        val now = clock.now()
-        signedUrls.value[path]?.takeIf { it.expiresAt - now >= MIN_REMAINING_VALIDITY }?.let { return AppResult.Success(it.url) }
-        return suspendRunCatching { remote.signedUrl(path, SIGNED_URL_VALIDITY) }.fold(
-            onSuccess = { url ->
-                signedUrls.update { current ->
-                    // Drops expired entries so the map stays small.
-                    current.filterValues { it.expiresAt > now } + (path to SignedUrl(url, now + SIGNED_URL_VALIDITY))
+    override suspend fun playbackUrl(path: String, forceRefresh: Boolean): AppResult<String, MediaError> =
+        withSigningLock(path) {
+            val now = clock.now()
+            if (!forceRefresh) {
+                signedUrls.value[path]?.takeIf { it.expiresAt - now >= MIN_REMAINING_VALIDITY }
+                    ?.let { return@withSigningLock AppResult.Success(it.url) }
+            } else {
+                // A failed refresh must not allow a later ordinary request to reuse the rejected URL.
+                signedUrls.update { it - path }
+            }
+            suspendRunCatching { remote.signedUrl(path, SIGNED_URL_VALIDITY) }.fold(
+                onSuccess = { url ->
+                    signedUrls.update { current ->
+                        // Drops expired entries so the map stays small.
+                        current.filterValues { it.expiresAt > now } + (path to SignedUrl(url, now + SIGNED_URL_VALIDITY))
+                    }
+                    AppResult.Success(url)
+                },
+                onFailure = { error ->
+                    log.w(error) { "Creating a playback URL failed" }
+                    AppResult.Failure(error.toMediaError())
+                },
+            )
+        }
+
+    /** One in-flight signing operation per path; unused locks are removed even on cancellation. */
+    private suspend fun <T> withSigningLock(path: String, action: suspend () -> T): T {
+        val entry = signingLocksGuard.withLock {
+            signingLocks.getOrPut(path) { SigningLock() }.also { it.users++ }
+        }
+        try {
+            return entry.mutex.withLock { action() }
+        } finally {
+            withContext(NonCancellable) {
+                signingLocksGuard.withLock {
+                    entry.users--
+                    if (entry.users == 0) signingLocks.remove(path)
                 }
-                AppResult.Success(url)
-            },
-            onFailure = { error ->
-                log.w(error) { "Creating a playback URL failed" }
-                AppResult.Failure(error.toMediaError())
-            },
-        )
+            }
+        }
     }
 
     /**

@@ -335,7 +335,7 @@ internal class MediaViewerViewModel(
         viewModelScope.launch {
             try {
                 val resolved = try {
-                    when (val result = useCases.getPlayableUrl(item.source)) {
+                    when (val result = useCases.getPlayableUrl(item.source, forceRefresh = force)) {
                         is AppResult.Success -> ResolvedPlayback(source = item.source, uri = result.data, revision = revision)
                         is AppResult.Failure -> ResolvedPlayback(source = item.source, uri = null, revision = revision)
                     }

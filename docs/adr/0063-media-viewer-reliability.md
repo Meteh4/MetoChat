@@ -43,8 +43,9 @@ playback after the app had paused.
   a no-op. This coordinates these video leases, not independent code that mutates the same flag.
 - Player errors offer an explicit retry: the viewer asks the repository for a playable URL again
   and reopens the player even when the returned URL is unchanged. The trim editor reopens its local
-  URI directly. The repository may still return an unexpired cached signed URL, so an early server
-  rejection is not guaranteed to obtain a new signature. Unsupported codecs may continue to fail.
+  URI directly. For an unsealed remote stream the retry bypasses and invalidates the signed-URL
+  cache, serializing per-path sign requests so an older request cannot overwrite the refresh. Local
+  and decrypted copies remain preferred. Unsupported codecs may continue to fail.
 - A stalled seek is watched for at most two seconds while paused. Its requested thumb position is
   retained rather than treating a timeout as proof of seek completion; playback resumes sampling the
   player's clock. Rapid new seeks cancel earlier watchdogs. The platform still exposes no reliable
@@ -61,5 +62,5 @@ VoiceOver, iPad, Android and desktop regressions.
 
 These changes do not establish device-level iOS system-bar contrast, idle-timer behavior, or
 accessibility. They do not implement drag-to-close, prove renderer buffer safety, reduce frame-copy
-cost, or guarantee that a rejected but cached signed URL is refreshed. Those require separate
+cost, or guarantee that a newly signed URL is accepted by the server. Those require separate
 decisions, tests and device profiling (ADR 0062). The viewer draft is not saved across process death.

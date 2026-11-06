@@ -326,6 +326,7 @@ class MediaViewerViewModelTest {
         assertEquals(original.playableUri, retried.playableUri)
         assertEquals(original.playbackRevision + 1, retried.playbackRevision)
         assertEquals(listOf("c/jane/clip.mp4", "c/jane/clip.mp4"), media.playbackRequests)
+        assertEquals(listOf(false, true), media.playbackRefreshRequests)
 
         viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
         advanceUntilIdle()
