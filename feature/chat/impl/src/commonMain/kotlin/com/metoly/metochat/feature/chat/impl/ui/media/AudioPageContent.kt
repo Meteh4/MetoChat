@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio_error
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_pause
@@ -71,6 +73,7 @@ internal fun AudioPageContent(
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     val accent = if (audio.isVoice) MaterialTheme.colorScheme.primary else MetoAttachmentColors.Audio
     val breath = rememberPageBreath(active = isPlaying)
@@ -96,7 +99,7 @@ internal fun AudioPageContent(
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight, Modifier.weight(1f))
                     AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek, Modifier.weight(1.4f))
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry, Modifier.weight(1.4f))
                 }
             } else {
                 Column(
@@ -106,7 +109,7 @@ internal fun AudioPageContent(
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight)
                     AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek)
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry)
                 }
             }
         }
@@ -169,6 +172,7 @@ private fun AudioTransport(
     accent: Color,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var scrubFraction by remember(pageKey) { mutableStateOf<Float?>(null) }
@@ -187,6 +191,7 @@ private fun AudioTransport(
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
+            TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
         } else {
             val playLabel = stringResource(Res.string.media_viewer_play)
             AudioControlButton(

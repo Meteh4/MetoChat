@@ -22,6 +22,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSaveError
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ConversationMedia
 import com.metoly.metochat.core.model.message.ConversationMediaItem
 import com.metoly.metochat.core.model.message.MediaFile
@@ -37,6 +38,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -110,6 +112,8 @@ internal class MediaViewerViewModel(
 
     private var currentKey: String? = null
     private var olderJob: Job? = null
+    private var mediaObserver: Job? = null
+    private val resolving = mutableSetOf<String>()
     private var olderFailed = false
     private var fruitlessLoads = 0
 
@@ -123,7 +127,10 @@ internal class MediaViewerViewModel(
     ) { bundle, names, resolved, screen, start ->
         val current = bundle.media
         if (current == null || start == null) {
-            MediaViewerUiState(peerName = names.conversationName, isOffline = screen.isOffline)
+            MediaViewerUiState(
+                isLoading = screen.initialError == null, initialError = screen.initialError,
+                peerName = names.conversationName, isOffline = screen.isOffline,
+            )
         } else {
             MediaViewerUiState(
                 isLoading = false,
@@ -143,14 +150,7 @@ internal class MediaViewerViewModel(
                 local.update { it.copy(isOffline = !isOnline) }
             }
         }
-        viewModelScope.launch {
-            useCases.observeConversationMedia(conversationId).collect { result ->
-                when (result) {
-                    is AppResult.Success -> onMedia(result.data)
-                    is AppResult.Failure -> _effects.send(MediaViewerEffect.ShowMessageError(result.error))
-                }
-            }
-        }
+        observeMedia()
         viewModelScope.launch {
             useCases.observeStoredMedia()
                 .catch { error -> log.w(error) { "Observing the saved files failed" } }
@@ -167,10 +167,44 @@ internal class MediaViewerViewModel(
         }
     }
 
+    private fun observeMedia() {
+        mediaObserver?.cancel()
+        mediaObserver = viewModelScope.launch {
+            useCases.observeConversationMedia(conversationId)
+                .catch {
+                    log.w { "Observing media failed" }
+                    emit(AppResult.Failure(MessageError.Unknown))
+                }
+                .collect { result ->
+                    when (result) {
+                        is AppResult.Success -> onMedia(result.data)
+                        is AppResult.Failure -> if (startPage.value == null) {
+                            olderJob?.cancel()
+                            local.update { it.copy(initialError = result.error) }
+                        } else {
+                            _effects.send(MediaViewerEffect.ShowMessageError(result.error))
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun retryOpening() {
+        if (startPage.value != null) return
+        olderJob?.cancel()
+        olderJob = null
+        startLookups = 0
+        local.update { it.copy(initialError = null) }
+        val latest = media.value
+        observeMedia()
+        if (latest != null) findStart(latest)
+    }
+
     fun onAction(action: MediaViewerAction) {
         when (action) {
             is MediaViewerAction.PageSettled -> onPageSettled(action.key)
             is MediaViewerAction.ResolvePlayback -> resolvePlayback(action.key)
+            MediaViewerAction.RetryOpening -> retryOpening()
             is MediaViewerAction.Save -> save(action.key)
             MediaViewerAction.SaveAccessDenied -> emit(MediaViewerEffect.SaveAccessDenied)
             is MediaViewerAction.Share -> share(action.key)
@@ -187,7 +221,8 @@ internal class MediaViewerViewModel(
         if (latest.items.size > previousCount) fruitlessLoads = 0
 
         when {
-            startPage.value == null -> findStart(latest)
+            startPage.value == null && (local.value.initialError == null || latest.indexOfStart() >= 0) -> findStart(latest)
+            startPage.value == null -> Unit
             // The last photo was deleted (here or on another device).
             latest.isLoaded && latest.items.isEmpty() -> _effects.send(MediaViewerEffect.Close)
             else -> maybeLoadOlder()
@@ -197,7 +232,7 @@ internal class MediaViewerViewModel(
     /**
      * The opened item is normally among the loaded messages (it was tapped in the chat). If not
      * (e.g. the viewer was restored after the app had been killed), older messages are loaded a
-     * few times; failing that, the newest item is shown.
+     * few times. If it still cannot be found, show an error rather than a different item.
      */
     private fun findStart(latest: ConversationMedia) {
         val index = latest.indexOfStart()
@@ -206,8 +241,8 @@ internal class MediaViewerViewModel(
                 startAt(index)
                 maybeLoadOlder()
             }
-            // Nothing read yet.
-            !latest.isLoaded && latest.items.isEmpty() -> Unit
+            // The timeline is not complete enough to conclude that the target is missing yet.
+            !latest.isLoaded -> Unit
             olderJob?.isActive == true -> Unit
             else -> olderJob = viewModelScope.launch { lookFurtherForStart() }
         }
@@ -221,16 +256,20 @@ internal class MediaViewerViewModel(
                 index >= 0 -> startAt(index)
                 latest.hasOlderMessages && startLookups < MAX_START_LOOKUPS -> {
                     startLookups++
-                    when (useCases.loadOlderMessages(conversationId)) {
+                    when (val result = useCases.loadOlderMessages(conversationId)) {
                         is AppResult.Success -> withTimeoutOrNull(OLDER_PAGE_WAIT) { media.first { it !== latest } }
-                        is AppResult.Failure -> startLookups = MAX_START_LOOKUPS
+                        is AppResult.Failure -> {
+                            local.update { it.copy(initialError = result.error) }
+                            return
+                        }
                     }
                 }
-                latest.items.isEmpty() -> {
-                    _effects.send(MediaViewerEffect.Close)
+                else -> {
+                    // The bounded search is not proof of absence when older messages still exist.
+                    val error = if (latest.hasOlderMessages) MessageError.Unknown else MessageError.MessageNotFound
+                    local.update { it.copy(initialError = error) }
                     return
                 }
-                else -> startAt(0)
             }
         }
         // Opened near the oldest page: carry on as usual (this job is the older-loading one).
@@ -242,6 +281,7 @@ internal class MediaViewerViewModel(
 
     private fun startAt(index: Int) {
         currentKey = media.value?.items?.getOrNull(index)?.key
+        local.update { it.copy(initialError = null) }
         startPage.value = index
     }
 
@@ -287,13 +327,31 @@ internal class MediaViewerViewModel(
 
     private fun resolvePlayback(key: String) {
         val item = item(key) ?: return
-        if (item.file is MediaFile.Photo || key in playbacks.value) return
+        val cached = playbacks.value[key]
+        if (item.file is MediaFile.Photo || (cached?.let { it.source == item.source && it.uri != null } == true) || !resolving.add(key)) return
+        // Clear an earlier failure while this explicit retry is in flight.
+        playbacks.update { it - key }
         viewModelScope.launch {
-            val resolved = when (val result = useCases.getPlayableUrl(item.source)) {
-                is AppResult.Success -> ResolvedPlayback(uri = result.data)
-                is AppResult.Failure -> ResolvedPlayback(uri = null)
+            try {
+                val resolved = try {
+                    when (val result = useCases.getPlayableUrl(item.source)) {
+                        is AppResult.Success -> ResolvedPlayback(source = item.source, uri = result.data)
+                        is AppResult.Failure -> ResolvedPlayback(source = item.source, uri = null)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    log.w { "Resolving media playback failed" }
+                    ResolvedPlayback(source = item.source, uri = null)
+                }
+                // The page can be confirmed or replaced while its URL is being fetched.
+                if (this@MediaViewerViewModel.item(key)?.source == item.source) playbacks.update { it + (key to resolved) }
+            } finally {
+                resolving.remove(key)
             }
-            playbacks.update { it + (key to resolved) }
+            // A send can replace a temporary local source while the old request was in flight.
+            val current = this@MediaViewerViewModel.item(key)
+            if (current != null && current.source != item.source) resolvePlayback(key)
         }
     }
 
@@ -404,6 +462,7 @@ internal class MediaViewerViewModel(
     }
 
     private fun reply(key: String, text: String) {
+        if (local.value.replySubmitted) return
         val item = item(key) ?: return
         val message = item.message ?: return
         if (text.isBlank() || !MessageActionPolicy.canReply(message)) return
@@ -412,7 +471,10 @@ internal class MediaViewerViewModel(
             if (item.file is MediaFile.Photo) quote.copy(thumbnail = item.source) else quote
         }
         when (val result = useCases.sendMessage(conversationId, text, preview)) {
-            is AppResult.Success -> emit(MediaViewerEffect.ReplySent)
+            is AppResult.Success -> {
+                local.update { it.copy(replySubmitted = true) }
+                emit(MediaViewerEffect.ReplySent)
+            }
             is AppResult.Failure -> emit(MediaViewerEffect.ShowMessageError(result.error))
         }
     }
@@ -436,7 +498,7 @@ internal class MediaViewerViewModel(
                 senderName = senderNames[item.senderId.value],
                 sentDay = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(item.sentAt, zone), today),
                 sentTime = MetoDateTimeFormatter.time(item.sentAt, zone),
-                content = item.toContent(playbacks[item.key]),
+                content = item.toContent(playbacks[item.key]?.takeIf { it.source == item.source }),
                 canReply = message != null && MessageActionPolicy.canReply(message),
                 canDelete = message != null,
                 // The store keys a file by its Storage path, which is how the chat keys it too.
@@ -483,7 +545,7 @@ internal class MediaViewerViewModel(
 
     /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
     @Serializable
-    private data class ResolvedPlayback(val uri: String?)
+    private data class ResolvedPlayback(val source: MediaSource, val uri: String?)
 
     /** The conversation's media with the store's answer about what this device already saved. */
     private class MediaAndSaved(val media: ConversationMedia?, val savedPaths: Set<String>)
@@ -499,6 +561,8 @@ internal class MediaViewerViewModel(
         val deletion: MediaDeletionUi? = null,
         val busyKeys: Set<String> = emptySet(),
         val isOffline: Boolean = false,
+        val initialError: MessageError? = null,
+        val replySubmitted: Boolean = false,
     )
 
     private companion object {

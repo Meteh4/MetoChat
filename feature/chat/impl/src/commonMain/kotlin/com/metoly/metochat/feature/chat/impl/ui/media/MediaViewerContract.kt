@@ -31,6 +31,8 @@ import kotlinx.serialization.UseSerializers
 @Serializable
 internal data class MediaViewerUiState(
     val isLoading: Boolean = true,
+    /** Failure before the requested item could be opened; never substitute another item. */
+    val initialError: MessageError? = null,
     val pages: ImmutableList<MediaPageUi> = persistentListOf(),
     val startPage: Int = 0,
     val peerName: String = "",
@@ -130,6 +132,10 @@ internal sealed interface MediaViewerAction {
     /** A video, voice or audio page became visible and needs its streaming URL. */
     @Serializable
     data class ResolvePlayback(val key: String) : MediaViewerAction
+
+    /** Retry an initial observation or search for the requested item. */
+    @Serializable
+    data object RetryOpening : MediaViewerAction
 
     /**
      * Save page [key]: photos and videos to the gallery (the screen has obtained the permission),

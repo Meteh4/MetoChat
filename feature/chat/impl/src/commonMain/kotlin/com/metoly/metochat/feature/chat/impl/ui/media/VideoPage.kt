@@ -5,11 +5,13 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +32,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.platform.VideoCanvas
@@ -37,11 +40,13 @@ import com.metoly.metochat.feature.chat.impl.platform.playableUri
 import com.metoly.metochat.feature.chat.impl.platform.videoZoomContentSize
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_video
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_video_error
 import io.github.kdroidfilter.composemediaplayer.InitialPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.time.Duration.Companion.milliseconds
 import me.saket.telephoto.zoomable.zoomable
 import org.jetbrains.compose.resources.stringResource
@@ -90,19 +95,23 @@ internal fun VideoPage(
         label = "videoRotation",
     )
     val currentOnNeedPlayableUri by rememberUpdatedState(onNeedPlayableUri)
+    val currentIsCurrent by rememberUpdatedState(isCurrent)
     val currentOnActiveChange by rememberUpdatedState(onActiveChange)
 
     // The streaming URL is fetched only for videos the user actually looks at.
     LaunchedEffect(video.playableUri, video.isUnavailable) {
-        if (video.playableUri == null && !video.isUnavailable) currentOnNeedPlayableUri()
+        if (video.playableUri == null && !video.isUnavailable) {
+            snapshotFlow { currentIsCurrent() }.first { it }
+            currentOnNeedPlayableUri()
+        }
     }
     LaunchedEffect(playback) {
-        snapshotFlow { isCurrent() }.collect { current -> currentOnActiveChange(playback, current) }
+        snapshotFlow { currentIsCurrent() }.collect { current -> currentOnActiveChange(playback, current) }
     }
     DisposableEffect(playback) {
         onDispose { currentOnActiveChange(playback, false) }
     }
-    PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = isCurrent)
+    PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = { currentIsCurrent() })
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -133,7 +142,7 @@ internal fun VideoPage(
                 if (!hasFrame) VideoPoster(video)
             }
         }
-        VideoStatus(video, player, hasFrame)
+        VideoStatus(video, player, hasFrame, onRetry = { currentOnNeedPlayableUri() })
     }
 }
 
@@ -144,22 +153,47 @@ internal fun VideoPage(
  */
 @Composable
 private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurrent: () -> Boolean) {
-    var opened by remember(playback) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentIsCurrent by rememberUpdatedState(isCurrent)
+    var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var openedUri by remember(playback) { mutableStateOf<String?>(null) }
+    var wasCurrent by remember(playback) { mutableStateOf(false) }
+    var resumeAfterPause by remember(playback) { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        resumeAfterPause = playback.isPlaying
+        foreground = false
+        playback.pause()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { foreground = true }
     LaunchedEffect(playback, streamUri) {
-        val uri = streamUri ?: return@LaunchedEffect
-        snapshotFlow { isCurrent() }.collect { current ->
+        val uri = streamUri
+        if (uri == null) {
+            playback.pause()
+            openedUri = null
+            return@LaunchedEffect
+        }
+        snapshotFlow { currentIsCurrent() to foreground }.collect { (current, active) ->
             when {
-                current && !opened -> {
-                    playback.player.openUri(playableUri(uri), InitialPlayerState.PLAY)
-                    opened = true
+                !active || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) -> playback.pause()
+                !current -> {
+                    playback.pause()
+                    wasCurrent = false
+                    resumeAfterPause = false
                 }
-                current -> playback.play()
-                else -> playback.pause()
+                openedUri != uri -> {
+                    playback.player.openUri(playableUri(uri), InitialPlayerState.PLAY)
+                    openedUri = uri
+                    wasCurrent = true
+                    resumeAfterPause = false
+                }
+                !wasCurrent || resumeAfterPause -> {
+                    playback.play()
+                    wasCurrent = true
+                    resumeAfterPause = false
+                }
             }
         }
     }
-    // Never plays on in the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { playback.pause() }
 }
 
 /** The still frame shown while the first video frame is being prepared. */
@@ -176,17 +210,18 @@ private fun VideoPoster(video: MediaContentUi.Video) {
 
 /** What stands over the video: an error, or a spinner once loading has lasted ([rememberDelayedLoading]). */
 @Composable
-private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, hasFrame: Boolean) {
+private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, hasFrame: Boolean, onRetry: () -> Unit) {
     val showsLoading = rememberDelayedLoading(player.isLoading || (video.playableUri != null && !hasFrame))
     when {
-        video.isUnavailable || player.error != null -> Text(
-            text = stringResource(Res.string.media_viewer_video_error),
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White,
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = CONTROLS_ALPHA), MaterialTheme.shapes.small)
+        video.isUnavailable || player.error != null -> Column(
+            modifier = Modifier.background(Color.Black.copy(alpha = CONTROLS_ALPHA), MaterialTheme.shapes.small)
                 .padding(MetoSpacing.md),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(Res.string.media_viewer_video_error), style = MaterialTheme.typography.bodyLarge, color = Color.White)
+            // Retry URL resolution; player/codec failures need a separate player restart path.
+            if (video.isUnavailable) TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
+        }
         video.playableUri == null || showsLoading -> CircularProgressIndicator(color = Color.White)
     }
 }

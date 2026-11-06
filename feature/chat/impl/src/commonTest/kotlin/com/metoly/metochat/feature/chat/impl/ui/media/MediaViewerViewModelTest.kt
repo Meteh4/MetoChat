@@ -60,6 +60,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -216,16 +217,69 @@ class MediaViewerViewModelTest {
     }
 
     @Test
-    fun aMissingStartIsLookedForInOlderMessagesThenTheNewestIsShown() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel(clientId = "long-ago")
-
+    fun aMissingStartNeverOpensAnUnrelatedPhoto() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel(clientId = "long-ago")
         messages.timeline.emit(timeline(photoMessage, hasOlder = true))
         advanceUntilIdle()
 
         assertFalse(viewModel.state.value.isLoading)
-        assertEquals(0, viewModel.state.value.startPage)
-        // Bounded: a few pages to find it, then the usual pause after pages without media.
-        assertTrue(messages.olderLoads in 1..50)
+        assertEquals(MessageError.Unknown, viewModel.state.value.initialError)
+        assertTrue(viewModel.state.value.pages.isEmpty())
+        assertTrue(effects.isEmpty())
+        assertEquals(10, messages.olderLoads)
+    }
+
+    @Test
+    fun missingStartAtEndOfHistoryIsReportedAsNotFound() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "missing")
+        messages.timeline.emit(timeline(photoMessage))
+        advanceUntilIdle()
+        assertEquals(MessageError.MessageNotFound, viewModel.state.value.initialError)
+        assertTrue(viewModel.state.value.pages.isEmpty())
+        assertEquals(0, messages.olderLoads)
+    }
+
+    @Test
+    fun initialObservationFailureCanRecoverWithoutOpeningTheWrongItem() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "photo")
+        messages.timeline.emit(AppResult.Failure(MessageError.Network))
+        advanceUntilIdle()
+        assertEquals(MessageError.Network, viewModel.state.value.initialError)
+        assertFalse(viewModel.state.value.isLoading)
+
+        messages.timeline.emit(timeline(photoMessage))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.initialError)
+        assertEquals("photo:0", viewModel.state.value.pages[viewModel.state.value.startPage].key)
+    }
+
+    @Test
+    fun retryingAnInitialObservationStartsTheObservationAgain() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "photo")
+        messages.timeline.emit(AppResult.Failure(MessageError.Network))
+        advanceUntilIdle()
+        assertEquals(MessageError.Network, viewModel.state.value.initialError)
+        viewModel.onAction(MediaViewerAction.RetryOpening)
+        messages.timeline.emit(timeline(photoMessage))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.initialError)
+        assertEquals("photo:0", viewModel.state.value.pages[viewModel.state.value.startPage].key)
+    }
+
+    @Test
+    fun aFailedStartSearchCanBeRetriedAndFindTheRequestedItem() = runTest(dispatcher) {
+        messages.olderResult = AppResult.Failure(MessageError.Network)
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(photoMessage, hasOlder = true))
+        advanceUntilIdle()
+        assertEquals(MessageError.Network, viewModel.state.value.initialError)
+
+        messages.olderResult = AppResult.Success(Unit)
+        viewModel.onAction(MediaViewerAction.RetryOpening)
+        messages.timeline.emit(timeline(photoMessage, videoMessage))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.initialError)
+        assertEquals("video:0", viewModel.state.value.pages[viewModel.state.value.startPage].key)
     }
 
     @Test
@@ -268,6 +322,98 @@ class MediaViewerViewModelTest {
         advanceUntilIdle()
 
         assertEquals(MediaContentUi.Video(thumbnail = video.thumbnail, isUnavailable = true), viewModel.page("video:0").content)
+    }
+
+    @Test
+    fun repeatedResolutionRequestsShareOneInFlightAttempt() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        media.playbackGate = gate
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertEquals(listOf("c/jane/clip.mp4"), media.playbackRequests)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("https://storage.test/signed", (viewModel.page("video:0").content as MediaContentUi.Video).playableUri)
+    }
+
+    @Test
+    fun aSourceChangedDuringResolutionIsResolvedAgain() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        media.playbackGate = gate
+        val oldVideo = videoMessage.copy(content = MessageContent.Video(video.copy(source = MediaSource.Remote("old.mp4"))))
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(oldVideo))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("old.mp4", "c/jane/clip.mp4"), media.playbackRequests)
+        assertEquals("https://storage.test/signed", (viewModel.page("video:0").content as MediaContentUi.Video).playableUri)
+    }
+
+    @Test
+    fun aFailedVideoUrlCanBeExplicitlyRetried() = runTest(dispatcher) {
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertTrue((viewModel.page("video:0").content as MediaContentUi.Video).isUnavailable)
+
+        media.playbackResult = AppResult.Success("https://storage.test/new")
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        val videoPage = viewModel.page("video:0").content as MediaContentUi.Video
+        assertFalse(videoPage.isUnavailable)
+        assertEquals("https://storage.test/new", videoPage.playableUri)
+    }
+
+    @Test
+    fun aConfirmedVideoDoesNotReuseItsTemporaryLocalUri() = runTest(dispatcher) {
+        val pending = OutgoingMessage(
+            clientId = ClientMessageId("video"), conversationId = conversationId,
+            content = MessageContent.Video(VideoAttachment(MediaSource.Local("/cache/pending.mp4"))),
+            createdAt = now, status = OutgoingMessageStatus.Sending,
+        )
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(outgoing = listOf(pending)))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertEquals("/cache/pending.mp4", (viewModel.page("video:0").content as MediaContentUi.Video).playableUri)
+
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        assertNull((viewModel.page("video:0").content as MediaContentUi.Video).playableUri)
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertEquals("https://storage.test/signed", (viewModel.page("video:0").content as MediaContentUi.Video).playableUri)
+    }
+
+    @Test
+    fun aFailedSoundUrlCanBeExplicitlyRetried() = runTest(dispatcher) {
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+        val (viewModel, _) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(songMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        advanceUntilIdle()
+        assertTrue((viewModel.page("song:0").content as MediaContentUi.Audio).isUnavailable)
+
+        media.playbackResult = AppResult.Success("https://storage.test/new")
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        advanceUntilIdle()
+        val songPage = viewModel.page("song:0").content as MediaContentUi.Audio
+        assertFalse(songPage.isUnavailable)
+        assertEquals("https://storage.test/new", songPage.playableUri)
     }
 
     @Test
@@ -481,6 +627,29 @@ class MediaViewerViewModelTest {
         assertEquals(MessageId("id-album"), quote?.messageId)
         assertEquals(albumPhotos[1].source, quote?.thumbnail)
         assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.ReplySent), effects)
+    }
+
+    @Test
+    fun aReplyCannotBeEnqueuedTwiceBeforeTheScreenCloses() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel(clientId = "photo")
+        messages.timeline.emit(timeline(photoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.SendReply("photo:0", "Hello"))
+        viewModel.onAction(MediaViewerAction.SendReply("photo:0", "Hello"))
+        advanceUntilIdle()
+        assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
+        assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.ReplySent), effects)
+    }
+
+    @Test
+    fun invalidReplyDoesNotCloseTheViewer() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel(clientId = "photo")
+        messages.timeline.emit(timeline(photoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.SendReply("photo:0", "x".repeat(20_000)))
+        advanceUntilIdle()
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(effects.single() is MediaViewerEffect.ShowMessageError)
     }
 
     @Test

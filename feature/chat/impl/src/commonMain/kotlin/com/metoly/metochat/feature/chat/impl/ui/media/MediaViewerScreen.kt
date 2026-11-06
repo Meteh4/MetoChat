@@ -10,6 +10,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
@@ -24,9 +27,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -38,17 +42,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicatorDefaults
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
@@ -62,6 +70,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.designsystem.keyboard.rememberTapToDismissKeyboard
 import com.metoly.metochat.core.ui.permission.AppPermission
@@ -72,6 +81,8 @@ import com.metoly.metochat.feature.chat.impl.platform.shareFile
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_back
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_delete_album
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_save_access
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_save_failed
@@ -83,6 +94,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -175,18 +187,29 @@ internal fun MediaViewerScreen(
     // The pages only: the glass chrome and the toast above blur the photo without capturing themselves.
     val backdrop = rememberMetoBackdropState()
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        if (state.isLoading) {
-            // The viewer is black by design in both themes, so the indicator is lit in white
-            // rather than in the theme primary, which would not carry on it.
-            MetoLoadingIndicator(
+        when {
+            state.initialError != null -> InitialMediaError(
+                error = state.initialError,
+                onRetry = { actions.onAction(MediaViewerAction.RetryOpening) },
+                modifier = Modifier.align(Alignment.Center),
+            )
+            state.isLoading -> MetoLoadingIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 colors = MetoLoadingIndicatorDefaults.colors(indicatorColor = Color.White),
             )
-        } else {
-            MediaPager(state = state, actions = actions, backdrop = backdrop)
+            else -> MediaPager(state = state, actions = actions, backdrop = backdrop)
+        }
+        // Back must remain available even if the first observation never succeeds.
+        if (state.isLoading || state.initialError != null) {
+            MetoGlassIconButton(
+                onClick = actions.onBack,
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(MetoSpacing.sm),
+            ) {
+                Icon(painterResource(MetoIcons.ArrowBack), contentDescription = stringResource(Res.string.media_viewer_back), tint = Color.White)
+            }
         }
         // The pager is the toast's backdrop (R-COMP-43) once there is one; before, an opaque pill.
-        CompositionLocalProvider(LocalMetoBackdropState provides backdrop.takeUnless { state.isLoading }) {
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop.takeUnless { state.isLoading || state.initialError != null }) {
             MetoToastHost(
                 state = toastState,
                 modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
@@ -205,6 +228,16 @@ internal fun MediaViewerScreen(
 }
 
 @Composable
+private fun InitialMediaError(error: MessageError, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val message by produceState(initialValue = "", key1 = error) { value = messageErrorText(error) }
+    Column(modifier = modifier.padding(MetoSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        Text(message, color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
+    }
+}
+
+@Composable
 private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, backdrop: MetoBackdropState) {
     val pages by rememberUpdatedState(state.pages)
     // Created once the opened item is known (state.isLoading), so it starts right there.
@@ -215,7 +248,10 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     val toggleChrome = rememberTapToDismissKeyboard { chromeVisible = !chromeVisible }
     // View-only rotation per page, in quarter turns.
     val rotations = remember { mutableStateMapOf<String, Int>() }
-    val replyState = rememberTextFieldState()
+    // Drafts belong to stable page keys, not to a pager index or an in-flight swipe.
+    val replyDrafts = remember { mutableMapOf<String, TextFieldState>() }
+    val settledKey = pages.getOrNull(pagerState.settledPage)?.key
+    val replyState = remember(settledKey) { replyDrafts.getOrPut(settledKey.orEmpty()) { TextFieldState() } }
     var replyBarHeight by remember { mutableIntStateOf(0) }
     var topBarHeight by remember { mutableIntStateOf(0) }
     // The video the chrome gives controls to: the settled page, when it is a video.
@@ -225,7 +261,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
             activeVideo = if (isActive) playback else activeVideo.takeUnless { it === playback }
         }
     }
-    SettledPageReporter(pagerState = pagerState, pages = { pages }, replyState = replyState, onAction = actions.onAction)
+    SettledPageReporter(pagerState = pagerState, pages = { pages }, onAction = actions.onAction)
 
     val navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
@@ -274,7 +310,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
             }
         }
 
-        val currentPage: () -> MediaPageUi? = remember(pagerState) { { pages.getOrNull(pagerState.currentPage) } }
+        val currentPage: () -> MediaPageUi? = remember(pagerState) { { pages.getOrNull(pagerState.settledPage) } }
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             MediaViewerChromeHost(
                 state = state,
@@ -367,20 +403,16 @@ private fun ReplyBarHost(
     }
 }
 
-/** Tells the ViewModel where the pager rests; a reply draft belongs to its photo, so it is cleared on leaving. */
+/** Tells the ViewModel where the pager rests. Reply drafts are kept by page key. */
 @Composable
 private fun SettledPageReporter(
     pagerState: PagerState,
     pages: () -> List<MediaPageUi>,
-    replyState: TextFieldState,
     onAction: (MediaViewerAction) -> Unit,
 ) {
     LaunchedEffect(pagerState) {
-        var previousKey: String? = null
         snapshotFlow { pages().getOrNull(pagerState.settledPage)?.key }.collect { key ->
             if (key == null) return@collect
-            if (previousKey != null && previousKey != key) replyState.clearText()
-            previousKey = key
             onAction(MediaViewerAction.PageSettled(key))
         }
     }

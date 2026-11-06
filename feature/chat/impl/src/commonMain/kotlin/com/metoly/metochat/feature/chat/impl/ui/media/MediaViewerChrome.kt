@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -232,8 +231,8 @@ internal fun MediaReplyBar(
             action = {
                 FilledIconButton(
                     onClick = {
+                        // The screen closes on successful enqueue. Keep the text on failure.
                         onSend(state.text.toString())
-                        state.clearText()
                     },
                     enabled = hasText,
                 ) {

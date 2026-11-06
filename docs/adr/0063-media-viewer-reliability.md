@@ -1,0 +1,47 @@
+<!--suppress SpellCheckingInspection -->
+# ADR 0063: Media viewer recovery and page ownership
+
+- **Status:** Proposed — common tests, iOS framework build and physical-device validation required
+- **Date:** 2026-11-06
+
+## Problem
+
+The viewer could silently substitute the newest media when the requested item was missing, clear a
+reply before it was accepted, or leave a failed media URL permanently unavailable. A photo's loading
+and error UI was inside its zoom transform and could disappear when dimensions were unknown. A
+neighboring video could resolve its URL before becoming the settled page, and a late URL could start
+playback after the app had paused.
+
+## Decision
+
+- Find the requested stable message/file key; after bounded older-message searches show an explicit
+  error, retry and back instead of showing an unrelated file. An observation failure before opening
+  is an error state, not an indefinite spinner. Later successful observations can still recover.
+- Keep reply text by settled page key for the life of the viewer and do not clear it on send; a
+  successfully accepted reply closes the viewer. Use that same settled page for the header and
+  actions. This is an in-memory viewer draft, not a durable draft across process death.
+- An explicit video or audio retry may resolve a previously failed URL. Deduplicate in-flight
+  requests and associate cached results with the media source, so a pending local file is not reused
+  after its message is confirmed with a different source. Audio retry prepares the URL; the user
+  presses play to start it.
+- Draw photo loading/error/retry outside the zoom transform; treat invalid dimensions as unknown and
+  report the already Fit-scaled photo bounds to Telephoto. This does not change the 2048-pixel image
+  decode limit or claim a device-measured quality/performance result.
+- Request a video URL only after its page settles. A player opens or resumes only when the lifecycle
+  is resumed and its page is current; a user-paused video does not resume solely because the app
+  returned to the foreground. The underlying player also has lifecycle observers, so interaction
+  with them must be tested on each platform.
+
+## Validation required
+
+Run the viewer ViewModel and geometry tests; build the iOS framework on macOS. On real devices test:
+missing/deleted start, observation and older-load failure/retry, reply failure and page-swipe drafts;
+offline video/audio/photo retry, a pending local video becoming remote; small and large portrait,
+landscape and square photos, absent/invalid metadata, slow or failed load, pinch and rotate; video
+URL arriving during backgrounding, user pause vs foreground, rapid page swipes, call interruptions,
+VoiceOver, iPad, Android and desktop regressions.
+
+This change does not establish iOS system-bar contrast or idle-timer behavior, implement drag-to-close,
+prove renderer buffer safety or reduce frame-copy cost, refresh an expired successful signed URL, or
+retry a native codec/player failure. Those require separate decisions, tests and device profiling
+(ADR 0062). The viewer draft is not saved across process death.
