@@ -107,6 +107,14 @@ drag handle all keep their tap. Both halves of the gesture are checked, because 
 a field consumes the down; a gesture that was taken or cancelled below is not a tap and dismisses
 nothing.
 
+The modifier never sits on a node that **draws**. In the main graph the shell's root is also the
+capture that overlays blur — `Modifier.metoBackdropSource` wraps the whole graph so a menu or a
+sheet can sample what lies under it ([ADR 0010](0010-liquid-glass.md)) — and a capture node is a
+drawing node. The dismissal therefore goes on a box *under* the capture, so the chain the capture
+records carries no pointer handler, and a capture is never asked to do two jobs. The auth graph's
+root captures nothing of its own (`MetoStarBackdrop` is a sibling of the content), so there the
+modifier stays on the root.
+
 Dialogs need no part of it: `MetoAlertDialog` draws in its own window, and tapping its scrim closes
 it, which takes the keyboard with it. The gate is `!hasSystemKeyboardDismissal`, the same one the
 scroll rule uses (§3), so Android's back gesture and the desktop keep the behaviour they have;

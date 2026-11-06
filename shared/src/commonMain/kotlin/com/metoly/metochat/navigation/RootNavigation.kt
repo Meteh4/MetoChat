@@ -216,13 +216,19 @@ private fun GraphContainer(
                 // Captures the whole graph so menus and popups (own windows) can blur what lies under them.
                 val overlayBackdropState = rememberMetoBackdropState()
                 Box(
-                    modifier = Modifier.fillMaxSize()
-                        .metoBackdropSource(overlayBackdropState)
-                        .metoKeyboardDismissOnTapOutside(),
+                    modifier = Modifier.fillMaxSize().metoBackdropSource(overlayBackdropState),
                     propagateMinConstraints = true,
                 ) {
                     CompositionLocalProvider(LocalMetoOverlayBackdropState provides overlayBackdropState) {
-                        content(Alignment.TopStart)
+                        // The dismissal is a pointer handler and nothing else, so it lives *under*
+                        // the capture rather than on the node that draws it: the graph's drawing
+                        // chain stays free of everything that exists only to read taps.
+                        Box(
+                            modifier = Modifier.fillMaxSize().metoKeyboardDismissOnTapOutside(),
+                            propagateMinConstraints = true,
+                        ) {
+                            content(Alignment.TopStart)
+                        }
                     }
                 }
             }
