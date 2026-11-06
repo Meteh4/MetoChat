@@ -327,6 +327,9 @@ frame by frame, which needs an iOS keyboard-position API Compose does not expose
 | `rememberTapToDismissKeyboard(onTap)` — a tap dismisses while the keyboard is up, otherwise the content's own tap runs (§7.3) | same file |
 | `Modifier.tapToDismissKeyboardOn()` — the same for content with no tap of its own (§7.4) | same file |
 | `LocalKeyboardTapToDismiss` — a screen says it dismisses by tap, so its fields do not also carry a control (§7.4) | same file |
+| `softwareKeyboardCanDismiss` (iOS only) — the control's gate, separate from the gestures' (`dismissesKeyboardOnDrag`), so Android keeps its back button and its editing toolbar (F-K5) | same file + 3 actuals |
+| `escapesFieldOnEscapeKey` (desktop only) — Escape leaves a focused field (F-K8) | same file + 3 actuals |
+| **The decision itself** | [ADR 0061](../adr/0061-ios-keyboard-dismissal.md) |
 | `MetoHideKeyboardButton` — the chat's button, promoted to `core:designsystem` with its string (`showsHideKeyboardButton` retired in favour of `dismissesKeyboardOnDrag`) | `core/designsystem/.../component/MetoHideKeyboardButton.kt` |
 | Focus reporting and the field's own exit control in `MetoMessageField` and `MetoTextField` (§7.4) | `core/designsystem` |
 | **Moved:** the whole `keyboard` package, from `core:ui` to `core:designsystem` — `core:ui` depends on the design system, so a design-system control could not have reached it (§7.4) | `core/designsystem/.../keyboard/` |
@@ -400,7 +403,9 @@ sheet and the delete-account sheet), F-K3 (half-dismissals scattered across ~20 
 (sheet/dialog dismissal not dismissing the keyboard) and F-K6 (no shared `dismiss()` at all) stand
 as they were, and the visual question of a hide-keyboard control inside a field (section 6.3) is now
 answered for the screens that need one: the button is the field's trailing control, and the screens
-that dismiss by tap do not show it. What is left is smaller: F-K3 (the ~28 `keyboard?.hide()` calls
-that never clear focus, each a "the keyboard comes back by itself" report waiting to happen), the
-sheets that host a field but do not use one of the two shared bodies above, and F-K8 (desktop's
-Escape). F-K3 is mechanical now that there is one `dismiss()` to call.
+that dismiss by tap do not show it. What is left is smaller: The 26 `keyboard?.hide()` calls that never
+cleared focus now go through `rememberKeyboardDismisser()` (F-K3), Escape leaves a focused field on
+desktop (F-K8), and the shapes are written down in [ADR 0061](../adr/0061-ios-keyboard-dismissal.md).
+What is left is per-screen work, not per-field policy: the sheets that host a field without one of
+the shared bodies above, and the open visual question of section 6.3 for any field a future screen
+adds.

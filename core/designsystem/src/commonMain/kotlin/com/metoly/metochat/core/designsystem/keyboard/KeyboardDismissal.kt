@@ -43,6 +43,15 @@ public expect val dismissesKeyboardOnDrag: Boolean
  */
 public expect val softwareKeyboardCanDismiss: Boolean
 
+public expect val softwareKeyboardCanDismiss: Boolean
+
+/**
+ * Whether Escape leaves a focused field: the desktop convention (`Esc` deselects, as it does in
+ * every desktop form). Android and iOS never had it and keep their own ways out, so a hardware
+ * keyboard attached to a phone is unaffected.
+ */
+public expect val escapesFieldOnEscapeKey: Boolean
+
 /**
  * Whether the software keyboard is on screen right now — what a hide-keyboard control is shown by,
  * rather than a platform constant. On iOS there is no way to read it back from the platform, so the
@@ -87,16 +96,16 @@ public fun noteKeyboardFocus(isFocused: Boolean) {
  * own action is skipped: a tap meant to reach the photo would otherwise hide the chrome and leave
  * the keyboard where it was.
  *
- * Off [dismissesKeyboardOnDrag] (Android, desktop) it returns [onTap] untouched.
+ * Off [softwareKeyboardCanDismiss] (Android, desktop) it returns [onTap] untouched.
  */
 @Composable
 public fun rememberTapToDismissKeyboard(onTap: () -> Unit): () -> Unit {
-    val dismiss = rememberKeyboardDismisser()
+    val dismiss = dismisser()
     // The latest handler: the viewer's tap changes with the chrome, the editor's is a constant.
     val current = rememberUpdatedState(onTap)
     return remember(dismiss) {
         {
-            if (dismissesKeyboardOnDrag && isKeyboardOpen()) dismiss() else current.value()
+            if (softwareKeyboardCanDismiss && isKeyboardOpen()) dismiss() else current.value()
         }
     }
 }
@@ -110,14 +119,14 @@ public fun rememberTapToDismissKeyboard(onTap: () -> Unit): () -> Unit {
  * still up over the screen underneath (C4). One effect inside the container's content fixes it for
  * every way out at once: the drag, the scrim, the back gesture, a button.
  *
- * Off [dismissesKeyboardOnDrag] (Android, desktop) it does nothing: the IME closes with the window
- * there.
+ * Off [softwareKeyboardCanDismiss] (Android, desktop) it does nothing: the IME closes with the
+ * window there, and a dismissal on the way out would only fight the platform.
  */
 @Composable
 public fun DismissKeyboardOnDispose() {
-    val dismiss = rememberKeyboardDismisser()
+    val dismiss = dismisser()
     DisposableEffect(dismiss) {
-        onDispose { if (dismissesKeyboardOnDrag) dismiss() }
+        onDispose { if (softwareKeyboardCanDismiss) dismiss() }
     }
 }
 
@@ -129,7 +138,11 @@ public fun DismissKeyboardOnDispose() {
  * the same pair.
  */
 @Composable
-public fun rememberKeyboardDismisser(): () -> Unit {
+public fun rememberKeyboardDismisser(): () -> Unit = dismisser()
+
+/** The dismisser without the public gate: callers that have already asked the platform use it. */
+@Composable
+internal fun dismisser(): () -> Unit {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     return remember(focusManager, keyboard) { { dismissKeyboard(focusManager, keyboard) } }
@@ -163,7 +176,7 @@ public val LocalKeyboardTapToDismiss: ProvidableCompositionLocal<Boolean> =
  * while it is down the tap does nothing and falls through to whatever the content does.
  *
  * Use it where the content has no tap of its own to give (a sheet's body, a form's background) —
- * `rememberTapToDismissKeyboard` where it has. Off [dismissesKeyboardOnDrag] it is absent, so
+ * `rememberTapToDismissKeyboard` where it has. Off [softwareKeyboardCanDismiss] it is absent, so
  * Android's back button and desktop's pointer stay the only dismissal there.
  *
  * Apply it beside the field's tap target, not over it: a surface covering the field would eat the
@@ -171,8 +184,8 @@ public val LocalKeyboardTapToDismiss: ProvidableCompositionLocal<Boolean> =
  */
 @Composable
 public fun Modifier.tapToDismissKeyboardOn(): Modifier {
-    if (!dismissesKeyboardOnDrag) return this
-    val dismiss = rememberKeyboardDismisser()
+    if (!softwareKeyboardCanDismiss) return this
+    val dismiss = dismisser()
     return pointerInput(dismiss) {
         detectTapGestures { if (isKeyboardOpen()) dismiss() }
     }
@@ -209,12 +222,11 @@ public fun Modifier.dismissKeyboardOnDrag(enabled: Boolean = true): Modifier {
 
 @Composable
 private fun rememberKeyboardDragDismissConnection(): NestedScrollConnection {
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
+    val dismiss = dismisser()
     val threshold = with(LocalDensity.current) { DragDismissThreshold.toPx() }
     // Read from the composition: the nested-scroll callback runs outside it (see isImeVisible).
     val keyboardIsOpen = isImeVisible()
-    return remember(focusManager, keyboard, threshold, keyboardIsOpen) {
+    return remember(dismiss, threshold, keyboardIsOpen) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val isDragToDismiss = shouldDismissKeyboardOnDrag(
@@ -225,7 +237,7 @@ private fun rememberKeyboardDragDismissConnection(): NestedScrollConnection {
                 )
                 // The focus goes with the keyboard: a hidden IME over a focused field comes back on
                 // the next tap and leaves the caret behind (the "sticky keyboard" report).
-                if (isDragToDismiss) dismissKeyboard(focusManager, keyboard)
+                if (isDragToDismiss) dismiss()
                 // Watching the scroll, not taking it: the list scrolls on as if this were absent.
                 return Offset.Zero
             }

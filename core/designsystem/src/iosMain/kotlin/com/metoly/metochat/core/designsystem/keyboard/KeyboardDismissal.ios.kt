@@ -35,6 +35,9 @@ internal actual fun isImeVisible(): Boolean = isKeyboardUp
 /** iOS has no dismissal key and no back button: a field's own control is the only way out. */
 public actual val softwareKeyboardCanDismiss: Boolean = true
 
+/** iOS is touch first: its ways out are the control and the gestures, not a key. */
+public actual val escapesFieldOnEscapeKey: Boolean = false
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     isKeyboardUp = false
     focusManager.clearFocus()

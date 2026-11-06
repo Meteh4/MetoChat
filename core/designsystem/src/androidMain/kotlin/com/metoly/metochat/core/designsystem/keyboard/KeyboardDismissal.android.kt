@@ -33,6 +33,9 @@ internal actual fun isImeVisible(): Boolean = WindowInsets.isImeVisible
 /** Android's back button closes it, and its editing toolbar sits above the keyboard already. */
 public actual val softwareKeyboardCanDismiss: Boolean = false
 
+/** Android is touch first: back closes the keyboard, Escape is not a dismissal there. */
+public actual val escapesFieldOnEscapeKey: Boolean = false
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()
     keyboard?.hide()

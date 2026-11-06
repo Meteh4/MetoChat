@@ -25,6 +25,9 @@ internal actual fun isImeVisible(): Boolean = false
 /** A hardware keyboard has nothing to close. */
 public actual val softwareKeyboardCanDismiss: Boolean = false
 
+/** A desktop field is left with Escape (F-K8). */
+public actual val escapesFieldOnEscapeKey: Boolean = true
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()
     keyboard?.hide()

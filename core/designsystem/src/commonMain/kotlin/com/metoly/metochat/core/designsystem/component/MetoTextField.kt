@@ -25,10 +25,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
+import com.metoly.metochat.core.designsystem.keyboard.escapesFieldOnEscapeKey
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -77,6 +84,7 @@ public fun MetoTextField(
         interactionSource = interactionSource, shape = shape, isError = isError, focusedColor = focusedColor,
     )
     // The field's own way out of the keyboard, where nothing else can take it (see the KDoc).
+    val dismissKeyboard = rememberKeyboardDismisser()
     var isFocused by remember { mutableStateOf(false) }
     val showsExit = softwareKeyboardCanDismiss && !LocalKeyboardTapToDismiss.current
 
@@ -90,6 +98,12 @@ public fun MetoTextField(
                 .onFocusChanged {
                     isFocused = it.isFocused
                     noteKeyboardFocus(it.isFocused)
+                }
+                // Desktop: Escape leaves the field, the way it leaves a field anywhere on a desktop.
+                .onPreviewKeyEvent { event ->
+                    val isEscape = event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                    if (isEscape && escapesFieldOnEscapeKey) dismissKeyboard()
+                    isEscape && escapesFieldOnEscapeKey
                 },
             enabled = enabled,
             label = { Text(label) },

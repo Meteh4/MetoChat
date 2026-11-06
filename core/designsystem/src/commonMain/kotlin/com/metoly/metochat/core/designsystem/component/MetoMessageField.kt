@@ -31,11 +31,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
+import com.metoly.metochat.core.designsystem.keyboard.escapesFieldOnEscapeKey
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
@@ -91,6 +98,7 @@ public fun MetoMessageField(
     val colors = MaterialTheme.colorScheme
     // Where iOS learns the keyboard is up at all (it cannot be asked), and whether this field shows
     // the way out: its own focus, and the screen's choice between a control and a tap.
+    val dismissKeyboard = rememberKeyboardDismisser()
     var isFocused by remember { mutableStateOf(false) }
     val showsExit = hideKeyboardButton && softwareKeyboardCanDismiss && !LocalKeyboardTapToDismiss.current
 
@@ -173,6 +181,12 @@ private fun MessageInput(
             .onFocusChanged {
                 noteKeyboardFocus(it.isFocused)
                 onFocusChange(it.isFocused)
+            }
+            // Desktop: Escape leaves the field, the way it leaves a field anywhere on a desktop.
+            .onPreviewKeyEvent { event ->
+                val isEscape = event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                if (isEscape && escapesFieldOnEscapeKey) dismissKeyboard()
+                isEscape && escapesFieldOnEscapeKey
             },
         inputTransformation = inputTransformation,
         textStyle = textStyle.copy(color = colors.onSurface),
