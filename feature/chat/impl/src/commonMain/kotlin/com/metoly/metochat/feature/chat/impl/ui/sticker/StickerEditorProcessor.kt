@@ -3,6 +3,19 @@
 package com.metoly.metochat.feature.chat.impl.ui.sticker
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.RenderedImageFormat
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawStroke
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.encode
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawTextOverlay
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerOrientation
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
@@ -144,6 +157,59 @@ internal fun encodeEditedStickerPng(
     outline: Boolean = true,
 ): ByteArray = ImageKodec.encodePng(renderEditedSticker(source, crop, mask, orientation, outline))
 
+/** Bakes photo-editor style drawing and text over the masked source before crop/orientation/export. */
+internal fun renderEditedStickerWithOverlays(
+    source: KiteBitmap,
+    crop: StickerCrop,
+    mask: ByteArray,
+    orientation: StickerOrientation,
+    outline: Boolean,
+    overlays: ImageEditsUi,
+    textMeasurer: TextMeasurer,
+): KiteBitmap {
+    require(mask.size == source.argb.size)
+    if (overlays.strokes.isEmpty() && overlays.texts.isEmpty()) {
+        return renderEditedSticker(source, crop, mask, orientation, outline)
+    }
+
+    val maskedPixels = source.argb.copyOf()
+    for (index in maskedPixels.indices) {
+        val alpha = (maskedPixels[index] ushr 24) * (mask[index].toInt() and 0xFF) / 255
+        maskedPixels[index] = (maskedPixels[index] and 0x00FFFFFF) or (alpha shl 24)
+    }
+    val maskedImage = KiteBitmap(source.width, source.height, maskedPixels).toComposeImageBitmap()
+    val composite = ImageBitmap(source.width, source.height)
+    val canvasSize = Size(source.width.toFloat(), source.height.toFloat())
+    val sourceFootprint = Rect(0f, 0f, canvasSize.width, canvasSize.height)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(composite), canvasSize) {
+        drawImage(maskedImage)
+        overlays.strokes.forEach { drawStroke(it, sourceFootprint, StickerOrientation()) }
+        overlays.texts.forEach {
+            drawTextOverlay(it, sourceFootprint, StickerOrientation(), textMeasurer)
+        }
+    }
+    val flattened = ImageKodec.decode(composite.encode(RenderedImageFormat.Png, quality = 100))
+    return renderEditedSticker(
+        source = flattened,
+        crop = crop,
+        mask = ByteArray(flattened.argb.size) { 0xFF.toByte() },
+        orientation = orientation,
+        outline = outline,
+    )
+}
+
+internal fun encodeEditedStickerWithOverlaysPng(
+    source: KiteBitmap,
+    crop: StickerCrop,
+    mask: ByteArray,
+    orientation: StickerOrientation,
+    outline: Boolean,
+    overlays: ImageEditsUi,
+    textMeasurer: TextMeasurer,
+): ByteArray = ImageKodec.encodePng(
+    renderEditedStickerWithOverlays(source, crop, mask, orientation, outline, overlays, textMeasurer),
+)
+
 /** The sticker as [encodeEditedStickerPng] saves it, before encoding. */
 internal fun renderEditedSticker(
     source: KiteBitmap,
@@ -155,10 +221,21 @@ internal fun renderEditedSticker(
     require(source.width > 0 && source.height > 0 && source.argb.size == source.width * source.height)
     require(mask.size == source.width * source.height)
 
-    val left = (crop.left.coerceIn(0f, 1f) * source.width).roundToInt().coerceIn(0, source.width - 1)
-    val top = (crop.top.coerceIn(0f, 1f) * source.height).roundToInt().coerceIn(0, source.height - 1)
-    val right = (crop.right.coerceIn(0f, 1f) * source.width).roundToInt().coerceIn(left + 1, source.width)
-    val bottom = (crop.bottom.coerceIn(0f, 1f) * source.height).roundToInt().coerceIn(top + 1, source.height)
+    var left = (crop.left.coerceIn(0f, 1f) * source.width).roundToInt().coerceIn(0, source.width - 1)
+    var top = (crop.top.coerceIn(0f, 1f) * source.height).roundToInt().coerceIn(0, source.height - 1)
+    var right = (crop.right.coerceIn(0f, 1f) * source.width).roundToInt().coerceIn(left + 1, source.width)
+    var bottom = (crop.bottom.coerceIn(0f, 1f) * source.height).roundToInt().coerceIn(top + 1, source.height)
+    // Background removers preserve the source canvas, which can leave a tiny visible subject
+    // surrounded by a large transparent margin. Fit the visible alpha × editor mask, not that
+    // empty canvas, while retaining a small amount of edge room inside the user's crop.
+    visibleStickerBounds(source, mask, left, top, right, bottom)?.let { bounds ->
+        val paddingX = ceil((bounds.right - bounds.left) * VISIBLE_CONTENT_PADDING).toInt().coerceAtLeast(1)
+        val paddingY = ceil((bounds.bottom - bounds.top) * VISIBLE_CONTENT_PADDING).toInt().coerceAtLeast(1)
+        left = (bounds.left - paddingX).coerceAtLeast(left)
+        top = (bounds.top - paddingY).coerceAtLeast(top)
+        right = (bounds.right + paddingX).coerceAtMost(right)
+        bottom = (bounds.bottom + paddingY).coerceAtMost(bottom)
+    }
     val cropWidth = right - left
     val cropHeight = bottom - top
 
@@ -208,6 +285,37 @@ internal fun cutoutMaskFor(cutout: KiteBitmap, width: Int, height: Int): ByteArr
         }
     }
     return mask
+}
+
+private data class StickerBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/** Finds non-negligible alpha × mask pixels within the requested crop; right and bottom are exclusive. */
+private fun visibleStickerBounds(
+    source: KiteBitmap,
+    mask: ByteArray,
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+): StickerBounds? {
+    var minX = right
+    var minY = bottom
+    var maxX = left - 1
+    var maxY = top - 1
+    for (y in top until bottom) {
+        for (x in left until right) {
+            val index = y * source.width + x
+            val alpha = source.argb[index] ushr 24
+            val coverage = mask[index].toInt() and 0xFF
+            if (alpha * coverage / 255 > MIN_VISIBLE_ALPHA) {
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+            }
+        }
+    }
+    return if (maxX < minX || maxY < minY) null else StickerBounds(minX, minY, maxX + 1, maxY + 1)
 }
 
 private fun sampleMaskedPixel(source: KiteBitmap, mask: ByteArray, x: Float, y: Float): Int {
@@ -271,5 +379,7 @@ private fun addWhiteOutline(pixels: IntArray) {
 
 private const val OUTPUT_SIZE = 512
 private const val OUTPUT_PADDING = 36
+private const val MIN_VISIBLE_ALPHA = 12
+private const val VISIBLE_CONTENT_PADDING = 0.04f
 private const val OUTLINE_RADIUS = 7
 private const val WHITE_RGB = 0x00FFFFFF

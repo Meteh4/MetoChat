@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,7 +56,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -129,7 +127,6 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloat
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
-import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -215,6 +212,8 @@ internal class ChatNavigation(
     val onPickLocation: () -> Unit,
     val onOpenStarred: () -> Unit,
     val onOpenSearch: () -> Unit = {},
+    /** Open the sticker library as its own navigation destination. */
+    val onOpenStickerPicker: (packId: String?, stickerSaved: Boolean) -> Unit = { _, _ -> },
     /** The contact info of the peer of a direct chat (ADR 0029). */
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
@@ -238,21 +237,11 @@ internal fun ChatDestination(
     val stickerToastState = rememberMetoToastState()
     // The media editor covers the chat too; what goes wrong with the staged files is shown on it.
     val mediaToastState = rememberMetoToastState()
-    val stickerSheetState = rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
-    var stickerImportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pickers = rememberAttachmentPickers { picked, source ->
-        when (source) {
-            AttachSource.Sticker -> stickerImportTarget?.let { packId ->
-                onAction(ChatAction.ImportStickerFiles(packId, picked.files, picked.unreadableCount))
-            }
-            AttachSource.StickerPhoto -> stickerImportTarget?.let { packId ->
-                picked.files.firstOrNull()?.let { file -> onAction(ChatAction.CreateStickerFromPhoto(packId, file)) }
-            }
-            else -> onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
-        }
+        onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
     }
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
@@ -290,20 +279,13 @@ internal fun ChatDestination(
                 toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
             }
             is ChatEffect.ShowStickerLibraryError -> scope.launch {
-                val host = if (state.stickerEditor != null || stickerSheetState.value) stickerToastState else toastState
+                val host = if (state.stickerEditor != null) stickerToastState else toastState
                 host.show(effect.message(), MetoToastKind.Error)
             }
-            is ChatEffect.StickerSaved -> {
-                // The editor is gone; the picker comes back, open on the pack the sticker went into.
-                stickerSheetState.value = true
-                scope.launch {
-                    stickerToastState.show(getString(Res.string.chat_sticker_toast_saved), MetoToastKind.Success)
-                }
-            }
+            is ChatEffect.StickerSaved -> navigation.onOpenStickerPicker(effect.packId, true)
             is ChatEffect.StickerAddedToPack -> scope.launch {
-                val host = if (stickerSheetState.value) stickerToastState else toastState
                 val text = getString(Res.string.chat_sticker_toast_added_to_pack, effect.packName)
-                host.show(text, MetoToastKind.Success)
+                toastState.show(text, MetoToastKind.Success)
             }
             is ChatEffect.StickersImported -> scope.launch {
                 stickerToastState.show(effect.text(), MetoToastKind.Success)
@@ -349,20 +331,11 @@ internal fun ChatDestination(
             playback = playback,
             downloads = viewModel.downloads,
             pickers = pickers,
-            onImportStickers = { packId ->
-                stickerImportTarget = packId
-                pickers.pickStickers()
-            },
-            onCreateStickerFromPhoto = { packId ->
-                stickerImportTarget = packId
-                pickers.pickStickerPhoto()
-            },
             requestMicrophone = requestMicrophone,
             onAction = onAction,
             navigation = navigation,
             composerState = composerState,
             composerFocus = composerFocus,
-            stickerSheetState = stickerSheetState,
         )
     }
 }
@@ -384,8 +357,6 @@ internal fun ChatScreen(
     playback: AudioPlayback,
     downloads: MediaDownloads,
     pickers: AttachmentPickers,
-    onImportStickers: (packId: String) -> Unit,
-    onCreateStickerFromPhoto: (packId: String) -> Unit,
     requestMicrophone: () -> Unit,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
@@ -394,10 +365,8 @@ internal fun ChatScreen(
     followState: MessageListFollowState = rememberMessageListFollowState(),
     composerState: TextFieldState = rememberTextFieldState(),
     composerFocus: FocusRequester = remember { FocusRequester() },
-    stickerSheetState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val scope = rememberCoroutineScope()
-    val keyboard = LocalSoftwareKeyboardController.current
     val dismissKeyboard = rememberKeyboardDismisser()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
@@ -410,7 +379,6 @@ internal fun ChatScreen(
     // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
     // that launches a flight and the list that lands it (R-MOT-9).
     val reactionFlights = remember { ReactionFlights() }
-    var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
@@ -623,7 +591,8 @@ internal fun ChatScreen(
             },
             onPickSticker = {
                 isAttachMenuOpen = false
-                isStickerSheetOpen = true
+                dismissKeyboard()
+                navigation.onOpenStickerPicker(state.activeStickerPackId, false)
             },
             onPickPoll = {
                 isAttachMenuOpen = false
@@ -644,20 +613,20 @@ internal fun ChatScreen(
     // Back closes the attachment menu before it leaves the chat.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isAttachMenuOpen,
+        isBackEnabled = isAttachMenuOpen && state.isScreenVisible,
         onBackCompleted = { isAttachMenuOpen = false },
     )
     // Back during a recording discards it (as the cancel button does) instead of leaving the chat
     // with the microphone still on.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isRecording,
+        isBackEnabled = isRecording && state.isScreenVisible,
         onBackCompleted = { composerActions.onStopRecording(false) },
     )
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isSelectionMode && !isRecording && !isAttachMenuOpen &&
-            !isSelectedDeletionDialogVisible && !isStickerSheetOpen && !isPollSheetOpen,
+        isBackEnabled = state.isScreenVisible && isSelectionMode && !isRecording && !isAttachMenuOpen &&
+            !isSelectedDeletionDialogVisible && !isPollSheetOpen,
         onBackCompleted = { selectedMessageKeysState.value = emptySet() },
     )
 
@@ -911,6 +880,9 @@ internal fun ChatScreen(
         }
     }
     // The media editor takes over the screen: the keyboard and the attachment menu go.
+    LaunchedEffect(state.isScreenVisible) {
+        if (!state.isScreenVisible) dismissKeyboard()
+    }
     val isMediaEditorOpen = state.mediaEditor != null
     LaunchedEffect(isMediaEditorOpen) {
         if (isMediaEditorOpen) {
@@ -921,13 +893,8 @@ internal fun ChatScreen(
 
     ChatStickerSheets(
         state = state,
-        isPickerOpen = isStickerSheetOpen,
-        onClosePicker = { isStickerSheetOpen = false },
         openedSticker = openedSticker,
         onCloseOpenedSticker = { openedSticker = null },
-        pickerToastState = stickerToastState,
-        onImportStickers = onImportStickers,
-        onCreateStickerFromPhoto = onCreateStickerFromPhoto,
         onAction = onAction,
     )
 

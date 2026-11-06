@@ -70,6 +70,62 @@ internal class StickerEditorProcessorTest {
     }
 
     @Test
+    fun exportFitsTheVisibleSubjectInsteadOfTransparentSourceMargins() {
+        val pixels = IntArray(100 * 100)
+        for (y in 44 until 56) for (x in 45 until 55) pixels[y * 100 + x] = 0xFFFF0000.toInt()
+        val source = KiteBitmap(100, 100, pixels)
+        val mask = ByteArray(100 * 100) { 0xFF.toByte() }
+
+        val rendered = renderEditedSticker(source, StickerCrop(), mask, StickerOrientation(), outline = false)
+        var minX = rendered.width
+        var minY = rendered.height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until rendered.height) for (x in 0 until rendered.width) {
+            if ((rendered.argb[y * rendered.width + x] ushr 24) > 12) {
+                minX = minOf(minX, x)
+                minY = minOf(minY, y)
+                maxX = maxOf(maxX, x)
+                maxY = maxOf(maxY, y)
+            }
+        }
+
+        assertTrue(maxX - minX + 1 >= 300)
+        assertTrue(maxY - minY + 1 >= 360)
+    }
+
+    @Test
+    fun exportBoundsRespectBothSourceAlphaAndTheEditedMask() {
+        val pixels = IntArray(100 * 100)
+        for (y in 44 until 56) {
+            for (x in 10 until 20) pixels[y * 100 + x] = 0xFFFF0000.toInt()
+            for (x in 70 until 90) pixels[y * 100 + x] = 0xFF00FF00.toInt()
+        }
+        val mask = ByteArray(100 * 100) { 0xFF.toByte() }
+        for (y in 44 until 56) for (x in 70 until 90) mask[y * 100 + x] = 0
+
+        val rendered = renderEditedSticker(
+            KiteBitmap(100, 100, pixels), StickerCrop(), mask, StickerOrientation(), outline = false,
+        )
+        var minX = rendered.width
+        var minY = rendered.height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until rendered.height) for (x in 0 until rendered.width) {
+            if ((rendered.argb[y * rendered.width + x] ushr 24) > 12) {
+                minX = minOf(minX, x)
+                minY = minOf(minY, y)
+                maxX = maxOf(maxX, x)
+                maxY = maxOf(maxY, y)
+            }
+        }
+        val visibleWidth = maxX - minX + 1
+        val visibleHeight = maxY - minY + 1
+
+        assertTrue(visibleHeight.toFloat() / visibleWidth > 0.7f)
+    }
+
+    @Test
     fun exportIsTurnedTheWayTheEditorShowedIt() {
         val source = KiteBitmap(2, 1, intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt()))
         val turned = StickerOrientation(quarterTurns = 1)

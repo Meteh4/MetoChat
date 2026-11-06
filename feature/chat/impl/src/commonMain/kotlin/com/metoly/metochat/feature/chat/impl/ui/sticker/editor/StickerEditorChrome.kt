@@ -25,6 +25,10 @@ import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ChoicePillRow
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ColorPaletteRow
+import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
+import com.metoly.metochat.feature.chat.impl.ui.model.TextStyleUi
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_clear_crop
@@ -36,6 +40,11 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_redo
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_reset
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_brush_pen
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_brush_marker
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_plain
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_pill
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_text_style_outline
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_undo
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingCard
@@ -98,7 +107,8 @@ internal fun StickerEditorCard(
     modifier: Modifier = Modifier,
 ) {
     val locked = editor.isSaving || editor.isCuttingOut
-    val usesBrush = state.tool == StickerEditorTool.Erase || state.tool == StickerEditorTool.Restore
+    val usesBrush = state.tool == StickerEditorTool.Erase || state.tool == StickerEditorTool.Restore ||
+        state.tool == StickerEditorTool.Draw
     FloatingCard(modifier = modifier) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
@@ -112,7 +122,46 @@ internal fun StickerEditorCard(
                     }
                 }
             }
-            AnimatedVisibility(visible = usesBrush) {
+            AnimatedVisibility(visible = state.tool == StickerEditorTool.Draw) {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    ChoicePillRow(
+                        options = DrawToolUi.entries,
+                        selected = state.drawTool,
+                        enabled = !locked,
+                        label = { option ->
+                            stringResource(if (option == DrawToolUi.Pen) {
+                                Res.string.chat_media_editor_brush_pen
+                            } else {
+                                Res.string.chat_media_editor_brush_marker
+                            })
+                        },
+                        onSelect = { state.drawTool = it },
+                    )
+                    ColorPaletteRow(selected = state.drawColor, enabled = !locked, onSelect = { state.drawColor = it })
+                    BrushSizeControl(state = state, enabled = !locked)
+                }
+            }
+            AnimatedVisibility(visible = state.tool == StickerEditorTool.Text) {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    ChoicePillRow(
+                        options = TextStyleUi.entries,
+                        selected = state.selectedText?.style ?: state.textStyle,
+                        enabled = !locked,
+                        label = { option -> stringResource(when (option) {
+                            TextStyleUi.Plain -> Res.string.chat_media_editor_text_style_plain
+                            TextStyleUi.Pill -> Res.string.chat_media_editor_text_style_pill
+                            TextStyleUi.Outline -> Res.string.chat_media_editor_text_style_outline
+                        }) },
+                        onSelect = state::chooseTextStyle,
+                    )
+                    ColorPaletteRow(
+                        selected = state.selectedText?.color ?: state.textColor,
+                        enabled = !locked,
+                        onSelect = state::chooseTextColor,
+                    )
+                }
+            }
+            AnimatedVisibility(visible = usesBrush && state.tool != StickerEditorTool.Draw) {
                 BrushSizeControl(state = state, enabled = !locked)
             }
             StickerToolRow(

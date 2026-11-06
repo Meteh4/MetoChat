@@ -353,6 +353,8 @@
     <string name="chat_sticker_editor_erase">Erase</string>
     <string name="chat_sticker_editor_restore">Restore</string>
     <string name="chat_sticker_editor_move">Move</string>
+    <string name="chat_sticker_editor_draw">Draw</string>
+    <string name="chat_sticker_editor_text">Text</string>
     <string name="chat_sticker_editor_rotate">Rotate</string>
     <string name="chat_sticker_editor_flip">Flip</string>
     <string name="chat_sticker_editor_undo">Undo</string>
@@ -375,6 +377,8 @@
     <string name="chat_sticker_editor_hint_erase">Paint over leftover background to remove it. Zoom in for fine edges.</string>
     <string name="chat_sticker_editor_hint_restore">Paint over a removed area to bring it back.</string>
     <string name="chat_sticker_editor_hint_move">Drag to move the photo. Pinch to zoom; double-tap to zoom in or out.</string>
+    <string name="chat_sticker_editor_hint_draw">Draw on the sticker. Choose a color and brush size; pinch to zoom for detail.</string>
+    <string name="chat_sticker_editor_hint_text">Tap to add or edit text, or drag a label to reposition it. Choose a color and style.</string>
     <string name="chat_sticker_editor_load_failed">This image could not be opened. Try another photo.</string>
     <string name="chat_sticker_editor_save_failed">The edited sticker could not be prepared. Please try again.</string>
     <string name="chat_sticker_editor_discard_title">Discard this sticker?</string>

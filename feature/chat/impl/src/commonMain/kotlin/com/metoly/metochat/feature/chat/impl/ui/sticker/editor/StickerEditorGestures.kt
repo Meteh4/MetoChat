@@ -12,14 +12,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.unit.toSize
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.shorterSide
+import com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerCrop
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * The editor canvas' one gesture loop. A single finger performs the selected tool's action: it
- * traces a lasso, paints, draws a crop rectangle, or moves the image with the Move tool. The
- * moment a second finger lands, the stroke is dropped and the fingers pinch and pan the viewport
+ * traces a lasso, paints, draws a stroke or crop rectangle, edits or repositions text, or moves
+ * the image with the Move tool. The moment a second finger lands, the stroke is dropped and the fingers pinch and pan the viewport
  * instead so zooming in to work on a detail never leaves a stray mark. A double tap toggles
  * between the fitted view and a close-up around the tap, except with the brushes, where a tap is
  * a dab. [livePoints] is the stroke in progress, in source pixels, for the canvas to draw.
@@ -30,6 +32,7 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
     density: Float,
     onStrokeStarted: () -> Unit,
     onStrokeCommitted: () -> Unit,
+    onTextRequested: (existing: TextOverlayUi?, at: Offset) -> Unit,
 ) {
     var lastTapMillis = 0L
     var lastTapPosition = Offset.Zero
@@ -82,9 +85,23 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
             (first.position - lastTapPosition).getDistance() < DOUBLE_TAP_SLOP_PX * density
         lastTapMillis = if (isTap && !isDoubleTap) lastUptimeMillis else 0L
         lastTapPosition = first.position
-        val brush = tool == StickerEditorTool.Erase || tool == StickerEditorTool.Restore
-        if (isDoubleTap && !brush) {
+        val brush = tool == StickerEditorTool.Draw || tool == StickerEditorTool.Erase || tool == StickerEditorTool.Restore
+        if (isDoubleTap && !brush && tool != StickerEditorTool.Text) {
             if (state.viewport.isFitted) state.zoomBy(DOUBLE_TAP_ZOOM, first.position, canvas) else state.fitToCanvas()
+        } else if (stroking && tool == StickerEditorTool.Text) {
+            val start = livePoints.firstOrNull()
+            val end = livePoints.lastOrNull()
+            if (start != null && end != null) {
+                val startNormalized = Offset(start.x / state.source.width, start.y / state.source.height)
+                val endNormalized = Offset(end.x / state.source.width, end.y / state.source.height)
+                val existing = state.textAt(startNormalized)
+                if (isTap) {
+                    onTextRequested(existing, startNormalized)
+                } else if (existing != null) {
+                    state.moveText(existing.id, endNormalized)
+                    onStrokeCommitted()
+                }
+            }
         } else if (stroking) {
             commitStroke(state, tool, livePoints.toList(), canvas, density)
             onStrokeCommitted()
@@ -112,7 +129,12 @@ private fun commitStroke(
         StickerEditorTool.Crop -> {
             if (points.size > 1) state.cropShown(cropBetween(state, points.first(), points.last()))
         }
-        StickerEditorTool.Move -> Unit
+        StickerEditorTool.Draw -> {
+            val rect = state.viewport.imageRect(canvas, state.shownSize.first, state.shownSize.second)
+            val width = state.brushSizeDp * density / rect.shorterSide.coerceAtLeast(1f)
+            state.addStroke(points, width)
+        }
+        StickerEditorTool.Text, StickerEditorTool.Move -> Unit
     }
 }
 

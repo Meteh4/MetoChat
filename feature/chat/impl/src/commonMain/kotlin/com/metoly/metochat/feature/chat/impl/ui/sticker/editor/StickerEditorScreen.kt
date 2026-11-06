@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -42,6 +44,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_load_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_title
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import org.jetbrains.compose.resources.stringResource
 
@@ -49,8 +52,8 @@ import org.jetbrains.compose.resources.stringResource
  * The sticker editor: a full screen over the chat, in the language of the map screens. The
  * photo on a checkerboard is the backdrop, and everything else is glass floating over it. The
  * top row has the back button, the title and undo/redo. The zoom buttons sit at the right edge
- * above the bottom card, which holds the tool hint, the brush size, the tool row and the button
- * that leads to the save sheet. Back asks before edits are thrown away.
+ * above the bottom card, which holds the tool hint, drawing and text controls, the tool row and
+ * the button that leads to the save sheet. Back asks before edits are thrown away.
  *
  * The photo is decoded here, once, at the editor's working size. The automatic cutout arrives
  * through [StickerEditorUi.cutout] and is applied as a mask, so it can be undone and refined
@@ -113,13 +116,23 @@ private fun StickerEditorContent(
     val haptics = rememberMetoHaptics()
     var isSaveSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isDiscardDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var textEntry by remember { mutableStateOf<TextEntry?>(null) }
+    var textPosition by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     val requestClose = { if (state.hasEdits) isDiscardDialogVisible = true else onClose() }
 
     ApplyAutoCutout(cutout = editor.cutout, source = source, state = state, haptics = haptics)
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = !isSaveSheetOpen && !isDiscardDialogVisible,
+        isBackEnabled = textEntry == null && !isSaveSheetOpen && !isDiscardDialogVisible,
         onBackCompleted = requestClose,
+    )
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = textEntry != null,
+        onBackCompleted = {
+            state.selectText(null)
+            textEntry = null
+        },
     )
     StickerEditorLayout(
         state = state,
@@ -129,7 +142,35 @@ private fun StickerEditorContent(
         onAutoCutout = onAutoCutout,
         onContinue = { isSaveSheetOpen = true },
         onBack = requestClose,
+        onTextRequested = { existing, at ->
+            textPosition = at
+            state.selectText(existing?.id)
+            textEntry = TextEntry(existing?.id, existing?.text.orEmpty())
+        },
     )
+    textEntry?.let { entry ->
+        val existing = entry.id?.let { id -> state.overlays.texts.firstOrNull { it.id == id } }
+        key(entry.id ?: "new-text") {
+            TextOverlayEntry(
+                entry = entry,
+                color = existing?.color ?: state.textColor,
+                style = existing?.style ?: state.textStyle,
+                onDone = { text ->
+                    if (entry.id == null) {
+                        state.selectText(state.addText(text, textPosition)?.id)
+                    } else {
+                        state.updateText(entry.id, text)
+                        state.selectText(entry.id.takeIf { text.isNotBlank() })
+                    }
+                    textEntry = null
+                },
+                onCancel = {
+                    state.selectText(null)
+                    textEntry = null
+                },
+            )
+        }
+    }
     if (isSaveSheetOpen) {
         StickerSaveSheet(
             state = state,
@@ -160,6 +201,7 @@ private fun StickerEditorLayout(
     onAutoCutout: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
+    onTextRequested: (existing: TextOverlayUi?, at: Offset) -> Unit,
 ) {
     val haptics = rememberMetoHaptics()
     val backdrop = rememberMetoBackdropState()
@@ -178,6 +220,7 @@ private fun StickerEditorLayout(
             topInset = with(density) { topHeightPx.toDp() },
             bottomInset = cardHeight,
             onStrokeCommitted = { haptics.selectionChanged() },
+            onTextRequested = onTextRequested,
         )
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             StickerEditorTopBar(
@@ -219,6 +262,7 @@ private fun StickerEditorBackdrop(
     topInset: Dp,
     bottomInset: Dp,
     onStrokeCommitted: () -> Unit,
+    onTextRequested: (existing: TextOverlayUi?, at: Offset) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val checkerLight = colors.surfaceContainerLow
@@ -233,6 +277,7 @@ private fun StickerEditorBackdrop(
             state = state,
             enabled = enabled,
             onStrokeCommitted = onStrokeCommitted,
+            onTextRequested = onTextRequested,
             modifier = Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset),
         )
     }

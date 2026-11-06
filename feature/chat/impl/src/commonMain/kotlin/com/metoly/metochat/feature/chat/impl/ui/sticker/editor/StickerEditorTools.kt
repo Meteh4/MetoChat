@@ -31,11 +31,16 @@ import com.metoly.metochat.core.designsystem.component.MetoSlider
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ChoicePillRow
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.ColorPaletteRow
+import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
+import com.metoly.metochat.feature.chat.impl.ui.model.TextStyleUi
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_auto
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_brush_size
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_crop
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_cutout
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_draw
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_erase
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_flip
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_hint_auto
@@ -48,6 +53,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_move
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_outline
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_outline_description
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_restore
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_text
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_hint_draw
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_hint_text
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_rotate
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_zoom_fit
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_zoom_in
@@ -67,6 +75,8 @@ internal val StickerEditorTool.tint: Color
         StickerEditorTool.Restore -> MetoAttachmentColors.Location
         StickerEditorTool.Crop -> MetoAttachmentColors.Audio
         StickerEditorTool.Move -> MetoAttachmentColors.Document
+        StickerEditorTool.Draw -> MetoAttachmentColors.Camera
+        StickerEditorTool.Text -> MetoAttachmentColors.Location
     }
 
 internal val StickerEditorTool.icon: DrawableResource
@@ -76,6 +86,8 @@ internal val StickerEditorTool.icon: DrawableResource
         StickerEditorTool.Restore -> MetoIcons.Brush
         StickerEditorTool.Crop -> MetoIcons.Crop
         StickerEditorTool.Move -> MetoIcons.OpenWith
+        StickerEditorTool.Draw -> MetoIcons.Draw
+        StickerEditorTool.Text -> MetoIcons.Title
     }
 
 internal val StickerEditorTool.label: StringResource
@@ -85,6 +97,8 @@ internal val StickerEditorTool.label: StringResource
         StickerEditorTool.Restore -> Res.string.chat_sticker_editor_restore
         StickerEditorTool.Crop -> Res.string.chat_sticker_editor_crop
         StickerEditorTool.Move -> Res.string.chat_sticker_editor_move
+        StickerEditorTool.Draw -> Res.string.chat_sticker_editor_draw
+        StickerEditorTool.Text -> Res.string.chat_sticker_editor_text
     }
 
 internal val StickerEditorTool.hint: StringResource
@@ -94,6 +108,8 @@ internal val StickerEditorTool.hint: StringResource
         StickerEditorTool.Restore -> Res.string.chat_sticker_editor_hint_restore
         StickerEditorTool.Crop -> Res.string.chat_sticker_editor_hint_crop
         StickerEditorTool.Move -> Res.string.chat_sticker_editor_hint_move
+        StickerEditorTool.Draw -> Res.string.chat_sticker_editor_hint_draw
+        StickerEditorTool.Text -> Res.string.chat_sticker_editor_hint_text
     }
 
 /** The hint under the canvas: what the active tool does, or that the automatic cutout is running. */
@@ -108,7 +124,7 @@ internal fun StickerToolHint(state: StickerEditorState, isCuttingOut: Boolean, m
 }
 
 /**
- * The tool row: the automatic cutout (where the device has one), the five tools as a selectable
+ * The tool row: the automatic cutout (where the device has one), the editing tools as a selectable
  * family, then the two turns. Labeled discs as in the attachment menu, scrolling sideways on
  * narrow screens.
  */

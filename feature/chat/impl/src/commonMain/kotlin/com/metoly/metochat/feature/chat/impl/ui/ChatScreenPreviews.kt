@@ -30,8 +30,6 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             // Nothing is downloaded in a preview, so every file of somebody else shows its download.
             downloads = remember { MediaDownloads() },
             pickers = PreviewPickers,
-            onImportStickers = {},
-            onCreateStickerFromPhoto = {},
             requestMicrophone = {},
             onAction = {},
             navigation = PreviewNavigation,

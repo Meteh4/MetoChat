@@ -13,11 +13,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawLiveStroke
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawStroke
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.drawTextOverlay
+import com.metoly.metochat.feature.chat.impl.ui.model.DrawToolUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.toComposeImageBitmap
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlinx.coroutines.Dispatchers
@@ -35,9 +41,11 @@ internal fun StickerEditorCanvas(
     state: StickerEditorState,
     enabled: Boolean,
     onStrokeCommitted: () -> Unit,
+    onTextRequested: (existing: com.metoly.metochat.feature.chat.impl.ui.model.TextOverlayUi?, at: Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
+    val textMeasurer = rememberTextMeasurer()
     val previewRaster by produceState(initialValue = state.source, key1 = state.source, key2 = state.mask) {
         value = withContext(Dispatchers.Default) { state.source.withStickerMask(state.mask) }
     }
@@ -60,6 +68,7 @@ internal fun StickerEditorCanvas(
                     density = density,
                     onStrokeStarted = {},
                     onStrokeCommitted = onStrokeCommitted,
+                    onTextRequested = onTextRequested,
                 )
             },
     ) {
@@ -69,24 +78,49 @@ internal fun StickerEditorCanvas(
         val toCanvas = { point: Offset ->
             sourceToCanvas(point, rect, state.orientation, state.source.width, state.source.height)
         }
-        when (state.tool) {
-            StickerEditorTool.Crop -> {
-                val shown = if (livePoints.size > 1) {
-                    cropBetween(state, livePoints.first(), livePoints.last())
-                } else {
-                    state.orientation.cropFromSource(state.crop)
+        clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+            state.overlays.strokes.forEach { stroke -> drawStroke(stroke, rect, state.orientation) }
+            state.overlays.texts.forEach { text ->
+                drawTextOverlay(
+                    text = text,
+                    footprint = rect,
+                    orientation = state.orientation,
+                    textMeasurer = textMeasurer,
+                    selected = text.id == state.selectedTextId,
+                )
+            }
+            when (state.tool) {
+                StickerEditorTool.Crop -> {
+                    val shown = if (livePoints.size > 1) {
+                        cropBetween(state, livePoints.first(), livePoints.last())
+                    } else {
+                        state.orientation.cropFromSource(state.crop)
+                    }
+                    drawCropOverlay(rect, shown, Color.Black.copy(alpha = CROP_SHADE_ALPHA), cropLine)
                 }
-                drawCropOverlay(rect, shown, Color.Black.copy(alpha = CROP_SHADE_ALPHA), cropLine)
+                StickerEditorTool.Cutout -> drawStrokePreview(
+                    livePoints,
+                    toCanvas,
+                    Color.White,
+                    2.dp.toPx(),
+                    close = true,
+                )
+                StickerEditorTool.Erase, StickerEditorTool.Restore -> {
+                    val brushWidth = state.brushSizeDp * density
+                    val color = if (state.tool == StickerEditorTool.Erase) eraseColor else restoreColor
+                    val preview = color.copy(alpha = BRUSH_PREVIEW_ALPHA)
+                    drawStrokePreview(livePoints, toCanvas, preview, brushWidth, close = false)
+                    livePoints.lastOrNull()?.let { last -> drawBrushCursor(toCanvas(last), brushWidth / 2f) }
+                }
+                StickerEditorTool.Draw -> {
+                    val points = livePoints.map(toCanvas)
+                    val color = Color(state.drawColor).let {
+                        if (state.drawTool == DrawToolUi.Marker) it.copy(alpha = 0.5f) else it
+                    }
+                    drawLiveStroke(points, color, state.brushSizeDp * density)
+                }
+                StickerEditorTool.Text, StickerEditorTool.Move -> Unit
             }
-            StickerEditorTool.Cutout -> drawStrokePreview(livePoints, toCanvas, Color.White, 2.dp.toPx(), close = true)
-            StickerEditorTool.Erase, StickerEditorTool.Restore -> {
-                val brushWidth = state.brushSizeDp * density
-                val color = if (state.tool == StickerEditorTool.Erase) eraseColor else restoreColor
-                val preview = color.copy(alpha = BRUSH_PREVIEW_ALPHA)
-                drawStrokePreview(livePoints, toCanvas, preview, brushWidth, close = false)
-                livePoints.lastOrNull()?.let { last -> drawBrushCursor(toCanvas(last), brushWidth / 2f) }
-            }
-            StickerEditorTool.Move -> Unit
         }
         if (state.tool != StickerEditorTool.Crop && !state.crop.isFull) {
             val shown = state.orientation.cropFromSource(state.crop)
