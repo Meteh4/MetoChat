@@ -312,6 +312,48 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun playerRetryResolvesAgainAndChangesRevisionEvenWhenUrlIsTheSame() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        val original = viewModel.page("video:0").content as MediaContentUi.Video
+
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0", force = true))
+        advanceUntilIdle()
+        val retried = viewModel.page("video:0").content as MediaContentUi.Video
+        assertEquals(original.playableUri, retried.playableUri)
+        assertEquals(original.playbackRevision + 1, retried.playbackRevision)
+        assertEquals(listOf("c/jane/clip.mp4", "c/jane/clip.mp4"), media.playbackRequests)
+
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        assertEquals(2, media.playbackRequests.size)
+    }
+
+    @Test
+    fun failedPlayerRetryKeepsItsRevisionForTheNextUrlAttempt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0", force = true))
+        advanceUntilIdle()
+        val failure = viewModel.page("video:0").content as MediaContentUi.Video
+        assertTrue(failure.isUnavailable)
+        assertEquals(1L, failure.playbackRevision)
+        media.playbackResult = AppResult.Success("https://storage.test/signed")
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        val recovered = viewModel.page("video:0").content as MediaContentUi.Video
+        assertEquals(1L, recovered.playbackRevision)
+        assertEquals("https://storage.test/signed", recovered.playableUri)
+    }
+
+    @Test
     fun aVideoWithoutUrlIsUnavailable() = runTest(dispatcher) {
         media.playbackResult = AppResult.Failure(MediaError.NotFound)
         val (viewModel, _) = createViewModel(clientId = "video")

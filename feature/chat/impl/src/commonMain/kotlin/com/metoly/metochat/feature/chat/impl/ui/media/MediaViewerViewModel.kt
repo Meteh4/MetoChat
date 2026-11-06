@@ -203,7 +203,7 @@ internal class MediaViewerViewModel(
     fun onAction(action: MediaViewerAction) {
         when (action) {
             is MediaViewerAction.PageSettled -> onPageSettled(action.key)
-            is MediaViewerAction.ResolvePlayback -> resolvePlayback(action.key)
+            is MediaViewerAction.ResolvePlayback -> resolvePlayback(action.key, force = action.force)
             MediaViewerAction.RetryOpening -> retryOpening()
             is MediaViewerAction.Save -> save(action.key)
             MediaViewerAction.SaveAccessDenied -> emit(MediaViewerEffect.SaveAccessDenied)
@@ -325,24 +325,25 @@ internal class MediaViewerViewModel(
 
     private fun item(key: String): ConversationMediaItem? = media.value?.items?.firstOrNull { it.key == key }
 
-    private fun resolvePlayback(key: String) {
+    private fun resolvePlayback(key: String, force: Boolean = false) {
         val item = item(key) ?: return
         val cached = playbacks.value[key]
-        if (item.file is MediaFile.Photo || (cached?.let { it.source == item.source && it.uri != null } == true) || !resolving.add(key)) return
+        if (item.file is MediaFile.Photo || (!force && cached?.let { it.source == item.source && it.uri != null } == true) || !resolving.add(key)) return
+        val revision = (cached?.takeIf { it.source == item.source }?.revision ?: 0L) + if (force) 1L else 0L
         // Clear an earlier failure while this explicit retry is in flight.
         playbacks.update { it - key }
         viewModelScope.launch {
             try {
                 val resolved = try {
                     when (val result = useCases.getPlayableUrl(item.source)) {
-                        is AppResult.Success -> ResolvedPlayback(source = item.source, uri = result.data)
-                        is AppResult.Failure -> ResolvedPlayback(source = item.source, uri = null)
+                        is AppResult.Success -> ResolvedPlayback(source = item.source, uri = result.data, revision = revision)
+                        is AppResult.Failure -> ResolvedPlayback(source = item.source, uri = null, revision = revision)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     log.w { "Resolving media playback failed" }
-                    ResolvedPlayback(source = item.source, uri = null)
+                    ResolvedPlayback(source = item.source, uri = null, revision = revision)
                 }
                 // The page can be confirmed or replaced while its URL is being fetched.
                 if (this@MediaViewerViewModel.item(key)?.source == item.source) playbacks.update { it + (key to resolved) }
@@ -515,6 +516,7 @@ internal class MediaViewerViewModel(
                 thumbnail = file.video.thumbnail,
                 playableUri = playback?.uri,
                 isUnavailable = isUnavailable,
+                playbackRevision = playback?.revision ?: 0,
             )
             is MediaFile.Voice -> MediaContentUi.Audio(
                 isVoice = true,
@@ -545,7 +547,7 @@ internal class MediaViewerViewModel(
 
     /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
     @Serializable
-    private data class ResolvedPlayback(val source: MediaSource, val uri: String?)
+    private data class ResolvedPlayback(val source: MediaSource, val uri: String?, val revision: Long = 0)
 
     /** The conversation's media with the store's answer about what this device already saved. */
     private class MediaAndSaved(val media: ConversationMedia?, val savedPaths: Set<String>)

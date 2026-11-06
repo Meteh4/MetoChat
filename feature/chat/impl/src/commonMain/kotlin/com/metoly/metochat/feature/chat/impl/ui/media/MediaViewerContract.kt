@@ -79,12 +79,14 @@ internal sealed interface MediaContentUi {
      * @property thumbnail shown until the first frame is ready.
      * @property playableUri `null` while the streaming URL is fetched.
      * @property isUnavailable the URL could not be fetched.
+     * @property playbackRevision changes on an explicit player retry, even if the URL is unchanged.
      */
     @Serializable
     data class Video(
         val thumbnail: MediaSource?,
         val playableUri: String? = null,
         val isUnavailable: Boolean = false,
+        val playbackRevision: Long = 0,
     ) : MediaContentUi
 
     /**
@@ -131,7 +133,7 @@ internal sealed interface MediaViewerAction {
 
     /** A video, voice or audio page became visible and needs its streaming URL. */
     @Serializable
-    data class ResolvePlayback(val key: String) : MediaViewerAction
+    data class ResolvePlayback(val key: String, val force: Boolean = false) : MediaViewerAction
 
     /** Retry an initial observation or search for the requested item. */
     @Serializable

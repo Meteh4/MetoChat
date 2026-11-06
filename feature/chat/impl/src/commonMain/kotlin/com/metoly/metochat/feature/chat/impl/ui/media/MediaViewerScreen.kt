@@ -296,6 +296,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                    onRetryPlayback = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key, force = true)) },
                     onActiveChange = onVideoActiveChange,
                 )
                 is MediaContentUi.Audio -> AudioPage(

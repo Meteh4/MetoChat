@@ -76,6 +76,7 @@ internal fun VideoPage(
     onTap: () -> Unit,
     onNeedPlayableUri: () -> Unit,
     onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    onRetryPlayback: (() -> Unit)? = null,
     window: PlaybackWindow? = null,
     muted: Boolean = false,
 ) {
@@ -86,6 +87,7 @@ internal fun VideoPage(
     var hasFrame by remember(player) { mutableStateOf(false) }
     var frameSize by remember(player) { mutableStateOf<Size?>(null) }
     var viewport by remember { mutableStateOf(Size.Zero) }
+    var localRetry by remember(player) { mutableStateOf(0L) }
     // The video's own size: its box for the zoom bounds, and the size the rotation fits.
     val contentSize = frameSize ?: videoZoomContentSize(player)
     val zoomState = rememberMediaZoom(contentSize, quarterTurns, contentAlreadyFitted = true)
@@ -111,7 +113,10 @@ internal fun VideoPage(
     DisposableEffect(playback) {
         onDispose { currentOnActiveChange(playback, false) }
     }
-    PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = { currentIsCurrent() })
+    PlayWhileCurrent(
+        playback, streamUri = video.playableUri, revision = video.playbackRevision,
+        localRetry = localRetry, isCurrent = { currentIsCurrent() },
+    )
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -142,7 +147,17 @@ internal fun VideoPage(
                 if (!hasFrame) VideoPoster(video)
             }
         }
-        VideoStatus(video, player, hasFrame, onRetry = { currentOnNeedPlayableUri() })
+        VideoStatus(video, player, hasFrame, onRetry = {
+            if (video.isUnavailable) {
+                currentOnNeedPlayableUri()
+            } else {
+                playback.pause()
+                player.clearError()
+                hasFrame = false
+                frameSize = null
+                if (onRetryPlayback != null) onRetryPlayback() else localRetry++
+            }
+        })
     }
 }
 
@@ -152,11 +167,17 @@ internal fun VideoPage(
  * is swiped away or the app goes to the background.
  */
 @Composable
-private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurrent: () -> Boolean) {
+private fun PlayWhileCurrent(
+    playback: VideoPlayback,
+    streamUri: String?,
+    revision: Long,
+    localRetry: Long,
+    isCurrent: () -> Boolean,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentIsCurrent by rememberUpdatedState(isCurrent)
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    var openedUri by remember(playback) { mutableStateOf<String?>(null) }
+    var opened by remember(playback) { mutableStateOf<Triple<String, Long, Long>?>(null) }
     var wasCurrent by remember(playback) { mutableStateOf(false) }
     var resumeAfterPause by remember(playback) { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
@@ -165,11 +186,11 @@ private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurr
         playback.pause()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { foreground = true }
-    LaunchedEffect(playback, streamUri) {
+    LaunchedEffect(playback, streamUri, revision, localRetry) {
         val uri = streamUri
         if (uri == null) {
             playback.pause()
-            openedUri = null
+            opened = null
             return@LaunchedEffect
         }
         snapshotFlow { currentIsCurrent() to foreground }.collect { (current, active) ->
@@ -180,9 +201,10 @@ private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurr
                     wasCurrent = false
                     resumeAfterPause = false
                 }
-                openedUri != uri -> {
+                opened != Triple(uri, revision, localRetry) -> {
+                    playback.player.clearError()
                     playback.player.openUri(playableUri(uri), InitialPlayerState.PLAY)
-                    openedUri = uri
+                    opened = Triple(uri, revision, localRetry)
                     wasCurrent = true
                     resumeAfterPause = false
                 }
@@ -219,8 +241,7 @@ private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState, h
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(stringResource(Res.string.media_viewer_video_error), style = MaterialTheme.typography.bodyLarge, color = Color.White)
-            // Retry URL resolution; player/codec failures need a separate player restart path.
-            if (video.isUnavailable) TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
+            TextButton(onClick = onRetry) { Text(stringResource(Res.string.chat_message_retry)) }
         }
         video.playableUri == null || showsLoading -> CircularProgressIndicator(color = Color.White)
     }
