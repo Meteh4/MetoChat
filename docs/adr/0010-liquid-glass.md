@@ -88,6 +88,11 @@ Haze draws a simplified version with no refraction or blur, and that version sho
 
 - The app looks the same on iOS, desktop and Android 13+. Older Android devices keep frosted glass.
 - Glass is experimental. A Haze update may change its API. The change is limited to `MetoGlass.kt`.
+- A glass surface that finds no backdrop draws the opaque container color, which looks exactly like
+  "the glass is broken". `glassFill` logs that case (and which selection it used) under the `Glass`
+  tag, and `MetoGlassDiagnostics(true)` turns on Haze's own logging — the iOS entry enables it in
+  debug builds — so a device report can say whether the backdrop was missing or present and
+  unsampled instead of guessing.
 - Where the platform has no separate windows (iOS), an overlay's glass depends on the shell's
   capture being drawn before the overlay layer, which is why `RootNavigation` captures the whole
   graph for every non-auth screen and why the overlays read that state rather than a local one.
