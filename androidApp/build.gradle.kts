@@ -31,11 +31,6 @@ dependencies {
     implementation(libs.kermit)
 }
 
-// The version a release carries. CD passes the tag's name and the run number
-// (`.github/workflows/cd.yml`); the defaults keep a local build exactly as it was.
-val appVersionName = providers.gradleProperty("metochat.versionName").getOrElse("1.0")
-val appVersionCode = providers.gradleProperty("metochat.versionCode").getOrElse("1").toIntOrNull() ?: 1
-
 android {
     namespace = "com.metoly.metochat"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -44,8 +39,8 @@ android {
         applicationId = "com.metoly.metochat"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = appVersionCode
-        versionName = appVersionName
+        versionCode = 1
+        versionName = "1.0"
     }
     packaging {
         resources {

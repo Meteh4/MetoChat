@@ -6,15 +6,6 @@ Navigation 3, Koin and Supabase.
 
 > 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding.
 
-[![CI](https://github.com/Meteh4/MetoChat/actions/workflows/ci.yml/badge.svg)](https://github.com/Meteh4/MetoChat/actions/workflows/ci.yml)
-[![Release](https://github.com/Meteh4/MetoChat/actions/workflows/cd.yml/badge.svg)](https://github.com/Meteh4/MetoChat/actions/workflows/cd.yml)
-
-**Continuous integration:** every pull request runs the repo's structural checks (resources, icons,
-widgets, rich push, the encryption indicator, design-system reuse), the JVM and common tests, the
-Android debug build and the Kotlin/Native side of every module on macOS — see
-[docs/ci.md](./docs/ci.md). A `v*` tag builds the APKs and the desktop installers and publishes
-them as a GitHub Release.
-
 ## Features
 
 - **Authentication** (Supabase Auth)
