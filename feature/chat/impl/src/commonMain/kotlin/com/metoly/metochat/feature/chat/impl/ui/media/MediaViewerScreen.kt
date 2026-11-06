@@ -317,6 +317,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     onTap = toggleChrome,
                     onTapLabel = toggleChromeLabel,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                    onRetryPlayback = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key, force = true)) },
                 )
             }
         }

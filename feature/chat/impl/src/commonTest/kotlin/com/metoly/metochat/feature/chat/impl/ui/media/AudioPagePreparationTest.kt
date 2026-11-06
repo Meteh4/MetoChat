@@ -24,6 +24,25 @@ class AudioPagePreparationTest {
     }
 
     @Test
+    fun playerFailureIsReportedForTheMatchingItemAndCanBeCleared() {
+        val playback = AudioPlayback(createPlayer = { error("A URL is not ready yet") })
+        playback.toggle("voice", 5_000L, onPrepare = {})
+        playback.reportFailure("other")
+        assertNull(playback.failedKey)
+        assertEquals("voice", playback.preparingKey)
+        playback.reportFailure("voice")
+        assertEquals("voice", playback.failedKey)
+        assertNull(playback.preparingKey)
+        assertFalse(playback.isPlaying)
+        playback.clearFailure("other")
+        assertEquals("voice", playback.failedKey)
+        playback.clearFailure("voice")
+        assertNull(playback.failedKey)
+        playback.toggle("voice", 5_000L, onPrepare = {})
+        assertEquals("voice", playback.preparingKey)
+    }
+
+    @Test
     fun returningAfterCancellationRequiresAnExplicitNewPlayRequest() {
         val playback = AudioPlayback(createPlayer = { error("Resolving a URL must not create a native player") })
         var requests = 0

@@ -67,6 +67,7 @@ internal fun AudioPageContent(
     audio: MediaContentUi.Audio,
     isPlaying: Boolean,
     isPreparing: Boolean,
+    isPlayerFailed: Boolean = false,
     progress: () -> Float,
     positionMillis: () -> Long,
     durationMillis: () -> Long?,
@@ -98,7 +99,7 @@ internal fun AudioPageContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight, Modifier.weight(1f))
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
+                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
                         durationMillis, accent, onTogglePlay, onSeek, onRetry, Modifier.weight(1.4f))
                 }
             } else {
@@ -108,7 +109,7 @@ internal fun AudioPageContent(
                     verticalArrangement = Arrangement.spacedBy(if (compact) MetoSpacing.lg else MetoSpacing.xxl),
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight)
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, progress, positionMillis,
+                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
                         durationMillis, accent, onTogglePlay, onSeek, onRetry)
                 }
             }
@@ -166,6 +167,7 @@ private fun AudioTransport(
     audio: MediaContentUi.Audio,
     isPlaying: Boolean,
     isPreparing: Boolean,
+    isPlayerFailed: Boolean,
     progress: () -> Float,
     positionMillis: () -> Long,
     durationMillis: () -> Long?,
@@ -179,12 +181,12 @@ private fun AudioTransport(
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         AudioPageSeekControl(
             audio = audio, progress = progress(), accentColor = accent,
-            enabled = !audio.isUnavailable && !isPreparing, isPlaying = isPlaying,
+            enabled = !audio.isUnavailable && !isPlayerFailed && !isPreparing, isPlaying = isPlaying,
             onScrub = { scrubFraction = it }, onSeek = onSeek,
         )
         PlaybackTimes(positionMillis, durationMillis, scrubFraction)
         Spacer(Modifier.height(MetoSpacing.lg))
-        if (audio.isUnavailable) {
+        if (audio.isUnavailable || isPlayerFailed) {
             Text(
                 text = stringResource(Res.string.media_viewer_audio_error),
                 style = MaterialTheme.typography.bodyLarge,

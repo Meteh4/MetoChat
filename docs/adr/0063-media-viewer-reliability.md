@@ -48,7 +48,9 @@ playback after the app had paused.
   and reopens the player even when the returned URL is unchanged. The trim editor reopens its local
   URI directly. For an unsealed remote stream the retry bypasses and invalidates the signed-URL
   cache, serializing per-path sign requests so an older request cannot overwrite the refresh. Local
-  and decrypted copies remain preferred. Unsupported codecs may continue to fail.
+  and decrypted copies remain preferred. Native audio errors and start timeouts are also surfaced in
+  the viewer, where retry resolves again and the user then presses play. Player error messages are
+  not logged because they can contain signed URLs. Unsupported codecs may continue to fail.
 - A stalled seek is watched for at most two seconds while paused. Its requested thumb position is
   retained rather than treating a timeout as proof of seek completion; playback resumes sampling the
   player's clock. Rapid new seeks cancel earlier watchdogs. The platform still exposes no reliable

@@ -46,6 +46,7 @@ internal fun AudioPage(
     onTap: () -> Unit,
     onTapLabel: String,
     onNeedPlayableUri: () -> Unit,
+    onRetryPlayback: () -> Unit,
 ) {
     val playback = rememberAudioPlayback()
     val currentIsCurrent by rememberUpdatedState(isCurrent)
@@ -92,6 +93,7 @@ internal fun AudioPage(
             audio = audio,
             isPlaying = playback.activeKey == pageKey && playback.isPlaying,
             isPreparing = playback.preparingKey == pageKey,
+            isPlayerFailed = playback.failedKey == pageKey,
             progress = { if (playback.activeKey == pageKey) playback.progress else 0f },
             positionMillis = { if (playback.activeKey == pageKey) playback.positionMillis else 0L },
             durationMillis = {
@@ -103,7 +105,14 @@ internal fun AudioPage(
             onSeek = { fraction ->
                 playback.seekOrStart(pageKey, fraction, currentAudio.durationMillis ?: 0L, onPrepare = startPrepared)
             },
-            onRetry = { currentOnNeedPlayableUri() },
+            onRetry = {
+                if (playback.failedKey == pageKey) {
+                    playback.clearFailure(pageKey)
+                    onRetryPlayback()
+                } else {
+                    currentOnNeedPlayableUri()
+                }
+            },
         )
     }
 }
