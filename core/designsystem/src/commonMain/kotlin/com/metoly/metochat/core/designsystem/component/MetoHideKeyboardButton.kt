@@ -20,6 +20,7 @@ import com.metoly.metochat.core.designsystem.keyboard.isKeyboardOpen
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardShown
 import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import com.metoly.metochat.core.designsystem.resources.Res
+import com.metoly.metochat.core.designsystem.resources.designsystem_hide_keyboard
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
