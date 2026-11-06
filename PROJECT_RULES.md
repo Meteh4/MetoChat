@@ -832,6 +832,7 @@ section; where the two disagree, this document wins.
 - Composable parameters are **stable** types only (primitives, `String`, `@Immutable` models, `ImmutableList`, lambdas).
 - Side effects happen only through `LaunchedEffect`, `DisposableEffect`, `rememberCoroutineScope`, with **correct keys**.
 - What `rememberSaveable` keeps must be a value the platform's saved state can hold — a primitive, `String`, `Parcelable` or `Serializable` — and with a custom `Saver` that means **the saver's output**: the value it was given is never stored. `SnapshotStateMap.toMap()` is a member function, not the stdlib one: it returns the immutable map Compose keeps inside the state (neither `Serializable` nor `Parcelable`, printing as `{}` when empty), which crashed the media viewer on Android the moment it opened — flatten it into a list instead ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §10).
+- A `Saver`'s **restore** never throws: the value comes from another build of the app, so it is untrusted input. Read positions with `getOrNull(…)` and safe casts (`as?`), drop enum entries this build no longer has instead of `valueOf`, and fall back to the screen's default (or return `null`, which runs the `init` block) when nothing is readable. A state that cannot be restored is a degraded screen; one that throws is a screen — or an app — that cannot open ([ADR 0067](docs/adr/0067-saved-state-restore-never-throws.md)).
 - Flow collection: `collectAsStateWithLifecycle()` is mandatory; `collectAsState()` is **forbidden**.
 
 ### 11.4 Motion

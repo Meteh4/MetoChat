@@ -52,7 +52,12 @@ internal class HomeTabsState(openedTabs: List<HomeTab>) {
         /** Saves the opened tabs, in stack order, as their names. */
         val Saver: Saver<HomeTabsState, Any> = listSaver(
             save = { state -> state.backStack.map { tab -> tab.name } },
-            restore = { names -> HomeTabsState(names.map { name -> HomeTab.valueOf(name) }) },
+            // A tab this version no longer has is dropped rather than thrown at: a state saved by
+            // an older build must still open the app (a rename is one release away).
+            restore = { names ->
+                val tabs = names.mapNotNull { name -> HomeTab.entries.firstOrNull { it.name == name } }
+                HomeTabsState(tabs.ifEmpty { listOf(HomeTab.Start) })
+            },
         )
     }
 }

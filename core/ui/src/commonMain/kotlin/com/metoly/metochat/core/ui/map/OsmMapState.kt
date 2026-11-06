@@ -146,7 +146,18 @@ public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
 
         public val Saver: Saver<OsmMapState, Any> = listSaver(
             save = { state -> listOf(state.center.latitude, state.center.longitude, state.zoom) },
-            restore = { values -> OsmMapState(GeoPoint(values[0], values[1]), values[2]) },
+            // `null` hands the remembered value back to the screen's own initial centre and zoom:
+            // anything that is not the three numbers this version wrote is not a place to restore.
+            restore = { values ->
+                val latitude = values.getOrNull(0) as? Double
+                val longitude = values.getOrNull(1) as? Double
+                val zoom = values.getOrNull(2) as? Double
+                if (latitude != null && longitude != null && zoom != null) {
+                    OsmMapState(GeoPoint(latitude, longitude), zoom)
+                } else {
+                    null
+                }
+            },
         )
     }
 }

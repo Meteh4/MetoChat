@@ -85,11 +85,14 @@ internal class PollDraft(question: String, options: List<String>, multiple: Bool
                 listOf<Any>(draft.question.text.toString(), draft.multiple) +
                     draft.options.map { it.text.text.toString() }
             },
+            // A saved list that is shorter than this version's — an older draft, a state the
+            // platform trimmed — restores what it can instead of throwing on the way back in.
             restore = { saved ->
+                val answers = saved.drop(2).mapNotNull { it as? String }
                 PollDraft(
-                    question = saved[0] as String,
-                    options = saved.drop(2).map { it as String },
-                    multiple = saved[1] as Boolean,
+                    question = saved.getOrNull(0) as? String ?: "",
+                    options = answers.ifEmpty { List(MessageLimits.MIN_POLL_OPTIONS) { "" } },
+                    multiple = saved.getOrNull(1) as? Boolean ?: false,
                 )
             },
         )
