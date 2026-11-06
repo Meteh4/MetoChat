@@ -71,9 +71,25 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    rim on liquid glass, and frosted and opaque bars draw the 2dp border.
    The system's increase contrast and show borders settings still bring Glass's rim back.
 
+8. **Overlays sample the capture they enclose** (decided after a device check; corrects decision
+   6). Decision 6 assumed every overlay is a popup in a window of its own, which is true on
+   Android and on the desktop — and false on **iOS**, where Compose draws popups and dialogs inside
+   the same window. There the whole-screen capture the shell provides for overlays
+   (`LocalMetoOverlayBackdropState`, `RootNavigation`) is an *ancestor* of the menu and of the
+   sheet's glass, and Haze's default `HazeSourceSelection.Behind` treats an enclosing source as the
+   boundary it must stop at: no source was left to sample, so the menu pills and the sheet drew as
+   if they had no backdrop at all. They now ask for the state's sources explicitly
+   (`glassFill(ownLayer = true)` → `HazeSourceSelection.All`), which is correct because the overlay
+   layer draws *after* the screen finished — the capture no longer contains it. Glass drawn inside
+   the capture's own pass (a toast, a bar within a screen) keeps `Behind`: sampling the source it is
+   drawing into is the feedback loop Haze refuses to render.
+
 ## Consequences
 
 - The app looks the same on iOS, desktop and Android 13+. Older Android devices keep frosted glass.
 - Glass is experimental. A Haze update may change its API. The change is limited to `MetoGlass.kt`.
+- Where the platform has no separate windows (iOS), an overlay's glass depends on the shell's
+  capture being drawn before the overlay layer, which is why `RootNavigation` captures the whole
+  graph for every non-auth screen and why the overlays read that state rather than a local one.
 - Glass costs more GPU time than blur. Measure it on low-end Android 13 devices before release
   (PROJECT_RULES §12.3).

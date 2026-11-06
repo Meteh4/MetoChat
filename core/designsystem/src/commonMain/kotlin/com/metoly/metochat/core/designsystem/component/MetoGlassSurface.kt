@@ -41,17 +41,22 @@ public fun MetoGlassSurface(
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val overlayBackdrop = LocalMetoOverlayBackdropState.current
     val backdrop = if (useOverlayBackdrop) {
-        LocalMetoOverlayBackdropState.current ?: LocalMetoBackdropState.current
+        overlayBackdrop ?: LocalMetoBackdropState.current
     } else {
         LocalMetoBackdropState.current
     }
+    // Material shows a sheet or a dialog in a layer of its own, which finishes after the screen it
+    // covers: on iOS that layer is still inside the same window, so the whole-screen capture the
+    // shell provides encloses it. `ownLayer` tells glassFill to sample that capture anyway.
     val fill = glassFill(
         backdrop = backdrop,
         shape = shape as? RoundedCornerShape,
         opaqueColor = colors.surfaceContainerLow,
         tint = tint,
         fullyBlurred = fullyBlurred,
+        ownLayer = useOverlayBackdrop && overlayBackdrop != null,
     )
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Box(

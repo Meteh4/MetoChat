@@ -37,6 +37,25 @@ import dev.chrisbanes.haze.glass.material3.material3
  */
 internal expect val isGlassRenderingSupported: Boolean
 
+/**
+ * Which captured sources a glass surface samples.
+ *
+ * [ownLayer] is for glass that is drawn in a layer of its own — a Material bottom sheet, a dialog,
+ * a menu popup — and finishes after the screen it covers. Android gives those their own window, so
+ * Haze's default [HazeSourceSelection.Behind] finds no source enclosing the effect and samples the
+ * screen's capture. iOS has no separate windows: there the popup is *inside* the same window, the
+ * capture the shell provides **is** one of its ancestors, and `Behind` treats an enclosing source as
+ * the boundary to stop at — so the glass sampled nothing and the surface drew as if it had no
+ * backdrop at all. Sampling every source of that state ([HazeSourceSelection.All]) is correct
+ * there: the covering layer draws after the screen finished, so the capture no longer contains it.
+ *
+ * Glass that draws *within* the capture's own pass (a toast, a bar inside a screen) must keep
+ * [HazeSourceSelection.Behind]: sampling the source it is drawing into would be the feedback loop
+ * Haze refuses to draw.
+ */
+private fun glassSelection(base: HazeSourceSelection, ownLayer: Boolean): HazeSourceSelection =
+    if (ownLayer) HazeSourceSelection.All else base
+
 /** What a glass fill draws. */
 internal enum class GlassKind {
     /** Haze Glass: refraction and blur, in the theme surface color. */
@@ -97,11 +116,12 @@ internal fun glassFill(
     withRim: Boolean = false,
     sourceSelection: HazeSourceSelection = HazeSourceSelection.Behind,
     litContent: Boolean = false,
+    ownLayer: Boolean = false,
 ): GlassFill = when {
     backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
     !isGlassRenderingSupported -> {
-        val input = remember(backdrop, sourceSelection) {
-            HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
+        val input = remember(backdrop, sourceSelection, ownLayer) {
+            HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
         val frostedColor = tint?.compositeOver(containerColor) ?: containerColor
         val material = if (litContent) {
@@ -113,8 +133,8 @@ internal fun glassFill(
         GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
     }
     else -> {
-        val input = remember(backdrop, sourceSelection) {
-            HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
+        val input = remember(backdrop, sourceSelection, ownLayer) {
+            HazeInput.Sources(backdrop.hazeState, selection = glassSelection(sourceSelection, ownLayer))
         }
         val material = GlassStyle.regular.material3(containerColor = containerColor, tint = tint)
         val isInteractive = interactionSource != null

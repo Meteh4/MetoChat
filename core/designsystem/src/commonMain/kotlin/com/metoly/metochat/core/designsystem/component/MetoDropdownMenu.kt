@@ -230,7 +230,8 @@ private fun MenuPill(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val backdrop = LocalMetoOverlayBackdropState.current ?: LocalMetoBackdropState.current
+    val overlayBackdrop = LocalMetoOverlayBackdropState.current
+    val backdrop = overlayBackdrop ?: LocalMetoBackdropState.current
     val interactionSource = remember { MutableInteractionSource() }
     val fill = glassFill(
         backdrop = backdrop,
@@ -239,6 +240,9 @@ private fun MenuPill(
         // Labels over whatever is under the menu: fully diffused, like iOS menus.
         fullyBlurred = true,
         interactionSource = interactionSource,
+        // The pills live in a popup, which iOS draws inside the same window as the capture it
+        // encloses; sampling it is what makes the menu glass there instead of flat.
+        ownLayer = overlayBackdrop != null,
     )
     // Liquid glass answers a press itself: light gathers under the finger. Menu rows do not swell
     // on iOS, so there is no press scale here.
