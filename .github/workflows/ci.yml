@@ -137,11 +137,28 @@ jobs:
         if: failure()
         run: bash scripts/ci-report-errors.sh gradle.log
 
+      # AGP decides where an APK lands and has moved it before; the build is found rather than
+      # guessed at, and each APK is announced so a run says what it produced.
+      - name: Collect the APK
+        run: |
+          mkdir -p artifacts
+          count=0
+          while IFS= read -r apk; do
+            count=$((count + 1))
+            echo "::notice title=APK::$(basename "$apk") — $apk"
+            cp "$apk" artifacts/
+          done < <(find . -path ./.git -prune -o -name '*.apk' -type f -print)
+          if [ "$count" -eq 0 ]; then
+            echo "::error title=APK::assembleDebug produced no .apk anywhere in the workspace"
+            exit 1
+          fi
+          ls -l artifacts
+
       - name: Upload the APK
         uses: actions/upload-artifact@v7
         with:
           name: androidApp-debug-apk
-          path: androidApp/build/outputs/apk/debug/*.apk
+          path: artifacts/*.apk
           retention-days: 7
           if-no-files-found: error
 

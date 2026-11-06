@@ -78,11 +78,17 @@ jobs:
       - name: Collect the APKs
         run: |
           mkdir -p artifacts
-          for apk in androidApp/build/outputs/apk/release/*.apk androidApp/build/outputs/apk/debug/*.apk; do
-            [ -f "$apk" ] || continue
+          count=0
+          while IFS= read -r apk; do
+            count=$((count + 1))
             kind=$(basename "$(dirname "$apk")")
+            echo "::notice title=APK::$(basename "$apk") — $apk"
             cp "$apk" "artifacts/metochat-${{ needs.version.outputs.name }}-$kind.apk"
-          done
+          done < <(find androidApp/build -name '*.apk' -type f -print)
+          if [ "$count" -eq 0 ]; then
+            echo "::error title=APK::No .apk was produced"
+            exit 1
+          fi
           ls -l artifacts
       - uses: actions/upload-artifact@v7
         with:
