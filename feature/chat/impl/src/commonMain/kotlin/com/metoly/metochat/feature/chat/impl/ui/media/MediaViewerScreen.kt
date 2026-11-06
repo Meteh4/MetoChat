@@ -63,7 +63,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
-import com.metoly.metochat.core.ui.keyboard.rememberTapToDismissKeyboard
+import com.metoly.metochat.core.designsystem.keyboard.rememberTapToDismissKeyboard
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute

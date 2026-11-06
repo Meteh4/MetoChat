@@ -298,7 +298,7 @@ recorded for chips).
 
 ---
 
-## 7. Implemented in this change: drag-to-dismiss (the platform's own gesture)
+## 7. Implemented in this change: drag-to-dismiss, then the field's own way out
 
 The owner's call: Android already has the back button and needs nothing; on iOS, if the swipe can be
 had for a modifier, take it. It can — but not from Compose Multiplatform's own API, so the modifier
@@ -321,11 +321,14 @@ frame by frame, which needs an iOS keyboard-position API Compose does not expose
 | `dismissesKeyboardOnDrag` (expect/actual: iOS `true`, Android/desktop `false`) | `core/ui/.../keyboard/KeyboardDismissal.kt` + 3 actuals |
 | `Modifier.dismissKeyboardOnDrag(enabled: Boolean = true)` — a nested-scroll listener that clears focus and hides the IME on a downward user drag, consuming nothing | same file |
 | `shouldDismissKeyboardOnDrag(deltaY, isUserInput, thresholdPx)` — the pure policy, with a unit test (downward + user input + past 12dp; never a fling or a programmatic scroll) | same file + `core/ui/src/commonTest/.../KeyboardDismissalTest.kt` |
-| `isKeyboardOpen()` / `noteKeyboardShown()` (expect/actual: iOS a focus-driven flag, Android the IME inset, desktop `false`) — what a hide-keyboard control and the tap below are shown by | same file + 3 actuals |
-| `rememberKeyboardDismisser()` and the one `dismissKeyboard()` — focus cleared, then the IME hidden, for the button, the drag, the tap and (next) the containers | same file + 3 actuals |
+| `isKeyboardOpen()` / `noteKeyboardShown()` (expect/actual: iOS a focus-driven flag, Android the IME inset, desktop `false`) — what a hide-keyboard control and the taps below are shown by | same file + 3 actuals |
+| `rememberKeyboardDismisser()` and the one `dismissKeyboard()` — focus cleared, then the IME hidden, for the button, the drag, the taps and the containers; `DismissKeyboardOnDispose()` is the container's form of it | same file + 3 actuals |
 | `rememberTapToDismissKeyboard(onTap)` — a tap dismisses while the keyboard is up, otherwise the content's own tap runs (§7.3) | same file |
+| `Modifier.tapToDismissKeyboardOn()` — the same for content with no tap of its own (§7.4) | same file |
+| `LocalKeyboardTapToDismiss` — a screen says it dismisses by tap, so its fields do not also carry a control (§7.4) | same file |
 | `MetoHideKeyboardButton` — the chat's button, promoted to `core:designsystem` with its string (`showsHideKeyboardButton` retired in favour of `dismissesKeyboardOnDrag`) | `core/designsystem/.../component/MetoHideKeyboardButton.kt` |
-| Focus reporting in the fields iOS cannot read: `MetoMessageField` and `OtpCodeField` | `core/designsystem`, `feature/auth/impl` |
+| Focus reporting and the field's own exit control in `MetoMessageField` and `MetoTextField` (§7.4) | `core/designsystem` |
+| **Moved:** the whole `keyboard` package, from `core:ui` to `core:designsystem` — `core:ui` depends on the design system, so a design-system control could not have reached it (§7.4) | `core/designsystem/.../keyboard/` |
 | Applied to the scrolling surface of 10 screens | `MessageList` (chat), `ChatSearchResults`, `ForwardScreen`, `ConversationsScreen`, `GroupsDialogComponents` (create group), `CreateChatContent`, `AddFriendScreen`, `BlockedUsersSheetParts` |
 
 Design points worth keeping:
@@ -363,15 +366,40 @@ original button idea was for. It is answered with the gesture the content alread
   key to press. Without that report the flag would never turn on and the tap would never dismiss.
 
 A tap *outside* the field is therefore covered on the screens where the field floats over content.
-Fields inside sheets and dialogs still rely on their container (`MetoAlertDialog`,
-`MetoGlassModalBottomSheet`) — F-K4, still open, and still the widest next step: both already own
-the dismissal callback, so clearing focus there covers ~25 call sites at once.
 
-### 7.4 What this does not fix (unchanged findings)
+### 7.4 Sheets, dialogs, and the fields that had no way out at all
+
+Three more gaps closed, each at its source rather than per screen:
+
+- **The containers dismiss the keyboard (F-K4).** `MetoAlertDialog` and `MetoGlassModalBottomSheet`
+  call `DismissKeyboardOnDispose()`: whatever closes them — the drag, the scrim, a back gesture, a
+  button — the keyboard goes with the card. Sheets and dialogs never put focus on a field
+  themselves, so this is the whole fix for every sheet that holds one.
+- **A field carries the way out where nothing else can give it.** `MetoMessageField` and
+  `MetoTextField` show `MetoHideKeyboardButton` in their end cap while they hold focus — the place
+  a caller's own `trailingIcon` (clear button, availability badge) keeps when the keyboard is down.
+  That is what makes a number pad (no return key, F-K2) and a form field (no scrolling of its own)
+  escapable without a control per screen, and it is the answer to "a button on every field": it is
+  *one* control, one per focused field, in the place the field's actions already are.
+- **A tap where the content has no tap of its own.** `Modifier.tapToDismissKeyboardOn()` on the
+  auth sheet's body and the profile sheets' bodies (details, bio, delete account) dismisses with a
+  tap under the fields, regardless of scroll position. A field that floats over content which
+  already has a tap keeps using that tap instead: `LocalKeyboardTapToDismiss` says so, and the
+  field then shows no control of its own (the media viewer and the media editor set it), so a
+  screen never offers two ways out at once.
+
+**A structural consequence:** a design-system component cannot depend on `core:ui` (the arrow goes
+the other way), so the `keyboard` package moved from `core:ui` to `core:designsystem`. It is still
+one package, one dismissal, one policy; the features' imports changed and nothing else did.
+
+### 7.5 What this does not fix (unchanged findings)
 
 The drag only helps screens that have something scrollable. F-K2 (number-pad OTP fields in the auth
 sheet and the delete-account sheet), F-K3 (half-dismissals scattered across ~20 call sites), F-K4
 (sheet/dialog dismissal not dismissing the keyboard) and F-K6 (no shared `dismiss()` at all) stand
-as they were, and so does the visual question of a hide-keyboard control inside a field (section
-6.3). The next smallest step with the widest reach is F-K4 — both containers already own their
-dismissal callback, so clearing focus there covers ~25 of the remaining call sites at once.
+as they were, and the visual question of a hide-keyboard control inside a field (section 6.3) is now
+answered for the screens that need one: the button is the field's trailing control, and the screens
+that dismiss by tap do not show it. What is left is smaller: F-K3 (the ~28 `keyboard?.hide()` calls
+that never clear focus, each a "the keyboard comes back by itself" report waiting to happen), the
+sheets that host a field but do not use one of the two shared bodies above, and F-K8 (desktop's
+Escape). F-K3 is mechanical now that there is one `dismiss()` to call.

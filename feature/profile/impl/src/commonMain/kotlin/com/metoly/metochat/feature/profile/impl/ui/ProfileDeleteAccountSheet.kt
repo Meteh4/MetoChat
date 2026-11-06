@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
@@ -118,6 +119,9 @@ internal fun ProfileDeleteAccountSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the fields puts the code's number pad away: it has no return key, and
+                // the sheet has nothing to drag with.
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
         )
     }

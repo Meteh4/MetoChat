@@ -21,7 +21,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd

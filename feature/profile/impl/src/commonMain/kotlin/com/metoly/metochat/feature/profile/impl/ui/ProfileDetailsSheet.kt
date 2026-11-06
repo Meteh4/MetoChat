@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
@@ -120,6 +121,8 @@ internal fun ProfileDetailsSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the fields puts the keyboard away (the sheet does not drag to do it).
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {

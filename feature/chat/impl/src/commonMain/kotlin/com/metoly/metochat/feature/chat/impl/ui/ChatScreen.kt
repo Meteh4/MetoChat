@@ -95,7 +95,7 @@ import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
-import com.metoly.metochat.core.ui.keyboard.dismissesKeyboardOnDrag
+import com.metoly.metochat.core.designsystem.keyboard.dismissesKeyboardOnDrag
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest

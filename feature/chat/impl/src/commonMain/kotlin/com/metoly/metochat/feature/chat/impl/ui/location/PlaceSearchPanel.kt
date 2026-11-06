@@ -30,7 +30,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.location.Place
-import com.metoly.metochat.core.ui.keyboard.dismissKeyboardOnDrag
+import com.metoly.metochat.core.designsystem.keyboard.dismissKeyboardOnDrag
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_no_results
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_no_results_hint

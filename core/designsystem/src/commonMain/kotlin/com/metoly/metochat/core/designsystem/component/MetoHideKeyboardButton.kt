@@ -15,10 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.ui.keyboard.dismissesKeyboardOnDrag
-import com.metoly.metochat.core.ui.keyboard.isKeyboardOpen
-import com.metoly.metochat.core.ui.keyboard.noteKeyboardShown
-import com.metoly.metochat.core.ui.keyboard.rememberKeyboardDismisser
+import com.metoly.metochat.core.designsystem.keyboard.dismissesKeyboardOnDrag
+import com.metoly.metochat.core.designsystem.keyboard.isKeyboardOpen
+import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardShown
+import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -30,7 +30,7 @@ import org.jetbrains.compose.resources.stringResource
  *
  * The screens whose field floats over a photo — the media viewer and the media editor caption — do
  * not use it: their content already has a tap, so they dismiss with that
- * (`rememberTapToDismissKeyboard`, `core:ui`) instead of a button over the picture.
+ * ([rememberTapToDismissKeyboard]) instead of a button over the picture.
  *
  * Shown while the keyboard is up ([keyboardIsOpen]) and the platform has no system dismissal
  * ([dismissesKeyboardOnDrag] carries the same iOS-only gate: Android's back button and desktop's
@@ -70,7 +70,7 @@ public fun MetoHideKeyboardButton(
 /**
  * A field that is above no scrollable content has no drag to dismiss it with, so it says when its
  * keyboard came up: [isKeyboardOpen] on iOS knows it no other way, and both the button above and the
- * tap-to-dismiss of `core:ui` read it. Wire it to the field's `onFocusChanged`:
+ * tap-to-dismiss ([rememberTapToDismissKeyboard]) read it. Wire it to the field's `onFocusChanged`:
  * `Modifier.onFocusChanged { noteKeyboardFocus(it.isFocused) }`.
  */
 public fun noteKeyboardFocus(isFocused: Boolean) {

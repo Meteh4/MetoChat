@@ -1,6 +1,6 @@
 @file:Suppress("SpellCheckingInspection")
 
-package com.metoly.metochat.core.ui.keyboard
+package com.metoly.metochat.core.designsystem.keyboard
 
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController

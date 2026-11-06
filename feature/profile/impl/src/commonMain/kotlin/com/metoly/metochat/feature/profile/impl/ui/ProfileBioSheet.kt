@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.keyboard.tapToDismissKeyboardOn
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
@@ -82,6 +83,9 @@ internal fun ProfileBioSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                // A tap under the field puts the keyboard away: a multi-line field's Enter only adds
+                // a line, and the sheet does not drag to dismiss.
+                .tapToDismissKeyboardOn()
                 .padding(horizontal = MetoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {

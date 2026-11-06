@@ -40,7 +40,7 @@ import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaQuality
-import com.metoly.metochat.core.ui.keyboard.rememberTapToDismissKeyboard
+import com.metoly.metochat.core.designsystem.keyboard.rememberTapToDismissKeyboard
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_counter

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.keyboard.DismissKeyboardOnDispose
 import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
@@ -89,6 +90,9 @@ public fun MetoGlassModalBottomSheet(
         tonalElevation = 0.dp,
         dragHandle = null,
     ) {
+        // Dragged away, tapped away or closed from its own button: a field that was being typed in
+        // goes with the sheet, and so does its keyboard (C4).
+        DismissKeyboardOnDispose()
         val transitionController = LocalThemeTransitionController.current
         val targetBarsDark = colors.surface.luminance() < DARK_SURFACE_LUMINANCE
         SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: targetBarsDark)

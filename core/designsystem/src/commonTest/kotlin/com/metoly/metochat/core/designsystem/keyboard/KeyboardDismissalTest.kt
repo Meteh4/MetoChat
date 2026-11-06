@@ -1,6 +1,6 @@
 @file:Suppress("SpellCheckingInspection")
 
-package com.metoly.metochat.core.ui.keyboard
+package com.metoly.metochat.core.designsystem.keyboard
 
 import kotlin.test.Test
 import kotlin.test.assertFalse

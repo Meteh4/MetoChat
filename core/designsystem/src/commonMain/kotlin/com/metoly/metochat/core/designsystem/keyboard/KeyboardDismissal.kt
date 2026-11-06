@@ -1,16 +1,21 @@
 @file:Suppress("SpellCheckingInspection")
 
-package com.metoly.metochat.core.ui.keyboard
+package com.metoly.metochat.core.designsystem.keyboard
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -67,11 +72,31 @@ public fun rememberTapToDismissKeyboard(onTap: () -> Unit): () -> Unit {
 }
 
 /**
+ * Puts the keyboard away when the content around it leaves the screen: a sheet, a dialog, a page
+ * going back.
+ *
+ * A container that closes while one of its fields holds focus takes the field away with it but not
+ * always the keyboard, because nothing ever cleared that focus — the caret is gone, the IME is
+ * still up over the screen underneath (C4). One effect inside the container's content fixes it for
+ * every way out at once: the drag, the scrim, the back gesture, a button.
+ *
+ * Off [dismissesKeyboardOnDrag] (Android, desktop) it does nothing: the IME closes with the window
+ * there.
+ */
+@Composable
+public fun DismissKeyboardOnDispose() {
+    val dismiss = rememberKeyboardDismisser()
+    DisposableEffect(dismiss) {
+        onDispose { if (dismissesKeyboardOnDrag) dismiss() }
+    }
+}
+
+/**
  * Puts the keyboard away the one way the app does it: focus cleared first, then the IME hidden, so a
  * dismissal never leaves the caret behind and the keyboard does not come back on the next tap. The
- * control that calls it is `MetoHideKeyboardButton` (`core:designsystem`); the drag
- * ([dismissKeyboardOnDrag]), the tap ([rememberTapToDismissKeyboard]) and the containers run the
- * same pair.
+ * control that calls it is [com.metoly.metochat.core.designsystem.component.MetoHideKeyboardButton];
+ * the drag ([dismissKeyboardOnDrag]), the tap ([rememberTapToDismissKeyboard]) and the containers run
+ * the same pair.
  */
 @Composable
 public fun rememberKeyboardDismisser(): () -> Unit {
@@ -88,6 +113,40 @@ internal expect fun dismissKeyboard(focusManager: FocusManager, keyboard: Softwa
  * above a finger's jitter and far below a deliberate drag; not a visual token.
  */
 private val DragDismissThreshold = 12.dp
+
+/**
+ * Whether the screen behind this field dismisses the keyboard on a tap
+ * ([rememberTapToDismissKeyboard], [tapToDismissKeyboardOn]).
+ *
+ * A field that floats over content which already has a tap — the media viewer's reply bar over the
+ * photo, the media editor's caption over the preview — sets it, because there the screen's tap is a
+ * simpler way out than a control, and a control as well would be two answers to one question. Any
+ * other surface leaves it `false`: its screen scrolls, or its container closes, or it needs the
+ * control. `MetoMessageField` reads this to decide whether it carries the shared hide-keyboard
+ * button beside its action.
+ */
+public val LocalKeyboardTapToDismiss: ProvidableCompositionLocal<Boolean> =
+    staticCompositionLocalOf { false }
+
+/**
+ * A tap modifier for the content under a field: while the keyboard is up a tap puts it away, and
+ * while it is down the tap does nothing and falls through to whatever the content does.
+ *
+ * Use it where the content has no tap of its own to give (a sheet's body, a form's background) —
+ * `rememberTapToDismissKeyboard` where it has. Off [dismissesKeyboardOnDrag] it is absent, so
+ * Android's back button and desktop's pointer stay the only dismissal there.
+ *
+ * Apply it beside the field's tap target, not over it: a surface covering the field would eat the
+ * caret the user is reaching for.
+ */
+@Composable
+public fun Modifier.tapToDismissKeyboardOn(): Modifier {
+    if (!dismissesKeyboardOnDrag) return this
+    val dismiss = rememberKeyboardDismisser()
+    return pointerInput(dismiss) {
+        detectTapGestures { if (isKeyboardOpen()) dismiss() }
+    }
+}
 
 /**
  * Puts the software keyboard away when the content under a field is dragged down — the iOS
