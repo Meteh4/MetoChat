@@ -16,6 +16,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -53,6 +54,18 @@ class SupabaseMediaPlaybackUrlTest {
         assertTrue(repository.playbackUrl("clip", forceRefresh = true) is AppResult.Failure)
         remote.fail = false
         assertEquals(AppResult.Success("url-3"), repository.playbackUrl("clip"))
+    }
+
+    @Test
+    fun cancellingASigningRequestDoesNotBlockTheNextRequest() = runTest {
+        val repository = repository()
+        remote.firstGate = CompletableDeferred()
+        val first = async { repository.playbackUrl("clip") }
+        runCurrent()
+        assertEquals(1, remote.requests)
+        first.cancelAndJoin()
+        assertEquals(AppResult.Success("url-2"), repository.playbackUrl("clip"))
+        assertEquals(2, remote.requests)
     }
 
     @Test

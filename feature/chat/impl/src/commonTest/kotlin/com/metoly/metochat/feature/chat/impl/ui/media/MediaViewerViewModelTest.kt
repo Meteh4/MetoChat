@@ -334,6 +334,22 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun playerRetryStillPrefersAnExistingLocalCopy() = runTest(dispatcher) {
+        mediaFiles.localCopies["c/jane/clip.mp4"] = "/files/clip.mp4"
+        val (viewModel, _) = createViewModel(clientId = "video")
+        messages.timeline.emit(timeline(videoMessage))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
+        advanceUntilIdle()
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0", force = true))
+        advanceUntilIdle()
+        val retried = viewModel.page("video:0").content as MediaContentUi.Video
+        assertEquals("/files/clip.mp4", retried.playableUri)
+        assertEquals(1L, retried.playbackRevision)
+        assertTrue(media.playbackRequests.isEmpty())
+    }
+
+    @Test
     fun failedPlayerRetryKeepsItsRevisionForTheNextUrlAttempt() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel(clientId = "video")
         messages.timeline.emit(timeline(videoMessage))
