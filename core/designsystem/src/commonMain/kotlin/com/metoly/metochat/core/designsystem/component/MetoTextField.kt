@@ -3,7 +3,9 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -17,12 +19,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import com.metoly.metochat.core.designsystem.keyboard.LocalMetoKeyboardDismissal
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -58,6 +63,24 @@ public fun MetoTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    // While the field is being typed in, it carries its own way out of the software keyboard where
+    // the platform has none (iOS); the local is null on Android and the desktop (ADR 0061).
+    val dismissAction: (() -> Unit)? = LocalMetoKeyboardDismissal.current
+    val dismissKeyboard: (() -> Unit)? =
+        if (showsKeyboardDismiss(isFocused, dismissAction)) dismissAction else null
+    val endIcons: (@Composable () -> Unit)? = if (dismissKeyboard != null) {
+        val dismiss = dismissKeyboard
+        val callerIcon = trailingIcon
+        {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MetoKeyboardDismissButton(onDismiss = dismiss)
+                if (callerIcon != null) callerIcon()
+            }
+        }
+    } else {
+        trailingIcon
+    }
     val shape = MaterialTheme.shapes.large
     val isError = errorText != null
     val glow = rememberFieldGlowModifier(
@@ -74,7 +97,7 @@ public fun MetoTextField(
             enabled = enabled,
             label = { Text(label) },
             leadingIcon = leadingIcon?.let { icon -> { Icon(painterResource(icon), contentDescription = null) } },
-            trailingIcon = trailingIcon,
+            trailingIcon = endIcons,
             isError = isError,
             inputTransformation = inputTransformation,
             keyboardOptions = keyboardOptions,

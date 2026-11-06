@@ -38,12 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
@@ -63,13 +60,11 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.keyboard.rememberMetoKeyboardDismissOnScroll
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
-import com.metoly.metochat.core.ui.keyboard.hasSystemKeyboardDismissal
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -211,17 +206,6 @@ internal fun ConversationsScreen(
     LaunchedEffect(state.isSearchOpen) {
         if (state.isSearchOpen) searchFocus.requestFocus()
     }
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    // Whether the search field holds focus, so a scroll of the results can put the keyboard away
-    // (ADR 0061) — reading the list is what the keyboard was covering.
-    var isSearchFocused by remember { mutableStateOf(false) }
-    val dismissKeyboardOnScroll = rememberMetoKeyboardDismissOnScroll(
-        isKeyboardUp = isSearchFocused && !hasSystemKeyboardDismissal,
-    ) {
-        focusManager.clearFocus()
-        keyboard?.hide()
-    }
     // The welcome and the FAB agree on the same known-empty All-list condition.
     val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
@@ -249,7 +233,6 @@ internal fun ConversationsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(dismissKeyboardOnScroll)
                         .metoBackdropSource(conversationsBackdrop),
                 ) {
                     when {
@@ -322,8 +305,7 @@ internal fun ConversationsScreen(
                         onAddFriendClick = onAddFriendClick,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .onSizeChanged { size -> topBarHeight = size.height }
-                            .onFocusChanged { isSearchFocused = it.isFocused },
+                            .onSizeChanged { size -> topBarHeight = size.height },
                     )
                     if (!showWelcomeEmpty) MetoGlassFab(
                         onClick = onCreateChatClick,

@@ -4,6 +4,7 @@
     <string name="designsystem_hide_password">Hide password</string>
     <string name="designsystem_navigate_back">Navigate back</string>
     <string name="designsystem_dismiss">Dismiss</string>
+    <string name="designsystem_hide_keyboard">Hide the keyboard</string>
     <string name="designsystem_loading">Loading</string>
     <string name="designsystem_range_state">%1$d% to %2$d%</string>
     <string name="designsystem_range_start_back">Move start earlier</string>

@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.keyboard.LocalMetoKeyboardDismissal
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 private const val DEFAULT_MAX_LINES = 6
@@ -73,6 +75,12 @@ public fun MetoMessageField(
     glassTint: Color? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    // The pill carries the keyboard's way out while it is being typed in, where the platform has
+    // none of its own (iOS): a control in the field instead of a gesture on the screen (ADR 0061).
+    val dismissAction: (() -> Unit)? = LocalMetoKeyboardDismissal.current
+    val dismissKeyboard: (() -> Unit)? =
+        if (showsKeyboardDismiss(isFocused, dismissAction)) dismissAction else null
     val glowStrength = rememberFocusGlowStrength(interactionSource)
     val colors = MaterialTheme.colorScheme
 
@@ -100,6 +108,11 @@ public fun MetoMessageField(
                             maxLines = maxLines,
                             interactionSource = interactionSource,
                         )
+                    }
+                }
+                if (dismissKeyboard != null) {
+                    Box(modifier = Modifier.height(FieldMinHeight), contentAlignment = Alignment.Center) {
+                        MetoKeyboardDismissButton(onDismiss = dismissKeyboard)
                     }
                 }
                 if (trailingIcon != null) {

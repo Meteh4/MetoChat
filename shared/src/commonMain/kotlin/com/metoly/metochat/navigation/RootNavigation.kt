@@ -39,7 +39,6 @@ import com.metoly.metochat.core.designsystem.decoration.MetoStarBackdrop
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.keyboard.LocalMetoKeyboardDismissal
-import com.metoly.metochat.core.designsystem.keyboard.metoKeyboardDismissOnTapOutside
 import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedTransition
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.LocalNavEntryProvider
@@ -183,11 +182,10 @@ private fun GraphContainer(
     root: RootState,
     content: @Composable (contentAlignment: Alignment) -> Unit,
 ) {
-    // The dismissal iOS does not have, provided once for the whole app: a tap that no element
-    // wanted puts the software keyboard away, so every screen answers it without wiring anything of
-    // its own — the forms, the pickers, the sheets the nav host draws as scenes, and (through the
-    // same local, which crosses their window) the bottom sheets (ADR 0061). A field, a button, a
-    // bubble or a drag handle takes its own taps, so only the empty part of the screen answers.
+    // The dismissal iOS does not have, provided once for the whole app: the text fields of the
+    // design system read it and draw their own keyboard-down button while they hold focus, so every
+    // screen and every sheet answers without wiring anything of its own (ADR 0061). It is a
+    // control in the field, not a rule over the tap: nothing here takes a gesture from the user.
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val dismissal: () -> Unit = remember(focusManager, keyboard) {
@@ -202,7 +200,7 @@ private fun GraphContainer(
         when (root) {
             RootState.Auth -> {
                 val backdropState = rememberMetoBackdropState()
-                Box(modifier = Modifier.fillMaxSize().metoKeyboardDismissOnTapOutside()) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     MetoStarBackdrop(state = backdropState)
                     CompositionLocalProvider(LocalMetoBackdropState provides backdropState) {
                         MetoGlassSheet {
@@ -220,15 +218,7 @@ private fun GraphContainer(
                     propagateMinConstraints = true,
                 ) {
                     CompositionLocalProvider(LocalMetoOverlayBackdropState provides overlayBackdropState) {
-                        // The dismissal is a pointer handler and nothing else, so it lives *under*
-                        // the capture rather than on the node that draws it: the graph's drawing
-                        // chain stays free of everything that exists only to read taps.
-                        Box(
-                            modifier = Modifier.fillMaxSize().metoKeyboardDismissOnTapOutside(),
-                            propagateMinConstraints = true,
-                        ) {
-                            content(Alignment.TopStart)
-                        }
+                        content(Alignment.TopStart)
                     }
                 }
             }

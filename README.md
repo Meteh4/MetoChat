@@ -37,10 +37,10 @@ Navigation 3, Koin and Supabase.
     and who has not yet ([ADR 0046](./docs/adr/0046-group-member-read-receipts.md))
   - Unsent text is kept per chat, with the reply it quotes, and is there again when the chat is
     opened — even after the app was closed ([ADR 0034](./docs/adr/0034-composer-drafts.md))
-  - The keyboard gets out of the way by itself: scrolling a list — the conversation, the chat's search
-    results, the Chats and Groups tabs behind their search field — puts it away, and on iOS (which has
-    no system dismissal of its own) a round hide-keyboard button above the composer does the same for
-    a tap ([ADR 0061](./docs/adr/0061-keyboard-dismissal-on-scroll.md))
+  - The keyboard's way out is in the field itself: on iOS (which has no system dismissal of its own)
+    every text field — the composer, the search bars, the forms, the sheets and the pickers — shows a
+    keyboard-down button while it is being typed in, so nothing has to guess what a tap or a drag meant
+    ([ADR 0061](./docs/adr/0061-keyboard-dismissal.md))
 - **Pagination & offline first** ([ADR 0004](./docs/adr/0004-offline-first-pagination.md))
   - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
   - Everything loaded before is stored on the device (Room) and shown instantly, also offline
