@@ -24,15 +24,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
@@ -43,10 +47,12 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberMetoKeyboardDismissOnScroll
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.keyboard.hasSystemKeyboardDismissal
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
@@ -123,6 +129,17 @@ internal fun GroupsScreen(
     val backdrop = rememberMetoBackdropState()
     val searchField = rememberTextFieldState()
     val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Whether the search field holds focus, so a scroll of the groups can put the keyboard away
+    // (ADR 0061) — reading the list is what the keyboard was covering.
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val dismissKeyboardOnScroll = rememberMetoKeyboardDismissOnScroll(
+        isKeyboardUp = isSearchFocused && !hasSystemKeyboardDismissal,
+    ) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     val showWelcomeEmpty = state.isWelcomeEmpty
     Scaffold(
         modifier = modifier,
@@ -142,7 +159,12 @@ internal fun GroupsScreen(
                     end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
                     bottom = bottomBarInset + MetoSpacing.lg,
                 )
-                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(dismissKeyboardOnScroll)
+                        .metoBackdropSource(backdrop),
+                ) {
                     GroupList(
                         state = state,
                         contentPadding = contentPadding,
@@ -158,7 +180,10 @@ internal fun GroupsScreen(
                         onOpen = { onAction(GroupsAction.OpenSearch) },
                         onClose = { searchField.clearText(); onAction(GroupsAction.CloseSearch) },
                         onQuery = { onAction(GroupsAction.SearchQueryChanged(it)) },
-                        modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .onSizeChanged { topBarHeight = it.height }
+                            .onFocusChanged { isSearchFocused = it.isFocused },
                     )
                     // The welcome has its own full-size action; one create affordance is enough.
                     if (!showWelcomeEmpty) MetoGlassFab(

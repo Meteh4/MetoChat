@@ -82,6 +82,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.keyboard.rememberMetoKeyboardDismissOnScroll
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
@@ -95,11 +96,11 @@ import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.keyboard.hasSystemKeyboardDismissal
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
-import com.metoly.metochat.feature.chat.impl.platform.showsHideKeyboardButton
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
@@ -406,6 +407,17 @@ internal fun ChatScreen(
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
     // Whether the message field holds focus (the software keyboard is up with it).
     var isComposerFocused by remember { mutableStateOf(false) }
+    // The gesture every other messenger answers with the keyboard on screen: scrolling the
+    // conversation is the user saying they have turned to reading, so the message list takes the
+    // keyboard away by itself — where the platform has no dismissal of its own (iOS,
+    // hasSystemKeyboardDismissal). Half the screen is what reading needs, and nobody should have to
+    // find a button first (ADR 0061).
+    val dismissKeyboardOnScroll = rememberMetoKeyboardDismissOnScroll(
+        isKeyboardUp = isComposerFocused && !hasSystemKeyboardDismissal,
+    ) {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
     // that launches a flight and the list that lands it (R-MOT-9).
     val reactionFlights = remember { ReactionFlights() }
@@ -729,6 +741,7 @@ internal fun ChatScreen(
                                         jumpedKey = highlightedKey,
                                         unreadAnchorKey = seenNewestKey,
                                         showUnreadDivider = isScrolledUp,
+                                        modifier = dismissKeyboardOnScroll,
                                         topInset = topBarInset,
                                         bottomInset = composerInset,
                                     )
@@ -791,13 +804,15 @@ internal fun ChatScreen(
                                 // One floating action over the list: the keyboard's own dismissal
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
+                                // A scroll is the faster way out of the keyboard: the list answers
+                                // it by itself (dismissKeyboardOnScroll).
                                 if (!state.isUnavailable && !state.isLoading) {
                                     // A handful of rows, counted on recomposition rather than
                                     // stored: the list is the only source of truth for what is new.
                                     val unseenCount = unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
-                                        canHideKeyboard = showsHideKeyboardButton,
+                                        canHideKeyboard = !hasSystemKeyboardDismissal,
                                         isScrolledUp = isScrolledUp,
                                     )
                                     HideKeyboardButton(
@@ -1078,7 +1093,7 @@ private fun FocusRequester.requestFocusSafely() {
 /**
  * The round glass button that scrolls the message list to the latest message. [isVisible] is the
  * [composerFloatingAction] decision: the keyboard's hide button takes the slot while the field is
- * being typed in.
+ * being typed in (and scrolling puts the keyboard away, ADR 0061).
  *
  * When messages arrived while the reader was further up, the button wears their count on its
  * corner and says it aloud ([newMessageCount]). The list itself is silent about what is above the
@@ -1204,9 +1219,13 @@ private const val NEW_MESSAGE_BADGE_ENTER_SCALE = 0.4f
 
 /**
  * The round glass button that puts the software keyboard away where the system offers no
- * dismissal of its own (iOS, [showsHideKeyboardButton]): tapping it clears the message field's
+ * dismissal of its own (iOS, [hasSystemKeyboardDismissal]): tapping it clears the message field's
  * focus and hides the keyboard. It shares the slot above the composer with [ScrollToBottomButton]
  * through [composerFloatingAction].
+ *
+ * It is the tap for the gesture the list already answers: scrolling the conversation puts the
+ * keyboard away by itself ([rememberMetoKeyboardDismissOnScroll], ADR 0061), so the button is here
+ * for the reader who never found the drag and for the screen reader that cannot make one.
  */
 @Composable
 private fun HideKeyboardButton(visible: Boolean, onHide: () -> Unit, modifier: Modifier = Modifier) {

@@ -9,7 +9,7 @@ class ComposerFloatingActionTest {
 
     @Test
     fun `the keyboard's own dismiss button takes the slot while the field is focused`() {
-        // iOS has no system dismissal (showsHideKeyboardButton): with the keyboard up, the
+        // iOS has no system dismissal (hasSystemKeyboardDismissal): with the keyboard up, the
         // hide-keyboard button is the only way to put it away — even over a scrolled-up list.
         assertEquals(
             ComposerFloatingAction.HideKeyboard,
