@@ -27,14 +27,37 @@ import platform.UIKit.UIWindowScene
 
 private const val MAX_APP_WINDOW_LEVEL = 10_000.0
 
+// The root's requested override remains authoritative for window traits. A fullscreen surface
+// can temporarily override the root controller's traits without replacing that root preference.
+private val iosBarOverrides = WindowBarStack()
+private var iosRootOverride: Boolean? = null
+
 @Composable
 internal actual fun SystemBarsEffect(darkTheme: Boolean): Unit = Unit
+
+@Composable
+public actual fun MetoSystemBarsOverride(darkTheme: Boolean) {
+    val token = remember { Any() }
+    SideEffect {
+        val before = iosBarOverrides.current
+        val after = iosBarOverrides.set(token, darkTheme)
+        if (before != after) applyIosUserInterfaceStyle(iosRootOverride)
+    }
+    DisposableEffect(token) {
+        onDispose {
+            val before = iosBarOverrides.current
+            val after = iosBarOverrides.remove(token)
+            if (before != after) applyIosUserInterfaceStyle(iosRootOverride)
+        }
+    }
+}
 
 @Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
     val currentOverride by rememberUpdatedState(darkThemeOverride)
 
     SideEffect {
+        iosRootOverride = darkThemeOverride
         applyIosUserInterfaceStyle(darkThemeOverride)
     }
 
@@ -157,6 +180,11 @@ private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
         false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
         true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
     }
+    val controllerStyle = when (iosBarOverrides.current) {
+        null -> style
+        false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    }
     for (scene in UIApplication.sharedApplication.connectedScenes) {
         val windowScene = scene as? UIWindowScene ?: continue
         for (entry in windowScene.windows) {
@@ -166,8 +194,9 @@ private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
                 window.overrideUserInterfaceStyle = style
             }
             val rootController = window.rootViewController
-            if (rootController != null && rootController.overrideUserInterfaceStyle != style) {
-                rootController.overrideUserInterfaceStyle = style
+            if (rootController != null && rootController.overrideUserInterfaceStyle != controllerStyle) {
+                rootController.overrideUserInterfaceStyle = controllerStyle
+                rootController.setNeedsStatusBarAppearanceUpdate()
             }
         }
     }

@@ -19,6 +19,10 @@ private const val WIN_DYNAMIC_WINDOW_PROPERTY = "win.dynamic.showwindow"
 internal actual fun SystemBarsEffect(darkTheme: Boolean): Unit = Unit
 
 @Composable
+@Suppress("unused")
+public actual fun MetoSystemBarsOverride(darkTheme: Boolean): Unit = Unit
+
+@Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
     SideEffect {
         val appearance = when (darkThemeOverride) {

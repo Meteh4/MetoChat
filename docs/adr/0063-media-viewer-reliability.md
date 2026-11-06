@@ -32,6 +32,12 @@ playback after the app had paused.
   is resumed and its page is current; a user-paused video does not resume solely because the app
   returned to the foreground. The underlying player also has lifecycle observers, so interaction
   with them must be tested on each platform.
+- The full-screen viewer requests dark system-bar contrast as a nested scoped override, independent
+  of the root theme-transition controller. On iOS this temporarily changes the app root controllers'
+  interface style (not the window's root preference); UIKit's status bar and native descendants may
+  inherit it. The current root preference is restored after the last override, including changes
+  made while the viewer was open. This uses the existing app-wide window traversal and must be
+  checked on iPhone/iPad, native sheets, transitions and multi-scene configurations.
 - Active foreground video playback owns a scoped screen-awake lease on Android and iOS. Overlapping
   players share ownership and restore the pre-existing platform flag after the last lease; desktop is
   a no-op. This coordinates these video leases, not independent code that mutates the same flag.
@@ -53,7 +59,7 @@ landscape and square photos, absent/invalid metadata, slow or failed load, pinch
 URL arriving during backgrounding, user pause vs foreground, rapid page swipes, call interruptions,
 VoiceOver, iPad, Android and desktop regressions.
 
-This change does not establish iOS system-bar contrast or idle-timer behavior, implement drag-to-close,
-prove renderer buffer safety or reduce frame-copy cost, refresh an expired successful signed URL, or
-retry a native codec/player failure. Those require separate decisions, tests and device profiling
-(ADR 0062). The viewer draft is not saved across process death.
+These changes do not establish device-level iOS system-bar contrast, idle-timer behavior, or
+accessibility. They do not implement drag-to-close, prove renderer buffer safety, reduce frame-copy
+cost, or guarantee that a rejected but cached signed URL is refreshed. Those require separate
+decisions, tests and device profiling (ADR 0062). The viewer draft is not saved across process death.

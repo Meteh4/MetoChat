@@ -68,6 +68,7 @@ import com.metoly.metochat.core.designsystem.decoration.MetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.designsystem.theme.MetoSystemBarsOverride
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.message.MessageError
@@ -143,6 +144,7 @@ internal fun MediaViewerDestination(
 
     // Always dark, like any photo viewer: photos look right and the chrome stays readable.
     MetoChatTheme(darkTheme = true) {
+        MetoSystemBarsOverride(darkTheme = true)
         val actions = remember(viewModel, requestSavePermission) {
             MediaViewerActions(
                 onAction = viewModel::onAction,
