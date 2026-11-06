@@ -1,0 +1,28 @@
+# Dependency and action updates, weekly and grouped: one pull request per ecosystem, so the
+# dependency loader never competes with a feature branch for review time.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      gradle:
+        patterns: ["*"]
+    ignore:
+      # Compose Multiplatform, Material 3 and the Compose compiler move together (libs.versions.toml
+      # says so next to each version); a grouped bump of one alone cannot be validated by CI.
+      - dependency-name: "org.jetbrains.compose*"
+      - dependency-name: "androidx.compose.material3*"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]

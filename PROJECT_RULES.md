@@ -885,6 +885,8 @@ section; where the two disagree, this document wins.
 | **R-VIEW-15** | Playing a video **keeps the screen on** (`KeepScreenOnEffect`: `keepScreenOn` / `idleTimerDisabled`) and, on iOS, plays its sound through a **playback audio session**, so the Ring/Silent switch does not silence it and an interruption (a call) pauses it instead of mixing. The session is given back when the video pauses ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §3). |
 | **R-VIEW-16** | A photo page draws a **stand-in decode at half the size it is drawn**, under the sharp 2048-px copy, so a page that was already on screen in the chat has pixels on its first frame; the sharp copy crossfades in. The stand-in is skipped when the drawn size is not yet known, because an unsized request decodes the file whole ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §5). |
 | **R-VIEW-17** | A video is drawn **the way its track asks**: a platform that draws the frames itself turns them by `preferredTransform`'s quarter turns; the box and the zoom bounds come from the same **display** size (`videoDisplaySize` — the stored size turned by the transform), read once per item, not per frame. A player that draws upright itself (Android, the desktop) reports `null` and falls back to `metadata` ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §7). |
+| **R-VIEW-18** | A photo page **decodes for the size it draws**: the loader is asked for `viewerDecodeEdge(viewport long edge)` — 2× the drawn edge, never past `MessageLimits.MAX_IMAGE_DIMENSION`, never under 640 px, snapped to a 64 px step so a resized window reuses one cache entry per step — and the answer comes from the **viewport**, not from the photo's own size, so the photo's dimensions landing does not trigger a second decode ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §8). |
+| **R-VIEW-19** | **Every viewer page says its place**: photo and video pages carry the position in the image's `contentDescription`, and the audio page states it on the page itself (`chat_media_voice_with_position` / `chat_media_audio_with_position`, falling back to `media_viewer_voice` / `media_viewer_audio` outside a pager) ([ADR 0066](docs/adr/0066-media-viewer-platform-polish.md) §9). |
 
 ### 11.7 Feedback & haptics
 
@@ -1055,18 +1057,29 @@ chore(deps): bump supabase-bom
 
 ### 16.3 Continuous integration (GitHub Actions)
 
-Runs on every PR, in order; if any step fails, merging is blocked:
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`; merging requires
+green CI, and a new push to a branch cancels the run it superseded. [docs/ci.md](docs/ci.md) is the
+map; the jobs, in the order they gate a merge:
 
-1. `./gradlew spotlessCheck detekt`
-2. `./gradlew :shared:allTests` and the `allTests` task of every module
-3. `./gradlew koverVerify`
-4. `./gradlew :androidApp:assembleDebug :desktopApp:packageDistributionForCurrentOS`
-5. iOS: `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64` (macOS runner)
-6. Compose Compiler stability report check (warn on any unstable UI model)
+1. **Structural checks** (no toolchain, seconds): `scripts/verify-compose-resources.py`,
+   `scripts/verify-app-icons.py`, `scripts/verify-chat-encryption-ui.sh`,
+   `scripts/verify-rich-push.sh`, `scripts/verify-widgets.sh`,
+   `tools/design-system-reuse-check.py`, plus the tests **of** those checks
+   (`scripts/tests`, `tools/test_verify_room_schemas.py`, the APNs wire test).
+2. **JVM:** `./gradlew jvmTest :desktopApp:compileKotlin` — every `commonTest` and `jvmTest` in the
+   project, and the desktop app still compiles.
+3. **Android:** `./gradlew :androidApp:assembleDebug`, with the SDK platform installed on the
+   runner — `expect`/`actual` drift and Android-only source (Glance widgets, the FCM service) break
+   a pull request, not a release.
+4. **iOS** (macOS runner): `:shared:linkDebugFrameworkIosSimulatorArm64` and
+   `compileKotlinIosSimulatorArm64` across the modules — the Kotlin/Native side of every seam
+   compiles and the framework Xcode embeds links.
 
-**No workflow runs today** — this repository has no `.github/` directory. Steps 1 and 3 also name
-tasks (`spotlessCheck`, `detekt`, `koverVerify`) that this build does not apply yet; wiring the
-pipeline is repository-level work, not part of any one feature.
+**Deliberately not wired:** `spotlessCheck`, `detekt` and `koverVerify` name tasks this build does
+not apply — introducing a formatter reformats 25 modules in the pull request that starts guarding
+them — and `tools/verify-room-schemas.py` needs the Room schema exports committed before it can say
+anything about a pull request (both are listed in [docs/ci.md](docs/ci.md)). Device and UI tests are
+run by hand, on hardware, from the checklists in the ADRs.
 
 **When a build dies with `Java heap space`,** the fix is decided by *which* JVM ran out — the three
 are configured separately in `gradle.properties` and raising the wrong one changes nothing:
@@ -1085,7 +1098,8 @@ the expensive case (LTO optimizes every module together) — link Debug while de
 
 ### 16.4 Versioning & releases
 
-- **Semantic Versioning** (`MAJOR.MINOR.PATCH`); `versionCode` is incremented automatically by CI.
+- **Semantic Versioning** (`MAJOR.MINOR.PATCH`); `.github/workflows/cd.yml` passes the tag's name as `versionName` and the run number as `versionCode` (`-Pmetochat.versionName`, `-Pmetochat.versionCode`).
+- A `v*` tag builds the Android APKs and the desktop installers (`.deb`, `.dmg`) and publishes them as a GitHub Release. **Nothing is signed yet**: the release APK is unsigned and no keystore exists in the repository ([docs/ci.md](docs/ci.md#signing)).
 - `CHANGELOG.md` is updated for every release (Keep a Changelog format).
 - Dependency updates arrive as weekly PRs via Renovate/Dependabot.
 

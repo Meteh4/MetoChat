@@ -1,0 +1,146 @@
+# Release artifacts: the APK and the desktop installers, built on a tag.
+#
+# The workflow is deliberately split per platform: a macOS dmg cannot be built on Linux and the
+# desktop packager (`jpackage`) only builds the format of the OS it runs on. Nothing here signs
+# anything — the release APK stays unsigned until a keystore is added (see docs/ci.md), and the
+# desktop installers are unsigned too. A tag publishes whatever was built as a GitHub Release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Artifact name to build (e.g. v1.2.0); no Release is published"
+        required: true
+        default: "v0.0.0-manual"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  GRADLE_OPTS: >-
+    -Dorg.gradle.daemon=false
+    -Dorg.gradle.parallel=true
+
+jobs:
+  version:
+    name: Resolve the version
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - id: version
+        # `v1.2.0` names the release; the run number is the version code, so every build is
+        # installable over the last one.
+        run: |
+          raw="${{ github.event_name == 'push' && github.ref_name || inputs.name }}"
+          echo "name=${raw#v}" >> "$GITHUB_OUTPUT"
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+  android:
+    name: Android APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install the SDK platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager --install "platforms;android-37" > /dev/null \
+            || echo "::warning::platforms;android-37 is not in the SDK channel; AGP will fetch it"
+      - name: Assemble
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_SENDER_ID: ${{ secrets.FIREBASE_SENDER_ID }}
+        run: |
+          ./gradlew :androidApp:assembleRelease :androidApp:assembleDebug \
+            -Pmetochat.versionName="${{ needs.version.outputs.name }}" \
+            -Pmetochat.versionCode="${{ needs.version.outputs.code }}" \
+            --stacktrace
+      - name: Collect the APKs
+        run: |
+          mkdir -p artifacts
+          for apk in androidApp/build/outputs/apk/release/*.apk androidApp/build/outputs/apk/debug/*.apk; do
+            [ -f "$apk" ] || continue
+            kind=$(basename "$(dirname "$apk")")
+            cp "$apk" "artifacts/metochat-${{ needs.version.outputs.name }}-$kind.apk"
+          done
+          ls -l artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      # `jpackage` builds the current OS's format: .deb on Linux, .dmg on macOS (ADR 0044 keeps the
+      # desktop app as it is, and the packaging lives in :desktopApp).
+      - name: Package
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: ./gradlew :desktopApp:packageReleaseDistributionForCurrentOS --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: desktopApp/build/compose/binaries/main-release/**/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish the GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, android, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          find artifacts -type f | sort
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag \
+            $(find artifacts -type f -print)
