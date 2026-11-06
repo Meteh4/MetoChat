@@ -42,10 +42,13 @@ class MediaZoomContentLocationTest {
     }
 
     @Test
-    fun missingDimensionsRemainUnspecifiedUntilKnown() {
-        assertEquals(
-            me.saket.telephoto.zoomable.ZoomableContentLocation.Unspecified,
-            mediaContentLocation(null, contentAlreadyFitted = true),
-        )
+    fun missingDimensionsMatchThePhotosCenteredSquareFallback() {
+        for (viewport in listOf(Size(400f, 800f), Size(800f, 400f))) {
+            val bounds = mediaContentLocation(null, contentAlreadyFitted = true).location(viewport, LayoutDirection.Ltr)
+            assertEquals(fittedPhotoSize(viewport, null), bounds.size)
+            assertEquals((viewport.width - bounds.width) / 2, bounds.left, 0.5f)
+            assertEquals((viewport.height - bounds.height) / 2, bounds.top, 0.5f)
+            assertEquals(1f, ContentScale.Fit.computeScaleFactor(bounds.size, viewport).scaleX, 0.001f)
+        }
     }
 }

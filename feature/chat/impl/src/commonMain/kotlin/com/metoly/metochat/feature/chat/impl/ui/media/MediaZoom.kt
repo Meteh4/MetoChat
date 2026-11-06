@@ -20,8 +20,8 @@ internal const val MAX_ZOOM = 3f
  * swapped for a sideways rotation — through `scaledInsideAndCenterAligned`, so they are the
  * rotated media's fit box whatever the viewport. Rotating resets the zoom, and the bounds follow
  * the rotated size ([ZoomablePhoto] and [VideoPage] apply the rotation to their content).
- * A video canvas already paints a Fit-scaled frame, so [contentAlreadyFitted] reports those actual
- * bounds and prevents Telephoto from scaling a small frame a second time.
+ * Photo and video content already paints a Fit-scaled frame, so [contentAlreadyFitted] reports
+ * those actual bounds and prevents Telephoto from scaling a small frame a second time.
  */
 @Composable
 internal fun rememberMediaZoom(
@@ -42,9 +42,10 @@ internal fun rememberMediaZoom(
 }
 
 /**
- * VideoCanvas already draws the whole frame using Fit, even when the video is smaller than the
- * viewport. Inside would report the smaller, unscaled bounds to Telephoto, whose own Fit would
- * then enlarge the already-fitted canvas a second time. Report its actual painted Fit rectangle.
+ * The photo and video both draw using Fit, even when the source is smaller than the viewport.
+ * Inside would report smaller, unscaled bounds to Telephoto, whose own Fit would then enlarge the
+ * already-fitted content a second time. Unknown photo dimensions use the same centered square
+ * that [fittedPhotoSize] lays out, instead of an unspecified location that hides the content.
  *
  * The deprecated Telephoto helper is intentional: its documented contract describes content
  * already drawn with Fit; `scaledInsideAndCenterAligned` explicitly does not enlarge small media.
@@ -52,7 +53,7 @@ internal fun rememberMediaZoom(
 @Suppress("DEPRECATION")
 internal fun mediaContentLocation(size: Size?, contentAlreadyFitted: Boolean): ZoomableContentLocation =
     if (contentAlreadyFitted) {
-        ZoomableContentLocation.scaledToFitAndCenterAligned(size)
+        ZoomableContentLocation.scaledToFitAndCenterAligned(size ?: Size(1f, 1f))
     } else {
         ZoomableContentLocation.scaledInsideAndCenterAligned(size)
     }

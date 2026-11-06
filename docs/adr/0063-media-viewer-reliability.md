@@ -25,8 +25,9 @@ playback after the app had paused.
   after its message is confirmed with a different source. Audio retry prepares the URL; the user
   presses play to start it.
 - Draw photo loading/error/retry outside the zoom transform; treat invalid dimensions as unknown and
-  report the already Fit-scaled photo bounds to Telephoto. This does not change the 2048-pixel image
-  decode limit or claim a device-measured quality/performance result.
+  report the already Fit-scaled photo bounds to Telephoto. Until a usable size is available, the
+  zoom bounds match the centered-square fallback rather than hiding content. This does not change
+  the 2048-pixel image decode limit or claim a device-measured quality/performance result.
 - Request a video URL only after its page settles. A player opens or resumes only when the lifecycle
   is resumed and its page is current; a user-paused video does not resume solely because the app
   returned to the foreground. The underlying player also has lifecycle observers, so interaction

@@ -99,7 +99,10 @@ internal fun ZoomablePhoto(
                     onSuccess = { success ->
                         loading = false
                         loadFailed = false
-                        if (photoSize == null) photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+                        if (photoSize == null) {
+                            photoSize = success.painter.intrinsicSize.takeIf { it.isUsable() }
+                                ?: photoSizeFromMetadata(success.result.image.width, success.result.image.height)
+                        }
                     },
                     modifier = Modifier
                         .align(Alignment.Center)
