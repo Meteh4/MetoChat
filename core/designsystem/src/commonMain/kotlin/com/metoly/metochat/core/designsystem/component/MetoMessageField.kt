@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 private const val DEFAULT_MAX_LINES = 6
@@ -91,7 +92,7 @@ public fun MetoMessageField(
     // Where iOS learns the keyboard is up at all (it cannot be asked), and whether this field shows
     // the way out: its own focus, and the screen's choice between a control and a tap.
     var isFocused by remember { mutableStateOf(false) }
-    val showsExit = hideKeyboardButton && !LocalKeyboardTapToDismiss.current
+    val showsExit = hideKeyboardButton && softwareKeyboardCanDismiss && !LocalKeyboardTapToDismiss.current
 
     // Fully diffused glass, like the iOS message field; untinted unless the caller needs it.
     MetoGlassSurface(

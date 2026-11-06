@@ -318,7 +318,8 @@ frame by frame, which needs an iOS keyboard-position API Compose does not expose
 
 | Piece | Where |
 | :--- | :--- |
-| `dismissesKeyboardOnDrag` (expect/actual: iOS `true`, Android/desktop `false`) | `core/ui/.../keyboard/KeyboardDismissal.kt` + 3 actuals |
+| `dismissesKeyboardOnDrag` (expect/actual: iOS `true`, Android/desktop `false`) — the gestures' gate | `core/designsystem/.../keyboard/KeyboardDismissal.kt` + 3 actuals |
+| `softwareKeyboardCanDismiss` (iOS `true`, Android/desktop `false`) — the control's gate, kept separate from the gesture's so Android can keep its editing toolbar as the only in-keyboard answer (F-K5) | same file + 3 actuals |
 | `Modifier.dismissKeyboardOnDrag(enabled: Boolean = true)` — a nested-scroll listener that clears focus and hides the IME on a downward user drag, consuming nothing | same file |
 | `shouldDismissKeyboardOnDrag(deltaY, isUserInput, thresholdPx)` — the pure policy, with a unit test (downward + user input + past 12dp; never a fling or a programmatic scroll) | same file + `core/ui/src/commonTest/.../KeyboardDismissalTest.kt` |
 | `isKeyboardOpen()` / `noteKeyboardShown()` (expect/actual: iOS a focus-driven flag, Android the IME inset, desktop `false`) — what a hide-keyboard control and the taps below are shown by | same file + 3 actuals |

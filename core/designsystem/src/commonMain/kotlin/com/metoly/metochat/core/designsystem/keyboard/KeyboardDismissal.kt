@@ -33,6 +33,17 @@ import androidx.compose.ui.unit.dp
 public expect val dismissesKeyboardOnDrag: Boolean
 
 /**
+ * Whether a soft keyboard can be dismissed by the app at all: the gate for a field's own
+ * hide-keyboard control. Android's back button already closes it and the platform brings its own
+ * editing toolbar there, so a control inside the field would be a second, unfamiliar answer; iOS has
+ * neither, which is why only iOS asks for one. Desktop has no soft keyboard to close.
+ *
+ * Distinct from [dismissesKeyboardOnDrag] even though the two agree today: one says "this platform's
+ * lists dismiss by dragging", the other "this platform's fields need their own way out".
+ */
+public expect val softwareKeyboardCanDismiss: Boolean
+
+/**
  * Whether the software keyboard is on screen right now — what a hide-keyboard control is shown by,
  * rather than a platform constant. On iOS there is no way to read it back from the platform, so the
  * value follows the focus a [dismissKeyboardOnDrag] dismissal clears; on Android it is the IME

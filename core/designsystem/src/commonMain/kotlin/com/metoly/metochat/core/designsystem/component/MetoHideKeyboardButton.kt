@@ -15,9 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.keyboard.dismissesKeyboardOnDrag
 import com.metoly.metochat.core.designsystem.keyboard.isKeyboardOpen
 import com.metoly.metochat.core.designsystem.keyboard.rememberKeyboardDismisser
+import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.designsystem_hide_keyboard
 import org.jetbrains.compose.resources.painterResource
@@ -33,9 +33,9 @@ import org.jetbrains.compose.resources.stringResource
  * not use it: their content already has a tap, so they dismiss with that
  * ([rememberTapToDismissKeyboard]) instead of a button over the picture.
  *
- * Shown while the keyboard is up ([keyboardIsOpen]) and the platform has no system dismissal
- * ([dismissesKeyboardOnDrag] carries the same iOS-only gate: Android's back button and desktop's
- * pointer already do this). Tapping it runs the app's one dismissal — focus cleared, then the IME
+ * Shown while the keyboard is up ([keyboardIsOpen]) and the platform has no system dismissal of its
+ * own ([softwareKeyboardCanDismiss]: iOS only — Android's back button closes it and its editing
+ * toolbar sits over the keyboard already, desktop has no soft keyboard). Tapping it runs the app's one dismissal — focus cleared, then the IME
  * hidden — so the field never keeps a caret behind a closed keyboard.
  *
  * @param keyboardIsOpen The state the button appears with. Callers that own focus tracking pass
@@ -53,7 +53,7 @@ public fun MetoHideKeyboardButton(
     val motion = MaterialTheme.motionScheme
     val dismiss = onDismiss ?: rememberKeyboardDismisser()
     AnimatedVisibility(
-        visible = keyboardIsOpen && dismissesKeyboardOnDrag,
+        visible = keyboardIsOpen && softwareKeyboardCanDismiss,
         enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
         exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
         modifier = modifier,

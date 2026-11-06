@@ -22,6 +22,9 @@ public actual fun noteKeyboardShown() = Unit
 @Composable
 internal actual fun isImeVisible(): Boolean = false
 
+/** A hardware keyboard has nothing to close. */
+public actual val softwareKeyboardCanDismiss: Boolean = false
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()
     keyboard?.hide()

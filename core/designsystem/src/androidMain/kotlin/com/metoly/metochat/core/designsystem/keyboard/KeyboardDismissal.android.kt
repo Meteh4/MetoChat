@@ -30,6 +30,9 @@ public actual fun noteKeyboardShown() = Unit
 @OptIn(ExperimentalLayoutApi::class)
 internal actual fun isImeVisible(): Boolean = WindowInsets.isImeVisible
 
+/** Android's back button closes it, and its editing toolbar sits above the keyboard already. */
+public actual val softwareKeyboardCanDismiss: Boolean = false
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     focusManager.clearFocus()
     keyboard?.hide()

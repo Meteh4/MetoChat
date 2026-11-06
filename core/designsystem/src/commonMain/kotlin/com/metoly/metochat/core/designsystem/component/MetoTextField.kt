@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.keyboard.LocalKeyboardTapToDismiss
 import com.metoly.metochat.core.designsystem.keyboard.noteKeyboardFocus
+import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -77,7 +78,7 @@ public fun MetoTextField(
     )
     // The field's own way out of the keyboard, where nothing else can take it (see the KDoc).
     var isFocused by remember { mutableStateOf(false) }
-    val showsExit = !LocalKeyboardTapToDismiss.current
+    val showsExit = softwareKeyboardCanDismiss && !LocalKeyboardTapToDismiss.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(

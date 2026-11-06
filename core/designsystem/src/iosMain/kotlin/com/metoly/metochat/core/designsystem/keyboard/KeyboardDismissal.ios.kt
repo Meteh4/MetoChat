@@ -32,6 +32,9 @@ public actual fun noteKeyboardShown() {
 internal actual fun isImeVisible(): Boolean = isKeyboardUp
 
 /** The one dismissal path, so the flag above and the two focus/IME calls never drift apart. */
+/** iOS has no dismissal key and no back button: a field's own control is the only way out. */
+public actual val softwareKeyboardCanDismiss: Boolean = true
+
 internal actual fun dismissKeyboard(focusManager: FocusManager, keyboard: SoftwareKeyboardController?) {
     isKeyboardUp = false
     focusManager.clearFocus()
