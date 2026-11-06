@@ -71,6 +71,8 @@
     <string name="chat_media_photo_with_position">Photo, %1$d of %2$d</string>
     <string name="chat_media_video">Video</string>
     <string name="chat_media_video_with_position">Video, %1$d of %2$d</string>
+    <string name="chat_media_voice_with_position">Voice message, %1$d of %2$d</string>
+    <string name="chat_media_audio_with_position">Audio file, %1$d of %2$d</string>
     <string name="chat_media_more">+%1$d</string>
     <string name="chat_media_cancel_upload">Cancel sending</string>
     <string name="chat_media_download">Download</string>

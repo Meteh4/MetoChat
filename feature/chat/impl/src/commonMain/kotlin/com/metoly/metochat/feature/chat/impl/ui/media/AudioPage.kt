@@ -20,15 +20,23 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_audio_with_position
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_voice_with_position
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_audio
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_voice
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioSeekBar
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoiceWaveform
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioControlButton
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * A voice message or audio file page: a radial-lit [MetoIconDisc] artwork, title, details, an
@@ -45,6 +53,9 @@ internal fun AudioPage(
     bottomInset: Dp,
     onTap: () -> Unit,
     onNeedPlayableUri: () -> Unit,
+    /** This page's place in the viewer (1-based) and how many pages it has; `0` outside a pager. */
+    position: Int = 0,
+    positionCount: Int = 0,
 ) {
     val playback = rememberAudioPlayback()
     val currentIsCurrent by rememberUpdatedState(isCurrent)
@@ -77,10 +88,23 @@ internal fun AudioPage(
         if (uri != null) playback.start(pageKey, uri) else currentOnNeedPlayableUri()
     }
 
+    // A screen reader hears where the page is, the way a photo and a video page say it: the
+    // artwork and the controls alone never say that this is the second of five.
+    val description = if (positionCount > 0) {
+        stringResource(
+            if (audio.isVoice) Res.string.chat_media_voice_with_position else Res.string.chat_media_audio_with_position,
+            position,
+            positionCount,
+        )
+    } else {
+        stringResource(if (audio.isVoice) Res.string.media_viewer_voice else Res.string.media_viewer_audio)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap)
+            .semantics { contentDescription = description }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(top = topInset, bottom = bottomInset)
             .padding(horizontal = MetoSpacing.xl),

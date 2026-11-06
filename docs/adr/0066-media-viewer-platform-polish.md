@@ -26,7 +26,9 @@ device-copy resolution of ADR 0063) held up. What did not was everything the *sy
    already decoded the same file,
 8. a video whose track carries a rotation — every portrait video recorded on a phone — opened
    **on its side**: the pump drew the stored frame and nobody applied the track's
-   `preferredTransform`.
+   `preferredTransform`,
+9. every photo page decoded 2048 px (~12.6 MB) whatever the screen could show,
+10. the audio page told a screen reader nothing about its place in the gallery.
 
 ## Decision
 
@@ -119,6 +121,28 @@ per item: the track is not observable, so the library's metadata landing and the
 the two moments that re-read it. The stored frame and the shown frame are now one source of truth,
 so the zoom cap (3× the pixels) is right for a portrait video too.
 
+### 8. A photo page decodes for the size it draws
+
+Every photo page asked the loader for 2048 px — the message's own cap — whatever the screen showed:
+~12.6 MB of bitmaps per page on a 900-px-tall desktop window, and the same 12.6 MB on a phone that
+was already past the cap. A page now asks for `viewerDecodeEdge(viewportLongEdge)`: twice the edge
+it can show (headroom for zoom), never past `MessageLimits.MAX_IMAGE_DIMENSION`, never under 640 px,
+and snapped up to a 64 px step so a resized window reuses one cache entry per step instead of
+decoding again for every pixel.
+
+The value comes from the **viewport**, never from the photo's own size, so the photo's dimensions
+landing (the `onSuccess` intrinsic size) changes nothing and the page still decodes once. On a phone
+the doubled viewport already passes the cap, so the cap stays — which is what the 3× zoom needs.
+
+### 9. Every page says its place
+
+A photo and a video page already announced "Photo, 3 of 12"; the audio page announced nothing, so a
+VoiceOver user swiping through a mixed gallery lost the thread at every voice message. It now
+states its place on the page itself — `chat_media_voice_with_position` or
+`chat_media_audio_with_position`, falling back to `media_viewer_voice` / `media_viewer_audio`
+outside a pager — and the viewer passes the position to it the way it already did for photos and
+videos.
+
 ## Alternatives considered
 
 - **A custom root view controller for the status bar** — rejected in §1: more UIKit to own, and no
@@ -132,6 +156,10 @@ so the zoom cap (3× the pixels) is right for a portrait video too.
 - **Asking for BGRA frames through an `NSDictionary`** (the documented reason the pump converts
   every frame through `VTPixelTransferSession`) — deferred, not rejected: it removes a per-frame
   pass, but it needs a measurement on a device before it is called a win.
+- **Decoding photos at a fixed 2048 px** — rejected in §8: the cap is what a zoomed-in page needs
+  on a phone, not what a desktop window can show, and it never adapts downwards.
+- **Reading the decode edge from the photo's own size** — rejected: the size lands *after* the first
+  decode, so the page would decode twice, which is the cost the rule exists to remove.
 - **Drawing the frames as they arrive and letting the view rotate** — rejected: the library's
   iOS surface sizes itself from `aspectRatio`, a `val` fixed at 16:9 (ADR 0031), and the rotation
   must follow the *track's* angle, not the page's.
@@ -147,6 +175,13 @@ so the zoom cap (3× the pixels) is right for a portrait video too.
 - `pagesThatFailedOfflineAskAgainWhenTheNetworkReturns` — the connectivity coming back drops the
   failed entry, and the page resolves again.
 - `aVideoWithoutUrlIsUnavailable` — now also asserts the failure kind.
+
+`feature/chat/impl/src/commonTest/.../ui/media/ZoomablePhotoSizeTest.kt`:
+
+- `theSharpDecodeIsSizedForTheScreenAndSnappedToACacheStep` — 2× the drawn edge, rounded up to the
+  step; a tiny window never decodes under the floor.
+- `theSharpDecodeNeverPassesTheMessageMaximum` — a tall window or a huge one stops at 2048.
+- `anUnknownViewportFallsBackToTheFloor` — 0, NaN and ∞ all give the floor.
 
 `feature/chat/impl/src/commonTest/.../platform/VideoCanvasTest.kt`:
 
@@ -175,7 +210,7 @@ so the zoom cap (3× the pixels) is right for a portrait video too.
 
 - The BGRA bridge of the frame pump (see alternatives) and a cap from the track's nominal frame
   rate rather than a flat 60 Hz.
-- VoiceOver: photos and videos announce their place ("Photo, 3 of 12"); the audio page does not
-  yet.
-- A page position and a retry affordance in the *audio* page come from the same `onRetry` seam, but
-  only the video's is asserted here.
+- Instrumented measurement of §8: XCTest/Android benchmark of the decode edge against a real
+  photo set (the rule is asserted structurally; the win is a memory figure nobody has taken yet).
+- A retry affordance in the *audio* page comes from the same `onRetry` seam the video page uses,
+  but only the video's failure is asserted here.

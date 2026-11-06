@@ -347,6 +347,8 @@ private fun MediaPager(
                         bottomInset = contentBottomInset,
                         onTap = toggleChrome,
                         onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                        position = index + 1,
+                        positionCount = pages.size,
                     )
                 }
                 // The media is fitted inside the system bars, so a tap on the strips above and
