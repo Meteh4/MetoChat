@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.platform.KeepScreenAwake
 import com.metoly.metochat.feature.chat.impl.platform.VideoCanvas
 import com.metoly.metochat.feature.chat.impl.platform.playableUri
 import com.metoly.metochat.feature.chat.impl.platform.videoZoomContentSize
@@ -113,10 +114,11 @@ internal fun VideoPage(
     DisposableEffect(playback) {
         onDispose { currentOnActiveChange(playback, false) }
     }
-    PlayWhileCurrent(
+    val foreground = PlayWhileCurrent(
         playback, streamUri = video.playableUri, revision = video.playbackRevision,
         localRetry = localRetry, isCurrent = { currentIsCurrent() },
     )
+    KeepScreenAwake(foreground && currentIsCurrent() && player.isPlaying && player.error == null)
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -173,7 +175,7 @@ private fun PlayWhileCurrent(
     revision: Long,
     localRetry: Long,
     isCurrent: () -> Boolean,
-) {
+): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentIsCurrent by rememberUpdatedState(isCurrent)
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -216,6 +218,7 @@ private fun PlayWhileCurrent(
             }
         }
     }
+    return foreground
 }
 
 /** The still frame shown while the first video frame is being prepared. */

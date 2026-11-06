@@ -32,6 +32,9 @@ playback after the app had paused.
   is resumed and its page is current; a user-paused video does not resume solely because the app
   returned to the foreground. The underlying player also has lifecycle observers, so interaction
   with them must be tested on each platform.
+- Active foreground video playback owns a scoped screen-awake lease on Android and iOS. Overlapping
+  players share ownership and restore the pre-existing platform flag after the last lease; desktop is
+  a no-op. This coordinates these video leases, not independent code that mutates the same flag.
 - Player errors offer an explicit retry: the viewer asks the repository for a playable URL again
   and reopens the player even when the returned URL is unchanged. The trim editor reopens its local
   URI directly. The repository may still return an unexpired cached signed URL, so an early server
