@@ -252,8 +252,49 @@ internal fun selectableMessageKeys(items: List<ChatItemUi>, hasSelection: Boolea
     if (!hasSelection) {
         persistentSetOf<String>()
     } else {
-        items.filterIsInstance<MessageItemUi>().map { it.key }.toImmutableSet()
+        // filterIsInstance {}.map {} allocated two throw-away ArrayLists before the immutable copy.
+        // One presized builder keeps the same order, de-duplication and key set.
+        items.mapNotNullTo(ArrayList<String>(items.size)) {
+            (it as? MessageItemUi)?.key
+        }.toImmutableSet()
     }
+
+/**
+ * Keeps one [ImmutableSet] instance while the message keys a selection can point at are unchanged.
+ * A reaction, read cursor or upload tick rebuilds every [ChatItemUi] but not a single key; handing
+ * `MessageList` a fresh set for those frames would defeat strong skipping (R-PERF-3, F09/F10/F11).
+ */
+internal class SelectableKeys {
+    private var keys: ImmutableSet<String> = persistentSetOf<String>()
+    private var selecting = false
+
+    /** The shared empty singleton outside selection mode, otherwise a content-stable set. */
+    fun of(items: List<ChatItemUi>, hasSelection: Boolean): ImmutableSet<String> {
+        if (!hasSelection) {
+            selecting = false
+            keys = persistentSetOf<String>()
+            return keys
+        }
+        if (selecting && itemsHaveSameSelectableKeys(items, keys)) return keys
+        val next = selectableMessageKeys(items, hasSelection = true)
+        keys = next
+        selecting = true
+        return next
+    }
+}
+
+/** Whether [items] still describes exactly [keys], without allocating a single collection. */
+internal fun itemsHaveSameSelectableKeys(items: List<ChatItemUi>, keys: ImmutableSet<String>): Boolean {
+    var count = 0
+    for (item in items) {
+        val key = (item as? MessageItemUi)?.key ?: continue
+        if (key !in keys) return false
+        count++
+    }
+    // A repeated key (malformed data) is de-duplicated by toImmutableSet, so it forces a rebuild
+    // rather than a false match.
+    return count == keys.size
+}
 
 /** Where the chat screen leads. */
 @Immutable
@@ -450,8 +491,9 @@ internal fun ChatScreen(
         }
     }
     val selection = selectedMessageKeysState.value
+    val selectableKeys = remember { SelectableKeys() }
     val availableMessageKeys = remember(state.items, selection.isEmpty()) {
-        selectableMessageKeys(state.items, hasSelection = selection.isNotEmpty())
+        selectableKeys.of(state.items, hasSelection = selection.isNotEmpty())
     }
     LaunchedEffect(availableMessageKeys) {
         selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
