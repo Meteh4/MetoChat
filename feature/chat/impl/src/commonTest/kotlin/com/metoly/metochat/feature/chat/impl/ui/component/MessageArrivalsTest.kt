@@ -211,4 +211,92 @@ class MessageArrivalsTest {
         assertEquals(setOf("new-1", "new-2"), arrivingKeys(previous, previous.size, keys))
     }
 
+
+    /** A new list instance with the same keys, as a reaction / read / upload tick produces. */
+    private fun rebuiltCopyOf(keys: List<String>): List<String> = buildList { addAll(keys) }
+
+    @Test
+    fun aRebuiltKeyListKeepsThePreviousBoundary() {
+        val arrivals = MessageArrivals()
+        val base = listOf("b", "a")
+        arrivals.publish(keys = base)
+        arrivals.retire()
+
+        // Every field change rebuilds this list; skipping the set rewrite must not lose the fact
+        // that "b" and "a" were already laid out.
+        repeat(5) {
+            arrivals.publish(keys = rebuiltCopyOf(base))
+            arrivals.retire()
+        }
+
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+        assertFalse(arrivals.isArriving("b"))
+        assertFalse(arrivals.isArriving("a"))
+    }
+
+    @Test
+    fun equalRepublishesKeepTheHandoffGuard() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        arrivals.retire()
+
+        // A key briefly disappears (outbox-to-stored gap) and then returns with the same key list
+        // rebuilt several times. The laid-out-key cache must survive those skipped frames.
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        repeat(3) {
+            arrivals.publish(keys = rebuiltCopyOf(listOf("b", "a")))
+            arrivals.retire()
+        }
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun aChangedRepeatablePolicyStillRetiresTheFrame() {
+        val arrivals = MessageArrivals()
+        val base = listOf("b", "a")
+        arrivals.publish(keys = base)
+        arrivals.retire()
+
+        // The policy can change even when the row keys do not; that is a real bookkeeping change.
+        arrivals.publish(keys = rebuiltCopyOf(base), repeatableKeys = setOf("typing"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("typing", "b", "a"), repeatableKeys = setOf("typing"))
+        assertTrue(arrivals.isArriving("typing"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("b", "a"), repeatableKeys = setOf("typing"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("typing", "b", "a"), repeatableKeys = setOf("typing"))
+        assertTrue(arrivals.isArriving("typing"))
+    }
+
+    @Test
+    fun aClearedListStillResetsTheBoundary() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = emptyList())
+        arrivals.retire()
+        // Opening again is not an arrival, even though a previous frame had rows.
+        arrivals.publish(keys = listOf("d", "c", "b", "a"))
+        assertFalse(arrivals.isArriving("d"))
+        assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun equalRepublishesStillClearTheArrivalFlags() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+        arrivals.retire()
+
+        arrivals.publish(keys = rebuiltCopyOf(listOf("c", "b", "a")))
+        arrivals.retire()
+        assertFalse(arrivals.isArriving("c"))
+    }
+
 }

@@ -31,6 +31,9 @@ internal class MessageArrivals {
     private var published: List<String> = emptyList()
     /** The frame already recorded by [retire]; a second placement of it costs nothing (F11). */
     private var retired: List<String>? = null
+    /** The key list and repeatable policy the two linked sets were last rebuilt from (F11). */
+    private var retiredKeys: List<String> = emptyList()
+    private var retiredRepeatableKeys: Set<String> = emptySet()
     private var repeatableKeys: Set<String> = emptySet()
     private val arriving = mutableSetOf<String>()
 
@@ -59,22 +62,34 @@ internal class MessageArrivals {
         // scale with the whole loaded history for no change in behaviour (F11).
         if (published === retired) return
         retired = published
-        previousKeys.clear()
-        previousKeys.addAll(published)
-        previousCount = published.size
-        // A keyed message can briefly disappear between its optimistic outbox row and stored row.
-        // Remember laid-out keys so that this handoff, or a refresh, cannot replay its entrance.
-        // The typing row is intentionally repeatable each time it appears.
-        for (index in published.lastIndex downTo 0) {
-            val key = published[index]
-            if (key in repeatableKeys) continue
-            recentlyVisibleKeys.remove(key)
-            recentlyVisibleKeys.add(key)
+        // A reaction, edit, read cursor or upload tick rebuilds the timeline — and therefore a new
+        // key list instance — without changing a single row key. `publish` cannot use a reference
+        // guard there, and rewriting both N-entry linked sets would allocate roughly 2N nodes and
+        // walk the whole loaded history for no new fact. An equality check costs N string
+        // comparisons and allocates nothing; a real new row still takes the full path (F11).
+        val keysChanged = published != retiredKeys || repeatableKeys != retiredRepeatableKeys
+        if (keysChanged) {
+            retiredKeys = published
+            retiredRepeatableKeys = repeatableKeys
+            previousKeys.clear()
+            previousKeys.addAll(published)
+            previousCount = published.size
+            // A keyed message can briefly disappear between its optimistic outbox row and stored
+            // row. Remember laid-out keys so that this handoff, or a refresh, cannot replay its
+            // entrance. The typing row is intentionally repeatable each time it appears.
+            for (index in published.lastIndex downTo 0) {
+                val key = published[index]
+                if (key in repeatableKeys) continue
+                recentlyVisibleKeys.remove(key)
+                recentlyVisibleKeys.add(key)
+            }
+            while (recentlyVisibleKeys.size > MAX_REMEMBERED_ARRIVAL_KEYS) {
+                val oldest = recentlyVisibleKeys.firstOrNull() ?: break
+                recentlyVisibleKeys.remove(oldest)
+            }
         }
-        while (recentlyVisibleKeys.size > MAX_REMEMBERED_ARRIVAL_KEYS) {
-            val oldest = recentlyVisibleKeys.firstOrNull() ?: break
-            recentlyVisibleKeys.remove(oldest)
-        }
+        // Every placement of a new frame retires its arrival flags, even when no key changed:
+        // otherwise a row that merely scrolls into view later would replay its entrance.
         arriving.clear()
     }
 
