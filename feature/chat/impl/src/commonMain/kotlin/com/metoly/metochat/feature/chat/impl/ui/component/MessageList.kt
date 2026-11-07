@@ -146,11 +146,36 @@ internal class BurstRows {
 
     /** The same list instance while the burst-relevant facts are unchanged. */
     fun of(items: List<ChatItemUi>): List<BurstRow> {
+        // Compare the facts straight against the cached rows first. Building `next` for an upload
+        // tick, reaction or read receipt allocated N BurstRow objects (and a list) only to compare
+        // them and throw them away; the check below allocates nothing (F11).
+        if (itemsHaveSameBurstFacts(items, rows)) return rows
         val next = burstRowsOf(items)
-        if (hasSameBurstFacts(rows, next)) return rows
         rows = next
         return next
     }
+}
+
+/**
+ * Whether [items] still describes exactly [rows] without materialising a single [BurstRow]: the
+ * same message rows, in the same order, with the same five facts the burst layer reads. Non-message
+ * rows are skipped here exactly as [burstRowsOf] skips them. A timeline rebuilt for an upload
+ * percentage, a formatted time or a read receipt changes none of these facts.
+ */
+internal fun itemsHaveSameBurstFacts(items: List<ChatItemUi>, rows: List<BurstRow>): Boolean {
+    var index = 0
+    for (item in items) {
+        val message = item as? MessageItemUi ?: continue
+        if (index >= rows.size) return false
+        val row = rows[index++]
+        if (row.key != message.key ||
+            row.poppable != message.body.canPop() ||
+            row.isMine != message.isMine ||
+            row.isDeleted != (message.body is MessageBodyUi.Deleted) ||
+            row.sending != (message.status == MessageStatusUi.Sending)
+        ) return false
+    }
+    return index == rows.size
 }
 
 /** Only message rows can pop; separators and group events never had a bubble. */
@@ -168,16 +193,6 @@ internal fun burstRowsOf(items: List<ChatItemUi>): List<BurstRow> =
             )
         }
     }
-
-/** Compares the five facts `MessageBursts.update` reads; [BurstRow] is not a data class. */
-internal fun hasSameBurstFacts(a: List<BurstRow>, b: List<BurstRow>): Boolean {
-    if (a === b) return true
-    if (a.size != b.size) return false
-    for (index in a.indices) {
-        if (!sameBurstRow(a[index], b[index])) return false
-    }
-    return true
-}
 
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.Text -> if (linkPreview != null) 12 else 0

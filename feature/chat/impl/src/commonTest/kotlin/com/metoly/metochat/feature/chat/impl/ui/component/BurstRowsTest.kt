@@ -117,41 +117,113 @@ class BurstRowsTest {
 
     @Test
     fun burstFactEqualityComparesEveryFieldAndTheOrder() {
-        val base = burstRowsOf(listOf(message(key = "a"), message(key = "b")))
-        val same = burstRowsOf(listOf(message(key = "a"), message(key = "b")))
+        val base: List<ChatItemUi> = listOf(message(key = "a"), message(key = "b"))
+        val rows = burstRowsOf(base)
+        val same: List<ChatItemUi> = listOf(message(key = "a"), message(key = "b"))
 
-        assertTrue(hasSameBurstFacts(base, base))
-        assertTrue(hasSameBurstFacts(base, same))
-        assertFalse(hasSameBurstFacts(base, same.reversed()))
-        assertFalse(hasSameBurstFacts(base, same.dropLast(1)))
+        assertTrue(itemsHaveSameBurstFacts(base, rows))
+        assertTrue(itemsHaveSameBurstFacts(same, rows))
+        assertFalse(itemsHaveSameBurstFacts(same.reversed(), rows))
+        assertFalse(itemsHaveSameBurstFacts(same.dropLast(1), rows))
         assertFalse(
-            hasSameBurstFacts(
-                base,
-                burstRowsOf(listOf(message(key = "a"), message(key = "b", status = MessageStatusUi.Sending))),
+            itemsHaveSameBurstFacts(
+                listOf(message(key = "a"), message(key = "b", status = MessageStatusUi.Sending)), rows,
             ),
         )
         assertFalse(
-            hasSameBurstFacts(
-                base,
-                burstRowsOf(listOf(message(key = "a"), message(key = "b", isMine = true))),
+            itemsHaveSameBurstFacts(listOf(message(key = "a"), message(key = "b", isMine = true)), rows),
+        )
+        assertFalse(
+            itemsHaveSameBurstFacts(
+                listOf(message(key = "a"), message(key = "b", body = MessageBodyUi.Deleted)), rows,
             ),
         )
         assertFalse(
-            hasSameBurstFacts(
-                base,
-                burstRowsOf(listOf(message(key = "a"), message(key = "b", body = MessageBodyUi.Deleted))),
-            ),
-        )
-        assertFalse(
-            hasSameBurstFacts(
-                base,
-                burstRowsOf(
-                    listOf(
-                        message(key = "a"),
-                        message(key = "b", body = MessageBodyUi.Sticker(StickerUi.Bundled("s"))),
-                    ),
+            itemsHaveSameBurstFacts(
+                listOf(
+                    message(key = "a"),
+                    message(key = "b", body = MessageBodyUi.Sticker(StickerUi.Bundled("s"))),
                 ),
+                rows,
             ),
         )
     }
+
+    private fun separator(key: String) = DaySeparatorUi(key = key, label = DateLabel.Today)
+
+    @Test
+    fun unchangedFactsAreRecognisedWithoutBuildingRows() {
+        val base: List<ChatItemUi> = listOf(
+            separator("day-2"),
+            message(key = "b"),
+            separator("day-1"),
+            message(key = "a", uploadProgress = 0.1f, time = "12:00"),
+        )
+        val rows = burstRowsOf(base)
+        val rebuilt: List<ChatItemUi> = listOf(
+            separator("day-2"),
+            message(key = "b", uploadProgress = 0.9f, time = "12:07"),
+            separator("day-1"),
+            message(key = "a", isEdited = true),
+        )
+
+        assertTrue(itemsHaveSameBurstFacts(base, rows))
+        assertTrue(itemsHaveSameBurstFacts(rebuilt, rows))
+    }
+
+    @Test
+    fun eachOfTheFiveFactsBreaksTheDirectComparison() {
+        val base: List<ChatItemUi> = listOf(message(key = "a"))
+        val rows = burstRowsOf(base)
+
+        assertFalse(itemsHaveSameBurstFacts(listOf(message(key = "b")), rows))
+        assertFalse(
+            itemsHaveSameBurstFacts(
+                listOf(message(body = MessageBodyUi.Sticker(StickerUi.Bundled("s")))), rows,
+            ),
+        )
+        assertFalse(itemsHaveSameBurstFacts(listOf(message(isMine = true)), rows))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message(body = MessageBodyUi.Deleted)), rows))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message(status = MessageStatusUi.Sending)), rows))
+    }
+
+    @Test
+    fun aDifferentNumberOfMessageRowsBreaksTheDirectComparison() {
+        val rows = burstRowsOf(listOf(message(key = "b"), message(key = "a")))
+
+        // Non-message rows are skipped on both sides, but every message row must have a match.
+        assertTrue(itemsHaveSameBurstFacts(listOf(separator("d"), message("b"), message("a")), rows))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message("b")), rows))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message("b"), message("a"), message("c")), rows))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message("a"), message("b")), rows))
+    }
+
+    @Test
+    fun anEmptyOrNonMessageTimelineMatchesEmptyRows() {
+        assertTrue(itemsHaveSameBurstFacts(emptyList(), emptyList()))
+        assertTrue(itemsHaveSameBurstFacts(listOf(separator("d1"), separator("d2")), emptyList()))
+        assertFalse(itemsHaveSameBurstFacts(listOf(message("a")), emptyList()))
+        assertFalse(itemsHaveSameBurstFacts(emptyList(), burstRowsOf(listOf(message("a")))))
+    }
+
+    @Test
+    fun theCacheReusesItsInstanceAcrossRebuiltRowsWithSeparators() {
+        val cache = BurstRows()
+        val first: List<ChatItemUi> = listOf(
+            separator("day-1"),
+            message(key = "b", uploadProgress = 0.1f),
+            message(key = "a"),
+        )
+        val initial = cache.of(first)
+        val tick: List<ChatItemUi> = listOf(
+            separator("day-1"),
+            message(key = "b", uploadProgress = 0.75f, time = "12:09", isEdited = true),
+            message(key = "a", time = "12:09"),
+        )
+
+        assertSame(initial, cache.of(tick))
+        assertEquals(listOf("b", "a"), initial.map { it.key })
+        assertNotSame(initial, cache.of(listOf(separator("day-1"), message(key = "b"), message(key = "z"))))
+    }
+
 }
