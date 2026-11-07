@@ -154,14 +154,7 @@ internal fun hasSameBurstFacts(a: List<BurstRow>, b: List<BurstRow>): Boolean {
     if (a === b) return true
     if (a.size != b.size) return false
     for (index in a.indices) {
-        val x = a[index]
-        val y = b[index]
-        if (x.key != y.key ||
-            x.poppable != y.poppable ||
-            x.isMine != y.isMine ||
-            x.isDeleted != y.isDeleted ||
-            x.sending != y.sending
-        ) return false
+        if (!sameBurstRow(a[index], b[index])) return false
     }
     return true
 }
@@ -460,17 +453,24 @@ internal fun MessageList(
                             // A tombstone retains the last bubble bounds for its one real deletion
                             // transition; stickers have no bubble to pop.
                             onBubbleBounds = { bounds ->
+                                // Only a first-seen or moved bubble needs a fresh BurstRow. Row
+                                // facts change through bursts.update(), not through a placement, so
+                                // an unchanged rectangle only refreshes the geometry LRU order.
                                 if (row.body.canPop()) {
-                                    bursts.track(
-                                        key = row.key,
-                                        rect = bounds,
-                                        row = BurstRow(
+                                    if (bursts.needsBoundsRefresh(row.key, bounds)) {
+                                        bursts.track(
                                             key = row.key,
-                                            poppable = true,
-                                            isMine = row.isMine,
-                                            sending = row.status == MessageStatusUi.Sending,
-                                        ),
-                                    )
+                                            rect = bounds,
+                                            row = BurstRow(
+                                                key = row.key,
+                                                poppable = true,
+                                                isMine = row.isMine,
+                                                sending = row.status == MessageStatusUi.Sending,
+                                            ),
+                                        )
+                                    } else {
+                                        bursts.touch(row.key)
+                                    }
                                 }
                             },
                             shouldTrackBubbleBounds = shouldTrackBubbleBounds,

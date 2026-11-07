@@ -692,6 +692,17 @@ internal class BurstRow(
     val isDeleted: Boolean = false,
 )
 
+/** The five facts the burst bookkeeping reads; [BurstRow] is deliberately not a data class. */
+internal fun sameBurstRow(a: BurstRow?, b: BurstRow?): Boolean {
+    if (a === b) return true
+    if (a == null || b == null) return false
+    return a.key == b.key &&
+        a.poppable == b.poppable &&
+        a.isMine == b.isMine &&
+        a.isDeleted == b.isDeleted &&
+        a.sending == b.sending
+}
+
 /** A cancelled send on its way back to the composer: the bubble's last rectangle, in root coordinates. */
 internal class ActiveRecall(val id: String, val bounds: IntRect)
 
@@ -741,11 +752,34 @@ internal class MessageBursts(
     private var previous: List<BurstRow> = emptyList()
     private var spawns = 0
 
+    /**
+     * Whether [rect] differs from the rectangle already recorded for [key]. A timeline tick (a
+     * reaction, a read cursor, an upload percentage) re-places every visible bubble with the very
+     * same coordinates; asking this first lets the caller skip building a [BurstRow] at all (F08/F11).
+     * Row facts are not compared here: [update] refreshes them through `rememberRow` on every real
+     * change, so this is only about geometry.
+     */
+    fun needsBoundsRefresh(key: String, rect: IntRect): Boolean = trackedBubbles[key]?.bounds != rect
+
     /** Records where a bubble last laid out, in root coordinates. */
     fun track(key: String, rect: IntRect, row: BurstRow? = null) {
-        val previous = trackedBubbles.remove(key)
-        trackedBubbles[key] = TrackedBubble(bounds = rect, row = row ?: previous?.row)
+        val existing = trackedBubbles[key]
+        if (existing != null && existing.bounds == rect && (row == null || sameBurstRow(existing.row, row))) {
+            // Nothing moved and the row facts still agree: keep the very same entry instead of
+            // allocating a fresh TrackedBubble for every re-placement of an idle list.
+            touch(key)
+            return
+        }
+        trackedBubbles.remove(key)
+        trackedBubbles[key] = TrackedBubble(bounds = rect, row = row ?: existing?.row)
         trimTrackedBubbles()
+    }
+
+    /** Refreshes the recent-geometry order of an unchanged bubble without rebuilding its entry. */
+    fun touch(key: String) {
+        val existing = trackedBubbles[key] ?: return
+        trackedBubbles.remove(key)
+        trackedBubbles[key] = existing
     }
 
     /** Where [key] last laid out, if still in the small recent cache — used by tests and previews. */
