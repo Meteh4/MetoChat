@@ -587,9 +587,34 @@ internal class ChatViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
+    /**
+     * Presence is a global stream: any contact of the account coming online used to rebuild all
+     * 50 `ChatUiState` fields and deep-compare the whole loaded message list, even when this chat
+     * could not show the change (F13). Project the set onto the ids this header can actually
+     * render, so `distinctUntilChanged` drops the unrelated presence emissions for good.
+     *
+     * A direct header ignores online ids entirely. A group header only counts its own participants
+     * (`toChatHeaderUi`), so intersecting with `ConversationPreview.participants` cannot change
+     * the resulting `onlineMemberCount`; the viewer is excluded by that same predicate.
+     */
+    private val relevantOnlineUsers: Flow<Set<UserId>> = combine(
+        useCases.observeOnlineUsers().onStart { emit(emptySet()) },
+        conversation,
+    ) { onlineUsers, state ->
+        val preview = (state as? ConversationState.Loaded)?.preview
+        if (preview == null) return@combine emptySet<UserId>()
+        when (preview.kind) {
+            ConversationKind.Direct ->
+                preview.peer?.id?.takeIf { it in onlineUsers }?.let { setOf(it) } ?: emptySet()
+            ConversationKind.Group -> preview.participants.mapNotNullTo(HashSet<UserId>()) { participant ->
+                participant.profile.id.takeIf { it in onlineUsers }
+            }
+        }
+    }.distinctUntilChanged()
+
     private val presenceHeader = combine(
         peerPresenceStatus,
-        useCases.observeOnlineUsers().onStart { emit(emptySet()) },
+        relevantOnlineUsers,
     ) { directStatus, onlineUsers ->
         directStatus to onlineUsers
     }
