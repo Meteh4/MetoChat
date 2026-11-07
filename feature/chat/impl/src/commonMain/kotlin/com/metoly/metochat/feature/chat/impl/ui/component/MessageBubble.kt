@@ -237,6 +237,26 @@ internal fun MessageBubble(
         textBody = textBody,
         onOpenLink = callbacks.onOpenLink,
     )
+    // A screen-reader action list is pure allocation when the bubble has not changed. Keeping it
+    // behind `remember` also keeps the very same CustomAccessibilityAction instances, so the
+    // semantics tree of a scrolling list is not rebuilt from fresh lambdas on every pass (F08).
+    val canReply = message.messageId != null && isActive && !isSelectionMode
+    val includeLinks = isActive && !isFailed && !isSelectionMode
+    val bubbleCustomActions = remember(
+        canReply,
+        replyActionLabel,
+        onReply,
+        linkAccessibilityActions,
+        includeLinks,
+    ) {
+        chatBubbleCustomActions(
+            canReply = canReply,
+            replyActionLabel = replyActionLabel,
+            onReply = onReply,
+            linkActions = linkAccessibilityActions,
+            includeLinks = includeLinks,
+        )
+    }
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
@@ -360,19 +380,7 @@ internal fun MessageBubble(
                                 }
                             }
                             if (mentionsViewer) stateDescription = mentionDescription
-                            customActions = buildList {
-                                if (message.messageId != null && isActive && !isSelectionMode) {
-                                    add(
-                                        CustomAccessibilityAction(replyActionLabel) {
-                                            onReply()
-                                            true
-                                        },
-                                    )
-                                }
-                                if (isActive && !isFailed && !isSelectionMode) {
-                                    addAll(linkAccessibilityActions)
-                                }
-                            }
+                            customActions = bubbleCustomActions
                         },
                 ) {
                     val reply = message.reply
@@ -929,20 +937,42 @@ internal data class AccessibleLinkTarget(
     val labelTarget: String,
 )
 
+/**
+ * Builds the bubble's screen-reader actions: reply first, then every openable link in reading
+ * order. Pure on purpose so [MessageBubble] can cache the result across recompositions (F08).
+ */
+internal fun chatBubbleCustomActions(
+    canReply: Boolean,
+    replyActionLabel: String,
+    onReply: () -> Unit,
+    linkActions: List<CustomAccessibilityAction>,
+    includeLinks: Boolean,
+): List<CustomAccessibilityAction> = buildList {
+    if (canReply) {
+        add(CustomAccessibilityAction(replyActionLabel) { onReply(); true })
+    }
+    if (includeLinks) addAll(linkActions)
+}
+
 @Composable
 private fun rememberLinkAccessibilityActions(
     textBody: MessageBodyUi.Text?,
     onOpenLink: (String) -> Unit,
 ): List<CustomAccessibilityAction> {
-    if (textBody == null) return emptyList()
     val currentOnOpenLink by rememberUpdatedState(onOpenLink)
-    val targets = remember(textBody) { resolveAccessibleLinkTargets(textBody) }
-    if (targets.isEmpty()) return emptyList()
-    return targets.map { target ->
-        val label = stringResource(Res.string.chat_link_open_domain, target.labelTarget)
-        CustomAccessibilityAction(label) {
-            currentOnOpenLink(target.url)
-            true
+    val targets = remember(textBody) { textBody?.let(::resolveAccessibleLinkTargets) ?: emptyList() }
+    // Labels are resolved in composition so a locale change is seen; the actions themselves are
+    // cached by a String key, otherwise every recomposition would allocate a fresh list again.
+    val labels = targets.map { target ->
+        stringResource(Res.string.chat_link_open_domain, target.labelTarget)
+    }
+    val labelsKey = labels.joinToString(separator = "\u0000")
+    return remember(targets, labelsKey) {
+        labels.mapIndexed { index, label ->
+            CustomAccessibilityAction(label) {
+                currentOnOpenLink(targets[index].url)
+                true
+            }
         }
     }
 }
