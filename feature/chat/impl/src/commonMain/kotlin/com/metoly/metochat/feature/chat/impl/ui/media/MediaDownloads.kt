@@ -86,6 +86,9 @@ internal class MediaDownloads {
     fun progress(key: String, fraction: Float?) {
         val current = states[key] as? MediaDownloadUi.Downloading ?: return
         val previous = current.progress
+        // A tick identical to the last one cannot move the ring. A snapshot-map write with an
+        // equal value still builds a persistent-map builder for that entry, so skip it outright.
+        if (previous == fraction) return
         // The first fraction a ring gets and the last one always land; those between have to be
         // worth a redraw.
         val movesTheRing = previous == null || fraction == null || fraction >= 1f || fraction - previous >= PROGRESS_STEP
@@ -93,10 +96,13 @@ internal class MediaDownloads {
     }
 
     fun complete(key: String, localPath: String) {
+        val current = states[key]
+        if (current is MediaDownloadUi.Downloaded && current.localPath == localPath) return
         states[key] = MediaDownloadUi.Downloaded(localPath)
     }
 
     fun fail(key: String) {
+        if (states[key] is MediaDownloadUi.Failed) return
         states[key] = MediaDownloadUi.Failed
     }
 
@@ -107,11 +113,19 @@ internal class MediaDownloads {
      * Mirrors what the device's store holds: a file that is there is ready, one that is not there
      * anymore is offered again. A download in flight is left alone — the store does not know about
      * it yet, and the download itself will report how it ended.
+     *
+     * The store emits on every media-table change, yet nearly every file still resolves to the same
+     * local path. Only a real change is written: an equal value written into a snapshot map still
+     * pays for a persistent-map builder per entry (F10), and would invalidate nothing anyway.
      */
     fun publish(stored: List<StoredMediaFile>) {
         val ready = stored.associate { it.path to it.localPath }
         ready.forEach { (path, localPath) ->
-            if (states[path] !is MediaDownloadUi.Downloading) states[path] = MediaDownloadUi.Downloaded(localPath)
+            val current = states[path]
+            val alreadyReady = current is MediaDownloadUi.Downloaded && current.localPath == localPath
+            if (current !is MediaDownloadUi.Downloading && !alreadyReady) {
+                states[path] = MediaDownloadUi.Downloaded(localPath)
+            }
         }
         states.keys
             .toList()
