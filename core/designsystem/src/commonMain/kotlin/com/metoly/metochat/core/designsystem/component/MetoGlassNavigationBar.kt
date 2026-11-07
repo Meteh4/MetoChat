@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -111,8 +110,9 @@ private val BACKDROP_ONLY: HazeSourceSelection =
  * navigation bar. The selection is a lens that the user can drag between tabs: it follows the
  * finger, swells past the bar's edges, and springs onto the nearest tab on release. While it is
  * active it is clear liquid glass that refracts the tab under it, drawn in the primary color; at
- * rest it is a plain tinted disc, so an idle bar does no blur work. Any touch on the bar swells the
- * bar itself slightly. Tabs outside the lens keep the unselected color.
+ * rest it keeps a tinted disc beneath the glass. The lens has subtle chromatic dispersion both at
+ * rest and in motion. Any touch on the bar swells the bar itself slightly. Tabs outside the lens
+ * keep the unselected color.
  *
  * Tabs are placed in [content] as [MetoGlassNavigationBarItem]s; they share the width equally.
  *
@@ -170,15 +170,14 @@ public fun MetoGlassNavigationBar(
         .background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
     val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
     val lensActive by lens.isActive
-    // The glass fades with the lens. Its opacity is animated and applied through the Haze style, so
-    // the glass is composed only while it is visible: an idle bar does no blur work.
+    // Keep the refracting glass present at rest too, so chromatic dispersion is visible on the
+    // indicator without a press. Only the idle tint fades as the lens becomes active.
     val glassAvailable = backdrop != null && isGlassRenderingSupported
     val glassFade = animateFloatAsState(
         targetValue = if (lensActive && glassAvailable) 1f else 0f,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     )
-    val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
-    val lensGlass = glassLens(backdrop, lens.interactionSource, opacity = glassFade.value)
+    val lensGlass = glassLens(backdrop, lens.interactionSource, chromaticAberration = true)
     val lensSource = if (backdrop != null && glassAvailable) {
         Modifier.hazeSource(backdrop.hazeState, zIndex = LENS_WINDOW_Z)
     } else {
@@ -229,8 +228,8 @@ public fun MetoGlassNavigationBar(
                     }
                     BarLayers(
                         lens = lens,
-                        lensSource = if (glassComposed) lensSource else Modifier,
-                        lensGlass = if (glassComposed) lensGlass else null,
+                        lensSource = lensSource,
+                        lensGlass = lensGlass,
                         lensIdle = lensIdle,
                         lensFade = glassFade,
                         lensPress = lensPress,
@@ -259,8 +258,8 @@ private fun rememberBarPressScale(touch: MutableInteractionSource): State<Float>
  * 1. The unselected tabs, shown everywhere outside the lens.
  * 2. The lens tint, at rest only.
  * 3. The lens window: the selected-color tabs, drawn at their bar positions and clipped to the
- *    lens. While the lens is active the window is the source the glass refracts.
- * 4. The lens glass, while it is active.
+ *    lens. Where supported, the window is the source the glass refracts.
+ * 4. The lens glass, including at rest, where supported.
  */
 @Composable
 @Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.

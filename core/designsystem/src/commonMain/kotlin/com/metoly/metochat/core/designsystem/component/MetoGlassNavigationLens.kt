@@ -255,10 +255,10 @@ internal fun rememberMetoLensState(
 }
 
 /** How far a fast lens stretches along its motion, at most. */
-private const val MAX_STRETCH = 0.12f
+private const val MAX_STRETCH = 0.18f
 
 /** Stretch per tab cell per second of lens velocity. */
-private const val STRETCH_PER_CELL_PER_SECOND = 0.02f
+private const val STRETCH_PER_CELL_PER_SECOND = 0.03f
 
 /** Share of the stretch taken from the lens' height. */
 private const val SQUASH = 0.5f

@@ -18,12 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
-import dev.chrisbanes.haze.glass.GlassDefaults
 import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.OpticalSizeValue
@@ -84,7 +82,6 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *   keeps its color, and frosted glass wears its thinnest tint for the same reason. [fullyBlurred]
  *   wins over it, and the press response is unchanged.
  */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 internal fun glassFill(
     backdrop: MetoBackdropState?,
@@ -161,23 +158,24 @@ internal fun glassFill(
  *
  * The same lens comes up over a small control while it is pressed (`MetoPressLens`, R-COMP-45);
  * there it wears a [tint] — a color laid behind what it refracts — because a 24dp control gives
- * it little to refract and the lens needs a body of its own to be seen swelling.
+ * it little to refract and the lens needs a body of its own to be seen swelling. Only the tab bar
+ * opts into the stronger [chromaticAberration] effect; other lenses keep Clear's default.
  */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 internal fun glassLens(
     backdrop: MetoBackdropState?,
     interactionSource: InteractionSource,
     opacity: Float = 1f,
     tint: Color = Color.Transparent,
+    chromaticAberration: Boolean = false,
 ): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
     // Backdrop input: the lens refracts what is already drawn beneath it, the bar's frosted layer
     // and tint included, so the bar stays in the stack instead of being bypassed.
     val input = remember(backdrop) { HazeInput.Backdrop(backdrop.hazeState) }
     // Haze applies the style's alpha to the whole glass, so the lens can fade in and out with it.
-    val style = remember(opacity, tint) {
-        var style = TabLensStyle
+    val style = remember(opacity, tint, chromaticAberration) {
+        var style = if (chromaticAberration) ChromaticTabLensStyle else TabLensStyle
         if (tint.alpha > 0f) style = style then GlassStyle { backgroundColor(tint) }
         if (opacity < 1f) style = style then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
         style
@@ -186,26 +184,26 @@ internal fun glassLens(
 }
 
 /** The tab bar lens: clear glass with the same interactive response as other glass controls. */
-@OptIn(ExperimentalHazeApi::class)
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
     // No rim artifacts: the lens' outer ring is drawn by the glass rim and its edge shadow, so both
     // are off. The refraction itself stays.
     specularIntensity(0f)
     edgeShadow(Color.Transparent)
-    // Depth 0 removes the diffusion layer that Clear applies everywhere, so the center stays sharp.
-    // The surface profile refracts near the rim only; the fold below inverts it there.
-    optics(
-        refractionStrength = 0.75f,
-        refractionHeightFraction = 0.75f,
-        refractionDisplacement = 12.dp,
-        depth = 1f,
-        blurRadius = 0.dp,
-        refractionDetailIntensity = 1f,
-        refractionProfile = RefractionProfile.Edge(16.dp),
-        // Inverted edge fold: the rim samples the content outside the lens, so it bends the area
-        // behind the bar rather than magnifying the lens' own content.
-    )
+    // Zero blur keeps the center sharp; refraction is limited to the edge of the lens.
+    optics {
+        copy(
+            refractionStrength = 0.75f,
+            refractionHeightFraction = 0.75f,
+            refractionDisplacement = 12.dp,
+            depth = OpticalSizeValue.Fixed(1f),
+            blurRadius = OpticalSizeValue.Fixed(0.dp),
+            progressive = null,
+            refractionFoldStrength = 0f,
+            refractionDetailIntensity = 1f,
+            refractionProfile = RefractionProfile.Edge(16.dp),
+        )
+    }
     // No interaction lighting: the lens does not show a light spot under the finger. It still
     // deepens its refraction and white point while pressed.
     pressed {
@@ -214,13 +212,17 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     }
 }
 
+/** Subtle color separation at the navigation indicator's refracted edges. */
+private val ChromaticTabLensStyle: GlassStyle = TabLensStyle.then {
+    chromaticAberrationStrength(0.3f)
+}
+
 /**
  * Regular's optics (refraction included) with the whole backdrop blurred at every size, as iOS
  * does for glass that holds text over busy content. 22.5dp: 10% under the 25dp Regular gives large
  * panels, which looked too frosted on the small message field and menu pills.
  */
-@OptIn(ExperimentalHazeApi::class)
-private val FullyBlurredOptics: GlassOptics = GlassDefaults.optics.copy(
+private val FullyBlurredOptics: GlassOptics = GlassOptics.regular.copy(
     depth = OpticalSizeValue.Fixed(1f),
     blurRadius = OpticalSizeValue.Fixed(22.5.dp),
 )
@@ -237,8 +239,7 @@ private val LitContentRefractionEdge = 12.dp
  * decays over 12dp from the rim — a third of the toggle track's height, the proportion the tab bar's
  * lens uses — so the light bends along the pill's ends and is left alone in the middle.
  */
-@OptIn(ExperimentalHazeApi::class)
-private val LitContentOptics: GlassOptics = GlassDefaults.optics.copy(
+private val LitContentOptics: GlassOptics = GlassOptics.regular.copy(
     depth = OpticalSizeValue.Fixed(LIT_CONTENT_DEPTH),
     blurRadius = OpticalSizeValue.Fixed(LitContentBlurRadius),
     refractionProfile = RefractionProfile.Edge(LitContentRefractionEdge),
