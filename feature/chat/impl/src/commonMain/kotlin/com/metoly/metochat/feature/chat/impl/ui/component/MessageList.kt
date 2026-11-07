@@ -363,15 +363,30 @@ internal fun MessageList(
                     TypingIndicator(modifier = rowAnimation(isArrival))
                 }
             }
-            items.forEachIndexed { index, row ->
-                // The line the reader looks for when they come back up: it sits where the rows they
-                // had already seen end, so it moves with the anchor rather than with the scroll.
-                if (index == unreadIndex) {
-                    item(key = KEY_NEW_MESSAGES, contentType = CONTENT_TYPE_NEW_MESSAGES) {
-                        NewMessagesDivider(visible = showUnreadDivider, modifier = rowAnimation())
-                    }
-                }
-                item(key = row.key, contentType = row.contentType()) {
+            // One LazyColumn interval instead of one item() descriptor per row (F01). The unread
+            // divider is folded into the same interval at its index, so a content change rebuilds
+            // a handful of item descriptors rather than one per loaded message. Declaration order,
+            // keys, contentTypes and the LazyItemScope row animations stay exactly the same, and
+            // no wrapper objects are allocated for the rows.
+            val dividerIndex = if (unreadIndex >= 0 && unreadIndex < items.size) unreadIndex else -1
+            val rowCount = items.size + if (dividerIndex >= 0) 1 else 0
+            fun isDivider(index: Int) = dividerIndex >= 0 && index == dividerIndex
+            fun itemIndex(index: Int) = if (dividerIndex >= 0 && index > dividerIndex) index - 1 else index
+            items(
+                count = rowCount,
+                key = { index ->
+                    if (isDivider(index)) KEY_NEW_MESSAGES else items[itemIndex(index)].key
+                },
+                contentType = { index ->
+                    if (isDivider(index)) CONTENT_TYPE_NEW_MESSAGES else items[itemIndex(index)].contentType()
+                },
+            ) { index ->
+                if (isDivider(index)) {
+                    // The line the reader looks for when they come back up: it sits where the rows
+                    // they had already seen end, so it moves with the anchor rather than with scroll.
+                    NewMessagesDivider(visible = showUnreadDivider, modifier = rowAnimation())
+                } else {
+                    val row = items[itemIndex(index)]
                     val isArrival = remember(row.key) { arrivals.isArriving(row.key) }
                     when (row) {
                         is MessageItemUi -> MessageBubble(
