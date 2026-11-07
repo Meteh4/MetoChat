@@ -547,7 +547,9 @@ internal fun ChatScreen(
     }
 
     val directSecurity = state.security
-    val securityAttention = if (state.isEncrypted && state.peer?.isGroup != true) {
+    // Identity warnings need a resolved direct-chat contact; an absent peer during the opening
+    // load is not evidence that its pinned key belongs to someone else.
+    val securityAttention = if (state.isEncrypted && state.peer?.isGroup == false) {
         directSecurity?.attention()
     } else null
     val sendIsBlocked = (state.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&

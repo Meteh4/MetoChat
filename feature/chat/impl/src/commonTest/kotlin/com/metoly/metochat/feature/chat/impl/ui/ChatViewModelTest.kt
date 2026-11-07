@@ -2407,6 +2407,29 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun anEncryptedChatWaitsForItsContactBeforeShowingAnIdentityMismatch() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = CryptoPlatform().ensureIdentity().publicKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.state.value.security)
+
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.security?.attention())
+
+        // Once a contact is known, a real pin/account conflict must still be called out.
+        conversations.conversation.value = AppResult.Success(
+            preview().copy(peer = jane.copy(id = UserId("someone-else"), username = "someone-else")),
+        )
+        advanceUntilIdle()
+        assertEquals(ChatSecurityAttention.PeerMismatch, viewModel.state.value.security?.attention())
+    }
+
+    @Test
     fun firstEncryptedSendDoesNotRequireQrButOptionalComparisonStillWorks() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val peerKey = CryptoPlatform().ensureIdentity().publicKey

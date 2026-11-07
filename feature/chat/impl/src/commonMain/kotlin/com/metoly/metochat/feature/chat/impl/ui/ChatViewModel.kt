@@ -1001,12 +1001,15 @@ internal class ChatViewModel(
     }
 
     /**
-     * This chat's safety number, `null` while it is not end-to-end encrypted.
+     * This chat's safety number, `null` until the peer identity and pinned key are both available.
      *
      * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
      * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
      */
     private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        // While the conversation is opening, the encrypted pin can already be ready before its
+        // contact row. Do not present that unresolved pair as a real identity mismatch.
+        if (peerId == null) return null
         val security = useCases.security ?: return null
         val state = security.stateOf(conversationId, peerId) ?: return null
         return ChatSecurityUi(
