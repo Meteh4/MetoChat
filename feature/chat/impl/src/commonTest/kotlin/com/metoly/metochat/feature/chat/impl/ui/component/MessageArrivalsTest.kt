@@ -109,6 +109,25 @@ class MessageArrivalsTest {
     }
 
     @Test
+    fun repeatedPlacementsOfTheSameFrameKeepTheirArrivalState() {
+        val arrivals = MessageArrivals()
+        val first = listOf("b", "a")
+        arrivals.publish(keys = first)
+        arrivals.retire()
+        // A keyboard, inset or another layout pass places the list again with no new rows.
+        arrivals.retire()
+        arrivals.publish(keys = first)
+        arrivals.retire()
+        assertFalse(arrivals.isArriving("b"))
+
+        // A genuinely new frame must still arm its arrival exactly once.
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+        arrivals.retire()
+        assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
     fun arrivalsAreRetiredAfterTheirFrame() {
         val arrivals = MessageArrivals()
         arrivals.publish(keys = listOf("b", "a"))

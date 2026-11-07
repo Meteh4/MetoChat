@@ -29,6 +29,8 @@ internal class MessageArrivals {
     private val recentlyVisibleKeys = linkedSetOf<String>()
     private var previousCount = 0
     private var published: List<String> = emptyList()
+    /** The frame already recorded by [retire]; a second placement of it costs nothing (F11). */
+    private var retired: List<String>? = null
     private var repeatableKeys: Set<String> = emptySet()
     private val arriving = mutableSetOf<String>()
 
@@ -39,6 +41,7 @@ internal class MessageArrivals {
         // recomposition of the screen for no reason.
         if (keys === published) return
         published = keys
+        retired = null
         this.repeatableKeys = repeatableKeys
         arriving.clear()
         arriving.addAll(
@@ -50,6 +53,12 @@ internal class MessageArrivals {
 
     /** Records the published frame and retires its arrivals; call after the list is laid out. */
     fun retire() {
+        // onPlaced fires on every placement of the list (a keyboard or inset change can trigger
+        // another one without any new rows). The first call for a frame already recorded all keys
+        // and cleared the arrival flags; repeating those O(N) passes on the main thread would
+        // scale with the whole loaded history for no change in behaviour (F11).
+        if (published === retired) return
+        retired = published
         previousKeys.clear()
         previousKeys.addAll(published)
         previousCount = published.size
