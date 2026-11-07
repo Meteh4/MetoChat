@@ -680,6 +680,7 @@ private fun BubbleBody(
                         enabled = interactive,
                         onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
                         onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
+                        listState = listState,
                         modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                         // The tiles carry the viewer's own page keys, so the photo the user taps is
                         // the element the viewer opens with (P5).
