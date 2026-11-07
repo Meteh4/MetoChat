@@ -41,14 +41,25 @@ private class Entry(
 )
 
 /** A disputed outbox attempt and the stored row with its client id need distinct UI keys. */
-internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String {
+internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String =
+    outgoingItemKey(message, ownStoredClientIds())
+
+/**
+ * Stored client ids of the viewer, indexed once per timeline. The per-outbox `messages.any { }`
+ * used to scan the whole loaded history for every disputed send on every render (F07/F09).
+ */
+private fun MessageTimeline.ownStoredClientIds(): Set<String> =
+    messages.mapNotNullTo(HashSet<String>()) { stored ->
+        stored.clientId.value.takeIf { stored.senderId == viewerId }
+    }
+
+private fun MessageTimeline.outgoingItemKey(
+    message: OutgoingMessage,
+    ownStoredClientIds: Set<String>,
+): String {
     val key = "${viewerId.value}:${message.clientId.value}"
     val disputed = (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
-    return if (disputed && messages.any { it.senderId == viewerId && it.clientId == message.clientId }) {
-        "outbox:$key"
-    } else {
-        key
-    }
+    return if (disputed && message.clientId.value in ownStoredClientIds) "outbox:$key" else key
 }
 
 /**
@@ -75,12 +86,22 @@ internal fun buildChatItems(
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
-    // Everyone a group message can be read by: the other members, the viewer excluded.
-    val readers = groupMembers.filter { it.profile.id != timeline.viewerId }
+    // Everyone a group message can be read by: the other members, the viewer excluded. Built
+    // once per timeline so each own row costs one pass over the readers, not a fresh sort (F07).
+    val readers = GroupReaders(groupMembers.filter { it.profile.id != timeline.viewerId })
+    // Only a disputed attempt needs to know whether a stored row already owns its client id.
+    // Most renders have none, so the O(N) index is built on demand, not on every timeline.
+    val ownStoredClientIds = if (timeline.outgoing.any {
+            (it.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+        }) {
+        timeline.ownStoredClientIds()
+    } else {
+        emptySet<String>()
+    }
 
     timeline.outgoing.forEach { message ->
         entries += entry(
-            key = timeline.outgoingItemKey(message),
+            key = timeline.outgoingItemKey(message, ownStoredClientIds),
             clientId = message.clientId.value,
             messageId = null,
             senderKey = viewer,
@@ -114,7 +135,7 @@ internal fun buildChatItems(
     }
     timeline.messages.forEach { message ->
         val isMine = message.senderId.value == viewer
-        val receipt = if (isMine && !message.isDeleted) groupReceiptFor(message.sentAt, readers) else null
+        val receipt = if (isMine && !message.isDeleted) readers.receipt(message.sentAt) else null
         entries += entry(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
@@ -233,23 +254,36 @@ private fun entry(
 )
 
 /**
- * Splits the other members of a group into those whose read cursor reaches [sentAt] (they have
- * read the message) and those who have not. A member who has never opened the chat has no cursor
- * and is in the second group, unless they joined after [sentAt]: a message sent before they were
- * added is not theirs to read. `null` when there is nobody else to read the message.
+ * The other members of a group, indexed once per timeline. For a message's sent-at instant,
+ * `receipt` splits them into those whose read cursor reaches it and those who have not. A member
+ * who has never opened the chat has no cursor and is in the second group, unless they joined
+ * after the message: a message sent before they were added is not theirs to read. `null` when
+ * there is nobody else to read the message.
  */
-private fun groupReceiptFor(sentAt: Instant, readers: List<ConversationParticipant>): GroupReceiptUi? {
-    if (readers.isEmpty()) return null
-    val seen = readers.filter { it.hasReadThrough(sentAt) }
-    val notSeen = readers.filter { !it.hasReadThrough(sentAt) && it.wasMemberAt(sentAt) }
-    return GroupReceiptUi(
-        // The most recent reader first: the last to have read is the one the user is most likely asking about.
-        seen = seen
-            .sortedWith(compareByDescending<ConversationParticipant> { it.lastReadAt })
-            .map { it.toGroupReaderUi() }
-            .toImmutableList(),
-        notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
+private class GroupReaders(private val inMembershipOrder: List<ConversationParticipant>) {
+    /**
+     * One stable sort per timeline instead of one `sortedWith` for every own message. Ties keep
+     * their membership order, exactly as the old per-row sort did, so the seen-by sheet's
+     * "the most recent reader first" ordering is unchanged.
+     */
+    private val mostRecentFirst = inMembershipOrder.sortedWith(
+        compareByDescending<ConversationParticipant> { it.lastReadAt }
     )
+
+    fun receipt(sentAt: Instant): GroupReceiptUi? {
+        if (inMembershipOrder.isEmpty()) return null
+        return GroupReceiptUi(
+            // The most recent reader first: the last to have read is the one most likely asked about.
+            seen = mostRecentFirst
+                .filter { it.hasReadThrough(sentAt) }
+                .map { it.toGroupReaderUi() }
+                .toImmutableList(),
+            notSeen = inMembershipOrder
+                .filter { !it.hasReadThrough(sentAt) && it.wasMemberAt(sentAt) }
+                .map { it.toGroupReaderUi() }
+                .toImmutableList(),
+        )
+    }
 }
 
 /** The member's read cursor reaches [sentAt]: they have read that message. */
