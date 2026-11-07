@@ -173,8 +173,10 @@ internal fun buildChatItems(
     }
 
     val items = ArrayList<ChatItemUi>(entries.size + entries.size / 4)
-    // Keys must be unique in a LazyColumn; guard against clock skew and malformed data.
-    val usedKeys = HashSet<String>()
+    // Keys must be unique in a LazyColumn; guard against clock skew and malformed data. Presized
+    // for the row keys plus the day separators (and the default load factor) so a long timeline
+    // does not rehash every string several times while it grows from 16 buckets (F07/F09).
+    val usedKeys = HashSet<String>(entries.size + entries.size / 2 + 16)
     entries.forEachIndexed { index, entry ->
         val newer = entries.getOrNull(index - 1)
         val older = entries.getOrNull(index + 1)
@@ -272,17 +274,22 @@ private class GroupReaders(private val inMembershipOrder: List<ConversationParti
 
     fun receipt(sentAt: Instant): GroupReceiptUi? {
         if (inMembershipOrder.isEmpty()) return null
-        return GroupReceiptUi(
-            // The most recent reader first: the last to have read is the one most likely asked about.
-            seen = mostRecentFirst
-                .filter { it.hasReadThrough(sentAt) }
-                .map { it.toGroupReaderUi() }
-                .toImmutableList(),
-            notSeen = inMembershipOrder
-                .filter { !it.hasReadThrough(sentAt) && it.wasMemberAt(sentAt) }
-                .map { it.toGroupReaderUi() }
-                .toImmutableList(),
-        )
+        // A group can have hundreds of own messages, and this ran for each of them. filter {}.map {}
+        // allocated two throw-away ArrayLists per field (and grew them from the default capacity)
+        // before the immutable copy. Presized builders keep the exact same ordering — most recent
+        // reader first for seen, membership order for notSeen — with no intermediate list (F07).
+        val seen = ArrayList<GroupReaderUi>(mostRecentFirst.size)
+        // The most recent reader first: the last to have read is the one most likely asked about.
+        for (member in mostRecentFirst) {
+            if (member.hasReadThrough(sentAt)) seen.add(member.toGroupReaderUi())
+        }
+        val notSeen = ArrayList<GroupReaderUi>(inMembershipOrder.size)
+        for (member in inMembershipOrder) {
+            if (!member.hasReadThrough(sentAt) && member.wasMemberAt(sentAt)) {
+                notSeen.add(member.toGroupReaderUi())
+            }
+        }
+        return GroupReceiptUi(seen = seen.toImmutableList(), notSeen = notSeen.toImmutableList())
     }
 }
 

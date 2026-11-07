@@ -732,4 +732,78 @@ class ChatItemsMapperTest {
         assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
         assertEquals(listOf("Ben"), receiptOf(items, "id-1")?.notSeen?.map { it.name })
     }
+
+    @Test
+    fun groupReceiptKeepsBothOrdersWithMixedReadersAndLateJoiners() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:05:00Z"),
+                member("ben", readAt = null, joinedAt = "2026-10-08T09:00:00Z"),
+                member("cy", readAt = "2026-10-08T10:02:00Z"),
+                member("dee", readAt = null, joinedAt = "2026-10-08T10:20:00Z"),
+                member("ed", readAt = "2026-10-08T10:07:00Z"),
+                member("fay", readAt = "2026-10-08T10:04:00Z"),
+                member("me", readAt = "2026-10-08T10:09:00Z", role = ConversationRole.Admin),
+            ),
+        )
+
+        val receipt = receiptOf(items, "id-1")
+        // seen follows the once-sorted "most recent reader first" order, not membership order.
+        assertEquals(listOf("Ed", "Ann", "Fay"), receipt?.seen?.map { it.name })
+        // notSeen keeps membership order; Dee joined after the message and is not waiting for it.
+        assertEquals(listOf("Ben", "Cy"), receipt?.notSeen?.map { it.name })
+        assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
+    }
+
+    @Test
+    fun groupReceiptWithNoEligibleReaderIsPresentButEmpty() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("late-a", readAt = null, joinedAt = "2026-10-08T11:00:00Z"),
+                member("late-b", readAt = null, joinedAt = "2026-10-08T12:00:00Z"),
+            ),
+        )
+
+        val receipt = assertNotNull(receiptOf(items, "id-1"))
+        assertEquals(emptyList<String>(), receipt.seen.map { it.name })
+        assertEquals(emptyList<String>(), receipt.notSeen.map { it.name })
+    }
+
+    @Test
+    fun everyOwnMessageIsJudgedByItsOwnSentAt() {
+        val items = build(
+            messages = listOf(
+                message(1, "me", "2026-10-08T10:01:00Z"),
+                message(2, "me", "2026-10-08T10:05:00Z"),
+                message(3, "ann", "2026-10-08T10:06:00Z"),
+            ),
+            groupMembers = listOf(member("ann", readAt = "2026-10-08T10:04:00Z")),
+        )
+
+        // Ann's cursor reaches the earlier message but not the later one.
+        assertEquals(listOf("Ann"), receiptOf(items, "id-1")?.seen?.map { it.name })
+        assertEquals(listOf("Ann"), receiptOf(items, "id-2")?.notSeen?.map { it.name })
+        assertNull(receiptOf(items, "id-3"))
+    }
+
+    @Test
+    fun keysStayUniqueAcrossALongTimelineWithManyDaySeparators() {
+        // 240 rows, each on its own day: the presized key set must still de-duplicate both the
+        // message keys and the day separator keys without dropping or duplicating a row.
+        val messages = (1..240).map { n ->
+            val month = (n - 1) / 20 + 1
+            val day = (n - 1) % 20 + 1
+            val monthText = month.toString().padStart(2, '0')
+            val dayText = day.toString().padStart(2, '0')
+            message(n, "me", "2026-$monthText-${dayText}T12:00:00Z")
+        }
+        val items = build(messages = messages)
+
+        assertEquals(items.size, items.map { it.key }.toSet().size)
+        assertEquals(240, items.count { it is DaySeparatorUi })
+        assertEquals(240, items.count { it is MessageItemUi })
+    }
+
 }
