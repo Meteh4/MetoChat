@@ -114,6 +114,58 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
 private fun MessageBodyUi.canPop(): Boolean =
     this !is MessageBodyUi.Sticker && this !is MessageBodyUi.Deleted
 
+/**
+ * The deletion-burst layer needs only five facts from each message row. A timeline rebuild for an
+ * upload percentage, a read receipt or a presence tick changes none of them, yet it creates brand
+ * new `MessageItemUi` objects and would rerun the O(N) `MessageBursts.update` pass for a frame in
+ * which nothing burst-relevant changed (F11). Keeping one instance for the same facts lets the
+ * `LaunchedEffect` below keep its previous pass instead.
+ */
+internal class BurstRows {
+    private var rows: List<BurstRow> = emptyList()
+
+    /** The same list instance while the burst-relevant facts are unchanged. */
+    fun of(items: List<ChatItemUi>): List<BurstRow> {
+        val next = burstRowsOf(items)
+        if (hasSameBurstFacts(rows, next)) return rows
+        rows = next
+        return next
+    }
+}
+
+/** Only message rows can pop; separators and group events never had a bubble. */
+internal fun burstRowsOf(items: List<ChatItemUi>): List<BurstRow> =
+    items.mapNotNull { item ->
+        (item as? MessageItemUi)?.let {
+            BurstRow(
+                key = it.key,
+                poppable = it.body.canPop(),
+                isMine = it.isMine,
+                isDeleted = it.body is MessageBodyUi.Deleted,
+                // A sending bubble that goes away was cancelled, not deleted: it goes back to the
+                // composer instead of coming apart (P7).
+                sending = it.status == MessageStatusUi.Sending,
+            )
+        }
+    }
+
+/** Compares the five facts `MessageBursts.update` reads; [BurstRow] is not a data class. */
+internal fun hasSameBurstFacts(a: List<BurstRow>, b: List<BurstRow>): Boolean {
+    if (a === b) return true
+    if (a.size != b.size) return false
+    for (index in a.indices) {
+        val x = a[index]
+        val y = b[index]
+        if (x.key != y.key ||
+            x.poppable != y.poppable ||
+            x.isMine != y.isMine ||
+            x.isDeleted != y.isDeleted ||
+            x.sending != y.sending
+        ) return false
+    }
+    return true
+}
+
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.Text -> if (linkPreview != null) 12 else 0
     is MessageBodyUi.Images -> 1
@@ -327,21 +379,17 @@ internal fun MessageList(
         messageDeletionAnimations.mapTo(mutableSetOf()) { it.key }
     }
     val onDeletionAnimationConsumed by rememberUpdatedState(onMessageDeletionAnimationConsumed)
-    LaunchedEffect(items, messageDeletionAnimations) {
+    // Only a real change in those five facts, or a new deletion request, needs the O(N) pass.
+    // While a deletion is in flight, keep the original keying: its bubble bounds may still arrive
+    // from a later layout pass, and every timeline frame must get the chance to consume it. With
+    // nothing pending, any transition that could burst or recall a row changes one of the five
+    // facts, so the deduplicated rows are enough to wake the pass (F11).
+    val burstRows = remember { BurstRows() }
+    val burstRowsForItems = remember(items) { burstRows.of(items) }
+    val burstEffectKey: Any = if (messageDeletionAnimations.isEmpty()) burstRowsForItems else items
+    LaunchedEffect(burstEffectKey, messageDeletionAnimations) {
         bursts.update(
-            rows = items.mapNotNull { item ->
-                (item as? MessageItemUi)?.let {
-                    BurstRow(
-                        key = it.key,
-                        poppable = it.body.canPop(),
-                        isMine = it.isMine,
-                        isDeleted = it.body is MessageBodyUi.Deleted,
-                        // A sending bubble that goes away was cancelled, not deleted: it goes
-                        // back to the composer instead of coming apart (P7).
-                        sending = it.status == MessageStatusUi.Sending,
-                    )
-                }
-            },
+            rows = burstRowsForItems,
             deletionAnimations = messageDeletionAnimations,
         ).forEach(onDeletionAnimationConsumed)
     }
