@@ -86,6 +86,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -93,6 +94,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -145,7 +147,7 @@ import kotlinx.io.buffered
  * - **Actions** on stored messages (edit, delete, react) need the server's answer, so they only
  *   work online; the result is written to the device at once (ADR 0005).
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class OfflineFirstMessageRepository(
     private val remote: MessageRemoteDataSource,
     private val media: MediaRemoteDataSource,
@@ -264,13 +266,24 @@ internal class OfflineFirstMessageRepository(
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) emptyFlow() else {
-                // A ballot is not a message row. Re-read it on every realtime signal, including
-                // reconnects, even when the message timeline itself is unchanged.
                 val currentStore = store(userId, conversationId)
+                // The pager inside watch() already refreshes the stored rows on every realtime
+                // signal. This second subscriber exists only because ballots (poll votes) are not
+                // message rows: an unchanged timeline still has to be re-opened so the counts
+                // follow the vote. A burst of signals needs ONE re-open pass, not one full
+                // decrypt/row-mapping pass per signal (F04/F05). onStart sits below the debounce
+                // so the first composition is not held back by the coalescing window.
+                val reopenSignals = remote.messageChanges(conversationId.value)
+                    .debounce(REALTIME_REOPEN_DEBOUNCE_MILLIS)
+                    .onStart { emit(Unit) }
                 // A locally pinned peer key or freshly loaded private identity can make an
-                // unchanged ciphertext readable. Re-emit the timeline without a server refresh.
-                combine(watch(currentStore), remote.messageChanges(conversationId.value).onStart { emit(Unit) },
-                    currentStore.ballotRefresh, network.isOnline, e2ee.observeReadiness(conversationId)
+                // unchanged ciphertext readable. These triggers stay immediate, not coalesced.
+                combine(
+                    watch(currentStore),
+                    reopenSignals,
+                    currentStore.ballotRefresh,
+                    network.isOnline,
+                    e2ee.observeReadiness(conversationId),
                 ) { result, _, _, _, _ -> result }
                     .mapLatest { result ->
                         when (result) {
@@ -1859,6 +1872,9 @@ internal class OfflineFirstMessageRepository(
         /** One normal attempt plus one after re-uploading files the server reported missing. */
         private const val MAX_COMMIT_ATTEMPTS = 2
         private const val PERCENT = 100
+
+        /** A burst of realtime signals re-opens the polls once, after the burst settles. */
+        private const val REALTIME_REOPEN_DEBOUNCE_MILLIS = 200L
     }
 }
 

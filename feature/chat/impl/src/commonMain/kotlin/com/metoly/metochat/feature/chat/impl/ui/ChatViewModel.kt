@@ -233,6 +233,19 @@ internal data class MessagesState(
 )
 
 /**
+ * Everything except the timeline that [buildChatItems] needs. Kept separate so the cheap inputs
+ * are deduplicated before the expensive pass, and so the number of loaded messages never enters
+ * an equality check.
+ */
+private data class MessageRenderInputs(
+    val peerState: Pair<UserId?, Instant?>?,
+    val senderNames: Map<String, String>,
+    val mentionNames: Map<String, String>,
+    val members: List<ConversationParticipant>,
+    val tick: Int,
+)
+
+/**
  * One conversation (MVI): every source is a live stream (conversation, messages, typing, presence)
  * combined into a single [state]. The streams stop shortly after the screen goes away and the
  * repository and the account's opening snapshot make a return instant.
@@ -481,64 +494,84 @@ internal class ChatViewModel(
     private val initialMessages = openingCache.initialMessages(conversationId) ?: MessagesState()
 
     /**
+     * The small inputs of the row mapper, collected once instead of being cancelled and restarted
+     * by flatMapLatest on every timeline emission. Their equality is independent of the number of
+     * loaded messages: a change costs one O(group-size) compare, not an O(N) timeline scan (F03).
+     */
+    private val renderInputs: Flow<MessageRenderInputs> = combine(
+        peerReadState,
+        groupSenderNames,
+        groupMentionNames,
+        groupMembers,
+        // Bumped when a previously unavailable local key/participant may be ready.
+        refreshTicks,
+    ) { peerState, senderNames, mentionNames, members, tick ->
+        MessageRenderInputs(peerState, senderNames, mentionNames, members, tick)
+    }.distinctUntilChanged()
+
+    /**
      * Starts with the last renderable state of this account's chat when the route is opened again.
      * The live flows still refresh it, but neither a new ViewModel nor a stream restart after the
      * media viewer or another app replaces known messages with the loading placeholder.
      */
-    private val messages: StateFlow<MessagesState> = timeline
-        .flatMapLatest { timeline ->
-            combine(
-                peerReadState,
-                groupSenderNames,
-                groupMentionNames,
-                groupMembers,
-                // Bumped when a previously unavailable local key/participant may be ready.
-                refreshTicks,
-            ) { peerState, senderNames, mentionNames, members, _ ->
-                val zone = timeZone()
-                // Each failure stays sealed. A new local pin, a peer row or one bounded retry
-                // reopens it; successful rows continue to use the account-scoped plaintext cache.
-                val opening = sealedTimeline.openWithFailures(timeline)
-                val decrypted = opening.timeline
-                hasPendingDecryption.value = MessageError.KeyUnavailable in opening.failures.values
-                val reason = when {
-                    MessageError.KeyUntrusted in opening.failures.values -> MessageError.KeyUntrusted
-                    MessageError.DecryptionFailed in opening.failures.values -> MessageError.DecryptionFailed
-                    MessageError.KeyUnavailable in opening.failures.values -> MessageError.KeyUnavailable
-                    opening.failures.isNotEmpty() -> MessageError.DecryptionFailed
-                    else -> null
-                }
-                if (reason != null && reason != reportedDecryptionReason &&
-                    (reportedDecryptionReason == null || reportedDecryptionReason == MessageError.KeyUnavailable)
-                ) {
-                    reportedDecryptionReason = reason
-                    _effects.trySend(ChatEffect.ShowDecryptionError(reason))
-                }
-                val opened = MessagesState(
-                    isLoaded = timeline.isLoaded,
-                    items = buildChatItems(
-                        timeline = decrypted,
-                        peerLastReadAt = peerState?.second,
-                        timeZone = zone,
-                        today = MetoDateTimeFormatter.localDate(clock.now(), zone),
-                        senderNames = senderNames,
-                        mentionNames = mentionNames,
-                        groupMembers = members,
-                    ),
-                    canLoadOlder = timeline.hasOlderMessages,
-                    viewerId = timeline.viewerId.value,
-                    searchableMessages = decrypted.messages.toImmutableList(),
-                )
-                openingCache.put(conversationId, opened)
-                opened
-            }
-        }
+    private val messages: StateFlow<MessagesState> = combine(
+        timeline,
+        renderInputs,
+    ) { timeline, inputs -> renderMessages(timeline, inputs) }
         .flowOn(mappingDispatcher)
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialMessages,
         )
+
+    /**
+     * Renders the row models off the main thread. Deliberately not deduplicated on the timeline:
+     * a key arriving from the directory can make an unchanged ciphertext readable (ADR 0048), so
+     * `openWithFailures` must run on every timeline emission. The O(N) row rebuild itself is
+     * addressed by row-identity caching (F07, next task).
+     */
+    private suspend fun renderMessages(
+        timeline: MessageTimeline,
+        inputs: MessageRenderInputs,
+    ): MessagesState {
+        val zone = timeZone()
+        // Each failure stays sealed. A new local pin, a peer row or one bounded retry
+        // reopens it; successful rows continue to use the account-scoped plaintext cache.
+        val opening = sealedTimeline.openWithFailures(timeline)
+        val decrypted = opening.timeline
+        hasPendingDecryption.value = MessageError.KeyUnavailable in opening.failures.values
+        val reason = when {
+            MessageError.KeyUntrusted in opening.failures.values -> MessageError.KeyUntrusted
+            MessageError.DecryptionFailed in opening.failures.values -> MessageError.DecryptionFailed
+            MessageError.KeyUnavailable in opening.failures.values -> MessageError.KeyUnavailable
+            opening.failures.isNotEmpty() -> MessageError.DecryptionFailed
+            else -> null
+        }
+        if (reason != null && reason != reportedDecryptionReason &&
+            (reportedDecryptionReason == null || reportedDecryptionReason == MessageError.KeyUnavailable)
+        ) {
+            reportedDecryptionReason = reason
+            _effects.trySend(ChatEffect.ShowDecryptionError(reason))
+        }
+        val opened = MessagesState(
+            isLoaded = timeline.isLoaded,
+            items = buildChatItems(
+                timeline = decrypted,
+                peerLastReadAt = inputs.peerState?.second,
+                timeZone = zone,
+                today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                senderNames = inputs.senderNames,
+                mentionNames = inputs.mentionNames,
+                groupMembers = inputs.members,
+            ),
+            canLoadOlder = timeline.hasOlderMessages,
+            viewerId = timeline.viewerId.value,
+            searchableMessages = decrypted.messages.toImmutableList(),
+        )
+        openingCache.put(conversationId, opened)
+        return opened
+    }
 
     private val peerId: Flow<UserId?> = conversation
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
