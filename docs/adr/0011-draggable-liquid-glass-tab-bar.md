@@ -51,7 +51,7 @@ draggable glass thumb is driven from pointer input.
    boundary refracts and fades to zero 16dp inward, and the center is not diffused. Clear's default
    diffusion layer is removed, so the center stays sharp.
 8. **Active and idle lens.** Where liquid glass is supported, the lens stays glass even at rest so
-   its refracted edges show chromatic dispersion. It uses Haze's Simple mode at strength 0.2, a
+   its refracted edges show chromatic dispersion. It uses Haze's Simple mode at strength 0.3, a
    restrained effect scoped to the navigation indicator; other lenses retain their original style.
    At rest a tinted primary disc remains underneath; it fades away with the motion scheme's
    effects spec when the lens is pressed, dragged or settling (`MetoLensState.isActive`). Lens

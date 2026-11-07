@@ -214,7 +214,7 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
 
 /** Subtle color separation at the navigation indicator's refracted edges. */
 private val ChromaticTabLensStyle: GlassStyle = TabLensStyle.then {
-    chromaticAberrationStrength(0.2f)
+    chromaticAberrationStrength(0.3f)
 }
 
 /**
