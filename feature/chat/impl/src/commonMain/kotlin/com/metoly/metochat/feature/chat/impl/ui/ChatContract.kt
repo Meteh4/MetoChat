@@ -31,6 +31,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.VideoEditsUi
@@ -204,6 +205,8 @@ internal data class ChatUiState(
     val composerLinkPreview: ComposerLinkPreviewUi? = null,
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
+    /** Confirmed local removals waiting for the message list to consume their one-shot animation. */
+    val messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi> = persistentListOf(),
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuted: Boolean = false,
@@ -471,6 +474,10 @@ internal sealed interface ChatAction {
 
     @Serializable
     data object DismissMessageDeletion : ChatAction
+
+    /** The message list has consumed deletion animation request [id]. */
+    @Serializable
+    data class MessageDeletionAnimationConsumed(val id: Long) : ChatAction
 
     /** Opens the choice of how long notifications of this chat stay off. */
     @Serializable

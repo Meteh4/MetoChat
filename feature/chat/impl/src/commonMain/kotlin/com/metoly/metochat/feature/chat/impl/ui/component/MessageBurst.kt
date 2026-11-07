@@ -33,6 +33,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntRect
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -679,17 +680,16 @@ internal fun burstSpecks(key: String, bounds: IntRect): List<BurstSpeck> {
 }
 
 /**
- * A row the burst layer may pop when it is deleted: still a bubble, and whose message it is.
- *
- * [sending] separates the two ways a bubble can disappear: a message that is deleted pops, but a
- * message that is still being sent and goes away was *cancelled* — it never left, so it goes back
- * to the composer instead of coming apart (P7).
+ * The animation-relevant facts about a message row. [isDeleted] is explicit domain state: replacing
+ * a bubble with a tombstone is a real delete, while a missing key alone may be paging or a reset.
+ * [sending] still distinguishes a single cancelled send from a deleted message (P7).
  */
 internal class BurstRow(
     val key: String,
     val poppable: Boolean,
     val isMine: Boolean,
     val sending: Boolean = false,
+    val isDeleted: Boolean = false,
 )
 
 /** A cancelled send on its way back to the composer: the bubble's last rectangle, in root coordinates. */
@@ -708,18 +708,21 @@ internal class ActiveBurst(
     val staggerMs: Long,
 )
 
+/** Geometry for the most recent bubbles only; a long scroll must not grow the cache indefinitely. */
+private const val MAX_TRACKED_BUBBLES = 128
+
 /**
- * One-shot bookkeeping for bubbles burst by deletion. Each bubble reports where it laid out, so the
- * map holds the bubble's own rectangle rather than its row's; a message row that vanishes from
- * [update] — or whose bubble turns into a tombstone — bursts at that rectangle exactly once.
+ * One-shot bookkeeping for deletion bursts. A missing key is not a deletion reason: paging,
+ * refreshes and list resets can all remove rows. A row that turns into a tombstone is explicit
+ * domain evidence; a row removed for this user needs a committed request from [MessageDeletionAnimationUi].
  *
- * Like [MessageArrivals] the key bookkeeping is plain state — but [active] is snapshot state on
+ * Each visible bubble reports its own rectangle, not the row's. Recent bubble data is retained in a
+ * bounded cache so a successful delete can still animate if its timeline update reaches the list
+ * first; the cache cannot grow with a long scroll through history.
+ *
+ * Like [MessageArrivals], key bookkeeping is plain state — but [active] is snapshot state on
  * purpose: a burst starts *after* the row is gone, so the layer must recompose to host its
- * animation (arrivals are read in the same frame they are marked and never recompose).
- *
- * The rectangles are root (window) coordinates, not the list's: the layer that draws them lives in
- * a different coordinate space than a row inside a scrolled `LazyColumn`, and taking the row's
- * position relative to its parent is what used to paint the pieces somewhere else on the screen.
+ * animation. Rectangles are in root coordinates, matching the layer rather than the scrolled list.
  */
 @Stable
 internal class MessageBursts(
@@ -732,59 +735,156 @@ internal class MessageBursts(
     /** Cancelled sends on their way back to the composer (P7); entries leave when they land. */
     val recalls = mutableStateListOf<ActiveRecall>()
 
-    private val bounds = mutableMapOf<String, IntRect>()
+    private data class TrackedBubble(val bounds: IntRect?, val row: BurstRow?)
+
+    private val trackedBubbles = linkedMapOf<String, TrackedBubble>()
     private var previous: List<BurstRow> = emptyList()
     private var spawns = 0
 
-    /** Records where a row last laid out, in root (window) coordinates. */
-    fun track(key: String, rect: IntRect) {
-        bounds[key] = rect
+    /** Records where a bubble last laid out, in root coordinates. */
+    fun track(key: String, rect: IntRect, row: BurstRow? = null) {
+        val previous = trackedBubbles.remove(key)
+        trackedBubbles[key] = TrackedBubble(bounds = rect, row = row ?: previous?.row)
+        trimTrackedBubbles()
     }
 
-    /** Where [key] last laid out, if it is still known — used by tests and previews. */
-    fun boundsOf(key: String): IntRect? = bounds[key]
+    /** Where [key] last laid out, if still in the small recent cache — used by tests and previews. */
+    fun boundsOf(key: String): IntRect? = trackedBubbles[key]?.bounds
 
     /**
-     * Spawns a burst for every poppable row that vanished since the last [update] — and for a row
-     * whose bubble was just replaced by a tombstone: deleting a message for everyone keeps the row
-     * and swaps its body, which is the same event as far as the list is concerned (R-MOT-7).
+     * Updates animation bookkeeping. Only a tombstone transition or a committed, explicit deletion
+     * may burst a bubble; ordinary disappearance is deliberately inert. Returns request ids the
+     * list can acknowledge once their transition is handled.
      */
-    fun update(rows: List<BurstRow>) {
+    fun update(
+        rows: List<BurstRow>,
+        deletionAnimations: List<MessageDeletionAnimationUi> = emptyList(),
+    ): List<Long> {
         val previous = this.previous
-        this.previous = rows
-        if (previous.isEmpty()) return
-        val currentKeys = rows.mapTo(mutableSetOf()) { it.key }
         val current = rows.associateBy { it.key }
-        // One bubble leaving at a time is the cancel case. A whole screen of them going at once is
-        // the conversation being cleared, and that must not launch a flight per message.
-        val vanished = previous.filter { current[it.key]?.poppable != true }
-        var stagger = 0
+        val consumed = linkedSetOf<Long>()
+        val toBurst = linkedMapOf<String, BurstRow>()
+        val toRecall = linkedMapOf<String, BurstRow>()
+
+        // A lone sending bubble leaving is the existing cancel-and-recall behavior. A multi-row
+        // removal is a list reset, not a swarm of recalls.
+        val exitingBubbles = previous.filter { it.poppable && current[it.key]?.poppable != true }
+        val cancelledKey = exitingBubbles.singleOrNull()?.takeIf { it.sending }?.key
+
+        fun queueBurst(row: BurstRow) {
+            toBurst.getOrPut(row.key) { row }
+        }
+
+        fun consumeRequests(key: String, includeUncommitted: Boolean = false) {
+            deletionAnimations
+                .filter { it.key == key && (includeUncommitted || it.isCommitted) }
+                .forEach { consumed += it.id }
+        }
+
         for (row in previous) {
             if (!row.poppable) continue
-            // Still a bubble: nothing to pop yet.
-            if (current[row.key]?.poppable == true) continue
-            val at = bounds[row.key] ?: continue
-            if (row.sending && vanished.size == 1) {
-                recalls += ActiveRecall(id = "${row.key}#${spawns++}", bounds = at)
-                continue
+            val next = current[row.key]
+            when {
+                next?.poppable == true -> Unit
+                next?.isDeleted == true -> {
+                    // The tombstone is the explicit "for everyone" deletion signal.
+                    queueBurst(row)
+                    consumeRequests(row.key, includeUncommitted = true)
+                }
+                next == null -> {
+                    // An explicit committed delete wins over the cancel fallback if both state
+                    // updates meet in one frame (for example, a failed outbox row being discarded).
+                    val committed = deletionAnimations.filter { it.key == row.key && it.isCommitted }
+                    if (committed.isNotEmpty()) {
+                        queueBurst(row)
+                        consumed += committed.map { it.id }
+                    } else if (row.key == cancelledKey) {
+                        toRecall.getOrPut(row.key) { row }
+                    }
+                }
+                else -> Unit // A sticker has no shell to pop.
             }
-            val shards = burstShards(row.key, at, cornerRadiusPx)
-            if (shards.isEmpty()) continue
-            active += ActiveBurst(
-                id = "${row.key}#${spawns++}",
-                isMine = row.isMine,
-                bounds = at,
-                cornerRadius = cornerRadiusPx,
-                shards = shards,
-                drops = burstDrops(row.key, at),
-                specks = burstSpecks(row.key, at),
-                staggerMs = stagger * BURST_STAGGER_MS,
-            )
-            stagger++
         }
-        // Bounds of rows that are gone are of no use to a later burst, and a long scroll must not
-        // grow this map for the whole session.
-        bounds.keys.retainAll(currentKeys)
+
+        // The delete may finish after the list has already observed the row's disappearance. Keep
+        // its recent bubble rectangle until the committed one-shot request arrives, then consume it.
+        for (request in deletionAnimations) {
+            if (!request.isCommitted || request.id in consumed) continue
+            when (val next = current[request.key]) {
+                null -> {
+                    trackedBubbles[request.key]?.row?.let(::queueBurst)
+                    consumed += request.id
+                }
+                else -> when {
+                    next.poppable -> Unit // Wait for the successful local removal.
+                    next.isDeleted -> {
+                        trackedBubbles[request.key]?.row?.let(::queueBurst)
+                        consumed += request.id
+                    }
+                    // A non-poppable sticker is still a live row; its ordinary removal fades out.
+                    else -> Unit
+                }
+            }
+        }
+
+        // Remember current bubbles, preserve a bubble only through an explicit tombstone, and forget
+        // content such as stickers that never had a bubble to pop.
+        rows.forEach(::rememberRow)
+
+        var stagger = 0
+        for (row in toBurst.values) {
+            val at = trackedBubbles[row.key]?.bounds
+            if (at != null) {
+                val shards = burstShards(row.key, at, cornerRadiusPx)
+                if (shards.isNotEmpty()) {
+                    active += ActiveBurst(
+                        id = "${row.key}#${spawns++}",
+                        isMine = row.isMine,
+                        bounds = at,
+                        cornerRadius = cornerRadiusPx,
+                        shards = shards,
+                        drops = burstDrops(row.key, at),
+                        specks = burstSpecks(row.key, at),
+                        staggerMs = stagger * BURST_STAGGER_MS,
+                    )
+                    stagger++
+                }
+            }
+            trackedBubbles.remove(row.key)
+        }
+        for (row in toRecall.values) {
+            trackedBubbles[row.key]?.bounds?.let { at ->
+                recalls += ActiveRecall(id = "${row.key}#${spawns++}", bounds = at)
+            }
+            trackedBubbles.remove(row.key)
+        }
+
+        // An acknowledgement also retires geometry when the row was not visible or could not pop.
+        deletionAnimations
+            .filter { it.id in consumed }
+            .map { it.key }
+            .filter { current[it]?.poppable != true }
+            .forEach { trackedBubbles.remove(it) }
+
+        this.previous = rows
+        trimTrackedBubbles()
+        return consumed.toList()
+    }
+
+    private fun rememberRow(row: BurstRow) {
+        val previous = trackedBubbles.remove(row.key) ?: return
+        when {
+            row.poppable -> trackedBubbles[row.key] = TrackedBubble(previous.bounds, row)
+            row.isDeleted -> trackedBubbles[row.key] = previous
+            else -> Unit // A sticker has no poppable bubble to retain.
+        }
+    }
+
+    private fun trimTrackedBubbles() {
+        while (trackedBubbles.size > MAX_TRACKED_BUBBLES) {
+            val oldest = trackedBubbles.keys.firstOrNull() ?: return
+            trackedBubbles.remove(oldest)
+        }
     }
 
     /** Removes a settled burst; called once its animation has run. */

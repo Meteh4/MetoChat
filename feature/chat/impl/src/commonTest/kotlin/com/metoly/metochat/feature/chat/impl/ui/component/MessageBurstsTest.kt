@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntRect
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -273,12 +274,16 @@ class MessageBurstsTest {
     }
 
     @Test
-    fun aDeletedBubbleBurstsOnceAtItsBounds() {
+    fun aConfirmedDeleteBurstsOnceAtTheBubbleBounds() {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("a", bubble)
         bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
-        bursts.update(emptyList())
+        val request = MessageDeletionAnimationUi(id = 1L, key = "a", isCommitted = true)
+
+        val consumed = bursts.update(emptyList(), listOf(request))
+
         val burst = bursts.active.single()
+        assertEquals(listOf(request.id), consumed)
         assertEquals(bubble, burst.bounds)
         assertEquals(corner, burst.cornerRadius)
         assertTrue(burst.isMine)
@@ -288,8 +293,23 @@ class MessageBurstsTest {
         // A later frame with nothing new must not pop it again.
         bursts.update(emptyList())
         assertEquals(1, bursts.active.size)
-        // Its bounds are forgotten once it is gone.
+        // Geometry is retired as soon as the one-shot deletion is consumed.
         assertEquals(null, bursts.boundsOf("a"))
+    }
+
+    @Test
+    fun aCommittedRequestWaitsUntilTheRowActuallyLeaves() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        val row = BurstRow(key = "a", poppable = true, isMine = true)
+        val request = MessageDeletionAnimationUi(id = 2L, key = "a", isCommitted = true)
+        bursts.track("a", bubble)
+        bursts.update(listOf(row))
+
+        assertTrue(bursts.update(listOf(row), listOf(request)).isEmpty())
+        assertTrue(bursts.active.isEmpty())
+
+        assertEquals(listOf(request.id), bursts.update(emptyList(), listOf(request)))
+        assertEquals(bubble, bursts.active.single().bounds)
     }
 
     @Test
@@ -297,9 +317,9 @@ class MessageBurstsTest {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("a", bubble)
         bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
-        // Deleting for everyone keeps the row in the list and swaps its body for a tombstone; the
-        // bubble it used to be still pops, where it used to be.
-        bursts.update(listOf(BurstRow(key = "a", poppable = false, isMine = true)))
+        // Deleting for everyone keeps the row in the list and swaps its body for an explicit
+        // tombstone; the bubble it used to be still pops, where it used to be.
+        bursts.update(listOf(BurstRow(key = "a", poppable = false, isMine = true, isDeleted = true)))
         assertEquals(bubble, bursts.active.single().bounds)
         // The tombstone has nothing left to pop.
         bursts.update(emptyList())
@@ -321,6 +341,18 @@ class MessageBurstsTest {
     }
 
     @Test
+    fun changingABubbleToAStickerIsNotATombstoneDeletion() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("a", bubble)
+        bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
+
+        bursts.update(listOf(BurstRow(key = "a", poppable = false, isMine = true)))
+        bursts.update(emptyList())
+
+        assertTrue(bursts.active.isEmpty())
+    }
+
+    @Test
     fun deletingSeveralAtOnceStaggersTheirPops() {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("a", bubble)
@@ -331,7 +363,13 @@ class MessageBurstsTest {
                 BurstRow(key = "b", poppable = true, isMine = false),
             ),
         )
-        bursts.update(emptyList())
+        bursts.update(
+            emptyList(),
+            listOf(
+                MessageDeletionAnimationUi(id = 1L, key = "a", isCommitted = true),
+                MessageDeletionAnimationUi(id = 2L, key = "b", isCommitted = true),
+            ),
+        )
         assertEquals(listOf(0L, 35L), bursts.active.map { it.staggerMs })
     }
 
@@ -340,7 +378,10 @@ class MessageBurstsTest {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("tiny", IntRect(0, 0, 0, 0))
         bursts.update(listOf(BurstRow(key = "tiny", poppable = true, isMine = true)))
-        bursts.update(emptyList())
+        bursts.update(
+            emptyList(),
+            listOf(MessageDeletionAnimationUi(id = 1L, key = "tiny", isCommitted = true)),
+        )
         assertTrue(bursts.active.isEmpty())
     }
 
@@ -355,7 +396,13 @@ class MessageBurstsTest {
                 BurstRow(key = "b", poppable = true, isMine = true),
             ),
         )
-        bursts.update(emptyList())
+        bursts.update(
+            emptyList(),
+            listOf(
+                MessageDeletionAnimationUi(id = 1L, key = "a", isCommitted = true),
+                MessageDeletionAnimationUi(id = 2L, key = "b", isCommitted = true),
+            ),
+        )
         bursts.retire(bursts.active.first().id)
         assertEquals(1, bursts.active.size)
     }
@@ -388,17 +435,58 @@ class MessageBurstsTest {
     }
 
     @Test
-    fun aSentMessageStillBurstsWhenItIsDeleted() {
+    fun aSentMessageBurstsOnlyAfterAnExplicitCommittedDelete() {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("a", bubble)
         bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
+
+        // A key disappearing on its own is ambiguous (refresh, paging, or list reset).
         bursts.update(emptyList())
+        assertTrue(bursts.active.isEmpty())
+        assertTrue(bursts.recalls.isEmpty())
+        assertEquals(bubble, bursts.boundsOf("a"))
+
+        // A successful local deletion supplies the missing cause, even if the row already left.
+        val consumed = bursts.update(
+            emptyList(),
+            listOf(MessageDeletionAnimationUi(id = 1L, key = "a", isCommitted = true)),
+        )
+        assertEquals(listOf(1L), consumed)
         assertTrue(bursts.recalls.isEmpty())
         assertEquals(bubble, bursts.active.single().bounds)
     }
 
     @Test
-    fun clearingTheConversationDoesNotFlyEverySendingRowHome() {
+    fun anUnconfirmedDeleteRequestNeverStartsTheBurst() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("a", bubble)
+        bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
+        val pending = MessageDeletionAnimationUi(id = 7L, key = "a", isCommitted = false)
+
+        assertTrue(bursts.update(emptyList(), listOf(pending)).isEmpty())
+        assertTrue(bursts.active.isEmpty())
+        assertEquals(bubble, bursts.boundsOf("a"))
+
+        val consumed = bursts.update(emptyList(), listOf(pending.copy(isCommitted = true)))
+        assertEquals(listOf(pending.id), consumed)
+        assertEquals(bubble, bursts.active.single().bounds)
+    }
+
+    @Test
+    fun aSendingToSentUpdateWithTheSameKeyDoesNotAnimateAnExit() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("me:client-1", bubble)
+        bursts.update(listOf(BurstRow(key = "me:client-1", poppable = true, isMine = true, sending = true)))
+
+        // The outbox row and stored row share a client key; only delivery state changes.
+        bursts.update(listOf(BurstRow(key = "me:client-1", poppable = true, isMine = true, sending = false)))
+
+        assertTrue(bursts.active.isEmpty())
+        assertTrue(bursts.recalls.isEmpty())
+    }
+
+    @Test
+    fun clearingTheConversationDoesNotBurstOrRecallRows() {
         val bursts = MessageBursts(cornerRadiusPx = corner)
         bursts.track("a", bubble)
         bursts.track("b", bubble)
@@ -408,11 +496,10 @@ class MessageBurstsTest {
                 BurstRow(key = "b", poppable = true, isMine = true),
             ),
         )
-        // Two rows leaving in the same frame is a whole conversation going away; a return per
-        // message would be a swarm, so they keep the ordinary pop.
+        // A whole-list reset has no user-delete cause: it must not recall one row or burst both.
         bursts.update(emptyList())
         assertTrue(bursts.recalls.isEmpty())
-        assertEquals(2, bursts.active.size)
+        assertTrue(bursts.active.isEmpty())
     }
 
     /** The radius of the largest circle that fits in a convex polygon. */
