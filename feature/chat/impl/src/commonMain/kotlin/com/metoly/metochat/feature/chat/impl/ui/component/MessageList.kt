@@ -97,6 +97,26 @@ private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
 /** Past every message variant, like the other rows that are not bubbles. */
 private const val CONTENT_TYPE_NEW_MESSAGES = CONTENT_TYPE_GROUP_EVENT + 1
 
+/**
+ * The row the unread divider belongs above, or -1 when there is nothing to point at.
+ *
+ * The old implementation built an N-entry key-to-index map (and one Pair per row) on every
+ * timeline change to serve this one lookup. A reaction, read cursor, upload percentage, typing or
+ * presence tick rewrites [items] far more often than a reader has an unread anchor; in those frames
+ * the map was 2N allocations for a lookup nobody made. A single `indexOfLast` has no allocations,
+ * and with no [anchorKey] the list is not walked at all.
+ *
+ * `indexOfLast` deliberately matches the old `toMap()` rule: keys are unique in a LazyColumn, but
+ * if malformed data ever repeats one, the last occurrence still wins.
+ */
+internal fun unreadAnchorIndex(items: List<ChatItemUi>, anchorKey: String?): Int {
+    if (anchorKey == null) return -1
+    val anchor = items.indexOfLast { it.key == anchorKey }
+    // An anchor that is still the newest row has no new messages above it, and an extra row at the
+    // bottom of the list would put the newest message out of reach of the jump button.
+    return if (anchor > 0) anchor else -1
+}
+
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 internal fun ChatItemUi.contentType(): Int = when (this) {
     is MessageItemUi -> CONTENT_TYPE_MESSAGE_BASE +
@@ -346,17 +366,9 @@ internal fun MessageList(
 
     // Where the rows the reader has not read start. The anchor is the row that was newest the last
     // time they had the bottom, so everything above it in the list arrived while they were reading
-    // further up — the same rows the jump-to-latest button counts.
-    // One index build per timeline change, then O(1) anchor lookups instead of a full
-    // indexOfFirst scan on every recomposition of the list.
-    val indexByKey = remember(items) { items.mapIndexed { index, row -> row.key to index }.toMap() }
-    val unreadIndex = remember(indexByKey, unreadAnchorKey) {
-        // Only where there is something to point at: an anchor that is still the newest row has no
-        // new messages above it, and an extra row at the bottom of the list would put the newest
-        // message out of reach of the jump button.
-        val anchor = unreadAnchorKey?.let { indexByKey[it] } ?: -1
-        if (anchor > 0) anchor else -1
-    }
+    // further up — the same rows the jump-to-latest button counts. Most frames have no anchor at
+    // all, so the single lookup is now done only when it is actually needed (F09/F10).
+    val unreadIndex = remember(items, unreadAnchorKey) { unreadAnchorIndex(items, unreadAnchorKey) }
 
     // A confirmed deletion pops at the bubble's last bounds (R-MOT-7). Missing keys by themselves
     // say nothing about why a row left (paging, refresh and list resets also remove keys), so only
