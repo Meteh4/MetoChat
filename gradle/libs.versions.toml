@@ -26,7 +26,7 @@ googleid = "1.2.1"
 mlkit-segmentation-selfie = "16.0.0-beta6"
 # Google Play services' code scanner: a camera scanner UI with no CAMERA permission (ADR 0047).
 play-services-code-scanner = "16.1.0"
-haze = "2.0.1"
+haze = "2.1.0"
 kermit = "2.2.0"
 koin = "4.2.2"
 kotlin = "2.4.21"

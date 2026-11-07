@@ -11,7 +11,7 @@ Haze's frosted blur (`haze-blur-materials`). Haze 2 also ships **Glass**, a liqu
 with refraction, depth blur and a lit rim, and `haze-glass-material3`, which takes its surface
 color from the Material 3 theme. We want this look across the app.
 
-Glass is marked `@ExperimentalHazeApi`. It needs runtime shaders. Without them (Android below 13)
+Glass is stable as of Haze 2.1.0. It needs runtime shaders. Without them (Android below 13)
 Haze draws a simplified version with no refraction or blur, and that version shows the backdrop
 **unblurred** behind the content, so text over it can be hard to read.
 
@@ -22,7 +22,7 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    implementation details of the design system. Feature modules still never see Haze types.
 2. **One entry point.** Every glass component fills itself through the internal
    `glassFill(backdrop, shape, opaqueColor, …)` (`decoration/MetoGlass.kt`), which is the only
-   place that opts in to `ExperimentalHazeApi`:
+   shared implementation for glass fills:
    - **Liquid:** `Modifier.hazeGlass(HazeInput.Sources(…), GlassStyle.regular.material3())` with
      the surface's `RoundedCornerShape`. We use the Regular style because it is the one meant
      for surfaces with text.
@@ -74,6 +74,6 @@ Haze draws a simplified version with no refraction or blur, and that version sho
 ## Consequences
 
 - The app looks the same on iOS, desktop and Android 13+. Older Android devices keep frosted glass.
-- Glass is experimental. A Haze update may change its API. The change is limited to `MetoGlass.kt`.
+- Glass is stable as of Haze 2.1.0. The shared fill and lens implementations remain in `MetoGlass.kt`.
 - Glass costs more GPU time than blur. Measure it on low-end Android 13 devices before release
   (PROJECT_RULES §12.3).

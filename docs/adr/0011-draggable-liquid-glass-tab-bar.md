@@ -50,19 +50,20 @@ draggable glass thumb is driven from pointer input.
 7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(16dp)`. The
    boundary refracts and fades to zero 16dp inward, and the center is not diffused. Clear's default
    diffusion layer is removed, so the center stays sharp.
-8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
-   (`MetoLensState.isActive`). At rest, it is a tinted primary disc, so an idle bar does no blur work.
-   The glass fades in and out with the motion scheme's effects spec, through Haze's style alpha
-   (`GlassStyle.alpha`), which Haze applies to the whole glass. The fade is animated, so the bar
-   recomposes once per frame while it runs. The glass is composed only while its opacity is above
-   zero. Lens movement is still read in layer lambdas only.
+8. **Active and idle lens.** Where liquid glass is supported, the lens stays glass even at rest so
+   its refracted edges show chromatic dispersion. It uses Haze's Simple mode at strength 0.2, a
+   restrained effect scoped to the navigation indicator; other lenses retain their original style.
+   At rest a tinted primary disc remains underneath; it fades away with the motion scheme's
+   effects spec when the lens is pressed, dragged or settling (`MetoLensState.isActive`). Lens
+   movement and tint opacity are read in layer lambdas. Without a supported glass backdrop the
+   indicator remains a tinted disc. Keeping the lens rendered at rest adds GPU work to the idle bar.
 9. **Color under the lens.** Tabs outside the lens keep the unselected color: the unselected row is
    clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected color is
    shown by a lens window: a copy of the whole tab row, in the primary color, laid out at the bar's
    own tab positions (no translation, so no offset) and clipped to the lens oval, the same shape
-   as the glass. While the lens is
-   active, that window is the Haze source (`zIndex = 2`), and the glass refracts it. The lens
-   therefore refracts the primary-colored tab, not the unselected one. The container samples only
+   as the glass. When liquid glass is supported, that window is the Haze source (`zIndex = 2`),
+   and the glass refracts it even at rest. The lens therefore refracts the primary-colored tab, not
+   the unselected one. The container samples only
    the page (`zIndex < 1`). The bar tint is a separate, unblurred source at `zIndex = 1`, so the lens
    refracts the sharp page under it. The container glass only blurs; it is not a lens source. The window has cleared semantics, so each tab is
    announced once.
@@ -78,16 +79,15 @@ draggable glass thumb is driven from pointer input.
     collapse are not part of this bar.
 13. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
    support), the lens is a translucent primary disc. The container keeps the frosted or opaque fallbacks of ADR 0010.
-   Haze stays inside `core:designsystem` (`MetoGlass.kt` is the only file that opts in to
-   `ExperimentalHazeApi`).
+   Haze stays inside `core:designsystem`, with the shared lens implementation in `MetoGlass.kt`.
 
 ## Consequences
 
 - The bar's public API changed: `MetoGlassNavigationBar` takes an `onSelect: (Int) -> Unit`
   callback, and `MetoGlassNavigationBarItem` takes `onSelect` instead of `onClick`. Home is the only
   caller.
-- Haze Glass is experimental, and its interactive response may change between releases. Changes
-  stay in `MetoGlass.kt` and the `MetoGlassNavigation*` files.
+- Haze Glass is stable as of 2.1.0; its interactive response may still evolve between releases.
+  Relevant implementation stays in `MetoGlass.kt` and the `MetoGlassNavigation*` files.
 - Each frame of a drag draws two tab rows, the lens glass and the bar glass, and the tab row is
   captured as a source. Measure it on a low-end Android 13 device before release (PROJECT_RULES
   §12.3, ADR 0010).

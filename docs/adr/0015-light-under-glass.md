@@ -83,10 +83,11 @@ track — a torch held at the end and shone along it — and there are no ON / O
    **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
    lamp's color (two Oklab `lerp`s: a straight gray-to-hue lerp dulls halfway on a light theme's
    dark disc) while it fades, and the refracted, diffused lamp takes over beneath it: the glass
-   effect grows with the light. Haze's Glass style is immutable and replaced only through
-   recomposition, so the optics themselves cannot follow the travel per frame (R-MOT-4); the
-   cross-fade gives the same reading at no per-frame cost. An unchecked toggle reads nothing per
-   frame — the breath is read only by a lit lamp. The green "off" lamp and the ON / OFF captions
+   effect grows with the light. When this was designed, Haze styles could only change through
+   recomposition; the cross-fade gave the same reading without recomposition per frame (R-MOT-4).
+   Haze 2.1.0 also supports reading animated state in style blocks, but the cross-fade is retained.
+   An unchecked toggle reads nothing per frame — the breath is read only by a lit lamp. The green
+   "off" lamp and the ON / OFF captions
    of the first version are gone, and with them the caption string resources;
    `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and their disabled counterparts. The
    disc's rest (0.63 heights from the start) and the lamp's (0.3 from the end) make the travel
