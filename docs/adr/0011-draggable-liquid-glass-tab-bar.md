@@ -44,7 +44,7 @@ draggable glass thumb is driven from pointer input.
    deepens and the white point rises. Its size grows with `glassPressScale` to 1.3×: at rest the
    lens is 58dp tall inside the 62dp bar, and under the finger it is about 70dp, so it rises past
    the bar's edges. The bar's container is clipped, but the lens and the tab layers are not.
-6. **Stretch.** The lens stretches along the direction of motion (up to 12%, squeezed 6% in height)
+6. **Stretch.** The lens stretches along the direction of motion (up to 18%, squeezed 9% in height)
    in proportion to its velocity, read from the drag while the finger is down and from the settle
    animation afterward. The stretch is continuous through the release.
 7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(16dp)`. The
