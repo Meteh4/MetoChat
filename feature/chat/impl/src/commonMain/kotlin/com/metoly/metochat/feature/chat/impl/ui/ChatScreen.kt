@@ -231,6 +231,20 @@ private class ChatItemIndex(
     }
 }
 
+/**
+ * The message keys a selection may legally point at. Nothing is selected in almost every frame,
+ * while the timeline is rebuilt on every reaction, read cursor and upload tick; building an
+ * N-entry set for a selection that cannot exist was O(N) main-thread work for no caller (F09/F10).
+ * The empty [ImmutableSet] is a singleton, so unrelated state changes cannot hand [MessageList] a
+ * fresh set instance either.
+ */
+internal fun selectableMessageKeys(items: List<ChatItemUi>, hasSelection: Boolean): ImmutableSet<String> =
+    if (!hasSelection) {
+        persistentSetOf<String>()
+    } else {
+        items.filterIsInstance<MessageItemUi>().map { it.key }.toImmutableSet()
+    }
+
 /** Where the chat screen leads. */
 @Immutable
 internal class ChatNavigation(
@@ -425,8 +439,9 @@ internal fun ChatScreen(
             selectedMessageKeysState.value = if (key in selected) selected - key else selected + key
         }
     }
-    val availableMessageKeys = remember(state.items) {
-        state.items.filterIsInstance<MessageItemUi>().map { it.key }.toImmutableSet()
+    val selection = selectedMessageKeysState.value
+    val availableMessageKeys = remember(state.items, selection.isEmpty()) {
+        selectableMessageKeys(state.items, hasSelection = selection.isNotEmpty())
     }
     LaunchedEffect(availableMessageKeys) {
         selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
