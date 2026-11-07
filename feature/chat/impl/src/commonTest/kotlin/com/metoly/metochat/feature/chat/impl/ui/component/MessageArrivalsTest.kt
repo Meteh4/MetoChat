@@ -7,6 +7,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MessageArrivalsTest {
 
@@ -116,5 +118,40 @@ class MessageArrivalsTest {
         // Once the frame is applied, a row that scrolls away and back must not animate again.
         arrivals.retire()
         assertEquals(false, arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun aMessageThatReturnsAfterAListGapDoesNotArriveAgain() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+        arrivals.retire()
+
+        // A short outbox-to-stored gap (or a refresh) should not start the same message twice.
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("c", "b", "a"))
+
+        assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun theTypingIndicatorCanArriveAgainAfterItLeaves() {
+        val arrivals = MessageArrivals()
+        val repeatable = setOf("typing")
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+
+        arrivals.publish(keys = listOf("typing", "b", "a"), repeatableKeys = repeatable)
+        assertTrue(arrivals.isArriving("typing"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("b", "a"), repeatableKeys = repeatable)
+        arrivals.retire()
+
+        arrivals.publish(keys = listOf("typing", "b", "a"), repeatableKeys = repeatable)
+        assertTrue(arrivals.isArriving("typing"))
     }
 }

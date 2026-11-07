@@ -76,6 +76,7 @@ import org.jetbrains.compose.resources.stringResource
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
+private val REPEATABLE_ARRIVAL_KEYS = setOf(KEY_TYPING)
 
 /** The line between what the reader has seen and what arrived while they were further up. */
 private const val KEY_NEW_MESSAGES = "new-messages"
@@ -289,7 +290,7 @@ internal fun MessageList(
         items.forEach { add(it.key) }
     }
     val arrivals = remember { MessageArrivals() }
-    arrivals.publish(rows)
+    arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
     // Where the rows the reader has not read start. The anchor is the row that was newest the last
     // time they had the bottom, so everything above it in the list arrived while they were reading
