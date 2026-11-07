@@ -65,6 +65,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
@@ -172,6 +173,7 @@ private data class LocalState(
     val replyTo: ReplyPreview? = null,
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
+    val messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi> = persistentListOf(),
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
@@ -282,6 +284,7 @@ internal class ChatViewModel(
 
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
+    private var nextMessageDeletionAnimationId = 0L
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
@@ -608,6 +611,7 @@ internal class ChatViewModel(
             composerLinkPreview = local.composerLinkPreview,
             messageActions = messageActionsOf(local.messageActions, screen.recentReactions),
             messageDeletion = messageDeletionOf(local.messageDeletion),
+            messageDeletionAnimations = local.messageDeletionAnimations,
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
             isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
@@ -997,12 +1001,15 @@ internal class ChatViewModel(
     }
 
     /**
-     * This chat's safety number, `null` while it is not end-to-end encrypted.
+     * This chat's safety number, `null` until the peer identity and pinned key are both available.
      *
      * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
      * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
      */
     private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        // While the conversation is opening, the encrypted pin can already be ready before its
+        // contact row. Do not present that unresolved pair as a real identity mismatch.
+        if (peerId == null) return null
         val security = useCases.security ?: return null
         val state = security.stateOf(conversationId, peerId) ?: return null
         return ChatSecurityUi(
@@ -1443,7 +1450,7 @@ internal class ChatViewModel(
                     useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
                 }
             }
-            is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
+            is ChatAction.DeleteMessage -> discardOutgoingMessage(ClientMessageId(action.clientId))
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
             is ChatAction.DeleteSelectedMessages -> deleteSelectedMessages(action.keys)
             is ChatAction.ToggleSelectedStars -> toggleSelectedStars(action.keys, action.starred)
@@ -1466,6 +1473,7 @@ internal class ChatViewModel(
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
+            is ChatAction.MessageDeletionAnimationConsumed -> removeMessageDeletionAnimations(setOf(action.id))
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
             ChatAction.OpenSecurityDialog -> openSecurityDialog()
@@ -2057,8 +2065,10 @@ internal class ChatViewModel(
         val current = timeline.replayCache.lastOrNull() ?: return
         val message = current.messages.firstOrNull { it.itemKey() == key }
         if (message == null) {
-            // A failed message that never reached the server is simply thrown away.
-            actions?.takeIf { it.key == key && it.canDelete }?.let { useCases.discardMessage(conversationId, ClientMessageId(it.clientId)) }
+            // A failed message that never reached the server is simply thrown away. Route it
+            // through the same explicit deletion signal as the bubble's direct delete action.
+            actions?.takeIf { it.key == key && it.canDelete }
+                ?.let { discardOutgoingMessage(ClientMessageId(it.clientId)) }
             return
         }
         val deletion = MessageDeletionUi(
@@ -2090,13 +2100,28 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
         val messageId = MessageId(deletion.messageId)
+        val deletionForMe = !(forEveryone && deletion.canDeleteForEveryone)
+        val key = if (deletionForMe) {
+            timeline.replayCache.lastOrNull()?.messages
+                ?.firstOrNull { it.id == messageId }
+                ?.itemKey()
+        } else {
+            null
+        }
+        val animationId = key?.let { requestMessageDeletionAnimations(listOf(it))[it] }
         viewModelScope.launch {
             val result = if (forEveryone && deletion.canDeleteForEveryone) {
                 useCases.deleteMessageForEveryone(messageId)
             } else {
                 useCases.deleteMessagesForMe(listOf(messageId))
             }
-            result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            when (result) {
+                is AppResult.Success -> animationId?.let { commitMessageDeletionAnimations(setOf(it)) }
+                is AppResult.Failure -> {
+                    animationId?.let { removeMessageDeletionAnimations(setOf(it)) }
+                    emit(ChatEffect.ShowMessageError(result.error))
+                }
+            }
         }
     }
 
@@ -2128,15 +2153,79 @@ internal class ChatViewModel(
         }
         if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
 
+        val animationIdsByKey = requestMessageDeletionAnimations(
+            stored.map { it.itemKey() } + failedOutgoing.map { current.outgoingItemKey(it) },
+        )
         viewModelScope.launch {
             if (stored.isNotEmpty()) {
-                useCases.deleteMessagesForMe(stored.map { it.id }.distinct())
-                    .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+                val storedAnimationIds = stored.mapNotNull { animationIdsByKey[it.itemKey()] }.toSet()
+                when (val result = useCases.deleteMessagesForMe(stored.map { it.id }.distinct())) {
+                    is AppResult.Success -> commitMessageDeletionAnimations(storedAnimationIds)
+                    is AppResult.Failure -> {
+                        removeMessageDeletionAnimations(storedAnimationIds)
+                        emit(ChatEffect.ShowMessageError(result.error))
+                    }
+                }
             }
-            failedOutgoing.forEach { outgoing ->
+            val discardedAnimationIds = failedOutgoing.mapNotNull { outgoing ->
                 useCases.discardMessage(conversationId, outgoing.clientId)
-            }
+                animationIdsByKey[current.outgoingItemKey(outgoing)]
+            }.toSet()
+            commitMessageDeletionAnimations(discardedAnimationIds)
         }
+    }
+
+    /**
+     * A locally removed bubble only bursts for an explicit delete operation. The request is first
+     * staged as uncommitted, then survives timeline updates until the operation succeeds or the list
+     * acknowledges its animation.
+     */
+    private fun requestMessageDeletionAnimations(keys: Iterable<String>): Map<String, Long> {
+        val requests = keys.distinct().map { key ->
+            MessageDeletionAnimationUi(
+                id = nextMessageDeletionAnimationId++,
+                key = key,
+            )
+        }
+        if (requests.isEmpty()) return emptyMap()
+        localState.update { local ->
+            local.copy(messageDeletionAnimations = (local.messageDeletionAnimations + requests).toImmutableList())
+        }
+        return requests.associate { it.key to it.id }
+    }
+
+    private fun commitMessageDeletionAnimations(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        localState.update { local ->
+            val requests = local.messageDeletionAnimations.map { request ->
+                if (request.id in ids) request.copy(isCommitted = true) else request
+            }.toImmutableList()
+            if (requests == local.messageDeletionAnimations) local
+            else local.copy(messageDeletionAnimations = requests)
+        }
+    }
+
+    private fun removeMessageDeletionAnimations(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        localState.update { local ->
+            val requests = local.messageDeletionAnimations.filterNot { it.id in ids }.toImmutableList()
+            if (requests == local.messageDeletionAnimations) local
+            else local.copy(messageDeletionAnimations = requests)
+        }
+    }
+
+    /** Discards an outbox row; a failed row is an explicit delete, a sending row remains a recall. */
+    private fun discardOutgoingMessage(clientId: ClientMessageId) {
+        val current = timeline.replayCache.lastOrNull()
+        val outgoing = current?.outgoing?.firstOrNull { it.clientId == clientId }
+        val animationId = if (current != null && outgoing != null && outgoing.status is OutgoingMessageStatus.Failed) {
+            val key = current.outgoingItemKey(outgoing)
+            requestMessageDeletionAnimations(listOf(key))[key]
+        } else {
+            null
+        }
+        useCases.discardMessage(conversationId, clientId)
+        animationId?.let { commitMessageDeletionAnimations(setOf(it)) }
     }
 
     private fun deleteChat() {

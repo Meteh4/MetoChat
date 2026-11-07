@@ -132,8 +132,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
@@ -1852,6 +1852,45 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun successfulDeleteForMePublishesOneCommittedAnimationUntilTheListAcknowledgesIt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val peers = message(1)
+        messages.timeline.emit(timeline(peers))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(peers)))
+        runCurrent()
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
+        val request = viewModel.state.value.messageDeletionAnimations.single()
+        assertEquals(key(peers), request.key)
+        assertTrue(request.isCommitted)
+
+        viewModel.onAction(ChatAction.MessageDeletionAnimationConsumed(request.id))
+        runCurrent()
+        assertTrue(viewModel.state.value.messageDeletionAnimations.isEmpty())
+    }
+
+    @Test
+    fun failedDeleteForMeDoesNotPublishADeletionAnimation() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val peers = message(1)
+        messages.timeline.emit(timeline(peers))
+        messages.actionResult = AppResult.Failure(MessageError.Network)
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(peers)))
+        runCurrent()
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.messageDeletionAnimations.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+    }
+
+    @Test
     fun deletingSelectedMessagesRemovesStoredMessagesForMeAndDiscardsFailedOutgoingMessages() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         val stored = message(1)
@@ -1881,6 +1920,9 @@ class ChatViewModelTest {
 
         assertEquals(listOf(listOf(stored.id)), messages.deletedForMe)
         assertEquals(listOf(failedClientId), messages.discarded)
+        val deletionAnimations = viewModel.state.value.messageDeletionAnimations
+        assertEquals(setOf(key(stored), "me:${failedClientId.value}"), deletionAnimations.map { it.key }.toSet())
+        assertTrue(deletionAnimations.all { it.isCommitted })
     }
 
     @Test
@@ -1914,6 +1956,8 @@ class ChatViewModelTest {
         assertEquals(listOf(stored.clientId), messages.discarded)
         assertTrue(messages.deletedForMe.isEmpty())
         assertTrue(messages.deletedForEveryone.isEmpty())
+        assertEquals(listOf(outboxKey), viewModel.state.value.messageDeletionAnimations.map { it.key })
+        assertTrue(viewModel.state.value.messageDeletionAnimations.single().isCommitted)
     }
 
     @Test
@@ -2360,6 +2404,29 @@ class ChatViewModelTest {
         assertNotNull(viewModel.state.value.security)
         assertFalse(viewModel.state.value.security?.isVerified == true)
         assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
+    }
+
+    @Test
+    fun anEncryptedChatWaitsForItsContactBeforeShowingAnIdentityMismatch() = runTest(dispatcher) {
+        cryptoPlatform.ensureIdentity()
+        val keys = FakeChatDeviceKeys(pinnedKey = CryptoPlatform().ensureIdentity().publicKey)
+        val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.state.value.security)
+
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.security?.attention())
+
+        // Once a contact is known, a real pin/account conflict must still be called out.
+        conversations.conversation.value = AppResult.Success(
+            preview().copy(peer = jane.copy(id = UserId("someone-else"), username = "someone-else")),
+        )
+        advanceUntilIdle()
+        assertEquals(ChatSecurityAttention.PeerMismatch, viewModel.state.value.security?.attention())
     }
 
     @Test

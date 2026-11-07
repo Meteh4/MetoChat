@@ -179,6 +179,31 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun sendConfirmationKeepsTheClientKeyAcrossTheOutboxToStoredTransition() {
+        val clientId = ClientMessageId("client-9")
+        val sentAt = Instant.parse("2026-10-08T10:09:00Z")
+        val sending = OutgoingMessage(
+            clientId = clientId,
+            conversationId = conversation,
+            content = MessageContent.Text("Delivered once"),
+            createdAt = sentAt,
+            status = OutgoingMessageStatus.Sending,
+        )
+        val outboxRow = build(messages = emptyList(), outgoing = listOf(sending))
+            .filterIsInstance<MessageItemUi>()
+            .single()
+        val storedMessage = message(9, "me", "2026-10-08T10:09:00Z").copy(clientId = clientId)
+        val storedRow = build(messages = listOf(storedMessage))
+            .filterIsInstance<MessageItemUi>()
+            .single()
+
+        assertEquals("me:client-9", outboxRow.key)
+        assertEquals(outboxRow.key, storedRow.key)
+        assertEquals(MessageStatusUi.Sending, outboxRow.status)
+        assertEquals(MessageStatusUi.Sent, storedRow.status)
+    }
+
+    @Test
     fun ownMessagesShowDeliveryState() {
         val outgoing = listOf(
             OutgoingMessage(

@@ -65,6 +65,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.collections.immutable.ImmutableList
@@ -75,6 +76,7 @@ import org.jetbrains.compose.resources.stringResource
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
+private val REPEATABLE_ARRIVAL_KEYS = setOf(KEY_TYPING)
 
 /** The line between what the reader has seen and what arrived while they were further up. */
 private const val KEY_NEW_MESSAGES = "new-messages"
@@ -137,9 +139,9 @@ private val ArrivalShift = 12.dp
 private const val ARRIVAL_ENTER_SCALE = 0.96f
 
 /**
- * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**
- * through `animateItem`: a row that appears while the list scrolls to it can keep the alpha of
- * its fade-in at 0 and stay invisible, leaving an empty gap until it is recomposed.
+ * Inserted, removed and moved rows animate their placement and (when [fadeOutOnRemoval] is true)
+ * fade out, but **do not fade in** through `animateItem`: a row that appears while the list scrolls
+ * to it can keep the alpha of its fade-in at 0 and stay invisible, leaving a gap until recomposed.
  *
  * A row that just arrived ([isArrival], see [MessageArrivals]) instead fades in and settles into
  * place through its own animation, exactly once; a row that merely scrolls into view gets
@@ -157,9 +159,9 @@ private fun LazyItemScope.rowAnimation(
     arrivalSide: ArrivalSide = ArrivalSide.Start,
     fadeOutOnRemoval: Boolean = true,
 ): Modifier {
-    // A message bubble is popped by the burst layer, which paints the bubble for the first frames
-    // after the row is gone; fading the row out under it would show the same bubble twice. Rows the
-    // layer never pops (a sticker, a separator) keep the fade-out.
+    // An explicit deletion burst or send recall paints the bubble after its row leaves, so that
+    // row must not fade underneath the overlay. Ordinary list changes still fade out instead of
+    // being mistaken for a deletion; rows the burst layer cannot pop keep their fade as well.
     val animated = if (fadeOutOnRemoval) {
         Modifier.animateItem(fadeInSpec = null)
     } else {
@@ -257,6 +259,8 @@ internal fun MessageList(
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
     downloads: MediaDownloads,
+    messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi>,
+    onMessageDeletionAnimationConsumed: (Long) -> Unit,
     openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,
@@ -286,7 +290,7 @@ internal fun MessageList(
         items.forEach { add(it.key) }
     }
     val arrivals = remember { MessageArrivals() }
-    arrivals.publish(rows)
+    arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
     // Where the rows the reader has not read start. The anchor is the row that was newest the last
     // time they had the bottom, so everything above it in the list arrived while they were reading
@@ -299,26 +303,33 @@ internal fun MessageList(
         if (anchor > 0) anchor else -1
     }
 
-    // A deleted bubble pops at the bubble's last bounds (R-MOT-7): the bubble reports where it was
-    // laid out and a key that vanishes bursts exactly once. The corner radius comes from the bubble
-    // shape itself, so the pieces tile the bubble the row drew instead of its bounding box.
+    // A confirmed deletion pops at the bubble's last bounds (R-MOT-7). Missing keys by themselves
+    // say nothing about why a row left (paging, refresh and list resets also remove keys), so only
+    // committed delete requests and a real tombstone transition may start a burst. The corner
+    // radius comes from the bubble shape, so the pieces tile the bubble rather than its row bounds.
     val bubbleCorner = with(LocalDensity.current) { BubbleCornerRadius.toPx() }
     val bursts = remember(bubbleCorner) { MessageBursts(cornerRadiusPx = bubbleCorner) }
-    LaunchedEffect(items) {
+    val deletionKeys = remember(messageDeletionAnimations) {
+        messageDeletionAnimations.mapTo(mutableSetOf()) { it.key }
+    }
+    val onDeletionAnimationConsumed by rememberUpdatedState(onMessageDeletionAnimationConsumed)
+    LaunchedEffect(items, messageDeletionAnimations) {
         bursts.update(
-            items.mapNotNull { item ->
+            rows = items.mapNotNull { item ->
                 (item as? MessageItemUi)?.let {
                     BurstRow(
                         key = it.key,
                         poppable = it.body.canPop(),
                         isMine = it.isMine,
+                        isDeleted = it.body is MessageBodyUi.Deleted,
                         // A sending bubble that goes away was cancelled, not deleted: it goes
                         // back to the composer instead of coming apart (P7).
                         sending = it.status == MessageStatusUi.Sending,
                     )
                 }
             },
-        )
+            deletionAnimations = messageDeletionAnimations,
+        ).forEach(onDeletionAnimationConsumed)
     }
 
     // Dragging the messages puts the composer's keyboard away (iOS, the platform's own gesture);
@@ -364,14 +375,26 @@ internal fun MessageList(
                             modifier = rowAnimation(
                                 isArrival = isArrival,
                                 arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,
-                                fadeOutOnRemoval = row.body is MessageBodyUi.Sticker,
+                                fadeOutOnRemoval = !row.body.canPop() ||
+                                    (row.key !in deletionKeys && row.status != MessageStatusUi.Sending),
                             ),
-                            // The bubble reports its own bounds, in root coordinates, so the burst
-                            // starts exactly where the bubble was even while the list is scrolled. A
-                            // row that cannot pop (a sticker, a tombstone) keeps the bounds it had as
-                            // a bubble, so the message it no longer shows still pops where it was.
+                            // The bubble reports its own bounds in root coordinates, so an explicit
+                            // deletion starts exactly where it was even while the list is scrolled.
+                            // A tombstone retains the last bubble bounds for its one real deletion
+                            // transition; stickers have no bubble to pop.
                             onBubbleBounds = { bounds ->
-                                if (row.body.canPop()) bursts.track(row.key, bounds)
+                                if (row.body.canPop()) {
+                                    bursts.track(
+                                        key = row.key,
+                                        rect = bounds,
+                                        row = BurstRow(
+                                            key = row.key,
+                                            poppable = true,
+                                            isMine = row.isMine,
+                                            sending = row.status == MessageStatusUi.Sending,
+                                        ),
+                                    )
+                                }
                             },
                         )
                         is GroupEventItemUi -> GroupEventRow(event = row, modifier = rowAnimation(isArrival))

@@ -15,25 +15,33 @@ internal enum class ArrivalSide { Start, End }
 /**
  * One frame of bookkeeping about rows that just arrived at the newest edge of the list: a live
  * message (sent or received) or the typing indicator popping in — as opposed to older history
- * pages loading at the tail, or the conversation first appearing on screen. Rows read
- * [isArriving] exactly once, when they first compose, and [retire] runs from the list's
- * `Modifier.onPlaced` — after measure, so the rows of the arrival frame have already read their
- * flags — so a row that merely scrolls into view later never plays an arrival animation.
+ * pages loading at the tail, or the conversation first appearing on screen. Laid-out message keys
+ * are remembered in a bounded cache, so a brief gap between an optimistic outbox row and its stored
+ * row cannot replay the entrance; the typing key is explicitly repeatable. [retire] runs from the
+ * list's `Modifier.onPlaced` — after measure, so the rows of the arrival frame have already read
+ * their flags — and a row that merely scrolls into view later never plays an arrival animation.
  *
  * Deliberately not snapshot state: this is per-frame bookkeeping, not UI state, and publishing it
  * during composition must never schedule recomposition.
  */
 internal class MessageArrivals {
     private val previousKeys = mutableSetOf<String>()
+    private val recentlyVisibleKeys = linkedSetOf<String>()
     private var previousCount = 0
     private var published: List<String> = emptyList()
+    private var repeatableKeys: Set<String> = emptySet()
     private val arriving = mutableSetOf<String>()
 
     /** Publishes this frame's arrivals from the ordered row keys (the newest edge first). */
-    fun publish(keys: List<String>) {
+    fun publish(keys: List<String>, repeatableKeys: Set<String> = emptySet()) {
         published = keys
+        this.repeatableKeys = repeatableKeys
         arriving.clear()
-        arriving.addAll(arrivingKeys(previousKeys, previousCount, keys))
+        arriving.addAll(
+            arrivingKeys(previousKeys, previousCount, keys).filter { key ->
+                key in repeatableKeys || key !in recentlyVisibleKeys
+            },
+        )
     }
 
     /** Records the published frame and retires its arrivals; call after the list is laid out. */
@@ -41,12 +49,27 @@ internal class MessageArrivals {
         previousKeys.clear()
         previousKeys.addAll(published)
         previousCount = published.size
+        // A keyed message can briefly disappear between its optimistic outbox row and stored row.
+        // Remember laid-out keys so that this handoff, or a refresh, cannot replay its entrance.
+        // The typing row is intentionally repeatable each time it appears.
+        for (index in published.lastIndex downTo 0) {
+            val key = published[index]
+            if (key in repeatableKeys) continue
+            recentlyVisibleKeys.remove(key)
+            recentlyVisibleKeys.add(key)
+        }
+        while (recentlyVisibleKeys.size > MAX_REMEMBERED_ARRIVAL_KEYS) {
+            val oldest = recentlyVisibleKeys.firstOrNull() ?: break
+            recentlyVisibleKeys.remove(oldest)
+        }
         arriving.clear()
     }
 
     /** True only during a row's arrival frame; read once per row at its first composition. */
     fun isArriving(key: String): Boolean = key in arriving
 }
+
+private const val MAX_REMEMBERED_ARRIVAL_KEYS = 512
 
 /**
  * The keys of rows that just arrived at the newest edge: **new** keys sitting before the older

@@ -447,6 +447,9 @@ internal fun ChatScreen(
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
+    val onMessageDeletionAnimationConsumed = remember(onAction) {
+        { id: Long -> onAction(ChatAction.MessageDeletionAnimationConsumed(id)) }
+    }
     val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection, uriHandler, seenByState) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
@@ -544,7 +547,9 @@ internal fun ChatScreen(
     }
 
     val directSecurity = state.security
-    val securityAttention = if (state.isEncrypted && state.peer?.isGroup != true) {
+    // Identity warnings need a resolved direct-chat contact; an absent peer during the opening
+    // load is not evidence that its pinned key belongs to someone else.
+    val securityAttention = if (state.isEncrypted && state.peer?.isGroup == false) {
         directSecurity?.attention()
     } else null
     val sendIsBlocked = (state.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
@@ -691,6 +696,8 @@ internal fun ChatScreen(
                                         callbacks = callbacks,
                                         playback = playback,
                                         downloads = downloads,
+                                        messageDeletionAnimations = state.messageDeletionAnimations,
+                                        onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
                                         openingDocumentKey = state.openingDocumentKey,
                                         peerName = peerName,
                                         // The message whose overflow sheet is open stays tinted.
