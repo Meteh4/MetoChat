@@ -348,4 +348,67 @@ class MessageArrivalsTest {
         assertFalse(arrivals.isArriving("a"))
     }
 
+
+    @Test
+    fun anEqualKeyListDoesNotReArmOrClearArrivalsBeforeRetirement() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+
+        // A field change rebuilds a new key list with the same keys; the armed arrival survives.
+        arrivals.publish(keys = rebuiltCopyOf(listOf("c", "b", "a")))
+        assertTrue(arrivals.isArriving("c"))
+        arrivals.retire()
+        assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun manyEqualRebuildsDoNotHideARealArrival() {
+        val arrivals = MessageArrivals()
+        val base = listOf("b", "a")
+        arrivals.publish(keys = base)
+        arrivals.retire()
+        repeat(10) {
+            arrivals.publish(keys = rebuiltCopyOf(base))
+            arrivals.retire()
+        }
+
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+        assertFalse(arrivals.isArriving("b"))
+    }
+
+    @Test
+    fun aRepeatablePolicyChangeWithEqualKeysIsStillPublished() {
+        val arrivals = MessageArrivals()
+        val plain = listOf("b", "a")
+        val typingFrame = listOf("typing", "b", "a")
+        arrivals.publish(keys = rebuiltCopyOf(plain))
+        arrivals.publish(keys = rebuiltCopyOf(typingFrame))
+        arrivals.retire()
+        arrivals.publish(keys = rebuiltCopyOf(plain))
+        arrivals.retire()
+        // The typing row is a new edge key again, but the default policy suppresses it because it
+        // was laid out before.
+        arrivals.publish(keys = rebuiltCopyOf(typingFrame))
+        // Equal keys, different repeatable policy: this frame must be published, not skipped.
+        // Otherwise the typing row keeps the old policy and never becomes repeatable.
+        arrivals.publish(keys = rebuiltCopyOf(typingFrame), repeatableKeys = setOf("typing"))
+        assertTrue(arrivals.isArriving("typing"))
+    }
+
+    @Test
+    fun theSameListInstanceStillSkipsPublishing() {
+        val arrivals = MessageArrivals()
+        val frame = listOf("b", "a")
+        arrivals.publish(keys = frame)
+        arrivals.retire()
+        arrivals.publish(keys = frame)
+        assertFalse(arrivals.isArriving("b"))
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertTrue(arrivals.isArriving("c"))
+    }
+
 }

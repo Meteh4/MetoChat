@@ -41,8 +41,12 @@ internal class MessageArrivals {
     fun publish(keys: List<String>, repeatableKeys: Set<String> = emptySet()) {
         // The caller keeps one row list instance until the timeline actually changes. Republishing
         // that identical frame would rescan every key and re-arm the same arrivals on each
-        // recomposition of the screen for no reason.
-        if (keys === published) return
+        // recomposition of the screen for no reason. A field change (reaction, upload %, read
+        // receipt) still rebuilds a *new* list holding exactly the same row keys: comparing them
+        // costs N string comparisons and allocates nothing, while the scan below would build a set
+        // and walk the whole loaded history for a frame in which nothing arrived (F11). The
+        // repeatable policy is part of the frame even when the keys are not.
+        if ((keys === published || keys == published) && repeatableKeys == this.repeatableKeys) return
         published = keys
         retired = null
         this.repeatableKeys = repeatableKeys
