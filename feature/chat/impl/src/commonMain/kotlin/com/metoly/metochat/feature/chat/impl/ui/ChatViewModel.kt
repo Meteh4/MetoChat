@@ -134,6 +134,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -243,6 +244,20 @@ private data class MessageRenderInputs(
     val mentionNames: Map<String, String>,
     val members: List<ConversationParticipant>,
     val tick: Int,
+)
+
+/**
+ * The cheap key of a render pass. Every field is either a reference or a small value: none of them
+ * scales with the number of loaded messages, so detecting an unchanged render costs O(1) instead
+ * of rebuilding N rows and comparing them twice (F03/F07).
+ */
+private data class RenderSnapshot(
+    val timeline: MessageTimeline,
+    val inputs: MessageRenderInputs,
+    val today: LocalDate,
+    val zone: TimeZone,
+    val failures: Map<MessageId, MessageError>,
+    val state: MessagesState,
 )
 
 /**
@@ -493,6 +508,9 @@ internal class ChatViewModel(
     /** A warm snapshot for a returning chat, or the empty state before a cold chat's first read. */
     private val initialMessages = openingCache.initialMessages(conversationId) ?: MessagesState()
 
+    /** The last render, so an unchanged pass can reuse its state (F03/F07). */
+    private var lastRender: RenderSnapshot? = null
+
     /**
      * The small inputs of the row mapper, collected once instead of being cancelled and restarted
      * by flatMapLatest on every timeline emission. Their equality is independent of the number of
@@ -554,13 +572,29 @@ internal class ChatViewModel(
             reportedDecryptionReason = reason
             _effects.trySend(ChatEffect.ShowDecryptionError(reason))
         }
+        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
+        // openWithFailures has already run above, with its effects and failure reporting. Its
+        // output depends only on the source timeline and the local trust state: a new key, a
+        // rejection or invalidate() changes opening.failures or bumps refreshTicks (inputs.tick).
+        // With neither changed, these same inputs cannot produce different rows, so reuse the last
+        // state instead of rebuilding N rows and paying two deep equality passes over them.
+        val previous = lastRender
+        if (previous != null &&
+            previous.timeline === timeline &&
+            previous.inputs == inputs &&
+            previous.failures == opening.failures &&
+            previous.today == today &&
+            previous.zone == zone
+        ) {
+            return previous.state
+        }
         val opened = MessagesState(
             isLoaded = timeline.isLoaded,
             items = buildChatItems(
                 timeline = decrypted,
                 peerLastReadAt = inputs.peerState?.second,
                 timeZone = zone,
-                today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                today = today,
                 senderNames = inputs.senderNames,
                 mentionNames = inputs.mentionNames,
                 groupMembers = inputs.members,
@@ -570,6 +604,7 @@ internal class ChatViewModel(
             searchableMessages = decrypted.messages.toImmutableList(),
         )
         openingCache.put(conversationId, opened)
+        lastRender = RenderSnapshot(timeline, inputs, today, zone, opening.failures, opened)
         return opened
     }
 
