@@ -91,11 +91,27 @@ private const val MAX_REMEMBERED_ARRIVAL_KEYS = 512
  * the conversation opening, not a message arriving — it must not animate a screen full of rows.
  */
 internal fun arrivingKeys(previousKeys: Set<String>, previousCount: Int, keys: List<String>): Set<String> {
-    if (previousCount == 0) return emptySet()
+    if (previousCount == 0 || keys.isEmpty()) return emptySet()
     // Surviving old rows end at their last key; everything past it is history arriving at the tail.
+    // Walking backwards finds that boundary after the few tail rows instead of scanning the whole
+    // list a first time. The second pass then visits only the rows that could actually arrive, so
+    // the arriving prefix plus the tail replaces two full O(N) sweeps, with no lambdas (F11).
     var lastSurvivor = -1
-    keys.forEachIndexed { index, key -> if (key in previousKeys) lastSurvivor = index }
-    return keys.filterIndexedTo(mutableSetOf()) { index, key -> index < lastSurvivor && key !in previousKeys }
+    for (index in keys.lastIndex downTo 0) {
+        if (keys[index] in previousKeys) {
+            lastSurvivor = index
+            break
+        }
+    }
+    // With no survivor beyond index 0 there is no older row to anchor the boundary: nothing here
+    // can be a new edge arrival (a full refresh or a list reset is not an arrival).
+    if (lastSurvivor <= 0) return emptySet()
+    val arrivals = mutableSetOf<String>()
+    for (index in 0 until lastSurvivor) {
+        val key = keys[index]
+        if (key !in previousKeys) arrivals.add(key)
+    }
+    return arrivals
 }
 
 /**

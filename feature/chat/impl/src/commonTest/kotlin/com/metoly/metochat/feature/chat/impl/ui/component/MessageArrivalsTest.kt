@@ -173,4 +173,42 @@ class MessageArrivalsTest {
         arrivals.publish(keys = listOf("typing", "b", "a"), repeatableKeys = repeatable)
         assertTrue(arrivals.isArriving("typing"))
     }
+
+    @Test
+    fun anEmptyFrameAfterRowsWereLoadedArrivesNothing() {
+        val arriving = arrivingKeys(previousKeys = setOf("b", "a"), previousCount = 2, keys = emptyList())
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun aFrameWithNoSurvivingRowIsARefreshNotAnArrival() {
+        val arriving = arrivingKeys(previousKeys = setOf("b", "a"), previousCount = 2, keys = listOf("z", "y", "x"))
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun aSurvivorOnlyAtTheNewestEdgeCannotAnchorAnyArrival() {
+        // The last survivor sits at index 0: every other row is older history, not a new edge.
+        val arriving = arrivingKeys(previousKeys = setOf("a"), previousCount = 1, keys = listOf("a", "0", "1"))
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun anArrivalInterleavedWithTheLastSurvivorStillArrives() {
+        // "c" is new, "b" survives, "sep" is new, "a" is the last survivor, then history.
+        val arriving = arrivingKeys(
+            previousKeys = setOf("b", "a"),
+            previousCount = 2,
+            keys = listOf("c", "b", "sep", "a", "0", "1"),
+        )
+        assertEquals(setOf("c", "sep"), arriving)
+    }
+
+    @Test
+    fun aLongHistoryTailDoesNotChangeTheArrivals() {
+        val previous = (0 until 60).map { "old-$it" }.toSet()
+        val keys = listOf("new-1", "new-2", "old-0") + (0 until 40).map { "history-$it" }
+        assertEquals(setOf("new-1", "new-2"), arrivingKeys(previous, previous.size, keys))
+    }
+
 }
