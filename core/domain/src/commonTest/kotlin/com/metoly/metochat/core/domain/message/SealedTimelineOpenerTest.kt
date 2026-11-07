@@ -288,6 +288,49 @@ class SealedTimelineOpenerTest {
         assertEquals(plain, opener.open(plain))
     }
 
+    @Test
+    fun aTimelineWithoutQuotesKeepsEveryOpenedMessageAndNeedsNoIndex() = runTest {
+        val opener = SealedTimelineOpener(
+            decryptMessage = { id -> AppResult.Success(opened("opened ${id.value}")) },
+        )
+        val rows = (1..8).map { sealedMessage("message-$it", "ciphertext-$it") }
+
+        val first = opener.open(timeline(*rows.toTypedArray()))
+        val second = opener.open(timeline(*rows.toTypedArray()))
+
+        assertEquals(
+            (1..8).map { MessageContent.Text("opened message-$it") },
+            first.messages.map { it.content },
+        )
+        assertEquals(List(8) { null }, first.messages.map { it.replyTo })
+        // A repeated emission with no quotes must produce exactly the same opened timeline.
+        assertEquals(first, second)
+    }
+
+    @Test
+    fun onlyRowsQuotedOnThisPageAreRewrittenWhenTheTimelineIsLong() = runTest {
+        val quote = ReplyPreview(MessageId("target"), UserId(PEER), MessageKind.Text)
+        val opener = SealedTimelineOpener(
+            decryptMessage = { id ->
+                AppResult.Success(opened(if (id.value == "target") "quoted plaintext" else "answer"))
+            },
+        )
+        val reply = sealedMessage("reply", "reply-ciphertext").copy(replyTo = quote)
+        val target = sealedMessage("target", "target-ciphertext")
+        val others = (1..12).map { sealedMessage("other-$it", "ciphertext-$it") }
+
+        val result = opener.open(timeline(reply, target, *others.toTypedArray()))
+
+        // The quote still resolves to the freshly opened content even though the index now holds
+        // only the ids that were actually quoted, not every row on the page.
+        assertEquals("quoted plaintext", result.messages.first().replyTo?.text)
+        assertEquals(List(12) { null }, result.messages.drop(2).map { it.replyTo })
+        assertEquals(
+            List(12) { MessageContent.Text("answer") },
+            result.messages.drop(2).map { it.content },
+        )
+    }
+
     private fun opened(text: String, replyTo: ReplyPreview? = null) =
         SealedContent.Opened.Content(MessageContent.Text(text), replyTo)
 

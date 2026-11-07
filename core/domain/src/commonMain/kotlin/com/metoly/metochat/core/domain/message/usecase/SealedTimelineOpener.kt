@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -132,7 +133,19 @@ public class SealedTimelineOpener(
         // A quote of a message on this page can show its latest *locally opened* content (for
         // example after an edit). When the quoted row is outside the page, the authenticated
         // snapshot in the reply remains available; the server never has its plaintext.
-        val byId = messages.associateBy { it.id }
+        //
+        // Only a handful of rows quote another row on the same page. Indexing every message with an
+        // N-entry map on each E2EE emission was pure cost (F07/F08): collect the quoted ids first,
+        // skip the whole rewrite pass when there are none, and index just those targets.
+        val quotedIds = HashSet<MessageId>()
+        for (message in messages) message.replyTo?.let { quotedIds += it.messageId }
+        if (quotedIds.isEmpty()) {
+            return@withLock OpenedTimeline(timeline.copy(messages = messages), failures)
+        }
+        val byId = HashMap<MessageId, Message>(quotedIds.size)
+        for (message in messages) {
+            if (message.id in quotedIds) byId[message.id] = message
+        }
         val withQuotes = messages.map { message ->
             val reply = message.replyTo ?: return@map message
             if (reply.kind == MessageKind.Deleted || message.content is MessageContent.Encrypted) return@map message
