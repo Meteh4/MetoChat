@@ -48,6 +48,36 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
+/**
+ * One device-only search result per loaded-timeline snapshot and query (F11).
+ *
+ * `state` combines three flows: the search box, the observed timeline and the conversation
+ * preview. A preview update, a load-status transition or an unrelated search flag change wakes
+ * that combine even though neither the decrypted messages nor the query changed. Recomputing the
+ * local search there would filter and sort every loaded message again on each of those frames.
+ *
+ * The `input` is compared by identity: [ChatSearchViewModel] builds a fresh `SearchTimeline` for
+ * every `observeMessages` emission, so a new timeline always recomputes, while unrelated
+ * emissions reuse the very same [ImmutableList] result and keep strong skipping intact.
+ */
+internal class SearchResultsCache<I : Any, T>(
+    private val compute: (I, String) -> ImmutableList<T>,
+) {
+    private var input: I? = null
+    private var query: String? = null
+    private var results: ImmutableList<T> = persistentListOf()
+
+    /** The cached result for this exact snapshot and query, computing it only on a real change. */
+    fun of(input: I, query: String): ImmutableList<T> {
+        if (input === this.input && query == this.query) return results
+        val next = compute(input, query)
+        this.input = input
+        this.query = query
+        results = next
+        return next
+    }
+}
+
 /** Route-scoped search. It never starts chat presence, composer, media or typing observers. */
 internal class ChatSearchViewModel(
     private val conversationId: ConversationId,
@@ -63,6 +93,11 @@ internal class ChatSearchViewModel(
 ) : ViewModel() {
     private val search = MutableStateFlow(SearchState())
     private var searchJob: Job? = null
+    // A fresh SearchTimeline means a new decrypted emission; anything else can reuse the
+    // last device-only matches instead of filtering and sorting the whole page again.
+    private val localResults = SearchResultsCache<SearchTimeline, Message> { timeline, query ->
+        LocalMessageSearch.search(timeline.searchableMessages, query).toImmutableList()
+    }
     private val opener = openingCache.timelineOpener(conversationId, decryptMessage)
     private val messages = observeMessages(conversationId).map { result ->
         when (result) {
@@ -87,7 +122,7 @@ internal class ChatSearchViewModel(
         val current = if (search.isLocal && search.isLoaded && messages.failure != null) {
             search.copy(status = LoadMoreStatus.Failed, failure = messages.failure)
         } else if (search.isLocal && search.isLoaded && search.status == LoadMoreStatus.Idle) {
-            search.copy(results = LocalMessageSearch.search(messages.searchableMessages, search.query).toImmutableList())
+            search.copy(results = localResults.of(messages, search.query))
         } else search
         searchUi(current, preview, messages.viewerId, messages.canLoadOlder)
     }.flowOn(mappingDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatSearchUi())
