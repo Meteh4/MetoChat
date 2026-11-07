@@ -207,27 +207,37 @@ private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
 private const val HIGHLIGHT_MILLIS = 700L
 
 /**
- * Row lookups for the current timeline. One O(N) pass when the list changes buys O(1) selection,
- * quote/search jump, unread-anchor and seen-by lookups; a screen recomposition caused by typing,
- * presence or the composer no longer rescans the whole history (R-PERF-8).
+ * Row lookups for the current timeline: O(1) selection, quote/search jump, unread-anchor and
+ * seen-by lookups once an index has been asked for (R-PERF-8). Creating one is O(1) too — the two
+ * maps are built only when a lookup actually needs them. A reaction, read cursor, upload percentage,
+ * typing or presence tick rewrites `state.items` on almost every frame, while a quote jump, a
+ * selection or the seen-by sheet is a rare user action: eagerly building two N-entry HashMaps for
+ * lookups nobody made was O(N) main-thread work on each of those frames (F09/F10).
+ *
+ * Both lookups happen on the UI thread (composition, click handlers and `LaunchedEffect`), so the
+ * caches need no synchronization; a new index is remembered whenever the item list changes.
  */
-private class ChatItemIndex(
-    val byKey: Map<String, Int>,
-    val byMessageId: Map<String, Int>,
-) {
-    companion object {
-        fun of(items: List<ChatItemUi>): ChatItemIndex {
-            val byKey = HashMap<String, Int>(items.size)
-            val byMessageId = HashMap<String, Int>()
-            items.forEachIndexed { index, item ->
-                byKey[item.key] = index
-                if (item is MessageItemUi) {
-                    val messageId = item.messageId
-                    if (messageId != null && messageId !in byMessageId) byMessageId[messageId] = index
-                }
+internal class ChatItemIndex(private val items: List<ChatItemUi>) {
+    private var byKeyCache: Map<String, Int>? = null
+    private var byMessageIdCache: Map<String, Int>? = null
+
+    fun indexOfKey(key: String): Int? = byKey()[key]
+
+    fun indexOfMessageId(messageId: String): Int? = byMessageId()[messageId]
+
+    private fun byKey(): Map<String, Int> = byKeyCache ?: HashMap<String, Int>(items.size).also { map ->
+        items.forEachIndexed { index, item -> map[item.key] = index }
+        byKeyCache = map
+    }
+
+    private fun byMessageId(): Map<String, Int> = byMessageIdCache ?: HashMap<String, Int>().also { map ->
+        items.forEachIndexed { index, item ->
+            if (item is MessageItemUi) {
+                val messageId = item.messageId
+                if (messageId != null && messageId !in map) map[messageId] = index
             }
-            return ChatItemIndex(byKey, byMessageId)
         }
+        byMessageIdCache = map
     }
 }
 
@@ -429,7 +439,7 @@ internal fun ChatScreen(
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val currentVotingPollIds by rememberUpdatedState(state.votingPollIds)
-    val itemIndex = remember(state.items) { ChatItemIndex.of(state.items) }
+    val itemIndex = remember(state.items) { ChatItemIndex(state.items) }
     val currentItemIndex by rememberUpdatedState(itemIndex)
     val peerName = state.peer?.title.orEmpty()
     val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -455,7 +465,7 @@ internal fun ChatScreen(
     val selectedMessages = remember(state.items, selectedMessageKeys, itemIndex) {
         // Sorted by list index so copying a multi-selection keeps the conversation's order.
         selectedMessageKeys
-            .mapNotNull { key -> itemIndex.byKey[key] }
+            .mapNotNull { key -> itemIndex.indexOfKey(key) }
             .sorted()
             .mapNotNull { index -> state.items[index] as? MessageItemUi }
     }
@@ -475,7 +485,7 @@ internal fun ChatScreen(
         state.loadOlderStatus,
     ) {
         val messageId = state.pendingJumpMessageId ?: return@LaunchedEffect
-        val index = currentItemIndex.byMessageId[messageId] ?: -1
+        val index = currentItemIndex.indexOfMessageId(messageId) ?: -1
         when {
             index >= 0 -> {
                 listState.animateScrollToItem(index)
@@ -522,7 +532,7 @@ internal fun ChatScreen(
                 composerFocus.requestFocusSafely()
             },
             onOpenQuote = { messageId ->
-                val index = currentItemIndex.byMessageId[messageId] ?: -1
+                val index = currentItemIndex.indexOfMessageId(messageId) ?: -1
                 scope.launch {
                     if (index < 0) {
                         toastState.show(getString(Res.string.chat_reply_original_not_loaded))
@@ -987,7 +997,7 @@ internal fun ChatScreen(
     // Looked up from the list so the sheet follows the message; it closes if the message is gone.
     val seenByKey = seenByState.value
     val seenByReceipt = seenByKey?.let { key ->
-        itemIndex.byKey[key]?.let { index -> (state.items[index] as? MessageItemUi)?.groupReceipt }
+        itemIndex.indexOfKey(key)?.let { index -> (state.items[index] as? MessageItemUi)?.groupReceipt }
     }
     seenByReceipt?.let { receipt ->
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
