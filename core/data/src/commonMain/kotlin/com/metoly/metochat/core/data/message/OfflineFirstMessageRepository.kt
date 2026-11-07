@@ -1318,10 +1318,10 @@ internal class OfflineFirstMessageRepository(
      */
     private suspend fun prepare(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
         val folder = "${store.conversationId.value}/${store.userId}/${clientId.value}"
-        var reported = -1
+        var reported = -SEND_PROGRESS_STEP_PERCENT
         val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value)) { progress ->
             val percent = (progress * PERCENT).toInt().coerceIn(0, PERCENT)
-            if (percent != reported) {
+            if (percent != reported && (percent == PERCENT || percent - reported >= SEND_PROGRESS_STEP_PERCENT)) {
                 reported = percent
                 store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Preparing(percent / PERCENT.toFloat())) }
             }
@@ -1364,12 +1364,13 @@ internal class OfflineFirstMessageRepository(
         }
         val total = plan.uploads.sumOf(uploadSize).coerceAtLeast(1L)
         var done = plan.uploads.filter { it.remotePath in uploaded }.sumOf(uploadSize)
-        var reported = -1
+        var reported = -SEND_PROGRESS_STEP_PERCENT
         fun report(bytes: Long) {
             val percent = (bytes * PERCENT / total).toInt().coerceIn(0, PERCENT)
-            if (percent == reported) return
-            reported = percent
-            store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Uploading(percent / PERCENT.toFloat())) }
+            if (percent != reported && (percent == PERCENT || percent - reported >= SEND_PROGRESS_STEP_PERCENT)) {
+                reported = percent
+                store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Uploading(percent / PERCENT.toFloat())) }
+            }
         }
 
         report(done)
@@ -1872,6 +1873,14 @@ internal class OfflineFirstMessageRepository(
         /** One normal attempt plus one after re-uploading files the server reported missing. */
         private const val MAX_COMMIT_ATTEMPTS = 2
         private const val PERCENT = 100
+
+        /**
+         * Persisted send progress is not a bubble-local ring: every update travels through the
+         * whole timeline pipeline (reopen, decrypt, row mapping, UI state). A 1% step rebuilds
+         * every loaded row about 100 times per file (F10). Coalesce to coarse steps instead;
+         * the first and the last frame always land, so the ring never stalls below 100%.
+         */
+        private const val SEND_PROGRESS_STEP_PERCENT = 5
 
         /** A burst of realtime signals re-opens the polls once, after the burst settles. */
         private const val REALTIME_REOPEN_DEBOUNCE_MILLIS = 200L
