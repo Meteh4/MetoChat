@@ -47,11 +47,11 @@ internal class MessageArrivals {
         retired = null
         this.repeatableKeys = repeatableKeys
         arriving.clear()
-        arriving.addAll(
-            arrivingKeys(previousKeys, previousCount, keys).filter { key ->
-                key in repeatableKeys || key !in recentlyVisibleKeys
-            },
-        )
+        // arrivingKeys already returns an insertion-ordered set; adding the eligible keys straight
+        // into `arriving` avoids a second throw-away ArrayList on every new frame (F11).
+        for (key in arrivingKeys(previousKeys, previousCount, keys)) {
+            if (key in repeatableKeys || key !in recentlyVisibleKeys) arriving.add(key)
+        }
     }
 
     /** Records the published frame and retires its arrivals; call after the list is laid out. */
@@ -144,7 +144,14 @@ internal fun arrivingKeys(previousKeys: Set<String>, previousCount: Int, keys: L
  */
 internal fun unseenMessageCount(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int {
     if (!isScrolledUp || anchorKey == null) return 0
-    val anchor = items.indexOfFirst { it.key == anchorKey }
-    if (anchor <= 0) return 0
-    return items.subList(0, anchor).count { it is MessageItemUi }
+    // One walk, no indexOfFirst/subList lambdas and no subList view. The anchor usually sits only
+    // a handful of rows from the newest edge, so this stops long before the loaded history ends;
+    // a missing anchor still returns 0 instead of reporting the whole list (F09/F10).
+    var unseen = 0
+    for (index in items.indices) {
+        val item = items[index]
+        if (item.key == anchorKey) return if (index > 0) unseen else 0
+        if (item is MessageItemUi) unseen++
+    }
+    return 0
 }

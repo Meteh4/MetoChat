@@ -2,7 +2,9 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.Test
@@ -297,6 +299,53 @@ class MessageArrivalsTest {
         arrivals.publish(keys = rebuiltCopyOf(listOf("c", "b", "a")))
         arrivals.retire()
         assertFalse(arrivals.isArriving("c"))
+    }
+
+
+    private fun separator(key: String): ChatItemUi = DaySeparatorUi(key = key, label = DateLabel.Today)
+
+    @Test
+    fun nonMessageRowsAboveTheAnchorDoNotCount() {
+        val items: List<ChatItemUi> = listOf(
+            separator("day-2"),
+            message("c"),
+            separator("day-1"),
+            message("b", isMine = true),
+            message("a"),
+            separator("day-0"),
+        )
+        assertEquals(2, unseenMessageCount(items, isScrolledUp = true, anchorKey = "a"))
+    }
+
+    @Test
+    fun theCountStopsAtTheAnchorEvenWithALongHistoryBelowIt() {
+        val items: List<ChatItemUi> = listOf(message("n1"), message("n2"), message("anchor")) +
+            (0 until 200).map { message("old-$it") }
+        assertEquals(2, unseenMessageCount(items, isScrolledUp = true, anchorKey = "anchor"))
+    }
+
+    @Test
+    fun aMissingAnchorInALongTimelineIsStillZero() {
+        val items: List<ChatItemUi> = (0 until 200).map { message("m-$it") }
+        assertEquals(0, unseenMessageCount(items, isScrolledUp = true, anchorKey = "gone"))
+    }
+
+    @Test
+    fun aRepeatedAnchorKeyUsesTheFirstOccurrence() {
+        val items: List<ChatItemUi> = listOf(message("x"), message("a"), message("y"), message("a"))
+        assertEquals(1, unseenMessageCount(items, isScrolledUp = true, anchorKey = "a"))
+    }
+
+    @Test
+    fun publishKeepsEveryEligibleArrivalWithoutAnIntermediateList() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("e", "d", "c", "b", "a"))
+
+        for (key in listOf("c", "d", "e")) assertTrue(arrivals.isArriving(key))
+        assertFalse(arrivals.isArriving("b"))
+        assertFalse(arrivals.isArriving("a"))
     }
 
 }
