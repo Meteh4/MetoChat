@@ -173,6 +173,9 @@ private val MediaInset = MetoSpacing.xxs
  * @param isSelectionMode whether taps select messages instead of activating their content.
  * @param onBubbleBounds where the bubble itself was laid out, in root coordinates — the burst that
  *   pops a deleted bubble starts from the bubble, not from the full-width row it sits in.
+ * @param shouldTrackBubbleBounds whether the burst layer needs those bounds right now. A scroll
+ *   re-places every visible bubble on every frame; unless a deletion is pending, that frame does
+ *   not need a root-coordinate walk or a bounds write (R-PERF-5/R-PERF-8).
  */
 @Composable
 internal fun MessageBubble(
@@ -189,6 +192,7 @@ internal fun MessageBubble(
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
     onBubbleBounds: (IntRect) -> Unit = {},
+    shouldTrackBubbleBounds: () -> Boolean = { false },
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -328,6 +332,14 @@ internal fun MessageBubble(
                         // the sender name and the delivery note, so a burst from those bounds would
                         // paint a rectangle around the message instead of the message.
                         .onGloballyPositioned { coordinates ->
+                            // This callback runs for every placed bubble on every frame of a
+                            // scroll. Reading listState here is a layout-phase read, not a
+                            // composition read: it cannot schedule a recomposition. Bounds are
+                            // still reported while a deletion burst is pending, and once the
+                            // scroll settles the next placement refreshes them.
+                            if (listState.isScrollInProgress && !shouldTrackBubbleBounds()) {
+                                return@onGloballyPositioned
+                            }
                             val bounds = coordinates.boundsInRoot()
                             onBubbleBounds(
                                 IntRect(

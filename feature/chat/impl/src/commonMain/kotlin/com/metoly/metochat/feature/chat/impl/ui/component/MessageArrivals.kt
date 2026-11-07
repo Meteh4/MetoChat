@@ -34,6 +34,10 @@ internal class MessageArrivals {
 
     /** Publishes this frame's arrivals from the ordered row keys (the newest edge first). */
     fun publish(keys: List<String>, repeatableKeys: Set<String> = emptySet()) {
+        // The caller keeps one row list instance until the timeline actually changes. Republishing
+        // that identical frame would rescan every key and re-arm the same arrivals on each
+        // recomposition of the screen for no reason.
+        if (keys === published) return
         published = keys
         this.repeatableKeys = repeatableKeys
         arriving.clear()

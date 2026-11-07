@@ -69,6 +69,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -264,7 +265,9 @@ internal fun MessageList(
     openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,
-    selectedMessageKeys: Set<String>,
+    // ImmutableSet: strong skipping compares unstable parameters by identity, so a plain Set
+    // rebuilt on every timeline change used to force the whole list to recompose (R-PERF-3).
+    selectedMessageKeys: ImmutableSet<String>,
     jumpedKey: String? = null,
     unreadAnchorKey: String? = null,
     showUnreadDivider: Boolean = false,
@@ -285,9 +288,13 @@ internal fun MessageList(
     // Rows that arrived at the newest edge this frame (a live message or the typing indicator);
     // history pages append at the tail and stay silent. Rows consume the set when they first
     // compose, and the list retires it once laid out so scrolling never replays an arrival.
-    val rows = buildList {
-        if (isPeerTyping) add(KEY_TYPING)
-        items.forEach { add(it.key) }
+    // Rebuilt only when the timeline or the typing row changes. The same instance is then passed
+    // to publish on every recomposition, which skips the O(N) arrival scan (see MessageArrivals).
+    val rows = remember(items, isPeerTyping) {
+        buildList {
+            if (isPeerTyping) add(KEY_TYPING)
+            items.forEach { add(it.key) }
+        }
     }
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
@@ -295,11 +302,14 @@ internal fun MessageList(
     // Where the rows the reader has not read start. The anchor is the row that was newest the last
     // time they had the bottom, so everything above it in the list arrived while they were reading
     // further up — the same rows the jump-to-latest button counts.
-    val unreadIndex = remember(items, unreadAnchorKey) {
+    // One index build per timeline change, then O(1) anchor lookups instead of a full
+    // indexOfFirst scan on every recomposition of the list.
+    val indexByKey = remember(items) { items.mapIndexed { index, row -> row.key to index }.toMap() }
+    val unreadIndex = remember(indexByKey, unreadAnchorKey) {
         // Only where there is something to point at: an anchor that is still the newest row has no
         // new messages above it, and an extra row at the bottom of the list would put the newest
         // message out of reach of the jump button.
-        val anchor = if (unreadAnchorKey == null) -1 else items.indexOfFirst { it.key == unreadAnchorKey }
+        val anchor = unreadAnchorKey?.let { indexByKey[it] } ?: -1
         if (anchor > 0) anchor else -1
     }
 
@@ -309,6 +319,10 @@ internal fun MessageList(
     // radius comes from the bubble shape, so the pieces tile the bubble rather than its row bounds.
     val bubbleCorner = with(LocalDensity.current) { BubbleCornerRadius.toPx() }
     val bursts = remember(bubbleCorner) { MessageBursts(cornerRadiusPx = bubbleCorner) }
+    // A stable provider read from the bubble's layout callback: while nothing is being deleted,
+    // every visible bubble can skip its root-coordinate walk on each frame of a scroll.
+    val currentDeletionAnimations by rememberUpdatedState(messageDeletionAnimations)
+    val shouldTrackBubbleBounds = remember { { currentDeletionAnimations.isNotEmpty() } }
     val deletionKeys = remember(messageDeletionAnimations) {
         messageDeletionAnimations.mapTo(mutableSetOf()) { it.key }
     }
@@ -396,6 +410,7 @@ internal fun MessageList(
                                     )
                                 }
                             },
+                            shouldTrackBubbleBounds = shouldTrackBubbleBounds,
                         )
                         is GroupEventItemUi -> GroupEventRow(event = row, modifier = rowAnimation(isArrival))
                         is DaySeparatorUi -> DaySeparator(separator = row, modifier = rowAnimation(isArrival))

@@ -127,6 +127,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloat
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -185,6 +186,9 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
@@ -201,6 +205,31 @@ private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
 /** How long a message stays tinted after jumping to it from a quote. */
 // Long enough for the jump's two tint pulses (P8), not long enough to sit on the message.
 private const val HIGHLIGHT_MILLIS = 700L
+
+/**
+ * Row lookups for the current timeline. One O(N) pass when the list changes buys O(1) selection,
+ * quote/search jump, unread-anchor and seen-by lookups; a screen recomposition caused by typing,
+ * presence or the composer no longer rescans the whole history (R-PERF-8).
+ */
+private class ChatItemIndex(
+    val byKey: Map<String, Int>,
+    val byMessageId: Map<String, Int>,
+) {
+    companion object {
+        fun of(items: List<ChatItemUi>): ChatItemIndex {
+            val byKey = HashMap<String, Int>(items.size)
+            val byMessageId = HashMap<String, Int>()
+            items.forEachIndexed { index, item ->
+                byKey[item.key] = index
+                if (item is MessageItemUi) {
+                    val messageId = item.messageId
+                    if (messageId != null && messageId !in byMessageId) byMessageId[messageId] = index
+                }
+            }
+            return ChatItemIndex(byKey, byMessageId)
+        }
+    }
+}
 
 /** Where the chat screen leads. */
 @Immutable
@@ -386,6 +415,8 @@ internal fun ChatScreen(
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val currentVotingPollIds by rememberUpdatedState(state.votingPollIds)
+    val itemIndex = remember(state.items) { ChatItemIndex.of(state.items) }
+    val currentItemIndex by rememberUpdatedState(itemIndex)
     val peerName = state.peer?.title.orEmpty()
     val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
     val onToggleMessageSelection = remember {
@@ -395,16 +426,23 @@ internal fun ChatScreen(
         }
     }
     val availableMessageKeys = remember(state.items) {
-        state.items.filterIsInstance<MessageItemUi>().mapTo(mutableSetOf()) { it.key }.toSet()
+        state.items.filterIsInstance<MessageItemUi>().map { it.key }.toImmutableSet()
     }
     LaunchedEffect(availableMessageKeys) {
         selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
     }
-    val selectedMessageKeys = remember(selectedMessageKeysState.value, availableMessageKeys) {
-        selectedMessageKeysState.value.intersect(availableMessageKeys)
+    // A stable empty ImmutableSet keeps MessageList skippable: an unrelated state change (typing,
+    // presence, offline banner) must not hand the list a brand-new Set instance (R-PERF-3).
+    val selectedMessageKeys: ImmutableSet<String> = remember(selectedMessageKeysState.value, availableMessageKeys) {
+        val selected = selectedMessageKeysState.value.intersect(availableMessageKeys)
+        if (selected.isEmpty()) persistentSetOf<String>() else selected.toImmutableSet()
     }
-    val selectedMessages = remember(state.items, selectedMessageKeys) {
-        state.items.filterIsInstance<MessageItemUi>().filter { it.key in selectedMessageKeys }
+    val selectedMessages = remember(state.items, selectedMessageKeys, itemIndex) {
+        // Sorted by list index so copying a multi-selection keeps the conversation's order.
+        selectedMessageKeys
+            .mapNotNull { key -> itemIndex.byKey[key] }
+            .sorted()
+            .mapNotNull { index -> state.items[index] as? MessageItemUi }
     }
     val isSelectionMode = selectedMessageKeys.isNotEmpty()
     var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
@@ -422,7 +460,7 @@ internal fun ChatScreen(
         state.loadOlderStatus,
     ) {
         val messageId = state.pendingJumpMessageId ?: return@LaunchedEffect
-        val index = currentItems.indexOfFirst { (it as? MessageItemUi)?.messageId == messageId }
+        val index = currentItemIndex.byMessageId[messageId] ?: -1
         when {
             index >= 0 -> {
                 listState.animateScrollToItem(index)
@@ -469,7 +507,7 @@ internal fun ChatScreen(
                 composerFocus.requestFocusSafely()
             },
             onOpenQuote = { messageId ->
-                val index = currentItems.indexOfFirst { (it as? MessageItemUi)?.messageId == messageId }
+                val index = currentItemIndex.byMessageId[messageId] ?: -1
                 scope.launch {
                     if (index < 0) {
                         toastState.show(getString(Res.string.chat_reply_original_not_loaded))
@@ -771,7 +809,11 @@ internal fun ChatScreen(
                                 if (!state.isUnavailable && !state.isLoading) {
                                     // A handful of rows, counted on recomposition rather than
                                     // stored: the list is the only source of truth for what is new.
-                                    val unseenCount = unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
+                                    // Recomputed only when its inputs change, not on every screen
+                                    // recomposition (a typing tick must not rescan the timeline).
+                                    val unseenCount = remember(state.items, isScrolledUp, seenNewestKey) {
+                                        unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
+                                    }
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
                                         canHideKeyboard = softwareKeyboardCanDismiss,
@@ -930,7 +972,7 @@ internal fun ChatScreen(
     // Looked up from the list so the sheet follows the message; it closes if the message is gone.
     val seenByKey = seenByState.value
     val seenByReceipt = seenByKey?.let { key ->
-        currentItems.firstNotNullOfOrNull { item -> (item as? MessageItemUi)?.takeIf { it.key == key }?.groupReceipt }
+        itemIndex.byKey[key]?.let { index -> (state.items[index] as? MessageItemUi)?.groupReceipt }
     }
     seenByReceipt?.let { receipt ->
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
