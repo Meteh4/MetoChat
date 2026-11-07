@@ -178,6 +178,51 @@ internal fun itemsHaveSameBurstFacts(items: List<ChatItemUi>, rows: List<BurstRo
     return index == rows.size
 }
 
+/**
+ * The ordered row keys the arrival bookkeeping reads, kept as one instance while the keys stay the
+ * same (F11). A reaction, read receipt, edit or upload tick rebuilds every [ChatItemUi], so
+ * `remember(items, isPeerTyping)` paid an O(N) deep data-class equality pass and then allocated a
+ * fresh N-entry `ArrayList` on each of those frames. Comparing only the keys is cheaper, allocates
+ * nothing, and lets `MessageArrivals.publish` take its identity fast path instead of comparing all
+ * N strings again. The typing row is part of the frame, so appearing/disappearing still rebuilds.
+ */
+internal class RowKeys {
+    private var items: List<ChatItemUi>? = null
+    private var typing = false
+    private var keys: List<String> = emptyList()
+
+    /** The same list instance while neither the key sequence nor the typing row changed. */
+    fun of(items: List<ChatItemUi>, isPeerTyping: Boolean): List<String> {
+        if (items === this.items && isPeerTyping == typing) return keys
+        if (isPeerTyping == typing && itemsHaveSameRowKeys(items, keys, isPeerTyping)) {
+            this.items = items
+            return keys
+        }
+        val next = ArrayList<String>(items.size + 1)
+        if (isPeerTyping) next.add(KEY_TYPING)
+        items.forEach { next.add(it.key) }
+        this.items = items
+        typing = isPeerTyping
+        keys = next
+        return next
+    }
+}
+
+/** Whether [items] still describes exactly [keys], without allocating a collection. */
+internal fun itemsHaveSameRowKeys(
+    items: List<ChatItemUi>,
+    keys: List<String>,
+    isPeerTyping: Boolean,
+): Boolean {
+    val offset = if (isPeerTyping) 1 else 0
+    if (keys.size != items.size + offset) return false
+    if (isPeerTyping && keys[0] != KEY_TYPING) return false
+    for (index in items.indices) {
+        if (items[index].key != keys[index + offset]) return false
+    }
+    return true
+}
+
 /** Only message rows can pop; separators and group events never had a bubble. */
 internal fun burstRowsOf(items: List<ChatItemUi>): List<BurstRow> =
     items.mapNotNull { item ->
@@ -368,14 +413,10 @@ internal fun MessageList(
     // Rows that arrived at the newest edge this frame (a live message or the typing indicator);
     // history pages append at the tail and stay silent. Rows consume the set when they first
     // compose, and the list retires it once laid out so scrolling never replays an arrival.
-    // Rebuilt only when the timeline or the typing row changes. The same instance is then passed
-    // to publish on every recomposition, which skips the O(N) arrival scan (see MessageArrivals).
-    val rows = remember(items, isPeerTyping) {
-        buildList {
-            if (isPeerTyping) add(KEY_TYPING)
-            items.forEach { add(it.key) }
-        }
-    }
+    // One instance survives every frame whose keys are unchanged, so publish's identity guard skips
+    // the O(N) arrival scan (see MessageArrivals) without a deep equality pass over the rows.
+    val rowKeys = remember { RowKeys() }
+    val rows = rowKeys.of(items, isPeerTyping)
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
