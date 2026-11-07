@@ -152,6 +152,21 @@ private val BubbleShape = RoundedCornerShape(BubbleCornerRadius)
 private val MediaInset = MetoSpacing.xxs
 
 /**
+ * Whether a placement needs the root-coordinate walk (F08).
+ *
+ * `MessageList` only uses the reported bounds for a bubble the deletion layer can pop; a sticker
+ * and a tombstone have none, yet their placements still paid for `boundsInRoot()` and an `IntRect`
+ * on every frame. The scroll gate from task 1 stays exactly as it was: while the list is moving
+ * and no deletion is pending, even a poppable bubble skips the walk. `deletionPending` stays a
+ * provider so the pending-deletion read is still short-circuited when it is not needed.
+ */
+internal fun shouldMeasureBubbleBounds(
+    canPop: Boolean,
+    isScrolling: Boolean,
+    deletionPending: () -> Boolean,
+): Boolean = canPop && (!isScrolling || deletionPending())
+
+/**
  * A chat bubble: own messages on the end side in the primary container, the peer's on the start side.
  * The body depends on the message kind; time and delivery state sit at the bottom, a quoted
  * message on top and reactions underneath.
@@ -175,7 +190,8 @@ private val MediaInset = MetoSpacing.xxs
  *   pops a deleted bubble starts from the bubble, not from the full-width row it sits in.
  * @param shouldTrackBubbleBounds whether the burst layer needs those bounds right now. A scroll
  *   re-places every visible bubble on every frame; unless a deletion is pending, that frame does
- *   not need a root-coordinate walk or a bounds write (R-PERF-5/R-PERF-8).
+ *   not need a root-coordinate walk or a bounds write. A sticker or a tombstone never needs one
+ *   (R-PERF-5/R-PERF-8, F08).
  */
 @Composable
 internal fun MessageBubble(
@@ -356,8 +372,14 @@ internal fun MessageBubble(
                             // scroll. Reading listState here is a layout-phase read, not a
                             // composition read: it cannot schedule a recomposition. Bounds are
                             // still reported while a deletion burst is pending, and once the
-                            // scroll settles the next placement refreshes them.
-                            if (listState.isScrollInProgress && !shouldTrackBubbleBounds()) {
+                            // scroll settles the next placement refreshes them. Rows with no
+                            // bubble to pop skip the walk: MessageList's callback ignored them.
+                            if (!shouldMeasureBubbleBounds(
+                                    canPop = message.body.canPop(),
+                                    isScrolling = listState.isScrollInProgress,
+                                    deletionPending = shouldTrackBubbleBounds,
+                                )
+                            ) {
                                 return@onGloballyPositioned
                             }
                             val bounds = coordinates.boundsInRoot()

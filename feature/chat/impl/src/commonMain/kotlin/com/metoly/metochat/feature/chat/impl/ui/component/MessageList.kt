@@ -131,7 +131,7 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
  * Whether deleting this row pops its bubble (R-MOT-7). A sticker has no bubble to break, and a row
  * that already holds a tombstone has nothing left to burst — it is a bubble that has already gone.
  */
-private fun MessageBodyUi.canPop(): Boolean =
+internal fun MessageBodyUi.canPop(): Boolean =
     this !is MessageBodyUi.Sticker && this !is MessageBodyUi.Deleted
 
 /**
