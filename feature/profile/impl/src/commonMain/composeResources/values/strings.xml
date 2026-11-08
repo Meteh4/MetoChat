@@ -324,13 +324,13 @@
     <string name="retention_row_title">Message and file retention</string>
     <string name="retention_row_subtitle">How the app cleans up deleted messages and unused files</string>
     <string name="retention_title">Message and file retention</string>
-    <string name="retention_subtitle">Cleanup runs automatically for everyone. These timings are managed by the service, not by this account.</string>
+    <string name="retention_subtitle">Deleted-message cleanup is managed by the service. Unused-file cleanup is paused until the safer storage lifecycle is verified.</string>
     <string name="retention_tombstones_label">Deleted messages</string>
     <string name="retention_tombstones_description">Deletion markers are kept temporarily so other devices can sync the change before they are cleaned up.</string>
     <string name="retention_hidden_label">Messages hidden from view</string>
     <string name="retention_hidden_description">Delete for me hides a message from your view, not from anyone else\'s. It stays hidden while the message exists; its marker is removed when the message or your account is deleted.</string>
     <string name="retention_storage_label">Unused attachments</string>
-    <string name="retention_storage_description">Unreferenced chat media is periodically cleaned up on the server.</string>
+    <string name="retention_storage_description">Unused attachment cleanup is paused while the safer reference-checked storage lifecycle is being introduced.</string>
 
     <!-- Blocked accounts management sheet (ADR 0029 §3, second amendment). -->
     <string name="profile_blocked_row_title">Blocked accounts</string>

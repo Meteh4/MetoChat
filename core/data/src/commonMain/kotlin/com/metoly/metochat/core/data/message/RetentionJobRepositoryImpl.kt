@@ -29,10 +29,14 @@ private val log = Logger.withTag("RetentionJob")
 /**
  * Server-side message / tombstone retention job repository.
  *
- * Calls the `public.retention_run()` RPC (scheduled by `pg_cron` daily at 03:00 UTC, or invoked
- * on demand) which hard-deletes tombstone rows older than the configured TTL, hard-deletes
- * `message_hidden` markers older than their TTL, and sweeps Storage orphan objects in the
- * `chat-media` bucket.
+ * Calls the owner-only `public.retention_run()` RPC. The P00 containment migration
+ * (`20270118120300_retention_storage_safety_guard.sql`) preserves tombstone TTL cleanup, keeps
+ * per-user hidden markers for the lifetime of their messages, and disables the legacy Storage
+ * orphan sweep. P06 must replace the sweep with a registry-backed Storage API lifecycle before
+ * physical cleanup resumes.
+ *
+ * Normal account UI must not call this RPC: `RunRetentionJobUseCase` is fail-closed while
+ * containment is active, and the backend revokes execution from API roles.
  */
 public class RetentionJobRepositoryImpl(
     private val supabase: SupabaseClient,

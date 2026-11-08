@@ -1,0 +1,61 @@
+# ADR 0074: Owner-only manual delivery and no CI/CD
+
+- **Status:** Proposed; formal owner approval tracked by roadmap P00-060
+- **Date:** 2026-11-08
+- **Owners:** project-owner, security-architect, qa-lead, release-owner
+- **Related:** `MetoChat_E2EE_Remediation_Roadmap.md`, `PROJECT_RULES.md` §§14/16/18
+
+## Problem
+
+Older repository process text prescribed GitHub Actions, automated coverage gates, CI-based version increments, and dependency-bot pull requests. The project owner explicitly directed that MetoChat will not add CI/CD and that all testing will be performed manually by the owner on their own devices and development tools.
+
+The delivery model must remain professional without pretending that a nonexistent pipeline provides assurance.
+
+## Alternatives
+
+1. **Keep the old CI/CD prescription.** Rejected because it contradicts the owner's explicit decision and would create false merge/release gates.
+2. **Add a minimal local automation pipeline.** Rejected for this roadmap because the owner asked for manual testing and no CI/CD; hidden automation would violate the delivery contract.
+3. **Owner-only manual validation with atomic evidence.** Selected. Implementation tasks and owner acceptance are separate checkboxes, and release decisions require recorded manual results.
+
+## Decision
+
+- Do not add CI/CD workflows, hosted runners, continuous deployment, automated test/coverage gates, fuzz harnesses, or agent-run validation as required delivery work.
+- The project owner performs builds, installation, functional checks, security-negative checks, backend checks, regression checks, and release checks manually.
+- Existing test files/tools are not deleted merely because they are outside the required process. Their presence is not evidence that they ran or passed.
+- A commit, push, source inspection, or existing test file is not a passed manual check and does not deploy a Supabase migration or Edge Function.
+- Backend deployment, production containment, cohort enablement, and general availability are separate owner actions.
+- Static-analysis/style rules remain code standards. Any local tool invocation is owner-directed and must not be described as a CI gate.
+
+## Security consequences
+
+Manual validation can provide declared-scope evidence, but it is not an independent audit. The owner must record:
+
+- exact commit/build and signing/provisioning context;
+- platform, OS, and device alias;
+- Supabase environment and deployed function/migration identity;
+- procedure ID, expected result, actual result, and pass/fail/blocked state;
+- redacted evidence reference where useful.
+
+Unavailable devices/platforms are blocked, not passed. Android results do not pass iOS checks. A failed manual check stays unchecked and links to an atomic fix task.
+
+## Performance and operational consequences
+
+- Release speed depends on owner validation capacity.
+- Non-functional checks (startup/unlock, weak network, group scale, media memory, background/battery, accessibility) are manual observations, not automated benchmark gates.
+- Rollback and kill-switch behavior must be rehearsed manually before release.
+
+## KMP and Supabase impact
+
+No module or backend architecture change is made by this ADR. It changes the assurance process only. Supabase migrations/functions still require reviewed artifacts and explicit owner deployment evidence.
+
+## Cost
+
+The cost shifts from hosted automation to owner time and disciplined evidence recording. Independent external review remains a separate owner decision (P00-018) and must not be misrepresented as manual self-testing.
+
+## Recommendation
+
+Adopt this ADR formally through P00-060. Until then, the roadmap and `PROJECT_RULES.md` already follow the owner's explicit no-CI/CD instruction, but the ADR remains Proposed so the approval checkbox is not silently checked by the implementing agent.
+
+## Why not the alternatives?
+
+The old CI prescription would be fictional. Hidden local automation would violate the owner's instruction. Manual atomic evidence is the only model that matches the requested delivery process while preserving honest release gates.

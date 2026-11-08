@@ -25,7 +25,7 @@
 - [11. Compose Multiplatform & Material 3 Rules](#11-compose-multiplatform--material-3-rules)
 - [12. Performance & Recomposition Rules](#12-performance--recomposition-rules)
 - [13. Coroutines, Flow & Error Handling](#13-coroutines-flow--error-handling)
-- [14. Testing Strategy](#14-testing-strategy)
+- [14. Testing Strategy — Owner-Run Manual Validation](#14-testing-strategy--owner-run-manual-validation)
 - [15. Code Quality & Static Analysis](#15-code-quality--static-analysis)
 - [16. Professional Development Process](#16-professional-development-process)
 - [17. Security](#17-security)
@@ -47,7 +47,7 @@
 | **R-LANG-6** | **Issues & docs:** GitHub issues, ADRs, READMEs, CHANGELOG entries, and all Markdown files MUST be English. |
 | **R-LANG-7** | **Backend:** Supabase table/column/function/bucket names, SQL migrations, RLS policy names, SQL comments, and Edge Function code MUST be English. |
 | **R-LANG-8** | **Tests:** test names, test data, and assertion messages MUST be English. |
-| **R-LANG-9** | **CI/build:** Gradle task names, workflow names, and script output MUST be English. |
+| **R-LANG-9** | **Build/tooling:** Gradle task names and any owner-requested local script output MUST be English. |
 
 Non-English text found in any of the above is treated as a defect and MUST be fixed before merge.
 
@@ -108,9 +108,9 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | Immutable collections | kotlinx.collections.immutable | `org.jetbrains.kotlinx:kotlinx-collections-immutable` |
 | Secrets | BuildKonfig | `com.codingfeline.buildkonfig` |
 | Logging | Kermit | `co.touchlab:kermit` |
-| Testing | kotlin-test, coroutines-test, Turbine, Koin Test, Compose UI Test | — |
-| Static analysis | Detekt + Compose Rules, ktlint (via Spotless) | — |
-| Coverage | Kover | `org.jetbrains.kotlinx.kover` |
+| Validation | Owner-run manual device/backend procedures; existing test libraries are not a required delivery gate | — |
+| Static analysis | Code standards remain; any local Detekt/Compose Rules/ktlint invocation is owner-directed, not CI | — |
+| Coverage | No required automated coverage gate under the owner decision | — |
 
 **Library selection rule:** every library added to `commonMain` MUST be **Kotlin Multiplatform compatible**. Android-only libraries (`androidx.navigation:navigation-compose`, Hilt, Glide, Retrofit, Android-only Room, etc.) are **forbidden**.
 
@@ -211,7 +211,7 @@ All modules are configured through plugins in `build-logic/convention`; module `
 | `metochat.kmp.feature.api` | `kmp.library` + serialization + `core:navigation` |
 | `metochat.kmp.feature.impl` | `kmp.compose` + Koin + Lifecycle + Nav3 + `core:ui`, `core:designsystem`, `core:domain`, `core:navigation` |
 | `metochat.android.application` | `:androidApp` |
-| `metochat.detekt` / `metochat.spotless` / `metochat.kover` | Quality tooling (applied to all modules) |
+| `metochat.detekt` / `metochat.spotless` / `metochat.kover` | Optional/local quality tooling only if actually configured and owner-requested; not a CI or coverage gate |
 
 Example feature module:
 
@@ -581,7 +581,7 @@ All backend capabilities of the app are provided by Supabase:
 - A single `SupabaseClient` is created as a **Koin `single`** inside `core:network`.
 - Versions are aligned through `supabase-bom`.
 - The Ktor engine is chosen per platform: Android → `ktor-client-okhttp`, iOS → `ktor-client-darwin`, Desktop → `ktor-client-okhttp` (or `cio`).
-- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (anon/publishable key) are read via **BuildKonfig** from `local.properties` / CI secrets; they MUST NOT be written in source code.
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (anon/publishable key) are read via **BuildKonfig** from owner-managed local build configuration; they MUST NOT be written in source code. No CI secret source is required.
 - **The `service_role` / secret key MUST NEVER be present in the client.**
 
 ```
@@ -734,7 +734,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 | **R-DI-6** | `koinInject()` is used only for UI infrastructure objects (e.g. `ImageLoader`); repositories are never injected into composables. |
 | **R-DI-7** | Koin is started from **a single place** at app startup: `KoinMultiplatformApplication(config = …)` (or `startKoin` at platform startup) — inside `:shared`. |
 | **R-DI-8** | Platform-specific dependencies are provided via `expect val platformModule: Module`. |
-| **R-DI-9** | The **entire module graph** is tested in `commonTest` with `verify()` / `checkModules`; a missing definition fails CI. |
+| **R-DI-9** | The **entire module graph** must be checked through the owner's manual startup/navigation acceptance for every declared entry point; a missing definition blocks manual acceptance. Existing graph tests may be used only if separately owner-requested. |
 
 ```
 val dataModule = module {
@@ -989,27 +989,31 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 
 ---
 
-## 14. Testing Strategy
+## 14. Testing Strategy — Owner-Run Manual Validation
 
-| Level | Scope | Tools | Location |
-| --- | --- | --- | --- |
-| Unit | Use cases, mappers, ViewModels | `kotlin-test`, `kotlinx-coroutines-test`, Turbine | `commonTest` |
-| DI | Koin graph | `koin-test` (`verify()`) | `:shared` `commonTest` |
-| Data | Repositories (with fake data sources) | Fakes (`core:testing`) | `core:data` `commonTest` |
-| UI | Composable behavior | Compose Multiplatform UI Test (`runComposeUiTest`) | `commonTest` / `jvmTest` |
-| Performance | Startup, scrolling | Macrobenchmark | `:benchmark` |
+> **Owner decision (2026-11-08):** MetoChat will not add CI/CD. The project owner performs all testing manually on their own devices and development tools. The E2EE delivery plan is [MetoChat_E2EE_Remediation_Roadmap.md](./MetoChat_E2EE_Remediation_Roadmap.md).
 
-- **Fake** implementations are preferred over mocking libraries (KMP compatibility and readability).
-- Minimum coverage (Kover): **80%** for `core:domain` and `core:data`, **70%** for ViewModels.
-- Every bug fix includes a regression test.
-- Test naming: `` `function_condition_expectedResult`() `` or a backticked English sentence (`` `emits error effect when sending a message fails`() ``).
+| Manual check | Scope | Evidence owner |
+| --- | --- | --- |
+| Local security | Vault, encrypted records, account switch, schema upgrade/downgrade | Project owner |
+| Protocol behavior | DM/group send/receive, key change, revocation, retry, recovery | Project owner |
+| Backend behavior | RLS/RPC, Storage lifecycle, Realtime, deployed functions | Project owner |
+| Platform behavior | Android/iOS/Desktop as declared, push, widgets, extensions | Project owner |
+| Regression | A recorded manual reproduction of each fixed bug and its expected result | Project owner |
+| Release | Exact candidate build, device matrix, privacy/license review, rollback rehearsal | Project owner |
+
+- New automated test suites, hosted runners, coverage gates, fuzz harnesses, and agent-run validation are **not required by this delivery model**.
+- Existing test files/tools are not deleted merely because they are outside the required process; their presence is not evidence that they ran or passed.
+- The owner records build/commit, platform/OS/device, environment, procedure, expected/actual result, and pass/fail/blocked evidence. An unavailable device/platform is **blocked**, not passed.
+- Implementation completion and manual acceptance are separate checkboxes. A failed manual check stays unchecked and links to an atomic fix task.
+- If automated tooling is later requested, that is a new explicit owner decision; it must not be inferred from older repository documents.
 
 ---
 
 ## 15. Code Quality & Static Analysis
 
-- **Detekt** + **Compose Rules** (`io.nlopez.compose.rules:detekt`) run on all modules; warnings are errors (`maxIssues: 0`).
-- **ktlint** (via Spotless) enforces the official Kotlin style (`kotlin.code.style=official`).
+- **Detekt** + **Compose Rules** (`io.nlopez.compose.rules:detekt`) and **ktlint** (via Spotless) define style expectations where configured. Running them is an owner-directed local action, not a CI requirement; do not claim a tool ran merely because it is named here.
+- The official Kotlin style (`kotlin.code.style=official`) remains the code standard.
 - Every `@Suppress` MUST be accompanied by an English justification comment.
 - Public APIs are declared in `explicitApi()` mode (MUST for core modules); classes in feature `impl` modules are `internal` by default.
 - The `!!` operator is **forbidden** (except in tests).
@@ -1023,8 +1027,9 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 
 - Main branch: `main` (always buildable and releasable).
 - Working branches: `feature/<short-description>`, `fix/<short-description>`, `chore/<…>`, `refactor/<…>` — in English.
-- Direct pushes to `main` are **forbidden**; all changes come through PRs and require at least **1 approval** + green CI.
+- Direct pushes to `main` are **forbidden**; changes require review and the project owner's recorded manual acceptance. A CI result is not a merge prerequisite.
 - Merge strategy: **squash merge**.
+- Arena agent work stays on the session-provided `arena/...` branch; the generic working-branch naming rule does not authorize switching away from that fixed session branch.
 
 ### 16.2 Commit messages — Conventional Commits (English)
 
@@ -1040,20 +1045,17 @@ docs: update PROJECT_RULES
 chore(deps): bump supabase-bom
 ```
 
-### 16.3 Continuous integration (GitHub Actions)
+### 16.3 Manual validation — no CI/CD
 
-Runs on every PR, in order; if any step fails, merging is blocked:
+**Owner decision (2026-11-08):** do not add GitHub Actions, hosted runners, continuous deployment, automated test/coverage gates, or agent-run validation. The project owner performs builds, installation, functional/security/regression checks, backend verification, and release acceptance manually using their own devices and tools.
 
-1. `./gradlew spotlessCheck detekt`
-2. `./gradlew :shared:allTests` and the `allTests` task of every module
-3. `./gradlew koverVerify`
-4. `./gradlew :androidApp:assembleDebug :desktopApp:packageDistributionForCurrentOS`
-5. iOS: `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64` (macOS runner)
-6. Compose Compiler stability report check (warn on any unstable UI model)
+- The atomic implementation and OWNER procedures in [the E2EE roadmap](./MetoChat_E2EE_Remediation_Roadmap.md) are the delivery checklist.
+- A commit, push, source inspection, or existing test file is not a passed manual check and does not deploy a Supabase migration/function.
+- Backend deployment and rollout enablement require separate explicit owner actions and recorded live-version evidence.
+- Static-analysis/style rules remain code standards; running tools or adding automation is not a hidden CI requirement. Any local tool invocation is owner-directed.
+- Missing devices/platforms block the corresponding claim; they aren't replaced by an assumed simulator or another platform's result.
 
-**No workflow runs today** — this repository has no `.github/` directory. Steps 1 and 3 also name
-tasks (`spotlessCheck`, `detekt`, `koverVerify`) that this build does not apply yet; wiring the
-pipeline is repository-level work, not part of any one feature.
+The troubleshooting note below is reference material for the owner's manual builds, not a pipeline prescription.
 
 **When a build dies with `Java heap space`,** the fix is decided by *which* JVM ran out — the three
 are configured separately in `gradle.properties` and raising the wrong one changes nothing:
@@ -1072,9 +1074,9 @@ the expensive case (LTO optimizes every module together) — link Debug while de
 
 ### 16.4 Versioning & releases
 
-- **Semantic Versioning** (`MAJOR.MINOR.PATCH`); `versionCode` is incremented automatically by CI.
+- **Semantic Versioning** (`MAJOR.MINOR.PATCH`); the project owner selects and increments release versions/`versionCode` manually.
 - `CHANGELOG.md` is updated for every release (Keep a Changelog format).
-- Dependency updates arrive as weekly PRs via Renovate/Dependabot.
+- Dependency updates are reviewed only when explicitly requested by the owner; no scheduled Renovate/Dependabot PR flow is required.
 
 ### 16.5 Documentation
 
@@ -1092,7 +1094,7 @@ the expensive case (LTO optimizes every module together) — link Debug while de
 
 ## 17. Security
 
-- Secrets (`local.properties`, keystores, `google-services.json`, `.env`) are **never** committed; CI uses GitHub Secrets.
+- Secrets (`local.properties`, keystores, `google-services.json`, `.env`) are **never** committed. Deployment secrets are managed by the owner in the approved backend/provider secret stores; no CI secret flow is implied.
 - Only the Supabase **publishable/anon** key is embedded in the client; all authorization is enforced server-side via **RLS**. Client-side checks exist for UX only.
 - Session tokens are stored in the platform's secure storage (Android: EncryptedSharedPreferences/DataStore + Keystore, iOS: Keychain) — the supabase-kt `SessionManager` is customized accordingly.
 - User input (messages, profile fields) is validated server-side with length/format constraints (`CHECK` constraints).
@@ -1146,9 +1148,10 @@ The following list must be ticked in every PR description:
 **Privacy**
 - [ ] No user-facing string or effect reveals a private relationship decision (section 17): a refused action reuses the generic failure copy, and the specific reason appears only in a PII-free diagnostic log.
 
-**Quality**
-- [ ] Unit tests were added/updated; `allTests` is green.
-- [ ] `spotlessCheck` and `detekt` are clean.
-- [ ] Builds on Android, iOS, and Desktop.
+**Quality — owner-run manual acceptance**
+- [ ] The changed behavior has an atomic OWNER procedure in the roadmap/evidence register, and the owner recorded the actual result for the exact candidate.
+- [ ] The owner manually built/checked every platform claimed by the change; unavailable platforms are blocked or excluded from the claim.
+- [ ] Any owner-requested local style/static-analysis check has a recorded result; no CI/coverage pipeline is implied.
+- [ ] A fixed bug has a recorded manual regression reproduction; failed acceptance remains unchecked and links to a fix task.
 - [ ] ADR / README / CHANGELOG updated if needed.
-- [ ] Supabase schema changes include a migration + RLS policy.
+- [ ] Supabase schema changes include a reviewed migration + RLS policy; deployment is a separate owner action with live-version evidence.
