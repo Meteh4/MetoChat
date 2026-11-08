@@ -393,6 +393,68 @@ internal fun selectedMessagesOf(
 }
 
 /**
+ * One pass over the selected rows replaces three separate derivations (F09/F11).
+ *
+ * `selectedDeletableKeys` filtered and mapped, `starCandidates` filtered again, `areAllStarred`
+ * walked that list once more and `selectedCopyText` reversed the rows into a `mapNotNull` chain;
+ * each was a separate `remember(selectedMessages)` with its own intermediate lists. This walks the
+ * rows once in reverse (the order copy text needs), then restores the two key lists in place.
+ *
+ * All selectors are injected so the pure helper is testable without real [MessageItemUi] rows.
+ */
+internal data class SelectionSummary(
+    val deletableKeys: List<String>,
+    val starKeys: List<String>,
+    val copyText: String,
+    val canDelete: Boolean,
+    val canStar: Boolean,
+    val areAllStarred: Boolean,
+)
+
+internal fun <T> selectionSummaryOf(
+    selected: List<T>,
+    keyOf: (T) -> String,
+    isDeletable: (T) -> Boolean,
+    hasMessageId: (T) -> Boolean,
+    isStarred: (T) -> Boolean,
+    copyTextOf: (T) -> String?,
+): SelectionSummary {
+    if (selected.isEmpty()) {
+        return SelectionSummary(emptyList(), emptyList(), "", false, false, false)
+    }
+    val size = selected.size
+    val deletableKeys = ArrayList<String>(size)
+    val starKeys = ArrayList<String>(size)
+    val copyLines = ArrayList<String>(size)
+    var allDeletable = true
+    var allHaveIds = true
+    var allStarred = true
+    for (index in size - 1 downTo 0) {
+        val row = selected[index]
+        val key = keyOf(row)
+        if (isDeletable(row)) deletableKeys.add(key) else allDeletable = false
+        if (hasMessageId(row)) {
+            starKeys.add(key)
+            if (!isStarred(row)) allStarred = false
+        } else {
+            allHaveIds = false
+        }
+        val text = copyTextOf(row)
+        if (text != null && text.isNotBlank()) copyLines.add(text)
+    }
+    deletableKeys.reverse()
+    starKeys.reverse()
+    return SelectionSummary(
+        deletableKeys = deletableKeys,
+        starKeys = starKeys,
+        copyText = copyLines.joinToString(separator = "\n"),
+        canDelete = allDeletable,
+        canStar = allHaveIds,
+        areAllStarred = allHaveIds && allStarred,
+    )
+}
+
+/**
  * Memoises the "N new messages" badge without a deep equality pass over the timeline (F09/F11).
  * [unseenMessageCount] is pure and reads only three inputs: the row list, the scroll flag and the
  * anchor key. `remember(state.items, isScrolledUp, seenNewestKey)` used `equals` on those items, so
@@ -732,23 +794,23 @@ internal fun ChatScreen(
             },
         )
     }
-    val selectedDeletableKeys = remember(selectedMessages) {
-        selectedMessages.filter { it.messageId != null || it.status == MessageStatusUi.Failed }.map { it.key }
+    val selection = remember(selectedMessages) {
+        selectionSummaryOf(
+            selected = selectedMessages,
+            keyOf = { it.key },
+            isDeletable = { it.messageId != null || it.status == MessageStatusUi.Failed },
+            hasMessageId = { it.messageId != null },
+            isStarred = { it.isStarred },
+            copyTextOf = { it.copyableText() },
+        )
     }
-    val canDeleteSelected = selectedMessages.isNotEmpty() && selectedDeletableKeys.size == selectedMessages.size
-    val starCandidates = remember(selectedMessages) { selectedMessages.filter { it.messageId != null } }
-    val canStarSelected = selectedMessages.isNotEmpty() && starCandidates.size == selectedMessages.size
-    val areAllSelectedStarred = canStarSelected && starCandidates.all { it.isStarred }
-    val selectedCopyText = remember(selectedMessages) {
-        selectedMessages
-            .asReversed()
-            .mapNotNull { it.copyableText()?.takeIf { text -> text.isNotBlank() } }
-            .joinToString(separator = "\n")
-    }
+    val canDeleteSelected = selection.canDelete
+    val canStarSelected = selection.canStar
+    val areAllSelectedStarred = selection.areAllStarred
     val onCopySelected = {
-        if (selectedCopyText.isNotEmpty()) {
+        if (selection.copyText.isNotEmpty()) {
             scope.launch {
-                clipboard.setClipEntry(plainTextClipEntry(selectedCopyText))
+                clipboard.setClipEntry(plainTextClipEntry(selection.copyText))
                 selectedMessageKeysState.value = emptySet()
                 if (showsSystemCopyConfirmation) {
                     haptics.success()
@@ -762,7 +824,7 @@ internal fun ChatScreen(
         if (canStarSelected) {
             onAction(
                 ChatAction.ToggleSelectedStars(
-                    keys = starCandidates.map { it.key },
+                    keys = selection.starKeys,
                     starred = !areAllSelectedStarred,
                 ),
             )
@@ -957,7 +1019,7 @@ internal fun ChatScreen(
                         if (isSelectionMode) {
                             MessageSelectionTopBar(
                                 selectedCount = selectedMessages.size,
-                                canCopy = selectedCopyText.isNotEmpty(),
+                                canCopy = selection.copyText.isNotEmpty(),
                                 canDelete = canDeleteSelected,
                                 canStar = canStarSelected,
                                 areAllStarred = areAllSelectedStarred,
@@ -1154,11 +1216,11 @@ internal fun ChatScreen(
 
     if (isSelectedDeletionDialogVisible && canDeleteSelected) {
         SelectedMessagesDeletionDialog(
-            count = selectedDeletableKeys.size,
+            count = selection.deletableKeys.size,
             onDelete = {
                 isSelectedDeletionDialogVisible = false
                 selectedMessageKeysState.value = emptySet()
-                onAction(ChatAction.DeleteSelectedMessages(selectedDeletableKeys))
+                onAction(ChatAction.DeleteSelectedMessages(selection.deletableKeys))
             },
             onDismiss = { isSelectedDeletionDialogVisible = false },
         )
