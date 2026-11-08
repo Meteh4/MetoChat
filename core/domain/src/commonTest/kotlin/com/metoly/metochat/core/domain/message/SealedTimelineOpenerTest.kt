@@ -12,6 +12,8 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.UserId
@@ -49,6 +51,54 @@ class SealedTimelineOpenerTest {
         assertEquals(MessageContent.Text("opened message-1"), second.messages.single().content)
         // One message, one decryption: the second emission came from what was opened.
         assertEquals(1, decryptions)
+    }
+
+    @Test
+    fun aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain() = runTest {
+        val rows = CountingMessages(listOf(sealedMessage("message-1", ciphertext = "ciphertext-1")))
+        var decryptions = 0
+        val opener = SealedTimelineOpener(
+            decryptMessage = { messageId ->
+                decryptions++
+                AppResult.Success(opened("opened ${messageId.value}"))
+            },
+        )
+        val source = MessageTimeline(viewerId = UserId(USER), messages = rows, isLoaded = true)
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-upload"),
+            conversationId = ConversationId(CHAT),
+            content = MessageContent.Text("upload"),
+            createdAt = SENT_AT,
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+
+        val first = opener.openWithFailures(source)
+        val readsAfterFirst = rows.reads
+        val next = opener.openWithFailures(
+            source.copy(outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.65f)))),
+        )
+
+        assertEquals(1, decryptions)
+        assertEquals(readsAfterFirst, rows.reads)
+        assertEquals(MessageContent.Text("opened message-1"), next.timeline.messages.single().content)
+        assertEquals(0.65f, (next.timeline.outgoing.single().status as OutgoingMessageStatus.Uploading).progress)
+        assertEquals(first.failures, next.failures)
+    }
+
+    @Test
+    fun invalidateClearsTheWholeFrameAndPerMessagePlaintext() = runTest {
+        var decryptions = 0
+        val opener = SealedTimelineOpener(decryptMessage = {
+            decryptions++
+            AppResult.Success(opened("opened"))
+        })
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+
+        opener.open(sealed)
+        opener.invalidate()
+        opener.open(sealed)
+
+        assertEquals(2, decryptions)
     }
 
     @Test
@@ -329,6 +379,18 @@ class SealedTimelineOpenerTest {
             List(12) { MessageContent.Text("answer") },
             result.messages.drop(2).map { it.content },
         )
+    }
+
+    private class CountingMessages(private val rows: List<Message>) : AbstractList<Message>() {
+        var reads: Int = 0
+            private set
+
+        override val size: Int get() = rows.size
+
+        override fun get(index: Int): Message {
+            reads++
+            return rows[index]
+        }
     }
 
     private fun opened(text: String, replyTo: ReplyPreview? = null) =

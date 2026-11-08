@@ -41,7 +41,9 @@ public data class OpenedTimeline(
  * emission of the timeline, which happens on each reaction, read cursor and send. Opening an
  * unchanged message again is pure cost, so what was opened once is remembered by message id and
  * its complete sealed content ([MessageContent.Encrypted]): an edited row or a changed group
- * signature, epoch, nonce or sender key must be opened again, never reused from cache.
+ * signature, epoch, nonce or sender key must be opened again, never reused from cache. A fully
+ * opened frame is also remembered by source-list identity and trust state, avoiding a full scan on
+ * progress-only emissions; frames with any failures are never reused, so retries remain possible.
  *
  * Both kinds of hit are *the same result*: an opened message. A cache hit is therefore as much of
  * a change as a fresh decryption — returning the sealed timeline when only hits happened used to
@@ -63,11 +65,20 @@ public class SealedTimelineOpener(
         val content: SealedContent.Opened.Content,
     )
 
+    /** One fully opened frame; reused only for the same immutable source list and trust state. */
+    private data class CachedFrame(
+        val sourceMessages: List<Message>,
+        val keyState: OpeningKeyState?,
+        val openedMessages: List<Message>,
+    )
+
     /** Message id → complete sealed row, local trust state, and authenticated plaintext. */
     private val opened = mutableMapOf<String, CachedOpening>()
 
     /** Failures already reported, keyed like [opened], so an emission is not a new alarm. */
     private val reported = mutableSetOf<Pair<String, MessageContent.Encrypted>>()
+    /** One frame-level fast path avoids walking every message on an outbox-only emission. */
+    private var cachedFrame: CachedFrame? = null
 
     /** One opening at a time: the cache is shared, and two passes over it would duplicate work. */
     private val mutex = Mutex()
@@ -80,13 +91,19 @@ public class SealedTimelineOpener(
     public suspend fun invalidate(): Unit = mutex.withLock {
         opened.clear()
         reported.clear()
+        cachedFrame = null
     }
 
     public suspend fun open(timeline: MessageTimeline): MessageTimeline = openWithFailures(timeline).timeline
 
     /** Returns current failure reasons on every pass, even after the one-time [onFailure] report. */
     public suspend fun openWithFailures(timeline: MessageTimeline): OpenedTimeline = mutex.withLock {
+        val previousFrame = cachedFrame
+        if (previousFrame?.sourceMessages === timeline.messages && previousFrame.keyState == null) {
+            return@withLock OpenedTimeline(timeline, emptyMap())
+        }
         if (timeline.messages.none { it.content is MessageContent.Encrypted }) {
+            cachedFrame = CachedFrame(timeline.messages, keyState = null, openedMessages = timeline.messages)
             return@withLock OpenedTimeline(timeline, emptyMap())
         }
         val keyState = try {
@@ -95,11 +112,18 @@ public class SealedTimelineOpener(
             throw cancelled
         } catch (_: Exception) {
             // A failed local trust read must not authorize an earlier cached plaintext result.
+            cachedFrame = null
             val failures = timeline.messages
                 .filter { it.content is MessageContent.Encrypted }
                 .associate { it.id to MessageError.KeyUnavailable }
             return@withLock OpenedTimeline(timeline, failures)
         }
+        if (previousFrame?.sourceMessages === timeline.messages && previousFrame.keyState == keyState) {
+            return@withLock OpenedTimeline(timeline.copy(messages = previousFrame.openedMessages), emptyMap())
+        }
+        // A different source frame or trust state invalidates the whole-frame result. Per-message
+        // entries below still provide safe reuse after this point.
+        cachedFrame = null
         var anyOpened = false
         val failures = mutableMapOf<MessageId, MessageError>()
         val messages = timeline.messages.map { message ->
@@ -140,6 +164,7 @@ public class SealedTimelineOpener(
         val quotedIds = HashSet<MessageId>()
         for (message in messages) message.replyTo?.let { quotedIds += it.messageId }
         if (quotedIds.isEmpty()) {
+            rememberSuccessfulFrame(timeline.messages, keyState, messages, failures)
             return@withLock OpenedTimeline(timeline.copy(messages = messages), failures)
         }
         val byId = HashMap<MessageId, Message>(quotedIds.size)
@@ -155,7 +180,20 @@ public class SealedTimelineOpener(
             ) return@map message
             message.copy(replyTo = quoted.toReplyPreview())
         }
+        rememberSuccessfulFrame(timeline.messages, keyState, withQuotes, failures)
         OpenedTimeline(timeline.copy(messages = withQuotes), failures)
     }
 
+    private fun rememberSuccessfulFrame(
+        sourceMessages: List<Message>,
+        keyState: OpeningKeyState,
+        openedMessages: List<Message>,
+        failures: Map<MessageId, MessageError>,
+    ) {
+        cachedFrame = if (failures.isEmpty()) {
+            CachedFrame(sourceMessages, keyState, openedMessages)
+        } else {
+            null
+        }
+    }
 }
