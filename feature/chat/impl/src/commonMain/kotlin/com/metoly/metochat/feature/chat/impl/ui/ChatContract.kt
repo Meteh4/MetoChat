@@ -141,26 +141,31 @@ internal data class ChatUiState(
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val itemIndexOwner: String = "",
     val itemIndexRevision: Long = 0L,
+    /** Changes only when the compact facts read by deletion-animation bookkeeping change. */
+    val burstRevision: Long = 0L,
 ) {
     /**
      * The mapper's `ChatItemIdentityCache` reuses the same list instance when every row is
      * unchanged. Comparing that reference avoids StateFlow's otherwise O(N) list equality on the
      * main thread; a new list is a meaningful timeline frame, even if its rows happen to compare
-     * equal. [peer], [itemIndexOwner] and [itemIndexRevision] remain value-compared; the revision
-     * lets the screen reuse key/id indexes without rescanning content-only timeline changes.
+     * equal. [peer], [itemIndexOwner], [itemIndexRevision] and [burstRevision] remain
+     * value-compared; the revisions let the screen reuse key/id and deletion-burst indexes without
+     * rescanning content-only timeline changes.
      */
     override fun equals(other: Any?): Boolean =
         other is ChatUiState &&
             peer == other.peer &&
             items === other.items &&
             itemIndexOwner == other.itemIndexOwner &&
-            itemIndexRevision == other.itemIndexRevision
+            itemIndexRevision == other.itemIndexRevision &&
+            burstRevision == other.burstRevision
 
     /** Equal values have equal scalar hashes; omitting the timeline avoids an O(N) traversal. */
     override fun hashCode(): Int {
         var result = peer?.hashCode() ?: 0
         result = 31 * result + itemIndexOwner.hashCode()
         result = 31 * result + itemIndexRevision.hashCode()
+        result = 31 * result + burstRevision.hashCode()
         return result
     }
 }

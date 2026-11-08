@@ -50,5 +50,6 @@ class MessagesStateEqualityTest {
 
         assertNotEquals(loaded, canLoadOlder)
         assertNotEquals(loaded, differentViewer)
+        assertNotEquals(loaded, loaded.copy(burstRevision = 1L))
     }
 }

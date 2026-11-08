@@ -265,6 +265,8 @@ internal data class MessagesState(
     /** Timeline identity for index reuse; version changes only when a key/type/server ID changes. */
     val itemIndexOwner: String = "",
     val itemIndexRevision: Long = 0L,
+    /** Version of the message facts consumed by the deletion-burst bookkeeping. */
+    val burstRevision: Long = 0L,
     /** Decrypted stored messages, kept in memory only for the encrypted chat's device search. */
     val searchableMessages: ImmutableList<Message> = persistentListOf(),
 ) {
@@ -281,6 +283,7 @@ internal data class MessagesState(
             viewerId == other.viewerId &&
             itemIndexOwner == other.itemIndexOwner &&
             itemIndexRevision == other.itemIndexRevision &&
+            burstRevision == other.burstRevision &&
             searchableMessages === other.searchableMessages
 
     /** List hashes are intentionally omitted; hashing the timeline would walk the full window. */
@@ -290,6 +293,7 @@ internal data class MessagesState(
         result = 31 * result + (viewerId?.hashCode() ?: 0)
         result = 31 * result + itemIndexOwner.hashCode()
         result = 31 * result + itemIndexRevision.hashCode()
+        result = 31 * result + burstRevision.hashCode()
         return result
     }
 }
@@ -662,6 +666,7 @@ internal class ChatViewModel(
     private val rowIdentityCache = ChatItemIdentityCache(
         initialItems = initialMessages.items,
         initialIndexRevision = initialMessages.itemIndexRevision,
+        initialBurstRevision = initialMessages.burstRevision,
     )
 
     /** The last render, so an unchanged pass can reuse its state (F03/F07). */
@@ -818,6 +823,7 @@ internal class ChatViewModel(
             viewerId = timeline.viewerId.value,
             itemIndexOwner = itemIndexOwner,
             itemIndexRevision = rowIdentityCache.itemIndexRevision(),
+            burstRevision = rowIdentityCache.burstRevision(),
             searchableMessages = if (previous?.openedMessages === decrypted.messages) {
                 previous.state.searchableMessages
             } else {
@@ -935,6 +941,7 @@ internal class ChatViewModel(
             items = messages.items,
             itemIndexOwner = messages.itemIndexOwner,
             itemIndexRevision = messages.itemIndexRevision,
+            burstRevision = messages.burstRevision,
         )
     }.stateIn(
         viewModelScope,
@@ -943,6 +950,7 @@ internal class ChatViewModel(
             items = initialMessages.items,
             itemIndexOwner = initialMessages.itemIndexOwner,
             itemIndexRevision = initialMessages.itemIndexRevision,
+            burstRevision = initialMessages.burstRevision,
         ),
     )
 

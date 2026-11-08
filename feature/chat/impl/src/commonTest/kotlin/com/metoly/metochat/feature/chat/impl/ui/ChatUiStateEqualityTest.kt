@@ -33,6 +33,7 @@ class ChatUiStateEqualityTest {
 
         assertNotEquals(first, first.copy(itemIndexRevision = 4L))
         assertNotEquals(first, first.copy(itemIndexOwner = "conversation-b"))
+        assertNotEquals(first, first.copy(burstRevision = 1L))
     }
 
     @Test

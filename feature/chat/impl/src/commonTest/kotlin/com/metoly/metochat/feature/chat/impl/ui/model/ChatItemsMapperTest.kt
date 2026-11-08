@@ -141,6 +141,67 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun burstRevisionIgnoresUploadProgressButTracksTheSendingTransition() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-burst-revision"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        val sendingRevision = cache.burstRevision()
+
+        build(
+            messages = emptyList(),
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.8f))),
+            rowIdentityCache = cache,
+        )
+        assertEquals(sendingRevision, cache.burstRevision())
+
+        val stored = Message(
+            id = MessageId("server-burst-revision"),
+            clientId = outgoing.clientId,
+            conversationId = conversation,
+            senderId = UserId("me"),
+            content = outgoing.content,
+            sentAt = outgoing.createdAt,
+        )
+        build(messages = listOf(stored), rowIdentityCache = cache)
+        assertTrue(cache.burstRevision() > sendingRevision)
+    }
+
+    @Test
+    fun burstRevisionTracksOnlyFactsUsedByDeletionAnimations() {
+        val cache = ChatItemIdentityCache()
+        val ordinary = MessageItemUi(
+            key = "me:burst-cache",
+            clientId = "burst-cache",
+            body = MessageBodyUi.Text("hello"),
+            time = "12:00",
+            isMine = false,
+            status = MessageStatusUi.Sent,
+            isFirstInGroup = true,
+            isLastInGroup = true,
+        )
+        cache.reuse(arrayListOf(ordinary))
+        var revision = cache.burstRevision()
+
+        val changedFacts = listOf(
+            ordinary.copy(isMine = true),
+            ordinary.copy(status = MessageStatusUi.Sending),
+            ordinary.copy(body = MessageBodyUi.Sticker(StickerUi.Bundled("sticker"))),
+            ordinary.copy(body = MessageBodyUi.Deleted),
+        )
+        for (row in changedFacts) {
+            cache.reuse(arrayListOf(row))
+            assertTrue(cache.burstRevision() > revision)
+            revision = cache.burstRevision()
+        }
+    }
+
+    @Test
     fun outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended() {
         val cache = ChatItemIdentityCache()
         val outgoing = OutgoingMessage(

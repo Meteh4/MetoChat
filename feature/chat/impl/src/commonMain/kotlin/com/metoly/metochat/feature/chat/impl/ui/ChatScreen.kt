@@ -1299,6 +1299,7 @@ internal fun ChatScreen(
                                                     items = state.items,
                                                     itemIndexOwner = state.itemIndexOwner,
                                                     itemIndexRevision = state.itemIndexRevision,
+                                                    burstRevision = state.burstRevision,
                                                     isPeerTyping = isTyping,
                                                     canLoadOlder = paging.canLoadOlder,
                                                     loadOlderStatus = paging.loadOlderStatus,

@@ -121,25 +121,40 @@ internal fun MessageBodyUi.canPop(): Boolean =
  * The deletion-burst layer needs only five facts from each message row. A timeline rebuild for an
  * upload percentage, a read receipt or a presence tick changes none of them, yet it creates brand
  * new `MessageItemUi` objects and would rerun the O(N) `MessageBursts.update` pass for a frame in
- * which nothing burst-relevant changed (F11). Keeping one instance for the same facts lets the
- * `LaunchedEffect` below keep its previous pass instead.
+ * which nothing burst-relevant changed (F11). The mapper's owner/revision token proves in O(1) that
+ * these facts are unchanged on content-only frames; unversioned callers retain the structural
+ * fallback. Keeping one instance lets the `LaunchedEffect` below keep its previous pass.
  */
 internal class BurstRows {
     private var items: List<ChatItemUi>? = null
+    private var owner: String? = null
+    private var revision: Long? = null
     private var rows: List<BurstRow> = emptyList()
 
     /** The same list instance while the burst-relevant facts are unchanged. */
-    fun of(items: List<ChatItemUi>): List<BurstRow> {
-        if (items === this.items) return rows
+    fun of(items: List<ChatItemUi>, owner: String = "", revision: Long? = null): List<BurstRow> {
+        if (items === this.items) {
+            this.owner = owner
+            this.revision = revision
+            return rows
+        }
+        if (revision != null && owner == this.owner && revision == this.revision) {
+            this.items = items
+            return rows
+        }
         // Compare the facts straight against the cached rows first. Building `next` for an upload
         // tick, reaction or read receipt allocated N BurstRow objects (and a list) only to compare
         // them and throw them away; the check below allocates nothing (F11).
         if (itemsHaveSameBurstFacts(items, rows)) {
             this.items = items
+            this.owner = owner
+            this.revision = revision
             return rows
         }
         val next = burstRowsOf(items)
         this.items = items
+        this.owner = owner
+        this.revision = revision
         rows = next
         return next
     }
@@ -389,6 +404,7 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * @param itemIndexOwner the conversation identity for the mapper's row-key revision.
  * @param itemIndexRevision the stable row-key revision, allowing content-only updates to reuse
  *   lazy keys without an O(N) comparison.
+ * @param burstRevision the revision of message facts consumed by deletion animation bookkeeping.
  * @param jumpedKey the row the chat just scrolled to: its tint pulses instead of resting (P8).
  * @param unreadDividerIndex the row boundary derived from the screen's shared unread summary;
  *   [showUnreadDivider] marks rows above it when the reader is further up.
@@ -400,6 +416,7 @@ internal fun MessageList(
     items: ImmutableList<ChatItemUi>,
     itemIndexOwner: String = "",
     itemIndexRevision: Long? = null,
+    burstRevision: Long? = null,
     isPeerTyping: Boolean,
     canLoadOlder: Boolean,
     loadOlderStatus: LoadMoreStatus,
@@ -478,7 +495,11 @@ internal fun MessageList(
     // nothing pending, any transition that could burst or recall a row changes one of the five
     // facts, so the deduplicated rows are enough to wake the pass (F11).
     val burstRows = remember { BurstRows() }
-    val burstRowsForItems = burstRows.of(items)
+    val burstRowsForItems = burstRows.of(
+        items = items,
+        owner = itemIndexOwner,
+        revision = burstRevision,
+    )
     val burstEffectKey: Any = if (deletionAnimations.isEmpty()) burstRowsForItems else items
     LaunchedEffect(burstEffectKey, deletionAnimations) {
         bursts.update(

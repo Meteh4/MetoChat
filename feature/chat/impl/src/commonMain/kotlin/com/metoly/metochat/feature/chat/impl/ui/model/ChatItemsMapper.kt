@@ -117,6 +117,7 @@ private data class UploadProgressChange(val previous: Float, val next: Float)
 internal class ChatItemIdentityCache(
     initialItems: ImmutableList<ChatItemUi>? = null,
     initialIndexRevision: Long = 0L,
+    initialBurstRevision: Long = 0L,
 ) {
     private data class CachedRow(var generation: Long, var item: ChatItemUi)
 
@@ -125,8 +126,12 @@ internal class ChatItemIdentityCache(
     private var generation = 0L
     private var items = initialItems
     private var indexRevision = initialIndexRevision
+    private var burstRevision = initialBurstRevision
 
     fun itemIndexRevision(): Long = indexRevision
+
+    /** Changes only when the facts consumed by the deletion-burst layer change. */
+    fun burstRevision(): Long = burstRevision
 
     init {
         initialItems?.forEachIndexed { index, item ->
@@ -145,6 +150,7 @@ internal class ChatItemIdentityCache(
         val nextOutgoingIndices = HashMap<String, Int>(outgoingIndices.size)
         var unchanged = previousItems?.size == next.size
         var indexFactsChanged = previousItems?.size != next.size
+        var burstFactsChanged = previousItems?.size != next.size
         for (index in next.indices) {
             val candidate = next[index]
             val cached = rows[candidate.key]
@@ -154,8 +160,11 @@ internal class ChatItemIdentityCache(
             next[index] = row
             if (row is MessageItemUi && row.messageId == null) nextOutgoingIndices[row.clientId] = index
             val previousRow = previousItems?.getOrNull(index)
-            if (previousRow !== row) unchanged = false
-            if (previousRow == null || !sameChatItemIndexFacts(row, previousRow)) indexFactsChanged = true
+            if (previousRow !== row) {
+                unchanged = false
+                if (previousRow == null || !sameChatItemIndexFacts(row, previousRow)) indexFactsChanged = true
+                if (previousRow == null || !sameChatItemBurstFacts(row, previousRow)) burstFactsChanged = true
+            }
             if (cached == null) {
                 rows[candidate.key] = CachedRow(nextGeneration, row)
             } else {
@@ -169,12 +178,26 @@ internal class ChatItemIdentityCache(
         }
         generation = nextGeneration
         if (indexFactsChanged) indexRevision++
+        if (burstFactsChanged) burstRevision++
         outgoingIndices.clear()
         outgoingIndices.putAll(nextOutgoingIndices)
         val result = if (unchanged) previousItems!! else next.toImmutableList()
         items = result
         return result
     }
+}
+
+/** The deletion-burst layer's five message facts, excluding content-only presentation changes. */
+internal fun sameChatItemBurstFacts(item: ChatItemUi, previous: ChatItemUi): Boolean {
+    if (item !is MessageItemUi || previous !is MessageItemUi) {
+        return item !is MessageItemUi && previous !is MessageItemUi
+    }
+    return item.key == previous.key &&
+        ((item.body !is MessageBodyUi.Sticker && item.body !is MessageBodyUi.Deleted) ==
+            (previous.body !is MessageBodyUi.Sticker && previous.body !is MessageBodyUi.Deleted)) &&
+        item.isMine == previous.isMine &&
+        (item.body is MessageBodyUi.Deleted) == (previous.body is MessageBodyUi.Deleted) &&
+        (item.status == MessageStatusUi.Sending) == (previous.status == MessageStatusUi.Sending)
 }
 
 /** Indexes depend only on stable key, row kind, and the server-assigned message id. */

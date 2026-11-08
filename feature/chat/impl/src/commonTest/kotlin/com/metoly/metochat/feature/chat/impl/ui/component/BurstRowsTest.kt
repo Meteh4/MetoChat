@@ -69,6 +69,31 @@ class BurstRowsTest {
     }
 
     @Test
+    fun unchangedOwnerAndRevisionSkipTheTimelineWalk() {
+        val cache = BurstRows()
+        val first = cache.of(listOf(message(key = "a", time = "12:00")), owner = "chat-a", revision = 5L)
+        val rebuilt = CountingItems(listOf(message(key = "a", time = "12:01", uploadProgress = 0.7f)))
+
+        val reused = cache.of(rebuilt, owner = "chat-a", revision = 5L)
+
+        assertSame(first, reused)
+        assertEquals(0, rebuilt.reads)
+    }
+
+    @Test
+    fun ownerAndRevisionChangesFallBackToBurstFactValidation() {
+        val cache = BurstRows()
+        cache.of(listOf(message(key = "a")), owner = "chat-a", revision = 5L)
+        val changed = CountingItems(listOf(message(key = "a", body = MessageBodyUi.Deleted)))
+
+        val rows = cache.of(changed, owner = "chat-b", revision = 5L)
+
+        assertTrue(changed.reads > 0)
+        assertFalse(rows.single().poppable)
+        assertTrue(rows.single().isDeleted)
+    }
+
+    @Test
     fun eachBurstFactForcesAFreshRowsList() {
         val cache = BurstRows()
         val base = listOf(message())
