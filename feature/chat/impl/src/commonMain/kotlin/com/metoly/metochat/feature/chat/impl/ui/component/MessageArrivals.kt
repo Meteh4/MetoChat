@@ -133,29 +133,38 @@ internal fun arrivingKeys(previousKeys: Set<String>, previousCount: Int, keys: L
     return arrivals
 }
 
+/** The shared count and divider position for one unread anchor. */
+internal data class UnreadSummary(val messageCount: Int, val dividerIndex: Int)
+
+private val noUnreadSummary = UnreadSummary(messageCount = 0, dividerIndex = -1)
+
 /**
- * How many messages sit above the reader while the list is scrolled away from the newest edge —
- * the number the jump-to-latest button wears, so the button can say how much was missed instead of
- * only that something was.
+ * Finds both the badge count and divider position in one newest-first walk (F09/F10). The anchor
+ * marks the first row the reader had already seen; every preceding message is new, while separators
+ * and group events affect the divider's row index but not the count.
  *
- * [anchorKey] is the newest row the reader last had at the bottom. Everything before it in
- * [items] (the list is newest-first) is newer than what they saw. Separators, membership events
- * and the typing row are not messages; a message sent from this account on another device is.
- *
- * Zero when the reader is at the newest edge, when nothing has arrived yet, and when the anchor
- * itself is gone — a row that no longer exists cannot mark a boundary, and counting the whole list
- * instead would report history as unread.
+ * A missing anchor has no reliable boundary, so both values are zero/hidden rather than treating all
+ * loaded history as unread. When the reader is at the newest edge, the count remains zero but the
+ * divider index is retained exactly as before; the list's visibility flag controls whether it shows.
  */
-internal fun unseenMessageCount(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int {
-    if (!isScrolledUp || anchorKey == null) return 0
-    // One walk, no indexOfFirst/subList lambdas and no subList view. The anchor usually sits only
-    // a handful of rows from the newest edge, so this stops long before the loaded history ends;
-    // a missing anchor still returns 0 instead of reporting the whole list (F09/F10).
+internal fun unreadSummary(
+    items: List<ChatItemUi>,
+    isScrolledUp: Boolean,
+    anchorKey: String?,
+): UnreadSummary {
+    if (anchorKey == null) return noUnreadSummary
     var unseen = 0
     for (index in items.indices) {
         val item = items[index]
-        if (item.key == anchorKey) return if (index > 0) unseen else 0
-        if (item is MessageItemUi) unseen++
+        if (item.key == anchorKey) {
+            if (index == 0) return noUnreadSummary
+            return UnreadSummary(messageCount = if (isScrolledUp) unseen else 0, dividerIndex = index)
+        }
+        if (isScrolledUp && item is MessageItemUi) unseen++
     }
-    return 0
+    return noUnreadSummary
 }
+
+/** The jump button's badge count; retained as a pure helper for its focused unit tests. */
+internal fun unseenMessageCount(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int =
+    if (isScrolledUp) unreadSummary(items, isScrolledUp = true, anchorKey = anchorKey).messageCount else 0

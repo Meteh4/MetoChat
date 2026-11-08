@@ -114,7 +114,8 @@ import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
-import com.metoly.metochat.feature.chat.impl.ui.component.unseenMessageCount
+import com.metoly.metochat.feature.chat.impl.ui.component.UnreadSummary
+import com.metoly.metochat.feature.chat.impl.ui.component.unreadSummary
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
@@ -410,37 +411,34 @@ internal fun <T> selectionSummaryOf(
 }
 
 /**
- * Memoises the "N new messages" badge without a deep equality pass over the timeline (F09/F11).
- * [unseenMessageCount] is pure and reads only three inputs: the row list, the scroll flag and the
- * anchor key. `remember(state.items, isScrolledUp, seenNewestKey)` used `equals` on those items, so
- * every screen recomposition — a typing tick, presence change, toast, keyboard inset — first walked
- * all N [ChatItemUi] data classes (and their nested bodies, reactions and receipts) just to decide
- * whether to re-run a function that normally stops after a handful of rows.
- *
- * Identity is enough here: [ChatItemUi] is immutable and the row list is rebuilt, never mutated in
- * place, so a brand-new equal list still produces the same count. A new list therefore costs one
- * cheap O(k) walk up to the anchor instead of an O(N) deep comparison, while an unchanged frame
- * stays O(1). No collection is allocated and no intermediate state is published.
+ * Memoises both unread UI projections with one identity-based timeline key (F09/F11). The list is
+ * immutable and replaced, never mutated in place, so an unchanged frame is O(1); a new timeline
+ * walks only as far as the anchor once, sharing that work between the badge and divider.
  */
-internal class UnseenCountCache {
+internal class UnreadSummaryCache {
     private var items: List<ChatItemUi>? = null
     private var isScrolledUp = false
     private var anchorKey: String? = null
-    private var count = 0
+    private var measured = UnreadSummary(messageCount = 0, dividerIndex = -1)
+    private var summary = measured
 
-    /** The cached count only when all three inputs are exactly the ones it was computed from. */
-    fun of(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int {
-        if (items === this.items &&
-            isScrolledUp == this.isScrolledUp &&
-            anchorKey == this.anchorKey
-        ) return count
+    /** Returns the cached count and divider position only for the exact input tuple. */
+    fun of(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): UnreadSummary {
+        if (items === this.items && anchorKey == this.anchorKey) {
+            if (isScrolledUp == this.isScrolledUp) return summary
+            this.isScrolledUp = isScrolledUp
+            summary = if (isScrolledUp) measured else measured.copy(messageCount = 0)
+            return summary
+        }
 
-        val next = unseenMessageCount(items, isScrolledUp, anchorKey)
+        // Keep the full count in the cache even while the badge is hidden, so changing only the
+        // scroll flag can reuse both values without another pass up to the anchor.
+        measured = unreadSummary(items, isScrolledUp = true, anchorKey = anchorKey)
         this.items = items
         this.isScrolledUp = isScrolledUp
         this.anchorKey = anchorKey
-        count = next
-        return next
+        summary = if (isScrolledUp) measured else measured.copy(messageCount = 0)
+        return summary
     }
 }
 
@@ -917,6 +915,12 @@ internal fun ChatScreen(
                 // or a line — behind.
                 val newestKey = state.items.firstOrNull()?.key
                 var seenNewestKey by rememberSaveable { mutableStateOf<String?>(null) }
+                val unreadSummaryCache = remember { UnreadSummaryCache() }
+                val unreadSummary = if (state.isUnavailable || state.isLoading) {
+                    UnreadSummary(messageCount = 0, dividerIndex = -1)
+                } else {
+                    unreadSummaryCache.of(state.items, isScrolledUp, seenNewestKey)
+                }
                 LaunchedEffect(newestKey, isScrolledUp) {
                     if (!isScrolledUp) seenNewestKey = newestKey
                 }
@@ -950,7 +954,7 @@ internal fun ChatScreen(
                                         highlightedKey = highlightedKey ?: state.messageActions?.key,
                                         selectedMessageKeys = selectedMessageKeys,
                                         jumpedKey = highlightedKey,
-                                        unreadAnchorKey = seenNewestKey,
+                                        unreadDividerIndex = unreadSummary.dividerIndex,
                                         showUnreadDivider = isScrolledUp,
                                         topInset = topBarInset,
                                         bottomInset = composerInset,
@@ -1015,12 +1019,6 @@ internal fun ChatScreen(
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
                                 if (!state.isUnavailable && !state.isLoading) {
-                                    // A handful of rows, counted on recomposition rather than
-                                    // stored: the list is the only source of truth for what is new.
-                                    // Unchanged frames are O(1); a typing tick must not rescan the
-                                    // timeline, and a reaction tick must not deep-compare it either.
-                                    val unseenCountCache = remember { UnseenCountCache() }
-                                    val unseenCount = unseenCountCache.of(state.items, isScrolledUp, seenNewestKey)
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
                                         canHideKeyboard = softwareKeyboardCanDismiss,
@@ -1038,7 +1036,7 @@ internal fun ChatScreen(
                                     ScrollToBottomButton(
                                         listState = listState,
                                         isVisible = floatingAction == ComposerFloatingAction.ScrollToBottom,
-                                        newMessageCount = unseenCount,
+                                        newMessageCount = unreadSummary.messageCount,
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
                                 }

@@ -97,46 +97,6 @@ private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
 /** Past every message variant, like the other rows that are not bubbles. */
 private const val CONTENT_TYPE_NEW_MESSAGES = CONTENT_TYPE_GROUP_EVENT + 1
 
-/**
- * The row the unread divider belongs above, or -1 when there is nothing to point at.
- *
- * The old implementation built an N-entry key-to-index map (and one Pair per row) on every
- * timeline change to serve this one lookup. A reaction, read cursor, upload percentage, typing or
- * presence tick rewrites [items] far more often than a reader has an unread anchor; in those frames
- * the map was 2N allocations for a lookup nobody made. A single `indexOfLast` has no allocations,
- * and with no [anchorKey] the list is not walked at all.
- *
- * `buildChatItems` guarantees unique row keys for LazyColumn. Searching from the newest edge with
- * `indexOfFirst` stops after the small number of messages that arrived above the anchor, rather than
- * walking older history from the end of the list.
- */
-internal fun unreadAnchorIndex(items: List<ChatItemUi>, anchorKey: String?): Int {
-    if (anchorKey == null) return -1
-    val anchor = items.indexOfFirst { it.key == anchorKey }
-    // An anchor that is still the newest row has no new messages above it, and an extra row at the
-    // bottom of the list would put the newest message out of reach of the jump button.
-    return if (anchor > 0) anchor else -1
-}
-
-/** Caches the unread divider lookup without asking Compose to deeply compare every row. */
-internal class UnreadAnchorIndexCache {
-    private var items: List<ChatItemUi>? = null
-    private var anchorKey: String? = null
-    private var index = -1
-    private var initialized = false
-
-    /** Reuses the result for the exact same timeline instance and anchor key. */
-    fun of(items: List<ChatItemUi>, anchorKey: String?): Int {
-        if (initialized && items === this.items && anchorKey == this.anchorKey) return index
-        val next = unreadAnchorIndex(items, anchorKey)
-        this.items = items
-        this.anchorKey = anchorKey
-        index = next
-        initialized = true
-        return next
-    }
-}
-
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 internal fun ChatItemUi.contentType(): Int = when (this) {
     is MessageItemUi -> CONTENT_TYPE_MESSAGE_BASE +
@@ -393,8 +353,8 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
  * @param jumpedKey the row the chat just scrolled to: its tint pulses instead of resting (P8).
- * @param unreadAnchorKey the row that was newest when the reader last had the bottom of the list;
- *   [showUnreadDivider] marks the rows above it, the ones that arrived while they were further up.
+ * @param unreadDividerIndex the row boundary derived from the screen's shared unread summary;
+ *   [showUnreadDivider] marks rows above it when the reader is further up.
  * @param topInset The height of what floats over the top of the list, e.g., the top bar.
  * @param bottomInset The height of what floats over the bottom of the list, e.g., the composer.
  */
@@ -420,7 +380,7 @@ internal fun MessageList(
     // rebuilt on every timeline change used to force the whole list to recompose (R-PERF-3).
     selectedMessageKeys: ImmutableSet<String>,
     jumpedKey: String? = null,
-    unreadAnchorKey: String? = null,
+    unreadDividerIndex: Int = -1,
     showUnreadDivider: Boolean = false,
     modifier: Modifier = Modifier,
     topInset: () -> Dp = { 0.dp },
@@ -446,12 +406,8 @@ internal fun MessageList(
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
-    // Where the rows the reader has not read start. The anchor is the row that was newest the last
-    // time they had the bottom, so everything above it in the list arrived while they were reading
-    // further up — the same rows the jump-to-latest button counts. Most frames have no anchor at
-    // all, so the single lookup is now done only when it is actually needed (F09/F10).
-    val unreadAnchorIndexCache = remember { UnreadAnchorIndexCache() }
-    val unreadIndex = unreadAnchorIndexCache.of(items, unreadAnchorKey)
+    // ChatScreen computes this with the badge count in one cached walk to the shared anchor.
+    val unreadIndex = unreadDividerIndex
 
     // A confirmed deletion pops at the bubble's last bounds (R-MOT-7). Missing keys by themselves
     // say nothing about why a row left (paging, refresh and list resets also remove keys), so only

@@ -7,7 +7,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 class UnreadAnchorIndexTest {
 
@@ -26,7 +25,6 @@ class UnreadAnchorIndexTest {
 
     private fun rows(vararg keys: String): List<ChatItemUi> = keys.map(::message)
 
-    /** Counts element reads so a test can prove that a null anchor walks nothing. */
     private class CountingItems(private val delegate: List<ChatItemUi>) : AbstractList<ChatItemUi>() {
         var reads = 0
             private set
@@ -38,89 +36,46 @@ class UnreadAnchorIndexTest {
     }
 
     @Test
-    fun aFrameWithoutAnAnchorNeverWalksTheTimeline() {
+    fun aMissingAnchorDoesNotReadAnyRows() {
         val items = CountingItems(rows("c", "b", "a"))
-        assertEquals(-1, unreadAnchorIndex(items, null))
+
+        assertEquals(UnreadSummary(0, -1), unreadSummary(items, isScrolledUp = true, anchorKey = null))
         assertEquals(0, items.reads)
     }
 
     @Test
-    fun anAnchorAtTheNewestEdgeHasNoUnreadRows() {
-        assertEquals(-1, unreadAnchorIndex(rows("a", "b", "c"), "a"))
+    fun aNewestEdgeAnchorHasNoCountOrDivider() {
+        assertEquals(UnreadSummary(0, -1), unreadSummary(rows("a", "b", "c"), true, "a"))
     }
 
     @Test
-    fun newerRowsAboveTheAnchorPlaceTheDividerAtItsIndex() {
-        assertEquals(2, unreadAnchorIndex(rows("c", "b", "a", "z"), "a"))
-        assertEquals(1, unreadAnchorIndex(rows("c", "b", "a"), "b"))
-    }
-
-    @Test
-    fun separatorsAndEventsAreRowsToo() {
+    fun oneWalkProducesTheCountAndDividerPositionAcrossSeparators() {
         val items = listOf<ChatItemUi>(message("c"), separator("day-1"), message("b"), message("a"))
-        assertEquals(2, unreadAnchorIndex(items, "b"))
-        assertEquals(3, unreadAnchorIndex(items, "a"))
-        assertEquals(1, unreadAnchorIndex(items, "day-1"))
+
+        assertEquals(UnreadSummary(messageCount = 1, dividerIndex = 2), unreadSummary(items, true, "b"))
+        assertEquals(UnreadSummary(messageCount = 2, dividerIndex = 3), unreadSummary(items, true, "a"))
+        assertEquals(UnreadSummary(messageCount = 1, dividerIndex = 1), unreadSummary(items, true, "day-1"))
     }
 
     @Test
-    fun aMissingAnchorOrEmptyTimelineHidesTheDivider() {
-        assertEquals(-1, unreadAnchorIndex(rows("c", "b", "a"), "gone"))
-        assertEquals(-1, unreadAnchorIndex(emptyList(), "a"))
-        assertEquals(-1, unreadAnchorIndex(listOf<ChatItemUi>(message("only")), "only"))
+    fun hiddenBadgeRetainsTheDividerPositionWithoutCountingMessages() {
+        val items = listOf<ChatItemUi>(message("new"), separator("day"), message("seen"))
+
+        assertEquals(UnreadSummary(messageCount = 0, dividerIndex = 2), unreadSummary(items, false, "seen"))
     }
 
     @Test
-    fun aNearNewestAnchorDoesNotReadOlderHistory() {
+    fun aMissingAnchorOrEmptyTimelineHasNoBoundary() {
+        assertEquals(UnreadSummary(0, -1), unreadSummary(rows("c", "b", "a"), true, "gone"))
+        assertEquals(UnreadSummary(0, -1), unreadSummary(emptyList(), true, "a"))
+        assertEquals(UnreadSummary(0, -1), unreadSummary(listOf(separator("day")), true, "day"))
+    }
+
+    @Test
+    fun aNearNewestAnchorStopsBeforeOlderHistory() {
         val items = CountingItems(rows("new-1", "new-2", "anchor", "old-1", "old-2", "old-3"))
 
-        assertEquals(2, unreadAnchorIndex(items, "anchor"))
+        assertEquals(UnreadSummary(messageCount = 2, dividerIndex = 2), unreadSummary(items, true, "anchor"))
         assertEquals(3, items.reads)
-    }
-
-    @Test
-    fun aCacheHitDoesNotWalkTheTimelineAgain() {
-        val items = CountingItems(rows("c", "b", "a"))
-        val cache = UnreadAnchorIndexCache()
-
-        assertEquals(1, cache.of(items, "b"))
-        val firstReads = items.reads
-        assertTrue(firstReads > 0)
-        assertEquals(1, cache.of(items, "b"))
-        assertEquals(firstReads, items.reads)
-    }
-
-    @Test
-    fun aNullAnchorIsCachedWithoutReadingRows() {
-        val items = CountingItems(rows("c", "b", "a"))
-        val cache = UnreadAnchorIndexCache()
-
-        assertEquals(-1, cache.of(items, null))
-        assertEquals(-1, cache.of(items, null))
-        assertEquals(0, items.reads)
-    }
-
-    @Test
-    fun aNewTimelineInstanceRecomputesTheAnchorPosition() {
-        val cache = UnreadAnchorIndexCache()
-        assertEquals(1, cache.of(rows("c", "b", "a"), "b"))
-        assertEquals(2, cache.of(rows("x", "c", "b", "a"), "b"))
-    }
-
-    @Test
-    fun aDifferentAnchorRecomputesWithinTheSameTimeline() {
-        val cache = UnreadAnchorIndexCache()
-        val items = rows("c", "b", "a")
-
-        assertEquals(2, cache.of(items, "a"))
-        assertEquals(1, cache.of(items, "b"))
-    }
-
-    @Test
-    fun anAnchorWalksTheListAtMostOnceAndStopsWhenFound() {
-        val items = CountingItems(rows("c", "b", "a"))
-        assertEquals(1, unreadAnchorIndex(items, "b"))
-        assertTrue(items.reads >= 1)
-        assertTrue(items.reads <= items.size)
     }
 }
