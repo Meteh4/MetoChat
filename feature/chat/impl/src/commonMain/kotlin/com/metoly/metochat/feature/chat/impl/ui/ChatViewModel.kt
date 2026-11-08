@@ -650,8 +650,9 @@ internal class ChatViewModel(
 
     private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }
-        .distinctUntilChanged()
+        // Deduplicate the initial false too when the typing source starts empty (F13).
         .onStart { emit(false) }
+        .distinctUntilChanged()
 
     val state: StateFlow<ChatUiState> = combine(
         conversation,
