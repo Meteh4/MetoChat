@@ -69,6 +69,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ConversationRenderContext
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidatesCache
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
@@ -183,6 +184,9 @@ private data class LocalState(
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
     val messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi> = persistentListOf(),
+    val isMuteDialogVisible: Boolean = false,
+    val isDeleteChatDialogVisible: Boolean = false,
+    val isDeletingChat: Boolean = false,
     /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
     val security: ChatSecurityUi? = null,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
@@ -431,7 +435,7 @@ internal class ChatViewModel(
     private var nextMessageDeletionAnimationId = 0L
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
-    private val waitingVotes = mutableMapOf<String, List<String>>()
+    private val waitingVotes = mutableMapOf<String, ImmutableList<String>>()
 
     /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
     private var scanActive: Boolean = false
@@ -2227,7 +2231,7 @@ internal class ChatViewModel(
      * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
      * the server. The answer shows at once either way (the repository stores it before asking).
      */
-    private fun votePoll(messageId: String, optionIds: List<String>) {
+    private fun votePoll(messageId: String, optionIds: ImmutableList<String>) {
         if (!canSendWithPinnedKey()) return
         if (messageId in localState.value.votingPollIds) {
             waitingVotes[messageId] = optionIds
@@ -2235,7 +2239,7 @@ internal class ChatViewModel(
         }
         localState.update { it.copy(votingPollIds = (it.votingPollIds + messageId).toImmutableList()) }
         viewModelScope.launch {
-            var choice: List<String>? = optionIds
+            var choice: ImmutableList<String>? = optionIds
             while (choice != null) {
                 useCases.voteOnPoll(conversationId, MessageId(messageId), choice).onFailure { error ->
                     waitingVotes.remove(messageId)

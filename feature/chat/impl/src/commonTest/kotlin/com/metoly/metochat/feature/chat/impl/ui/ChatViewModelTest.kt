@@ -151,6 +151,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1383,10 +1384,10 @@ class ChatViewModelTest {
         messages.voteGate = gate
         val poll = MessageId("poll")
 
-        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a")))
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, persistentListOf("a")))
         runCurrent()
-        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("b")))
-        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a", "b")))
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, persistentListOf("b")))
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, persistentListOf("a", "b")))
         advanceUntilIdle()
 
         assertEquals(listOf(poll.value), viewModel.votingPollIds.value)
@@ -1411,9 +1412,9 @@ class ChatViewModelTest {
         messages.voteGate = gate
         messages.actionResult = AppResult.Failure(MessageError.Network)
 
-        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("a")))
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", persistentListOf("a")))
         runCurrent()
-        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("b")))
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", persistentListOf("b")))
         messages.voteGate = null
         gate.complete(Unit)
         advanceUntilIdle()

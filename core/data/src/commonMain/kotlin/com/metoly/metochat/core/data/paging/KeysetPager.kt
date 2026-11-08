@@ -13,6 +13,7 @@ import com.metoly.metochat.core.database.entity.PagingStateEntity
 import com.metoly.metochat.core.model.paging.PagedList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -142,15 +143,28 @@ internal class KeysetPager<T, K>(
             launch {
                 isOnline.collectLatest { online ->
                     if (!online) return@collectLatest
-                    changes
-                        .keepListening(log, description = listKey)
-                        .debounce(REALTIME_REFRESH_DEBOUNCE_MILLIS)
-                        // The first refresh remains immediate; only subsequent live bursts wait.
-                        .onStart { emit(Unit) }
-                        // A coalesced newer signal restarts the refresh (and its retries).
-                        .collectLatest {
-                            refreshWithRetry(isFatal) { error -> if (isOnline.value) send(PagerEvent.RefreshFailed(error)) }
+                    // Keep signal collection independent from the serial refresher. A conflated
+                    // request waits while an RPC is in flight, so a later realtime event schedules
+                    // at most one follow-up refresh instead of cancelling/restarting that RPC.
+                    val refreshRequests = Channel<Unit>(capacity = Channel.CONFLATED)
+                    val signalCollector = launch {
+                        changes
+                            .keepListening(log, description = listKey)
+                            .debounce(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+                            // The first refresh remains immediate; only later live bursts wait.
+                            .onStart { emit(Unit) }
+                            .collect { refreshRequests.trySend(Unit) }
+                    }
+                    try {
+                        for (ignored in refreshRequests) {
+                            refreshWithRetry(isFatal) { error ->
+                                if (isOnline.value) send(PagerEvent.RefreshFailed(error))
+                            }
                         }
+                    } finally {
+                        signalCollector.cancel()
+                        refreshRequests.close()
+                    }
                 }
             }
             window(isOnline).collect { send(PagerEvent.Loaded(it)) }

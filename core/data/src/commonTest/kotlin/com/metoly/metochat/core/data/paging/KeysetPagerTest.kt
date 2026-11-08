@@ -12,6 +12,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,6 +76,7 @@ class KeysetPagerTest {
         resetOnGap: Boolean = true,
         revalidateStoredPages: Boolean = false,
         keepItemsAheadOfFirstPage: Boolean = false,
+        beforeFetch: suspend (after: TimeKey?, limit: Int) -> Unit = { _, _ -> },
     ): KeysetPager<Item, TimeKey> = KeysetPager(
         listKey = "items",
         config = PagerConfig(pageSize, maxStoredItems, resetOnGap, revalidateStoredPages, keepItemsAheadOfFirstPage),
@@ -87,6 +90,7 @@ class KeysetPagerTest {
         applicationScope = backgroundScope,
     ) { after, limit ->
         cursors += after
+        beforeFetch(after, limit)
         fetchError?.let { throw it }
         server.sortedWith(compareBy(NewestFirst) { it.key })
             .filter { after == null || NewestFirst.compare(it.key, after) > 0 }
@@ -141,6 +145,90 @@ class KeysetPagerTest {
 
         assertEquals(initialFetches + 1, cursors.size)
         assertEquals(listOf("m6", "m5"), shownIds)
+    }
+
+    @Test
+    fun realtimeSignalsDuringARefreshQueueOneFollowUpInsteadOfCancellingTheRpc() = runTest {
+        serverItems(1, 2, 3)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var shouldBlock = false
+        var hasBlocked = false
+        val pager = pager(beforeFetch = { _, _ ->
+            if (shouldBlock && !hasBlocked) {
+                hasBlocked = true
+                started.complete(Unit)
+                release.await()
+            }
+        })
+        observe(pager)
+        val initialFetches = cursors.size
+        serverItems(4, 5)
+        shouldBlock = true
+
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+        runCurrent()
+        assertTrue(started.isCompleted)
+        assertEquals(initialFetches + 1, cursors.size)
+
+        // Multiple signals during the in-flight RPC collapse to one queued follow-up.
+        changes.emit(Unit)
+        advanceTimeBy(50)
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+        runCurrent()
+        assertEquals(initialFetches + 1, cursors.size, "the active refresh was not restarted")
+
+        release.complete(Unit)
+        runCurrent()
+
+        assertEquals(initialFetches + 2, cursors.size)
+        assertEquals(listOf("m5", "m4"), shownIds)
+    }
+
+    @Test
+    fun goingOfflineCancelsAnInFlightRefreshAndOnlineRestartIsImmediate() = runTest {
+        serverItems(1, 2, 3)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var shouldBlock = false
+        var hasBlocked = false
+        var cancelled = false
+        val pager = pager(beforeFetch = { _, _ ->
+            if (shouldBlock && !hasBlocked) {
+                hasBlocked = true
+                started.complete(Unit)
+                try {
+                    release.await()
+                } catch (error: CancellationException) {
+                    cancelled = true
+                    throw error
+                }
+            }
+        })
+        observe(pager)
+        val initialFetches = cursors.size
+        serverItems(4)
+        shouldBlock = true
+
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+        runCurrent()
+        assertTrue(started.isCompleted)
+
+        isOnline.value = false
+        runCurrent()
+        assertTrue(cancelled)
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS * 2)
+        runCurrent()
+        assertEquals(initialFetches + 1, cursors.size, "offline signals must not fetch")
+
+        isOnline.value = true
+        runCurrent()
+        assertEquals(initialFetches + 2, cursors.size, "rejoining online starts one immediate refresh")
+        assertEquals(listOf("m4", "m3"), shownIds)
     }
 
     @Test

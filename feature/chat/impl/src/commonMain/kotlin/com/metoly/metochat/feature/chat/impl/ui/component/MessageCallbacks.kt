@@ -36,7 +36,7 @@ internal class MessageCallbacks(
     val onOpenQuote: (messageId: String) -> Unit,
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
     /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
-    val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
+    val onVotePoll: (messageId: String, optionIds: ImmutableList<String>) -> Unit,
     /** Poll rows' in-flight vote ids, isolated from aggregate chat state. */
     val votingPollIds: StateFlow<ImmutableList<String>>,
     /** The message key whose document is currently being downloaded/opened, if any. */

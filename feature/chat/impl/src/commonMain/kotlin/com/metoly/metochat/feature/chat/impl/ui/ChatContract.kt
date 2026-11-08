@@ -280,7 +280,7 @@ internal sealed interface ChatAction {
     data class SendPoll(val draft: com.metoly.metochat.core.model.message.MessageDraft.Poll) : ChatAction
 
     /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */
-    data class VoteOnPoll(val messageId: String, val optionIds: List<String>) : ChatAction
+    data class VoteOnPoll(val messageId: String, val optionIds: ImmutableList<String>) : ChatAction
 
     /**
      * The composer text changed (not held in the state: R-PERF-10). It drives the typing indicator

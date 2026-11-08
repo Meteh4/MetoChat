@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +28,10 @@ import org.jetbrains.compose.resources.stringResource
 
 private const val SEEK_STEP = 0.1f
 private const val GLOW_SURFACE_MIX = 0.48f
+
+/** The target for a screen-reader seek action, clamped to the track's ends. */
+internal fun audioSeekTarget(progress: Float, delta: Float): Float =
+    (progress + delta).coerceIn(0f, 1f)
 
 /**
  * The seek bar of an audio file message or the media viewer's audio page, built on [MetoSlider]
@@ -55,6 +60,22 @@ internal fun AudioSeekBar(
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
     // Keep the 60 Hz playback-state read inside this control, not in its parent message card.
     val displayValue = (scrubFraction ?: progress()).coerceIn(0f, 1f)
+    // Accessibility actions are stable across playback ticks; they read the newest value and
+    // callback only when invoked, rather than rebuilding two action objects at 60 Hz.
+    val currentDisplayValue = rememberUpdatedState(displayValue)
+    val currentOnSeek = rememberUpdatedState(onSeek)
+    val seekActions = remember(backwardLabel, forwardLabel, enabled) {
+        if (!enabled) emptyList() else listOf(
+            CustomAccessibilityAction(backwardLabel) {
+                currentOnSeek.value(audioSeekTarget(currentDisplayValue.value, -SEEK_STEP))
+                true
+            },
+            CustomAccessibilityAction(forwardLabel) {
+                currentOnSeek.value(audioSeekTarget(currentDisplayValue.value, SEEK_STEP))
+                true
+            },
+        )
+    }
 
     val sliderColors = MetoSliderDefaults.colors(
         coreColor = activeColor,
@@ -84,18 +105,7 @@ internal fun AudioSeekBar(
             .fillMaxWidth()
             .semantics {
                 contentDescription = positionDesc
-                if (enabled) {
-                    customActions = listOf(
-                        CustomAccessibilityAction(backwardLabel) {
-                            onSeek((displayValue - SEEK_STEP).coerceIn(0f, 1f))
-                            true
-                        },
-                        CustomAccessibilityAction(forwardLabel) {
-                            onSeek((displayValue + SEEK_STEP).coerceIn(0f, 1f))
-                            true
-                        },
-                    )
-                }
+                customActions = seekActions
             },
     )
 }
