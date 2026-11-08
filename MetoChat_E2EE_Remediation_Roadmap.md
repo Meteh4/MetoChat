@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 25 | 66 |
+| P00 | 91 | 26 | 65 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
 | P03 | 87 | 0 | 87 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **729** | **25** | **704** |
+| **Total** | **729** | **26** | **703** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -299,7 +299,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 - [x] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
 - [x] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
 - [x] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
-- [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
+- [x] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
 - [ ] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
 - [ ] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
 
@@ -839,11 +839,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 ## P07 — Generic push and notification-extension boundary
 
-**Prerequisites:** M02 device identity; M03 canonical message contract; P00 generic-notification decision. **Exit:** M07. This phase intentionally does not port the current stateless decoder into a stateful ratchet extension.
+**Prerequisites:** M02 device identity; M03 canonical message contract; P00 generic-notification decision. **Exit:** M07. This phase intentionally does not port the current stateless decoder into a stateful MLS extension.
 
 ### P07-A — Device-bound registration
 
-- [ ] **P07-001 [IMPL]** Draft ADR 0071 defining generic remote push, local in-app presentation, and the NSE boundary. **Acceptance:** copied ratchet snapshots are explicitly rejected and richer options are deferred.
+- [ ] **P07-001 [IMPL]** Draft ADR 0071 defining generic remote push, local in-app presentation, and the NSE boundary. **Acceptance:** copied MLS group state is explicitly rejected and richer options are deferred.
 - [ ] **P07-002 [IMPL]** Bind push registration to authenticated account, cryptographic device ID, installation ID, and platform. **Acceptance:** knowing a push token alone is insufficient to attach it to another account/device.
 - [ ] **P07-003 [IMPL]** Add an additive push-registration contract/RPC for the device binding. **Acceptance:** legacy token rows remain usable during expansion but cannot authorize new-suite registration by token alone.
 - [ ] **P07-004 [IMPL]** Reject push-token reassignment without authority over the source registration or an explicit safe expiry/replace rule. **Acceptance:** a malicious caller cannot steal notifications by submitting a known token.
@@ -868,8 +868,8 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P07-018 [IMPL]** Implement Android generic notification rendering for new-suite remote hints. **Acceptance:** force-stopped/background delivery does not require plaintext from the provider.
 - [ ] **P07-019 [IMPL]** Route notification taps through authenticated conversation/message navigation. **Acceptance:** a payload cannot open another account's conversation merely by supplying an ID.
-- [ ] **P07-020 [IMPL]** Allow local in-app rich presentation only after the main app's authenticated receive commit. **Acceptance:** local UI rendering never advances a second ratchet-state copy.
-- [ ] **P07-021 [IMPL]** Make iOS NSE leave new-suite alerts generic without reading/decrypting ratchet state. **Acceptance:** no new-suite session/private-key snapshot is copied into the extension.
+- [ ] **P07-020 [IMPL]** Allow local in-app rich presentation only after the main app's authenticated receive commit. **Acceptance:** local UI rendering never advances a second copy of MLS group state.
+- [ ] **P07-021 [IMPL]** Make iOS NSE leave MLS alerts generic without reading or decrypting MLS group state. **Acceptance:** no group state, leaf private key, or KeyPackage private key is copied into the extension.
 - [ ] **P07-022 [IMPL]** Remove new-suite identity/session fields from `NotificationSnapshotStore` and its producers. **Acceptance:** the extension's shared storage contains no new-protocol secret state.
 - [ ] **P07-023 [IMPL]** Preserve legacy NSE behavior only under the explicit legacy suite path until P09 retirement. **Acceptance:** legacy decoding cannot be selected for new-suite ciphertext.
 - [ ] **P07-024 [IMPL]** Clear pending notifications on logout/account switch through P01 owner cleanup. **Acceptance:** old-account content cannot remain in the notification panel.
@@ -885,7 +885,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P07-030b [OWNER]** Manually register a synthetic iOS device with its own push binding. **Acceptance:** the token is associated with the correct account/device/platform.
 - [ ] **P07-031 [OWNER]** Manually submit a known synthetic token under another account without source authority. **Acceptance:** registration takeover is rejected.
 - [ ] **P07-032 [OWNER]** Manually send a new-suite message to a force-stopped Android receiver. **Acceptance:** a generic notification arrives and opening the app displays the committed message.
-- [ ] **P07-033 [OWNER]** Manually send a new-suite message to a background/locked provisioned iPhone. **Acceptance:** the generic alert works without NSE ratchet decryption.
+- [ ] **P07-033 [OWNER]** Manually send a new-suite message to a background/locked provisioned iPhone. **Acceptance:** the generic alert works without NSE MLS decryption.
 - [ ] **P07-034 [OWNER]** Manually capture the provider-bound payload in a controlled test setup. **Acceptance:** no protected text, display name, media key, or session state appears.
 - [ ] **P07-035 [OWNER]** Manually inspect iOS shared extension storage after new-suite use. **Acceptance:** no new-suite private identity/session snapshot exists there.
 - [ ] **P07-036 [OWNER]** Manually open the app and extension close together around message arrival. **Acceptance:** only the main app commits protocol state and no duplicate/divergent decryption occurs.
@@ -914,7 +914,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P08-006 [IMPL]** Authenticate the backup header/KDF parameters as associated data. **Acceptance:** parameter downgrade or header substitution causes decryption/validation failure.
 - [ ] **P08-007 [IMPL]** Add monotonic backup generation/head metadata to the server contract. **Acceptance:** a newer committed backup cannot be silently replaced by an older generation.
 - [ ] **P08-008 [IMPL]** Persist the last seen backup head/generation locally in protected owner-bound storage. **Acceptance:** restore compares the server response with the local checkpoint where available.
-- [ ] **P08-009 [IMPL]** Implement backup creation without exporting active ratchet/session state as a reusable snapshot. **Acceptance:** the backup contains only the approved identity/recovery material and explicit history package references.
+- [ ] **P08-009 [IMPL]** Implement backup creation without exporting live MLS group state as a reusable snapshot. **Acceptance:** the backup contains only the approved identity/recovery material and explicit history package references; group membership is re-established by Add/Welcome or external commit.
 - [ ] **P08-010 [IMPL]** Make backup upload idempotent by account/generation/digest. **Acceptance:** retry does not fork the authoritative backup head.
 - [ ] **P08-011 [IMPL]** Add backup upload/download attempt limits appropriate to the chosen secret/password design. **Acceptance:** server-side abuse is bounded without claiming an offline stolen backup becomes unguessable.
 - [ ] **P08-012 [IMPL]** Update backup UI to explain FS/history limits and the consequence of losing the recovery secret. **Acceptance:** the owner is not told that server password reset alone can recover E2EE history.
@@ -953,12 +953,12 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P08-036 [IMPL]** Define a versioned history package bound to source/destination devices and included message/group generations. **Acceptance:** history access is explicit and cannot activate a different identity.
 - [ ] **P08-037 [IMPL]** Encrypt history transfer for the approved destination device without sending plaintext to Supabase. **Acceptance:** relay/storage sees ciphertext only.
 - [ ] **P08-038 [IMPL]** Validate history package integrity, account, destination, and completeness before import. **Acceptance:** truncated/tampered/wrong-device packages are rejected.
-- [ ] **P08-039 [IMPL]** Import transferred messages as history records rather than live ratchet/session state. **Acceptance:** the new device does not reuse a copied mutable protocol snapshot.
+- [ ] **P08-039 [IMPL]** Import transferred messages as history records rather than live MLS group state. **Acceptance:** the new device joins as a new leaf and never reuses a copied group snapshot.
 - [ ] **P08-040 [IMPL]** Define group pin/history bootstrap from the authenticated transferred package or eligible server deliveries. **Acceptance:** missing historical sender pins are not replaced by blind trust in the current roster.
 - [ ] **P08-041 [IMPL]** Make history import resumable and idempotent by package/message identity. **Acceptance:** interruption does not duplicate history or partially overwrite identity state.
 - [ ] **P08-042 [IMPL]** Delete temporary transfer ciphertext/plaintext according to the approved retention policy. **Acceptance:** completed/failed transfers do not leave unbounded sensitive packages.
 - [ ] **P08-043 [IMPL]** Implement all-device-loss UX that distinguishes recoverable identity from unavailable history. **Acceptance:** no recovery secret/history package means no promise of message recovery.
-- [ ] **P08-044 [IMPL]** Document that historical backup/transfer can preserve plaintext access beyond normal ratchet FS expectations. **Acceptance:** security labels and user consent match the actual data retained.
+- [ ] **P08-044 [IMPL]** Document that historical backup/transfer can preserve plaintext access beyond normal MLS epoch FS expectations. **Acceptance:** security labels and user consent match the actual data retained.
 
 ### P08-M — Owner-only manual acceptance
 
@@ -971,7 +971,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P08-051 [OWNER]** Manually pair a new synthetic device by QR and inspect the relay payload. **Acceptance:** no private identity key is transferred and the approved fingerprint matches the new device.
 - [ ] **P08-052 [OWNER]** Manually replay/expire a pairing request. **Acceptance:** reuse is rejected and no extra active device appears.
 - [ ] **P08-053 [OWNER]** Manually approve a new device, then revoke it from an existing device. **Acceptance:** device list/history reflect the change and future fan-out excludes it.
-- [ ] **P08-054 [OWNER]** Manually transfer a synthetic history package if included in scope. **Acceptance:** the destination reads the approved history without importing live ratchet state.
+- [ ] **P08-054 [OWNER]** Manually transfer a synthetic history package if included in scope. **Acceptance:** the destination reads the approved history without importing live MLS group state and joins as a new leaf.
 - [ ] **P08-055 [OWNER]** Manually interrupt and retry history import. **Acceptance:** no duplicate messages or partial identity activation appears.
 - [ ] **P08-056 [OWNER]** Manually simulate all-device loss with and without the recovery secret/history package. **Acceptance:** UI accurately distinguishes identity recovery from unrecoverable history.
 ### P08-N — Recovery parameter completeness
@@ -1047,7 +1047,7 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-038e [OWNER]** Manually revoke a group member device on the candidate. **Acceptance:** only that device loses future group keys.
 - [ ] **P09-038f [OWNER]** Manually reconnect an offline group device within the supported catch-up window. **Acceptance:** authorized history catches up without trusting a roster gap.
 - [ ] **P09-039a [OWNER]** Manually check Android new-suite push on the candidate. **Acceptance:** the generic hint arrives and no protected payload content leaks.
-- [ ] **P09-039b [OWNER]** Manually check iOS new-suite push on the candidate. **Acceptance:** the generic alert works without NSE ratchet decryption.
+- [ ] **P09-039b [OWNER]** Manually check iOS new-suite push on the candidate. **Acceptance:** the generic alert works without NSE MLS decryption.
 - [ ] **P09-039c [OWNER]** Manually check Android widget preview/erase behavior on the candidate. **Acceptance:** disabled previews and account switch do not expose old content.
 - [ ] **P09-039d [OWNER]** Manually check iOS widget preview/erase behavior on the candidate. **Acceptance:** disabled previews and account switch do not expose old content.
 - [ ] **P09-039e [OWNER]** Manually check Android lock-screen/notification preview policy on the candidate. **Acceptance:** the selected show-preview preference is honored.
@@ -1058,7 +1058,7 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-040b [OWNER]** Manually restore the synthetic backup to a new device on the candidate. **Acceptance:** activation completes only after validation and directory registration.
 - [ ] **P09-040c [OWNER]** Manually replay an older valid backup generation on the candidate. **Acceptance:** rollback is detected or requires the explicit documented override.
 - [ ] **P09-040d [OWNER]** Manually pair a new synthetic device by QR on the candidate. **Acceptance:** no private identity key is transferred and the approved fingerprint matches.
-- [ ] **P09-040e [OWNER]** Manually transfer a synthetic history package if included in scope. **Acceptance:** history imports without live ratchet-state copying or duplicate messages.
+- [ ] **P09-040e [OWNER]** Manually transfer a synthetic history package if included in scope. **Acceptance:** history imports without live MLS group-state copying or duplicate messages.
 - [ ] **P09-041a [OWNER]** Manually run Storage retention dry-run with active protected references on the candidate. **Acceptance:** active message media and group photos are not candidates.
 - [ ] **P09-041b [OWNER]** Manually force a partial Storage deletion failure with synthetic objects on the candidate. **Acceptance:** failed objects remain visible/queued and are not falsely reported deleted.
 - [ ] **P09-041c [OWNER]** Manually delete a synthetic account with owned/shared-reference objects on the candidate. **Acceptance:** lifecycle matches policy without direct Storage SQL.
@@ -1083,7 +1083,7 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-058 [OWNER]** Manually check DM send/decrypt latency under weak-network and reconnect conditions. **Acceptance:** retry/confirmation remains correct and latency observations are recorded without an automated benchmark gate.
 - [ ] **P09-059 [OWNER]** Manually check maximum approved group-size distribution memory/time on available devices/accounts. **Acceptance:** partial failures and device limits are recorded; untested devices are not claimed passed.
 - [ ] **P09-060 [OWNER]** Manually check media upload/download memory and scratch cleanup with synthetic large files. **Acceptance:** incomplete plaintext is not presented as complete and temporary files follow policy.
-- [ ] **P09-061 [OWNER]** Manually check background/battery/push behavior on the declared mobile devices. **Acceptance:** generic push and local commit paths do not require a permanent wake lock or copied ratchet state.
+- [ ] **P09-061 [OWNER]** Manually check background/battery/push behavior on the declared mobile devices. **Acceptance:** generic push and local commit paths do not require a permanent wake lock or copied MLS group state.
 - [ ] **P09-062 [OWNER]** Manually check accessibility of verification, key-change, recovery, and device-revocation screens. **Acceptance:** security-critical actions are perceivable and operable with the platform accessibility tools the owner uses.
 - [ ] **P09-063 [OWNER]** Manually verify the hidden-marker TTL fix is not reintroduced by retention changes. **Acceptance:** personal hide markers do not expire merely because an old TTL bug existed.
 - [ ] **P09-064 [OWNER]** Manually verify the message security write guard still rejects forbidden plaintext/security-field mutations. **Acceptance:** a protected conversation cannot be downgraded through a direct write path.
@@ -1096,7 +1096,7 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-071 [OWNER]** Manually verify the location message kind under the approved map privacy policy. **Acceptance:** message content is protected and external tile/geocode leakage matches consent.
 - [ ] **P09-072 [OWNER]** Manually verify the poll message kind in a protected conversation. **Acceptance:** ballot/close authority and audience binding match the event contract.
 - [ ] **P09-073 [OWNER]** Manually verify the sticker message kind and sticker-pack reference in a protected conversation. **Acceptance:** sticker content/backup lifecycle does not bypass encryption or retention references.
-- [ ] **P09-074 [OWNER]** Manually exercise approved rate limits for directory, prekey, message, action, push, backup, and pairing paths with synthetic requests. **Acceptance:** server-side bounds hold and failures do not create unbounded rows or provider calls.
+- [ ] **P09-074 [OWNER]** Manually exercise approved rate limits for directory, KeyPackage, commit/proposal, message, action, push, backup, and pairing paths with synthetic requests. **Acceptance:** server-side bounds hold and failures do not create unbounded rows or provider calls.
 - [ ] **P09-075 [OWNER]** Manually review the final evidence index for platform/environment gaps. **Acceptance:** every claimed property maps to an executed manual procedure or is explicitly excluded/blocked.
 
 - [ ] **P09-076 [OWNER]** Manually review M09 and sign the release-candidate evidence index. **Acceptance:** all applicable gates pass and unsupported platforms/properties remain excluded from claims.
@@ -1140,22 +1140,22 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P10-021 [OWNER]** Manually review post-release findings and add atomic fix tasks for any regression. **Acceptance:** new issues receive new IDs and failed checks are reopened rather than erased.
 - [ ] **P10-022 [OWNER]** Manually close M10 with the release evidence index and remaining-risk statement. **Acceptance:** the product claims only the properties/platforms actually validated.
 
-## P11 — Deferred Option C and advanced assurance
+## P11 — Deferred advanced assurance and richer notification options
 
-**Prerequisites:** a stable Option B release and a new owner decision. These tasks are explicitly deferred; leaving them unchecked does not block M10 unless the owner changes scope. They are excluded from the baseline progress denominator only when marked `N/A: deferred Option C; approved by owner` under the rules above.
+**Prerequisites:** a stable MLS release and a new owner decision. These tasks are explicitly deferred; leaving them unchecked does not block M10 unless the owner changes scope. They are excluded from the progress denominator only when marked `N/A: deferred advanced assurance; approved by owner` under the rules above. MLS itself is the selected baseline (P00-010) and is no longer deferred here.
 
-- [ ] **P11-001 [OWNER][DECISION]** Reassess group size, PCS requirements, metadata goals, and maintenance cost before starting MLS. **Acceptance:** a measurable trigger justifies Option C rather than protocol churn.
-- [ ] **P11-002 [IMPL]** If triggered, compare maintained MLS implementations, licenses, mobile support, and audit history in a new ADR. **Acceptance:** RFC 9420/9750 responsibilities are separated into Authentication Service and Delivery Service.
-- [ ] **P11-003 [OWNER][DECISION]** Select the MLS implementation and independent audit scope. **Acceptance:** unsupported mobile targets and unaudited components are explicit blockers.
-- [ ] **P11-004 [IMPL]** If selected, design MLS KeyPackage/Welcome/epoch integration with Supabase as Delivery Service. **Acceptance:** Supabase is not treated as the sole cryptographic identity authority.
-- [ ] **P11-005 [IMPL]** If selected, design migration from Sender Keys groups without rewriting history. **Acceptance:** old groups remain readable and new epochs have explicit membership authenticity.
-- [ ] **P11-006 [OWNER][DECISION]** Decide whether independent key-transparency witnesses/auditors are required. **Acceptance:** operator-controlled append-only tables are not labeled independent transparency.
-- [ ] **P11-007 [IMPL]** If selected, specify witness/gossip/audit-proof interfaces and failure behavior. **Acceptance:** split-view/rollback detection assumptions are explicit and client checkpoints remain meaningful.
-- [ ] **P11-008 [OWNER][DECISION]** Decide whether richer iOS notifications justify a shared atomic protocol store or separate notification envelope. **Acceptance:** copied ratchet snapshots remain forbidden and the added attack surface is accepted explicitly.
-- [ ] **P11-009 [IMPL]** If shared NSE storage is selected, design cross-process locking and one canonical commit path. **Acceptance:** main app and extension cannot decrypt from divergent state copies.
-- [ ] **P11-010 [IMPL]** If a separate notification envelope is selected, define per-device notification keys and sender cost. **Acceptance:** notification decrypt does not mutate the message ratchet and preview expiry/replay are bounded.
-- [ ] **P11-011 [OWNER]** Manually validate any Option C protocol/transparency/notification design on the declared device matrix. **Acceptance:** new claims receive their own evidence and do not inherit Option B pass results.
-- [ ] **P11-012 [OWNER]** Manually approve or reject Option C release after its own security review. **Acceptance:** the decision records remaining limitations and does not silently expand the original roadmap.
+- [ ] **P11-001 [OWNER][DECISION]** Reassess group ceiling, metadata goals, transparency independence, and maintenance cost after the MLS release. **Acceptance:** a measurable trigger justifies further protocol work rather than protocol churn.
+- [ ] **P11-002 [IMPL]** If triggered, reassess OpenMLS version/features and alternative MLS implementations in a new ADR. **Acceptance:** RFC 9420/9750 Authentication Service and Delivery Service responsibilities remain separated and any replacement is justified by evidence.
+- [ ] **P11-003 [OWNER][DECISION]** Decide whether to adopt standardized post-quantum MLS ciphersuites once they leave draft status. **Acceptance:** unsupported/draft features and unaudited components are explicit blockers, and no PQ claim precedes validation.
+- [ ] **P11-004 [IMPL]** If triggered, design independent key-transparency witnesses beyond operator-controlled tables. **Acceptance:** the design states what equivocation/split-view attacks it detects and what it still cannot detect.
+- [ ] **P11-005 [IMPL]** If triggered, design protocol/feature migration between MLS versions or storage formats without rewriting history. **Acceptance:** old groups remain readable and migration is reversible or explicitly one-way.
+- [ ] **P11-006 [OWNER][DECISION]** Decide whether stronger metadata protection is required beyond what MLS provides. **Acceptance:** the decision names the exact residual leakage being addressed and its performance/cost impact.
+- [ ] **P11-007 [IMPL]** If metadata work is approved, evaluate padding/cover-traffic or sealed-sender-style designs against the Supabase delivery model. **Acceptance:** the design does not claim MLS alone hides membership or timing.
+- [ ] **P11-008 [OWNER][DECISION]** Decide whether richer iOS notifications justify a shared atomic MLS store or a separate notification envelope. **Acceptance:** copied MLS group state remains forbidden and the added attack surface is accepted explicitly.
+- [ ] **P11-009 [IMPL]** If a shared store is selected, define crash-safe cross-process locking and key-access boundaries for the MLS provider. **Acceptance:** app and extension cannot corrupt each other's state or widen key access silently.
+- [ ] **P11-010 [IMPL]** If a separate notification envelope is selected, define per-device notification keys and sender cost. **Acceptance:** notification decrypt does not mutate MLS group state and preview expiry/replay are bounded.
+- [ ] **P11-011 [OWNER]** Manually validate any deferred transparency/metadata/notification design on the declared device matrix. **Acceptance:** new claims receive their own evidence and do not inherit baseline pass results.
+- [ ] **P11-012 [OWNER]** Manually approve or reject the deferred release after its own security review. **Acceptance:** the decision records remaining limitations and does not silently expand the original roadmap.
 
 ## 4. Manual gate index
 
@@ -1164,8 +1164,8 @@ A gate is an owner review checkpoint, not another implementation task. Check the
 - [ ] **M00 [OWNER]** Approve P00 decisions, policy alignment, live backend inventory, containment, and feasibility evidence. **Required:** all applicable P00 task results, including suffix-split and completeness tasks; no unresolved license/containment blocker.
 - [ ] **M01 [OWNER]** Approve protected local storage, owner isolation, and non-destructive Room behavior. **Required:** P01 manual results on every claimed platform.
 - [ ] **M02 [OWNER]** Approve per-device identity, verification, revocation, directory authorization, and corrected logout behavior. **Required:** all applicable P02 manual results, transparency decision, and key-history limits.
-- [ ] **M03 [OWNER]** Approve the new DM protocol and durable delivery. **Required:** all applicable P03 interoperability, race/crash, prekey, separate FS and PCS experiments, establishment-suite, and privacy evidence.
-- [ ] **M04 [OWNER]** Approve sender-chain groups and membership authenticity. **Required:** all applicable P04 add/remove/revoke, stale epoch, catch-up, history, Realtime-limit, no-fallback, and scale evidence.
+- [ ] **M03 [OWNER]** Approve MLS conversation messaging and durable delivery. **Required:** all applicable P03 interoperability, race/crash, KeyPackage claim, Welcome/external-commit, separate FS and PCS experiments, ciphersuite, and privacy evidence.
+- [ ] **M04 [OWNER]** Approve MLS group membership, epochs, and fork safety. **Required:** all applicable P04 add/remove/revoke, commit ordering, staged-commit credential validation, fork detection/recovery, catch-up, history, Realtime-limit, no-fallback, and scale evidence.
 - [ ] **M05 [OWNER]** Approve encrypted actions and auxiliary privacy behavior. **Required:** all applicable P05 audience, typing, local search, link-preview, location/kind-matrix, and metadata evidence.
 - [ ] **M06 [OWNER]** Approve the complete media/Storage lifecycle. **Required:** all applicable P06 active-reference, partial-delete, account/DSAR, sticker/link-preview lifecycle, and controlled enablement evidence.
 - [ ] **M07 [OWNER]** Approve generic push and extension boundaries. **Required:** all applicable P07 provider payload, token binding, real-device, widget, share-extension, APNs regression, and account-switch evidence.
