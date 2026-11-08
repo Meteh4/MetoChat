@@ -184,7 +184,7 @@ private fun AudioTransport(
     var scrubFraction by remember(pageKey) { mutableStateOf<Float?>(null) }
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         AudioPageSeekControl(
-            audio = audio, progress = progress(), accentColor = accent,
+            audio = audio, progress = progress, accentColor = accent,
             enabled = !audio.isUnavailable && !isPlayerFailed && !isPreparing, isPlaying = isPlaying,
             onScrub = { scrubFraction = it }, onSeek = onSeek,
         )
@@ -219,7 +219,7 @@ private fun AudioTransport(
 @Composable
 private fun AudioPageSeekControl(
     audio: MediaContentUi.Audio,
-    progress: Float,
+    progress: () -> Float,
     accentColor: Color,
     enabled: Boolean,
     isPlaying: Boolean,

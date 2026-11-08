@@ -39,7 +39,7 @@ private const val GLOW_SURFACE_MIX = 0.48f
  */
 @Composable
 internal fun AudioSeekBar(
-    progress: Float,
+    progress: () -> Float,
     activeColor: Color = MetoAttachmentColors.Audio,
     inactiveColor: Color = MaterialTheme.colorScheme.outline,
     enabled: Boolean,
@@ -53,7 +53,8 @@ internal fun AudioSeekBar(
     val forwardLabel = stringResource(Res.string.chat_audio_seek_forward)
 
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
-    val displayValue = (scrubFraction ?: progress).coerceIn(0f, 1f)
+    // Keep the 60 Hz playback-state read inside this control, not in its parent message card.
+    val displayValue = (scrubFraction ?: progress()).coerceIn(0f, 1f)
 
     val sliderColors = MetoSliderDefaults.colors(
         coreColor = activeColor,

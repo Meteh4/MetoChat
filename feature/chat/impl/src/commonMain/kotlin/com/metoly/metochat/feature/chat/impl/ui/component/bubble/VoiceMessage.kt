@@ -120,7 +120,7 @@ internal fun VoiceMessage(
         Column(modifier = Modifier.weight(1f)) {
             VoiceWaveform(
                 waveform = audio.waveform,
-                progress = if (isActive) playback.progress else 0f,
+                progress = { if (isActive) playback.progress else 0f },
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
                 enabled = enabled && isReady && !isSending,

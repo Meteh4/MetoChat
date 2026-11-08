@@ -121,7 +121,7 @@ internal fun AudioFileMessage(
                 badge = audioFormatBadgeLabel(audio.fileName, audio.file.mimeType),
             )
             AudioSeekBar(
-                progress = if (isActive) playback.progress else 0f,
+                progress = { if (isActive) playback.progress else 0f },
                 activeColor = accentColor,
                 inactiveColor = MaterialTheme.colorScheme.outline,
                 enabled = enabled && isReady && !isSending,
