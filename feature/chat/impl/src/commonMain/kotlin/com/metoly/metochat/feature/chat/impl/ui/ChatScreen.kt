@@ -215,7 +215,8 @@ private const val HIGHLIGHT_MILLIS = 700L
  * lookups nobody made was O(N) main-thread work on each of those frames (F09/F10).
  *
  * Both lookups happen on the UI thread (composition, click handlers and `LaunchedEffect`), so the
- * caches need no synchronization; a new index is remembered whenever the item list changes.
+ * caches need no synchronization. [ChatItemIndexCache] keeps one instance while the facts behind
+ * those two maps are unchanged, so the maps survive a timeline rebuilt for a reaction or upload.
  */
 internal class ChatItemIndex(private val items: List<ChatItemUi>) {
     private var byKeyCache: Map<String, Int>? = null
@@ -239,6 +240,58 @@ internal class ChatItemIndex(private val items: List<ChatItemUi>) {
         }
         byMessageIdCache = map
     }
+}
+
+/**
+ * Keeps one [ChatItemIndex] while the facts it indexes are unchanged (F03/F09/F11).
+ * `remember(state.items)` paid an O(N) deep data-class equality pass on every screen recomposition;
+ * worse, a reaction, read cursor or upload tick rebuilds every [ChatItemUi], so the deep comparison
+ * failed and dropped an index whose two lazy N-entry HashMaps had already been filled by a quote
+ * jump, a selection or the seen-by sheet. The next lookup then walked the whole loaded history again.
+ *
+ * Only three facts can change those maps: each row's key, whether it is a [MessageItemUi], and its
+ * server `messageId`. The last one is why `messageId` is compared explicitly — an optimistic outbox
+ * row gaining its server id must invalidate the index or quote jumps would still point at `-1`.
+ * Comparing them costs N cheap reads, allocates nothing, and lets every unrelated frame keep both
+ * maps and skip the deep equality entirely.
+ */
+internal class ChatItemIndexCache {
+    private var items: List<ChatItemUi>? = null
+    private var index: ChatItemIndex? = null
+
+    /** The same index instance while its key and server-id maps would still be identical. */
+    fun of(items: List<ChatItemUi>): ChatItemIndex {
+        val previous = this.items
+        val cached = index
+        if (cached != null) {
+            if (items === previous) return cached
+            if (previous != null && itemsHaveSameIndexFacts(items, previous)) {
+                this.items = items
+                return cached
+            }
+        }
+        val next = ChatItemIndex(items)
+        this.items = items
+        index = next
+        return next
+    }
+}
+
+/** Whether both timelines would build exactly the same two lookup maps, without allocating. */
+internal fun itemsHaveSameIndexFacts(
+    items: List<ChatItemUi>,
+    previous: List<ChatItemUi>,
+): Boolean {
+    if (items.size != previous.size) return false
+    for (index in items.indices) {
+        val item = items[index]
+        val old = previous[index]
+        if (item.key != old.key) return false
+        if ((item is MessageItemUi) != (old is MessageItemUi)) return false
+        val messageId = (item as? MessageItemUi)?.messageId
+        if (messageId != (old as? MessageItemUi)?.messageId) return false
+    }
+    return true
 }
 
 /**
@@ -515,7 +568,8 @@ internal fun ChatScreen(
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val currentVotingPollIds by rememberUpdatedState(state.votingPollIds)
-    val itemIndex = remember(state.items) { ChatItemIndex(state.items) }
+    val itemIndexCache = remember { ChatItemIndexCache() }
+    val itemIndex = itemIndexCache.of(state.items)
     val currentItemIndex by rememberUpdatedState(itemIndex)
     val peerName = state.peer?.title.orEmpty()
     val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
