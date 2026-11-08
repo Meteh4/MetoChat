@@ -255,7 +255,8 @@ private data class MessageRenderInputs(
 /**
  * The cheap key of a render pass. Every field is either a reference or a small value: none of them
  * scales with the number of loaded messages, so detecting an unchanged render costs O(1) instead
- * of rebuilding N rows and comparing them twice (F03/F07).
+ * of rebuilding N rows and comparing them twice (F03/F07). The opened-message list identity also
+ * proves when a retry tick changed no visible plaintext, allowing the mapper to be skipped safely.
  */
 private data class RenderSnapshot(
     val timeline: MessageTimeline,
@@ -263,6 +264,7 @@ private data class RenderSnapshot(
     val today: LocalDate,
     val zone: TimeZone,
     val failures: Map<MessageId, MessageError>,
+    val openedMessages: List<Message>,
     val state: MessagesState,
 )
 
@@ -551,7 +553,7 @@ internal class ChatViewModel(
             if (progressItems != null) {
                 val updated = previous.state.copy(items = progressItems)
                 openingCache.put(conversationId, updated)
-                lastRender = RenderSnapshot(timeline, inputs, today, zone, previous.failures, updated)
+                lastRender = previous.copy(timeline = timeline, state = updated)
                 return updated
             }
         }
@@ -574,18 +576,23 @@ internal class ChatViewModel(
             _effects.trySend(ChatEffect.ShowDecryptionError(reason))
         }
         // openWithFailures has already run above, with its effects and failure reporting. Its
-        // output depends only on the source timeline and the local trust state: a new key, a
-        // rejection or invalidate() changes opening.failures or bumps refreshTicks (inputs.tick).
-        // With neither changed, these same inputs cannot produce different rows, so reuse the last
-        // state instead of rebuilding N rows and paying two deep equality passes over them.
+        // output depends only on the source timeline and local trust state: a new key, rejection or
+        // invalidate() changes the opened frame/failures or bumps refreshTicks (inputs.tick).
+        // Unchanged retry ticks can reuse mapped rows only when the opener returns the same opened
+        // message frame; a newly readable row necessarily changes that frame and falls through.
         if (previous != null &&
             previous.timeline === timeline &&
-            previous.inputs == inputs &&
             previous.failures == opening.failures &&
             previous.today == today &&
             previous.zone == zone
         ) {
-            return previous.state
+            if (previous.inputs == inputs) return previous.state
+            if (previous.inputs.copy(tick = inputs.tick) == inputs &&
+                previous.openedMessages === decrypted.messages
+            ) {
+                lastRender = previous.copy(inputs = inputs, openedMessages = decrypted.messages)
+                return previous.state
+            }
         }
         val opened = MessagesState(
             isLoaded = timeline.isLoaded,
@@ -603,7 +610,7 @@ internal class ChatViewModel(
             searchableMessages = decrypted.messages.toImmutableList(),
         )
         openingCache.put(conversationId, opened)
-        lastRender = RenderSnapshot(timeline, inputs, today, zone, opening.failures, opened)
+        lastRender = RenderSnapshot(timeline, inputs, today, zone, opening.failures, decrypted.messages, opened)
         return opened
     }
 

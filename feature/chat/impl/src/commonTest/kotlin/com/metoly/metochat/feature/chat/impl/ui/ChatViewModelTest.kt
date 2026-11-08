@@ -466,11 +466,17 @@ class ChatViewModelTest {
             )
         }
         sealed.forEach { messages.stored[it.id] = it }
-        val (_, effects) = createViewModel()
+        val (viewModel, effects) = createViewModel()
 
         messages.timeline.emit(timeline(*sealed.toTypedArray()))
-        advanceUntilIdle()
+        runCurrent()
+        val itemsBeforeRetry = viewModel.state.value.items
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        runCurrent()
+        advanceTimeBy(1.seconds)
+        runCurrent()
 
+        assertTrue(itemsBeforeRetry === viewModel.state.value.items)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
     }
 
