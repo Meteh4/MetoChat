@@ -445,7 +445,11 @@ internal class ChatViewModel(
                 is AppResult.Failure -> _effects.send(ChatEffect.ShowMessageError(result.error))
             }
         }
-    }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+    }
+        // Repository triggers can re-emit the exact same timeline instance. Identity comparison
+        // skips that downstream work without a deep O(N) equality pass over message lists (F04).
+        .distinctUntilChanged { previous, current -> previous === current }
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
     /** One atomic projection for every conversation-derived input consumed by the row mapper. */
     private val conversationRenderContext: StateFlow<ConversationRenderContext> = conversation
