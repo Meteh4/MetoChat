@@ -69,6 +69,7 @@ class ChatItemsMapperTest {
         peerLastReadAt: Instant? = null,
         senderNames: Map<String, String> = emptyMap(),
         groupMembers: List<ConversationParticipant> = emptyList(),
+        rowIdentityCache: ChatItemIdentityCache? = null,
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -82,7 +83,30 @@ class ChatItemsMapperTest {
         timeZone = TimeZone.UTC,
         today = today,
         groupMembers = groupMembers,
+        rowIdentityCache = rowIdentityCache,
     )
+
+    @Test
+    fun unchangedRowsKeepIdentityAcrossPrependAndOnlyChangedContentIsReplaced() {
+        val cache = ChatItemIdentityCache()
+        val newer = message(2, "alice", "2026-10-08T10:02:00Z")
+        val older = message(1, "bob", "2026-10-08T10:01:00Z")
+        val initial = build(listOf(newer, older), rowIdentityCache = cache)
+        val newMessage = message(3, "carol", "2026-10-08T10:03:00Z")
+        val afterPrepend = build(listOf(newMessage, newer, older), rowIdentityCache = cache)
+        val repeated = build(listOf(newMessage, newer, older), rowIdentityCache = cache)
+
+        assertTrue(initial.first { it.key == "alice:client-2" } === afterPrepend.first { it.key == "alice:client-2" })
+        assertTrue(initial.first { it.key == "bob:client-1" } === afterPrepend.first { it.key == "bob:client-1" })
+        assertTrue(afterPrepend === repeated)
+
+        val edited = newer.copy(content = MessageContent.Text("Edited"))
+        val afterEdit = build(listOf(newMessage, edited, older), rowIdentityCache = cache)
+        assertFalse(
+            afterPrepend.first { it.key == "alice:client-2" } === afterEdit.first { it.key == "alice:client-2" },
+        )
+        assertTrue(afterPrepend.first { it.key == "bob:client-1" } === afterEdit.first { it.key == "bob:client-1" })
+    }
 
     @Test
     fun groupReplyQuoteUsesTheSenderName() {

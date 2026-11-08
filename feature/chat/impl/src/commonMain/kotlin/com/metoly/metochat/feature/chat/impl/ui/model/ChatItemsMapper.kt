@@ -108,6 +108,53 @@ private fun OutgoingMessageStatus.activeProgressWith(other: OutgoingMessageStatu
 private data class UploadProgressChange(val previous: Float, val next: Float)
 
 /**
+ * Preserves unchanged row identities across full mapper passes. The cache is confined to the
+ * ViewModel's single mapping flow; generation-tagged entries let it update in place and discard
+ * rows that left the current paging window without allocating a second N-entry key map.
+ */
+internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = null) {
+    private data class CachedRow(var generation: Long, var item: ChatItemUi)
+
+    private val rows = HashMap<String, CachedRow>()
+    private var generation = 0L
+    private var items = initialItems
+
+    init {
+        initialItems?.forEach { item -> rows[item.key] = CachedRow(generation, item) }
+    }
+
+    /** Reuses equal rows by stable key, including rows that shifted after a prepend or deletion. */
+    fun reuse(next: ArrayList<ChatItemUi>): ImmutableList<ChatItemUi> {
+        val nextGeneration = generation + 1
+        val previousItems = items
+        var unchanged = previousItems?.size == next.size
+        for (index in next.indices) {
+            val candidate = next[index]
+            val cached = rows[candidate.key]
+            val row = cached
+                ?.takeIf { it.generation == generation && it.item == candidate }
+                ?.item ?: candidate
+            next[index] = row
+            if (previousItems?.getOrNull(index) !== row) unchanged = false
+            if (cached == null) {
+                rows[candidate.key] = CachedRow(nextGeneration, row)
+            } else {
+                cached.item = row
+                cached.generation = nextGeneration
+            }
+        }
+        val iterator = rows.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value.generation != nextGeneration) iterator.remove()
+        }
+        generation = nextGeneration
+        val result = if (unchanged) previousItems!! else next.toImmutableList()
+        items = result
+        return result
+    }
+}
+
+/**
  * Stored client ids of the viewer, indexed once per timeline. The per-outbox `messages.any { }`
  * used to scan the whole loaded history for every disputed send on every render (F07/F09).
  */
@@ -137,6 +184,7 @@ private fun MessageTimeline.outgoingItemKey(
  * @param groupMembers the participants of a group, with their own read cursors (ADR 0046); empty
  *   for a direct chat. Each stored message the signed-in user sent gets the members who have read
  *   it and those who have not.
+ * @param rowIdentityCache reuses value-equal rows from the previous frame by stable key.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
@@ -146,6 +194,7 @@ internal fun buildChatItems(
     senderNames: Map<String, String> = emptyMap(),
     mentionNames: Map<String, String> = emptyMap(),
     groupMembers: List<ConversationParticipant> = emptyList(),
+    rowIdentityCache: ChatItemIdentityCache? = null,
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -280,7 +329,7 @@ internal fun buildChatItems(
             items += DaySeparatorUi(key = separatorKey, label = MetoDateTimeFormatter.dayHeading(entry.date, today))
         }
     }
-    return items.toImmutableList()
+    return rowIdentityCache?.reuse(items) ?: items.toImmutableList()
 }
 
 private fun entry(

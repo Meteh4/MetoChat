@@ -59,6 +59,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatHeaderCache
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemIdentityCache
 import com.metoly.metochat.feature.chat.impl.ui.model.onlineMemberCount
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
@@ -490,6 +491,7 @@ internal class ChatViewModel(
 
     /** A warm snapshot for a returning chat, or the empty state before a cold chat's first read. */
     private val initialMessages = openingCache.initialMessages(conversationId) ?: MessagesState()
+    private val rowIdentityCache = ChatItemIdentityCache(initialMessages.items)
 
     /** The last render, so an unchanged pass can reuse its state (F03/F07). */
     private var lastRender: RenderSnapshot? = null
@@ -604,10 +606,15 @@ internal class ChatViewModel(
                 senderNames = inputs.senderNames,
                 mentionNames = inputs.mentionNames,
                 groupMembers = inputs.members,
+                rowIdentityCache = rowIdentityCache,
             ),
             canLoadOlder = timeline.hasOlderMessages,
             viewerId = timeline.viewerId.value,
-            searchableMessages = decrypted.messages.toImmutableList(),
+            searchableMessages = if (previous?.openedMessages === decrypted.messages) {
+                previous.state.searchableMessages
+            } else {
+                decrypted.messages.toImmutableList()
+            },
         )
         openingCache.put(conversationId, opened)
         lastRender = RenderSnapshot(timeline, inputs, today, zone, opening.failures, decrypted.messages, opened)
