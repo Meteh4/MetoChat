@@ -79,6 +79,23 @@ class SelectedMessagesTest {
     }
 
     @Test
+    fun stableIndexReadsUpdatedSelectedRowsFromTheLatestTimeline() {
+        val previousItems = timeline(4)
+        val index = ChatItemIndex(previousItems)
+        val updatedSelectedRow = (previousItems.filterIsInstance<MessageItemUi>().first { it.key == "m-2" })
+            .copy(isStarred = true)
+        val latestItems = previousItems.map { row ->
+            if (row is MessageItemUi && row.key == "m-2") updatedSelectedRow else row
+        }
+
+        val result = selectedMessagesOf(latestItems, setOf("m-2"), index)
+
+        assertEquals(1, result.size)
+        assertSame(updatedSelectedRow, result.single())
+        assertTrue(result.single().isStarred)
+    }
+
+    @Test
     fun selectingEveryMessageKeepsTheTimelineOrder() {
         val items = timeline(7)
         val keys = items.filterIsInstance<MessageItemUi>().map { it.key }.toSet()

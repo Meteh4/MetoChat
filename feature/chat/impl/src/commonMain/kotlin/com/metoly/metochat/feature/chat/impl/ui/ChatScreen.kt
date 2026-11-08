@@ -698,10 +698,9 @@ internal fun ChatScreen(
         val selected = selectedMessageKeysState.value.intersect(availableMessageKeys)
         if (selected.isEmpty()) persistentSetOf<String>() else selected.toImmutableSet()
     }
-    val selectedMessages = remember(state.items, selectedMessageKeys, itemIndex) {
-        // Sorted by list index so copying a multi-selection keeps the conversation's order.
-        selectedMessagesOf(state.items, selectedMessageKeys, itemIndex)
-    }
+    // Resolve only selected rows; `remember(state.items, ...)` added deep timeline equality on list replacement.
+    // The shared empty result keeps the no-selection path allocation-free; active selection reads current rows.
+    val selectedMessages = selectedMessagesOf(state.items, selectedMessageKeys, itemIndex)
     val isSelectionMode = selectedMessageKeys.isNotEmpty()
     var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
     // The tint of a message the chat jumped to goes away by itself; a new jump restarts it.
