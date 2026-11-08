@@ -48,6 +48,25 @@ class KeysetPagerTest {
         override suspend fun delete(ids: List<String>) = rows.update { current -> current - ids.toSet() }
     }
 
+    private class DirectTrimItems(private val delegate: StoredItems) : PagedLocalSource<Item, TimeKey> {
+        var trimCalls = 0
+            private set
+
+        override fun observeFirst(limit: Int): Flow<List<Item>> = delegate.observeFirst(limit)
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = delegate.storedKeys()
+        override suspend fun upsert(items: List<Item>) = delegate.upsert(items)
+        override suspend fun delete(ids: List<String>) = delegate.delete(ids)
+
+        override suspend fun trimTo(keepCount: Int): Boolean {
+            trimCalls++
+            val dropped = delegate.rows.value.values
+                .sortedWith(compareBy(NewestFirst) { it.key })
+                .drop(keepCount)
+            delegate.delete(dropped.map { it.id })
+            return dropped.isNotEmpty()
+        }
+    }
+
     private val stored = StoredItems()
     private val pagingStates = FakePagingStateDao()
     private val isOnline = MutableStateFlow(true)
@@ -77,11 +96,12 @@ class KeysetPagerTest {
         resetOnGap: Boolean = true,
         revalidateStoredPages: Boolean = false,
         keepItemsAheadOfFirstPage: Boolean = false,
+        local: PagedLocalSource<Item, TimeKey> = stored,
         beforeFetch: suspend (after: TimeKey?, limit: Int) -> Unit = { _, _ -> },
     ): KeysetPager<Item, TimeKey> = KeysetPager(
         listKey = "items",
         config = PagerConfig(pageSize, maxStoredItems, resetOnGap, revalidateStoredPages, keepItemsAheadOfFirstPage),
-        local = stored,
+        local = local,
         pagingStates = pagingStates,
         transactions = ImmediateTransactions,
         keyOf = { it.key },
@@ -388,6 +408,27 @@ class KeysetPagerTest {
 
         assertEquals(listOf("m5", "m4"), shownIds)
         assertTrue(latest.hasMore)
+    }
+
+    @Test
+    fun pagerUsesTheLocalSqlTrimStrategyWhenAvailable() = runTest {
+        serverItems(1, 2, 3, 4, 5)
+        val directTrim = DirectTrimItems(stored)
+        val pager = pager(maxStoredItems = 3, local = directTrim)
+        val watcher = backgroundScope.launch {
+            pager.observe(changes = changes, isOnline = isOnline, isFatal = { false }).collect { events += it }
+        }
+        runCurrent()
+        pager.loadMore(isOnline = true)
+        pager.loadMore(isOnline = true)
+        runCurrent()
+
+        watcher.cancel()
+        runCurrent()
+
+        assertEquals(1, directTrim.trimCalls)
+        assertEquals(setOf("m5", "m4", "m3"), stored.rows.value.keys)
+        assertEquals(false, pagingStates.rows.value.getValue("items").endReached)
     }
 
     @Test

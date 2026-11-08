@@ -19,6 +19,13 @@ public interface FriendRequestDao {
     @Query("SELECT id, sent_at_micros AS micros FROM friend_requests ORDER BY sent_at_micros DESC, id DESC")
     public suspend fun sortKeys(): List<TimeKeyRow>
 
+    /** Deletes the stored tail in SQL, retaining the newest [keepCount] requests. */
+    @Query(
+        "DELETE FROM friend_requests WHERE id NOT IN (" +
+            "SELECT id FROM friend_requests ORDER BY sent_at_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimTo(keepCount: Int): Int
+
     @Upsert
     public suspend fun upsert(requests: List<FriendRequestEntity>)
 

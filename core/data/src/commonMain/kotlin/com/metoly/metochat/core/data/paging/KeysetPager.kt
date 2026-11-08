@@ -38,6 +38,8 @@ import kotlinx.serialization.KSerializer
 /** Quiet window that collapses a burst of realtime changes into one remote refresh. */
 internal const val REALTIME_REFRESH_DEBOUNCE_MILLIS = 200L
 
+private const val MAX_PAGER_DELETE_IDS_PER_STATEMENT = 500
+
 /** The device-side storage of one paged list. */
 internal interface PagedLocalSource<T, K> {
 
@@ -46,6 +48,14 @@ internal interface PagedLocalSource<T, K> {
 
     /** Every stored item reduced to its key, in the same order as [observeFirst]. */
     suspend fun storedKeys(): List<StoredKey<K>>
+
+    /** Trims the tail after [keepCount], returning whether anything was removed. */
+    suspend fun trimTo(keepCount: Int): Boolean {
+        val droppedIds = storedKeys().drop(keepCount).map { it.id }
+        if (droppedIds.isEmpty()) return false
+        for (chunk in droppedIds.chunked(MAX_PAGER_DELETE_IDS_PER_STATEMENT)) delete(chunk)
+        return true
+    }
 
     suspend fun upsert(items: List<T>)
 
@@ -310,10 +320,7 @@ internal class KeysetPager<T, K>(
     private suspend fun trim() {
         fetchMutex.withLock {
             transactions.write {
-                val stored = local.storedKeys()
-                if (stored.size <= config.maxStoredItems) return@write
-                val dropped = stored.drop(config.maxStoredItems)
-                deleteInChunks(dropped.map { it.id })
+                if (!local.trimTo(config.maxStoredItems)) return@write
                 pagingStates.get(listKey)?.let { state ->
                     if (state.endReached) pagingStates.upsert(state.copy(endReached = false))
                 }
@@ -324,14 +331,10 @@ internal class KeysetPager<T, K>(
 
     /** SQLite limits the number of bound parameters per statement. */
     private suspend fun deleteInChunks(ids: List<String>) {
-        for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) local.delete(chunk)
+        for (chunk in ids.chunked(MAX_PAGER_DELETE_IDS_PER_STATEMENT)) local.delete(chunk)
     }
 
     private fun encodeKey(key: K): String = LocalJson.encodeToString(keySerializer, key)
 
     private fun decodeKey(json: String): K? = runCatching { LocalJson.decodeFromString(keySerializer, json) }.getOrNull()
-
-    private companion object {
-        const val MAX_IDS_PER_STATEMENT = 500
-    }
 }

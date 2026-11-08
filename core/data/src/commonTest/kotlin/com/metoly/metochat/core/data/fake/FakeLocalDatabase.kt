@@ -63,6 +63,15 @@ internal class FakeMessageDao : MessageDao {
             .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
             .map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
 
+    override suspend fun trimTo(conversationId: String, keepCount: Int): Int {
+        val dropped = rows.value.values
+            .filter { it.conversationId == conversationId }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .drop(keepCount)
+        delete(dropped.map { it.id })
+        return dropped.size
+    }
+
     override suspend fun upsert(messages: List<MessageEntity>) {
         rows.update { current -> current + messages.associateBy { it.id } }
     }

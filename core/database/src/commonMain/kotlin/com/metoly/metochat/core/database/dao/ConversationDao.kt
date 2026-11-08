@@ -80,6 +80,30 @@ public interface ConversationDao {
     )
     public suspend fun archivedKeys(kind: String): List<ConversationKeyRow>
 
+    /** Trims a kind's ordinary list to its most recent rows (used for the group list). */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind " +
+            "ORDER BY last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimKindTo(kind: String, keepCount: Int): Int
+
+    /** Trims the direct chat list in pinned-first order, without loading its keys into memory. */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND archived_at_micros IS NULL AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind AND archived_at_micros IS NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimPinnedTo(kind: String, keepCount: Int): Int
+
+    /** Trims the archive in pinned-first order, without loading its keys into memory. */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimArchivedTo(kind: String, keepCount: Int): Int
+
     /**
      * The unread count of every archived conversation, for the count its filter pill wears
      * (ADR 0033). One row per archived chat, summed in Kotlin: Room's code generation cannot type

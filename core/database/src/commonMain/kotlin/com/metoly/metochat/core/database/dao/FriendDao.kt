@@ -19,6 +19,13 @@ public interface FriendDao {
     @Query("SELECT user_id AS id, sort_key FROM friends ORDER BY sort_key ASC, user_id ASC")
     public suspend fun sortKeys(): List<NameKeyRow>
 
+    /** Deletes the stored tail in SQL, retaining the first [keepCount] friends by name. */
+    @Query(
+        "DELETE FROM friends WHERE user_id NOT IN (" +
+            "SELECT user_id FROM friends ORDER BY sort_key ASC, user_id ASC LIMIT :keepCount)",
+    )
+    public suspend fun trimTo(keepCount: Int): Int
+
     @Upsert
     public suspend fun upsert(friends: List<FriendEntity>)
 

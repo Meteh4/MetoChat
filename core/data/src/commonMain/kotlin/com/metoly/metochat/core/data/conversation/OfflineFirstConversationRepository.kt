@@ -110,6 +110,13 @@ internal class OfflineFirstConversationRepository(
                     conversations.pinnedKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
                 }
 
+            override suspend fun trimTo(keepCount: Int): Boolean =
+                if (archived) {
+                    conversations.trimArchivedTo(ConversationKind.Direct.value, keepCount) > 0
+                } else {
+                    conversations.trimPinnedTo(ConversationKind.Direct.value, keepCount) > 0
+                }
+
             override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
 
             override suspend fun delete(ids: List<String>) = conversations.delete(ids)

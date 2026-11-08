@@ -218,6 +218,8 @@ internal class OfflineFirstMessageRepository(
 
         override suspend fun storedKeys(): List<StoredKey<TimeKey>> = messages.sortKeys(conversationId).map { it.toStoredKey() }
 
+        override suspend fun trimTo(keepCount: Int): Boolean = messages.trimTo(conversationId, keepCount) > 0
+
         override suspend fun upsert(items: List<MessageEntity>) = messages.upsert(items)
 
         override suspend fun delete(ids: List<String>) = messages.delete(ids)

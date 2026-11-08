@@ -48,6 +48,14 @@ public interface MessageDao {
     @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId ORDER BY sent_at_micros DESC, id DESC")
     public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
 
+    /** Deletes the stored tail in SQL, retaining the newest [keepCount] rows without materializing keys. */
+    @Query(
+        "DELETE FROM messages WHERE conversation_id = :conversationId AND id NOT IN (" +
+            "SELECT id FROM messages WHERE conversation_id = :conversationId " +
+            "ORDER BY sent_at_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimTo(conversationId: String, keepCount: Int): Int
+
     @Upsert
     public suspend fun upsert(messages: List<MessageEntity>)
 

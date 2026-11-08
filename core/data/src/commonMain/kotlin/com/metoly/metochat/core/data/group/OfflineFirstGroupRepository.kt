@@ -95,6 +95,9 @@ internal class OfflineFirstGroupRepository(
             override suspend fun storedKeys(): List<StoredKey<TimeKey>> =
                 conversations.sortKeys(ConversationKind.Group.value).map { it.toStoredKey() }
 
+            override suspend fun trimTo(keepCount: Int): Boolean =
+                conversations.trimKindTo(ConversationKind.Group.value, keepCount) > 0
+
             override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
 
             override suspend fun delete(ids: List<String>) = conversations.delete(ids)

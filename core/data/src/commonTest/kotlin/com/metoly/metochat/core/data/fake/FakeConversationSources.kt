@@ -116,6 +116,33 @@ internal class FakeConversationDao : ConversationDao {
             )
             .map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
 
+    override suspend fun trimKindTo(kind: String, keepCount: Int): Int {
+        val dropped = rows.value.values
+            .filter { it.kind == kind }
+            .sortedWith(compareByDescending<ConversationEntity> { it.lastActivityMicros }.thenByDescending { it.id })
+            .drop(keepCount)
+        delete(dropped.map { it.id })
+        return dropped.size
+    }
+
+    override suspend fun trimPinnedTo(kind: String, keepCount: Int): Int {
+        val dropped = rows.value.values
+            .filter { it.kind == kind && it.archivedAtMicros == null }
+            .ordered(Int.MAX_VALUE)
+            .drop(keepCount)
+        delete(dropped.map { it.id })
+        return dropped.size
+    }
+
+    override suspend fun trimArchivedTo(kind: String, keepCount: Int): Int {
+        val dropped = rows.value.values
+            .filter { it.kind == kind && it.archivedAtMicros != null }
+            .ordered(Int.MAX_VALUE)
+            .drop(keepCount)
+        delete(dropped.map { it.id })
+        return dropped.size
+    }
+
     override fun observeArchivedUnreadCounts(kind: String): Flow<List<UnreadCountRow>> = rows.map { all ->
         all.values
             .filter { it.kind == kind && it.archivedAtMicros != null }
