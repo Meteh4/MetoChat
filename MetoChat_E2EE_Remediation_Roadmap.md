@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 80 | 20 | 60 |
+| P00 | 91 | 22 | 69 |
 | P01 | 55 | 0 | 55 |
 | P02 | 54 | 0 | 54 |
 | P03 | 79 | 0 | 79 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **698** | **20** | **678** |
+| **Total** | **709** | **22** | **687** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -217,11 +217,11 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. **Result:** owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT) on 2026-11-08; ADR 0064 accepted for protocol/library selection; no dependency added.
 - [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
-- [ ] **P00-013 [OWNER][DECISION]** Approve the current group-size ceiling and the explicit Option C trigger for larger groups. **Acceptance:** the baseline ceiling is recorded, with MLS deferred rather than silently included.
+- [ ] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
-- [ ] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in new-protocol writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`; unsupported writers cannot be assumed compatible.
+- [ ] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible.
 - [ ] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss.
-- [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, Signal-equivalent overall security, or erasure of recipient copies.
+- [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies.
 - [ ] **P00-018 [OWNER][DECISION]** Decide whether an independent external security review is required before making professional-security claims. **Acceptance:** the owner records the choice and its assurance limits; manual self-testing is not described as an independent audit.
 - [x] **P00-019 [IMPL]** Add a dependency/license inventory document for the selected protocol and vault components. **Acceptance:** each candidate records source, exact version, license, maintenance status, supported targets, and unresolved restrictions.
 - [x] **P00-020 [IMPL]** Create the threat-model document with attacker capabilities, trust boundaries, protected assets, and explicit non-goals. **Acceptance:** malicious server, participant, stolen device, lost device, and rollback scenarios are separate.
@@ -263,25 +263,25 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 These are owner-run feasibility checks, not agent-run builds or automated tests. Their purpose is to expose licensing/platform blockers before a large implementation investment.
 
-- [ ] **P00-040 [OWNER]** Manually build a minimal owner-approved alternative protocol Android candidate outside the production app. **Acceptance:** the exact candidate/version and build result are recorded; no production dependency is changed by this roadmap task. BLOCKED: P00-010 candidate selection pending.
-- [ ] **P00-041 [OWNER]** Manually build the same P00-010-selected candidate for iOS using the owner's Mac/signing setup. **Acceptance:** target architecture, toolchain, and result are recorded. BLOCKED: P00-010 candidate selection pending.
-- [ ] **P00-042 [OWNER]** Manually exchange one candidate-protocol message from Android to iOS using synthetic keys. **Acceptance:** the receiver opens the expected text and the artifact/version is recorded.
-- [ ] **P00-043 [OWNER]** Manually exchange one candidate-protocol message from iOS to Android using synthetic keys. **Acceptance:** the reverse direction is independently recorded.
+- [ ] **P00-040 [OWNER]** Manually build a minimal OpenMLS 0.9.2 Rust-core Android candidate outside the production app. **Acceptance:** exact crate versions, pinned Rust toolchain, NDK version, ABI list, and build result are recorded; no production dependency is changed by this roadmap task.
+- [ ] **P00-041 [OWNER]** Manually build the same OpenMLS 0.9.2 candidate as an iOS XCFramework using the owner's Mac/signing setup. **Acceptance:** device/simulator architectures, minimum iOS version, toolchain, and result are recorded.
+- [ ] **P00-042 [OWNER]** Manually run a synthetic MLS flow from Android to iOS: create group, publish/claim KeyPackage, commit the Add, deliver Welcome, send one application message. **Acceptance:** the iOS leaf joins the same epoch and opens the expected text; artifact/version is recorded.
+- [ ] **P00-043 [OWNER]** Manually send an MLS application message from iOS back to Android in the same synthetic group. **Acceptance:** the reverse direction is independently recorded at the agreed epoch.
 - [ ] **P00-044 [OWNER]** Manually verify Android protected-key storage survives an app restart. **Acceptance:** the synthetic secret is available only through the intended protected path.
 - [ ] **P00-045 [OWNER]** Manually verify iOS protected-key storage after lock and first unlock. **Acceptance:** before-first-unlock and after-unlock behavior are separately recorded.
 - [ ] **P00-046 [OWNER]** Manually inspect the candidate's behavior when protected storage is unavailable. **Acceptance:** failure does not fall back to a plaintext key file.
-- [ ] **P00-047 [OWNER][DECISION]** Record whether the protocol/vault feasibility results permit proceeding with the P00-010-selected protocol option. **Acceptance:** failures return work to P00 rather than being hidden in later phases.
+- [ ] **P00-047 [OWNER][DECISION]** Record whether the OpenMLS/vault feasibility results permit proceeding with the MLS implementation. **Acceptance:** failures return work to P00 rather than being hidden in later phases; a failure may reopen P00-010 with `mls-rs` or Matrix as the recorded fallback.
 - [x] **P00-048 [IMPL]** Freeze the security requirement IDs and map each MC finding to the final task IDs in this roadmap. **Acceptance:** ambiguous MC-017/MC-019 titles are resolved from the original review or explicitly replaced by verified subject rows.
 - [x] **P00-049 [IMPL]** Add a manual evidence-register template with redaction rules and platform/environment fields. **Acceptance:** the template contains no real credentials or message content.
 ### P00-E — Completeness additions from review
 
-- [ ] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture for the P00-010-selected protocol. **Acceptance:** the decision records exact library support and does not claim post-quantum authentication, SPQR, or MLS PQ readiness unless implemented/verified. BLOCKED: protocol selection pending.
-- [ ] **P00-052 [IMPL]** Record the post-quantum decision in ADR 0064. **Acceptance:** establishment, authentication, and ratchet PQ properties are separated.
-- [ ] **P00-053 [OWNER][DECISION]** Approve the group protocol implementation/library and license for the current group ceiling. **Acceptance:** an exact maintained candidate/version is selected; primitive-only AES code is not labeled Sender Keys; if MLS is selected, Option B sender-chain scope is explicitly revised. BLOCKED: P00-010 protocol selection pending.
+- [ ] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture for MLS. **Acceptance:** the decision records whether the OpenMLS `draft-ietf-mls-pq-ciphersuites` feature stays disabled, and claims no post-quantum protection unless a non-draft suite is implemented and verified.
+- [ ] **P00-052 [IMPL]** Record the post-quantum decision in ADR 0064. **Acceptance:** KeyPackage/HPKE establishment, leaf signature authentication, and epoch key-schedule PQ properties are separated.
+- [x] **P00-053 [OWNER][DECISION]** Approve the group protocol implementation/library and license for the current group ceiling. **Acceptance:** an exact maintained candidate/version is selected; primitive-only AES code is not labeled Sender Keys; if MLS is selected, Option B sender-chain scope is explicitly revised. **Result:** OpenMLS 0.9.2 (MIT) approved for groups and DMs on 2026-11-08; sender-chain scope retired by P00-070.
 - [ ] **P00-054 [OWNER]** Create synthetic account/device aliases for the manual evidence register. **Acceptance:** the declared device matrix has non-sensitive aliases and no real user content is required.
 - [ ] **P00-055 [OWNER]** Prepare an isolated Supabase test environment with synthetic data. **Acceptance:** manual backend procedures can run without production credentials or real user objects.
-- [ ] **P00-056 [OWNER]** Prepare the Android local signing/build toolchain for manual candidate builds. **Acceptance:** the owner can build/install a synthetic candidate and record the exact artifact.
-- [ ] **P00-057 [OWNER]** Prepare the iOS provisioning/APNs toolchain for manual candidate builds. **Acceptance:** app and extension entitlements can be inspected on a provisioned candidate.
+- [ ] **P00-056 [OWNER]** Prepare the Android local signing/build toolchain, including the pinned Rust toolchain, Android NDK, and `cargo-ndk`, for manual candidate builds. **Acceptance:** the owner can build/install a synthetic candidate and record the exact artifact and toolchain versions.
+- [ ] **P00-057 [OWNER]** Prepare the iOS provisioning/APNs toolchain, including the pinned Rust toolchain and Apple target cross-compilation, for manual candidate builds. **Acceptance:** app and extension entitlements can be inspected on a provisioned candidate and the XCFramework build path is recorded.
 - [ ] **P00-058 [OWNER]** Prepare the FCM test configuration for manual Android push checks. **Acceptance:** synthetic registration/delivery can be observed without committing service credentials.
 - [x] **P00-059 [IMPL]** Draft ADR 0074 for the owner-only manual delivery model and no-CI/CD decision. **Acceptance:** the deviation from older process rules is justified and links to this roadmap.
 - [ ] **P00-060 [OWNER][DECISION]** Approve ADR 0074. **Acceptance:** the owner accepts manual evidence as the delivery gate and rejects hidden automation requirements.
@@ -295,13 +295,29 @@ These are owner-run feasibility checks, not agent-run builds or automated tests.
 The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The roadmap was originally written for Signal-family DMs plus sender-chain groups. These tasks convert the plan itself to MLS. They change documents only; they do not add a dependency, run a build, or check any owner validation.
 
 - [x] **P00-066 [IMPL]** Add this MLS realignment task block to the roadmap. **Acceptance:** the realignment work is separately checkable and no owner validation is implied.
-- [ ] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
+- [x] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
 - [ ] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
 - [ ] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
 - [ ] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
 - [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
 - [ ] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
 - [ ] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
+
+### P00-G — MLS-specific sub-decisions and feasibility
+
+Selecting OpenMLS does not approve these parameters. Each is a separate owner decision or feasibility check, and implementation stays blocked until the relevant one is recorded.
+
+- [ ] **P00-074 [OWNER][DECISION]** Approve the conversation-as-MLS-group model with one leaf per approved device. **Acceptance:** the decision states that a DM is a group of two accounts' device leaves, and that device add/remove is an authenticated commit rather than a silent fan-out change.
+- [ ] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds.
+- [ ] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. BLOCKED: P00-075 owner decision pending.
+- [ ] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations.
+- [ ] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS.
+- [ ] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure.
+- [ ] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off.
+- [ ] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry.
+- [ ] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior.
+- [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version.
+- [ ] **P00-084 [OWNER]** Manually inspect the candidate FFI boundary for secret handling and panic behavior using synthetic keys. **Acceptance:** the owner records whether secrets cross into managed memory, how they are cleared, and what happens on a Rust panic.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
