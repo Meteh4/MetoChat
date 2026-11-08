@@ -296,6 +296,41 @@ internal fun itemsHaveSameSelectableKeys(items: List<ChatItemUi>, keys: Immutabl
     return count == keys.size
 }
 
+/**
+ * Memoises the "N new messages" badge without a deep equality pass over the timeline (F09/F11).
+ * [unseenMessageCount] is pure and reads only three inputs: the row list, the scroll flag and the
+ * anchor key. `remember(state.items, isScrolledUp, seenNewestKey)` used `equals` on those items, so
+ * every screen recomposition — a typing tick, presence change, toast, keyboard inset — first walked
+ * all N [ChatItemUi] data classes (and their nested bodies, reactions and receipts) just to decide
+ * whether to re-run a function that normally stops after a handful of rows.
+ *
+ * Identity is enough here: [ChatItemUi] is immutable and the row list is rebuilt, never mutated in
+ * place, so a brand-new equal list still produces the same count. A new list therefore costs one
+ * cheap O(k) walk up to the anchor instead of an O(N) deep comparison, while an unchanged frame
+ * stays O(1). No collection is allocated and no intermediate state is published.
+ */
+internal class UnseenCountCache {
+    private var items: List<ChatItemUi>? = null
+    private var isScrolledUp = false
+    private var anchorKey: String? = null
+    private var count = 0
+
+    /** The cached count only when all three inputs are exactly the ones it was computed from. */
+    fun of(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int {
+        if (items === this.items &&
+            isScrolledUp == this.isScrolledUp &&
+            anchorKey == this.anchorKey
+        ) return count
+
+        val next = unseenMessageCount(items, isScrolledUp, anchorKey)
+        this.items = items
+        this.isScrolledUp = isScrolledUp
+        this.anchorKey = anchorKey
+        count = next
+        return next
+    }
+}
+
 /** Where the chat screen leads. */
 @Immutable
 internal class ChatNavigation(
@@ -876,11 +911,10 @@ internal fun ChatScreen(
                                 if (!state.isUnavailable && !state.isLoading) {
                                     // A handful of rows, counted on recomposition rather than
                                     // stored: the list is the only source of truth for what is new.
-                                    // Recomputed only when its inputs change, not on every screen
-                                    // recomposition (a typing tick must not rescan the timeline).
-                                    val unseenCount = remember(state.items, isScrolledUp, seenNewestKey) {
-                                        unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
-                                    }
+                                    // Unchanged frames are O(1); a typing tick must not rescan the
+                                    // timeline, and a reaction tick must not deep-compare it either.
+                                    val unseenCountCache = remember { UnseenCountCache() }
+                                    val unseenCount = unseenCountCache.of(state.items, isScrolledUp, seenNewestKey)
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
                                         canHideKeyboard = softwareKeyboardCanDismiss,
