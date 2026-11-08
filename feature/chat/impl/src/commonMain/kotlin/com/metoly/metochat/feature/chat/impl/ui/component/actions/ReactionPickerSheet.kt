@@ -77,7 +77,8 @@ internal fun ReactionPickerSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .padding(horizontal = MetoSpacing.lg, top = MetoSpacing.xs)
+                        .padding(horizontal = MetoSpacing.lg)
+                        .padding(top = MetoSpacing.xs)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
