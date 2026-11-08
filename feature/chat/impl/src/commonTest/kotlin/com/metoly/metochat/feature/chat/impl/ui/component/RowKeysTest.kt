@@ -143,6 +143,31 @@ class RowKeysTest {
     }
 
     @Test
+    fun ownerChangeCreatesANewFrameButKeepsIdenticalTimelineKeys() {
+        val cache = RowKeys()
+        val items: List<ChatItemUi> = listOf(message("b"), message("a"))
+        val first = cache.of(items, isPeerTyping = false, owner = "chat-a", revision = 5L) as ArrivalKeyFrame
+
+        val next = cache.of(items, isPeerTyping = false, owner = "chat-b", revision = 5L) as ArrivalKeyFrame
+
+        assertNotSame(first, next)
+        assertSame(first.rowKeys, next.rowKeys)
+        assertEquals(listOf("b", "a"), next)
+    }
+
+    @Test
+    fun typingToggleReusesTheUnderlyingTimelineKeys() {
+        val cache = RowKeys()
+        val items: List<ChatItemUi> = listOf(message("b"), message("a"))
+        val idle = cache.of(items, isPeerTyping = false) as ArrivalKeyFrame
+        val typing = cache.of(items, isPeerTyping = true) as ArrivalKeyFrame
+
+        assertSame(idle.rowKeys, typing.rowKeys)
+        assertEquals(listOf("b", "a"), idle)
+        assertEquals(listOf(typingKey, "b", "a"), typing)
+    }
+
+    @Test
     fun theTypingRowIsFirstAndTogglingItRebuilds() {
         val cache = RowKeys()
         val items: List<ChatItemUi> = listOf(message("b"), message("a"))
@@ -165,18 +190,15 @@ class RowKeysTest {
     }
 
     @Test
-    fun theDirectKeyComparisonDetectsEveryKindOfChange() {
+    fun theDirectTimelineKeyComparisonDetectsEveryKindOfChange() {
         val items: List<ChatItemUi> = listOf(message("b"), message("a"))
         val keys = listOf("b", "a")
 
-        assertTrue(itemsHaveSameRowKeys(items, keys, isPeerTyping = false))
-        assertFalse(itemsHaveSameRowKeys(items, keys.drop(1), isPeerTyping = false))
-        assertFalse(itemsHaveSameRowKeys(items, keys + "c", isPeerTyping = false))
-        assertFalse(itemsHaveSameRowKeys(items, listOf("a", "b"), isPeerTyping = false))
-        assertFalse(itemsHaveSameRowKeys(items, listOf("x", "a"), isPeerTyping = false))
-        assertFalse(itemsHaveSameRowKeys(items, keys, isPeerTyping = true))
-        assertTrue(itemsHaveSameRowKeys(items, listOf(typingKey, "b", "a"), isPeerTyping = true))
-        assertFalse(itemsHaveSameRowKeys(items, listOf("b", "b", "a"), isPeerTyping = true))
+        assertTrue(itemsHaveSameItemKeys(items, keys))
+        assertFalse(itemsHaveSameItemKeys(items, keys.drop(1)))
+        assertFalse(itemsHaveSameItemKeys(items, keys + "c"))
+        assertFalse(itemsHaveSameItemKeys(items, listOf("a", "b")))
+        assertFalse(itemsHaveSameItemKeys(items, listOf("x", "a")))
     }
 
     @Test

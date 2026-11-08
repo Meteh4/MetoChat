@@ -27,6 +27,15 @@ class MessageArrivalsTest {
 
     private fun rows(vararg keys: String): List<ChatItemUi> = keys.map { message(it) }
 
+    private class CountingKeys(private val keys: List<String>) : AbstractList<String>() {
+        var reads = 0
+        override val size: Int get() = keys.size
+        override fun get(index: Int): String {
+            reads++
+            return keys[index]
+        }
+    }
+
     @Test
     fun atTheNewestEdgeNothingIsUnseen() {
         assertEquals(0, unseenMessageCount(rows("a", "b"), isScrolledUp = false, anchorKey = "a"))
@@ -157,6 +166,44 @@ class MessageArrivalsTest {
         arrivals.publish(keys = listOf("c", "b", "a"))
 
         assertFalse(arrivals.isArriving("c"))
+    }
+
+    @Test
+    fun typingOnlyFramesUpdateArrivalBookkeepingWithoutReadingTimelineKeys() {
+        val arrivals = MessageArrivals()
+        val repeatable = setOf("typing")
+        val rowKeys = CountingKeys(listOf("b", "a"))
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-a", hasTypingRow = false, typingKey = "typing"), repeatable)
+        arrivals.retire()
+        rowKeys.reads = 0
+
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-a", hasTypingRow = true, typingKey = "typing"), repeatable)
+        assertTrue(arrivals.isArriving("typing"))
+        arrivals.retire()
+        assertFalse(arrivals.isArriving("typing"))
+        assertEquals(0, rowKeys.reads)
+
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-a", hasTypingRow = false, typingKey = "typing"), repeatable)
+        arrivals.retire()
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-a", hasTypingRow = true, typingKey = "typing"), repeatable)
+
+        assertTrue(arrivals.isArriving("typing"))
+        assertEquals(0, rowKeys.reads)
+    }
+
+    @Test
+    fun aDifferentOwnerDoesNotUseTheTypingOnlyFastPath() {
+        val arrivals = MessageArrivals()
+        val repeatable = setOf("typing")
+        val rowKeys = CountingKeys(listOf("b", "a"))
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-a", hasTypingRow = false, typingKey = "typing"), repeatable)
+        arrivals.retire()
+        rowKeys.reads = 0
+
+        arrivals.publish(ArrivalKeyFrame(rowKeys, "chat-b", hasTypingRow = true, typingKey = "typing"), repeatable)
+
+        assertTrue(rowKeys.reads > 0)
+        assertTrue(arrivals.isArriving("typing"))
     }
 
     @Test

@@ -189,63 +189,53 @@ internal fun itemsHaveSameBurstFacts(items: List<ChatItemUi>, rows: List<BurstRo
  * fresh N-entry `ArrayList` on each of those frames. The mapper's owner/revision token proves in
  * O(1) that content-only frames keep the same key sequence; unversioned callers retain the
  * allocation-free structural fallback. This lets `MessageArrivals.publish` take its identity fast
- * path instead of comparing all N strings again. The typing row is part of the frame, so
- * appearing/disappearing still rebuilds.
+ * path instead of comparing all N strings again. The typing row is overlaid as a small frame
+ * wrapper, so its appearance/disappearance does not copy the timeline's N keys.
  */
 internal class RowKeys {
     private var items: List<ChatItemUi>? = null
     private var owner: String? = null
     private var revision: Long? = null
-    private var typing = false
-    private var keys: List<String> = emptyList()
+    private var rowKeys: List<String> = emptyList()
+    private var frame: ArrivalKeyFrame? = null
 
-    /** The same list instance while neither the key sequence nor the typing row changed. */
+    /** Reuses the timeline key list; toggling typing creates only a small frame wrapper. */
     fun of(
         items: List<ChatItemUi>,
         isPeerTyping: Boolean,
         owner: String = "",
         revision: Long? = null,
     ): List<String> {
-        if (items === this.items && isPeerTyping == typing) {
-            this.items = items
-            this.owner = owner
-            this.revision = revision
-            return keys
+        val rowKeysAreCurrent = when {
+            items === this.items -> true
+            revision != null && owner == this.owner && revision == this.revision -> true
+            else -> itemsHaveSameItemKeys(items, rowKeys)
         }
-        if (isPeerTyping == typing && revision != null && owner == this.owner && revision == this.revision) {
-            this.items = items
-            return keys
+        if (!rowKeysAreCurrent) {
+            rowKeys = ArrayList<String>(items.size).also { keys -> items.forEach { keys.add(it.key) } }
         }
-        if (isPeerTyping == typing && itemsHaveSameRowKeys(items, keys, isPeerTyping)) {
-            this.items = items
-            this.owner = owner
-            this.revision = revision
-            return keys
-        }
-        val next = ArrayList<String>(items.size + 1)
-        if (isPeerTyping) next.add(KEY_TYPING)
-        items.forEach { next.add(it.key) }
         this.items = items
         this.owner = owner
         this.revision = revision
-        typing = isPeerTyping
-        keys = next
-        return next
+
+        val previousFrame = frame
+        if (previousFrame != null && previousFrame.rowKeys === rowKeys &&
+            previousFrame.owner == owner && previousFrame.hasTypingRow == isPeerTyping
+        ) return previousFrame
+        return ArrivalKeyFrame(
+            rowKeys = rowKeys,
+            owner = owner,
+            hasTypingRow = isPeerTyping,
+            typingKey = KEY_TYPING,
+        ).also { frame = it }
     }
 }
 
-/** Whether [items] still describes exactly [keys], without allocating a collection. */
-internal fun itemsHaveSameRowKeys(
-    items: List<ChatItemUi>,
-    keys: List<String>,
-    isPeerTyping: Boolean,
-): Boolean {
-    val offset = if (isPeerTyping) 1 else 0
-    if (keys.size != items.size + offset) return false
-    if (isPeerTyping && keys[0] != KEY_TYPING) return false
-    for (index in items.indices) {
-        if (items[index].key != keys[index + offset]) return false
-    }
+/** Whether [items] still carries the cached timeline keys, without constructing a row list. */
+/** Whether [items] still carries exactly [keys], without constructing a collection. */
+internal fun itemsHaveSameItemKeys(items: List<ChatItemUi>, keys: List<String>): Boolean {
+    if (items.size != keys.size) return false
+    for (index in items.indices) if (items[index].key != keys[index]) return false
     return true
 }
 

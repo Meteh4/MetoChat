@@ -12,6 +12,32 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
  */
 internal enum class ArrivalSide { Start, End }
 
+/** Ordered row keys with the transient typing row represented separately from the timeline list. */
+internal class ArrivalKeyFrame(
+    val rowKeys: List<String>,
+    val owner: String,
+    val hasTypingRow: Boolean,
+    val typingKey: String,
+) : AbstractList<String>() {
+    override val size: Int get() = rowKeys.size + (if (hasTypingRow) 1 else 0)
+
+    override fun get(index: Int): String {
+        if (index !in 0 until size) throw IndexOutOfBoundsException("index=$index, size=$size")
+        if (hasTypingRow && index == 0) return typingKey
+        val offset = if (hasTypingRow) 1 else 0
+        return rowKeys[index - offset]
+    }
+
+    fun hasSameRows(other: ArrivalKeyFrame): Boolean =
+        owner == other.owner && rowKeys === other.rowKeys && typingKey == other.typingKey
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other is ArrivalKeyFrame && hasTypingRow == other.hasTypingRow && hasSameRows(other)) return true
+        return super.equals(other)
+    }
+}
+
 /**
  * One frame of bookkeeping about rows that just arrived at the newest edge of the list: a live
  * message (sent or received) or the typing indicator popping in — as opposed to older history
@@ -39,6 +65,25 @@ internal class MessageArrivals {
 
     /** Publishes this frame's arrivals from the ordered row keys (the newest edge first). */
     fun publish(keys: List<String>, repeatableKeys: Set<String> = emptySet()) {
+        val previousFrame = published as? ArrivalKeyFrame
+        val nextFrame = keys as? ArrivalKeyFrame
+        if (previousFrame != null && nextFrame != null &&
+            previousFrame.hasSameRows(nextFrame) &&
+            previousFrame.hasTypingRow != nextFrame.hasTypingRow &&
+            repeatableKeys == this.repeatableKeys
+        ) {
+            // The timeline rows are unchanged; only the one transient typing key toggled. Update
+            // its arrival directly instead of rebuilding or comparing N row keys (F11/F13).
+            published = keys
+            retired = null
+            arriving.clear()
+            if (nextFrame.hasTypingRow && previousCount > 0 &&
+                (nextFrame.typingKey in repeatableKeys || nextFrame.typingKey !in recentlyVisibleKeys)
+            ) {
+                arriving.add(nextFrame.typingKey)
+            }
+            return
+        }
         // The caller keeps one row list instance until the timeline actually changes. Republishing
         // that identical frame would rescan every key and re-arm the same arrivals on each
         // recomposition of the screen for no reason. A field change (reaction, upload %, read
@@ -60,6 +105,27 @@ internal class MessageArrivals {
 
     /** Records the published frame and retires its arrivals; call after the list is laid out. */
     fun retire() {
+        val currentFrame = published as? ArrivalKeyFrame
+        val retiredFrame = retired as? ArrivalKeyFrame
+        if (currentFrame != null && retiredFrame != null &&
+            currentFrame.hasSameRows(retiredFrame) &&
+            currentFrame.hasTypingRow != retiredFrame.hasTypingRow &&
+            repeatableKeys == retiredRepeatableKeys
+        ) {
+            // Only the typing key changed since the last layout. Retire that one set entry without
+            // replacing the history-wide previous/recently-visible key sets.
+            retired = published
+            retiredKeys = published
+            if (currentFrame.hasTypingRow) {
+                previousKeys.add(currentFrame.typingKey)
+                if (currentFrame.typingKey !in repeatableKeys) rememberRecentlyVisible(currentFrame.typingKey)
+            } else {
+                previousKeys.remove(currentFrame.typingKey)
+            }
+            previousCount = published.size
+            arriving.clear()
+            return
+        }
         // onPlaced fires on every placement of the list (a keyboard or inset change can trigger
         // another one without any new rows). The first call for a frame already recorded all keys
         // and cleared the arrival flags; repeating those O(N) passes on the main thread would
@@ -84,17 +150,21 @@ internal class MessageArrivals {
             for (index in published.lastIndex downTo 0) {
                 val key = published[index]
                 if (key in repeatableKeys) continue
-                recentlyVisibleKeys.remove(key)
-                recentlyVisibleKeys.add(key)
-            }
-            while (recentlyVisibleKeys.size > MAX_REMEMBERED_ARRIVAL_KEYS) {
-                val oldest = recentlyVisibleKeys.firstOrNull() ?: break
-                recentlyVisibleKeys.remove(oldest)
+                rememberRecentlyVisible(key)
             }
         }
         // Every placement of a new frame retires its arrival flags, even when no key changed:
         // otherwise a row that merely scrolls into view later would replay its entrance.
         arriving.clear()
+    }
+
+    private fun rememberRecentlyVisible(key: String) {
+        recentlyVisibleKeys.remove(key)
+        recentlyVisibleKeys.add(key)
+        while (recentlyVisibleKeys.size > MAX_REMEMBERED_ARRIVAL_KEYS) {
+            val oldest = recentlyVisibleKeys.firstOrNull() ?: break
+            recentlyVisibleKeys.remove(oldest)
+        }
     }
 
     /** True only during a row's arrival frame; read once per row at its first composition. */
