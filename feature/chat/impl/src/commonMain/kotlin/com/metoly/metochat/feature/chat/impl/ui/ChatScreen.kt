@@ -637,15 +637,15 @@ internal fun ChatScreen(
             selectedMessageKeysState.value = if (key in selected) selected - key else selected + key
         }
     }
-    val selection = selectedMessageKeysState.value
+    val selectedKeys = selectedMessageKeysState.value
     // Validate only the selected keys against the shared O(1) row index. `remember` uses the index
     // identity, which survives timeline updates that change no row keys or message ids.
-    val selectedMessageKeys: ImmutableSet<String> = remember(selection, itemIndex) {
-        selectedMessageKeysOf(state.items, selection, itemIndex)
+    val selectedMessageKeys: ImmutableSet<String> = remember(selectedKeys, itemIndex) {
+        selectedMessageKeysOf(state.items, selectedKeys, itemIndex)
     }
-    LaunchedEffect(itemIndex, selection) {
-        // selectedMessageKeys is a subset of selection; a size change means a selected row vanished.
-        if (selectedMessageKeys.size != selection.size) selectedMessageKeysState.value = selectedMessageKeys
+    LaunchedEffect(itemIndex, selectedKeys) {
+        // selectedMessageKeys is a subset of selectedKeys; a size change means a selected row vanished.
+        if (selectedMessageKeys.size != selectedKeys.size) selectedMessageKeysState.value = selectedMessageKeys
     }
     // Resolve only selected rows; `remember(state.items, ...)` added deep timeline equality on list replacement.
     // The shared empty result keeps the no-selection path allocation-free; active selection reads current rows.
