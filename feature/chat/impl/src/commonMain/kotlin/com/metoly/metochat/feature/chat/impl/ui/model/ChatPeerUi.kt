@@ -3,12 +3,15 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.serialization.Serializable
+import kotlin.time.Instant
 
 /**
  * A direct-chat peer or group header, as shown in the top bar.
@@ -55,6 +58,49 @@ internal fun ConversationPreview.toGroupMemberNames(): Map<String, String> =
             participant.profile.displayName?.takeIf(String::isNotBlank) ?: "@${participant.profile.username}"
             )
     }
+
+/** Conversation-derived inputs consumed together by the message mapper (F02/F03). */
+internal data class ConversationRenderContext(
+    val peerState: Pair<UserId?, Instant?>? = null,
+    val senderNames: Map<String, String> = emptyMap(),
+    val mentionNames: Map<String, String> = emptyMap(),
+    val members: List<ConversationParticipant> = emptyList(),
+)
+
+/**
+ * Projects the conversation once so its peer cursor, sender names, mention names and members arrive
+ * atomically at the message-render combine. Sender names and [MentionMember]s share one participant
+ * pass; independently mapping these fields let one conversation update trigger several full renders.
+ */
+internal fun ConversationPreview.toConversationRenderContext(): ConversationRenderContext {
+    if (participants.isEmpty()) {
+        return ConversationRenderContext(peerState = peer?.id to peerLastReadAt)
+    }
+    val isGroup = kind == ConversationKind.Group
+    val senderNames = LinkedHashMap<String, String>(participants.size)
+    val mentionMembers = if (isGroup) ArrayList<MentionMember>(participants.size) else null
+    for (participant in participants) {
+        val profile = participant.profile
+        senderNames[profile.id.value] =
+            profile.displayName?.takeIf(String::isNotBlank) ?: "@${profile.username}"
+        mentionMembers?.add(
+            MentionMember(
+                id = profile.id,
+                displayName = profile.displayName,
+                username = profile.username,
+            ),
+        )
+    }
+    val mentionNames = mentionMembers
+        ?.let { members -> MessageMentions.mentionNames(members).mapKeys { (id, _) -> id.value } }
+        ?: emptyMap()
+    return ConversationRenderContext(
+        peerState = peer?.id to peerLastReadAt,
+        senderNames = senderNames,
+        mentionNames = mentionNames,
+        members = if (isGroup) participants else emptyList(),
+    )
+}
 
 internal fun ConversationPreview.toChatHeaderUi(
     onlineUserIds: Set<UserId> = emptySet(),

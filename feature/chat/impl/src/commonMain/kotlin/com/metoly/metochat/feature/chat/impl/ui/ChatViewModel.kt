@@ -62,6 +62,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ChatHeaderCache
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ConversationRenderContext
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
@@ -80,11 +81,10 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.outgoingItemKey
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toConversationRenderContext
 import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
-import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
-import com.metoly.metochat.feature.chat.impl.ui.model.toMentionNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toUi
 import com.metoly.metochat.feature.chat.impl.ui.model.validRecentStickerRefs
@@ -447,40 +447,18 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    // The read cursor can stay null while a peer row goes from missing to ready. Observe the
-    // locally resolved peer as well, or the first ciphertext never gets another opening pass.
-    private val peerReadState = conversation
+    /** One atomic projection for every conversation-derived input consumed by the row mapper. */
+    private val conversationRenderContext: StateFlow<ConversationRenderContext> = conversation
         .map { state ->
-            (state as? ConversationState.Loaded)?.preview?.let { it.peer?.id to it.peerLastReadAt }
+            (state as? ConversationState.Loaded)?.preview?.toConversationRenderContext()
+                ?: ConversationRenderContext()
         }
         .distinctUntilChanged()
-    private val groupSenderNames: StateFlow<Map<String, String>> = conversation
-        .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
-
-    /**
-     * The participants of a group with their own read cursors (ADR 0046); empty for a direct chat.
-     * A change of any cursor arrives as a new conversation preview, so the seen-by lists follow it.
-     */
-    private val groupMembers: StateFlow<List<ConversationParticipant>> = conversation
-        .map { state ->
-            (state as? ConversationState.Loaded)?.preview
-                ?.takeIf { it.kind == ConversationKind.Group }
-                ?.participants
-                .orEmpty()
-        }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
-
-    /**
-     * How each member is written after `@` (ADR 0040): the picker inserts exactly this, and the
-     * bubbles look for exactly this, so a highlight is never a guess.
-     */
-    private val groupMentionNames: StateFlow<Map<String, String>> = conversation
-        .map { state -> (state as? ConversationState.Loaded)?.preview?.toMentionNames().orEmpty() }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            ConversationRenderContext(),
+        )
 
     /** One warning per chat; only a more serious newly discovered reason may supersede it. */
     private var reportedDecryptionReason: MessageError? = null
@@ -513,14 +491,17 @@ internal class ChatViewModel(
      * loaded messages: a change costs one O(group-size) compare, not an O(N) timeline scan (F03).
      */
     private val renderInputs: Flow<MessageRenderInputs> = combine(
-        peerReadState,
-        groupSenderNames,
-        groupMentionNames,
-        groupMembers,
+        conversationRenderContext,
         // Bumped when a previously unavailable local key/participant may be ready.
         refreshTicks,
-    ) { peerState, senderNames, mentionNames, members, tick ->
-        MessageRenderInputs(peerState, senderNames, mentionNames, members, tick)
+    ) { context, tick ->
+        MessageRenderInputs(
+            peerState = context.peerState,
+            senderNames = context.senderNames,
+            mentionNames = context.mentionNames,
+            members = context.members,
+            tick = tick,
+        )
     }.distinctUntilChanged()
 
     /**
@@ -706,7 +687,11 @@ internal class ChatViewModel(
             videoPreviews = local.videoPreviews,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
-            composerMode = composerModeOf(local, viewerId = messages.viewerId?.let(::UserId), names = groupSenderNames.value),
+            composerMode = composerModeOf(
+                local,
+                viewerId = messages.viewerId?.let(::UserId),
+                names = conversationRenderContext.value.senderNames,
+            ),
             composerLinkPreview = local.composerLinkPreview,
             messageActions = messageActionsOf(local.messageActions, screen.recentReactions),
             messageDeletion = messageDeletionOf(local.messageDeletion),
