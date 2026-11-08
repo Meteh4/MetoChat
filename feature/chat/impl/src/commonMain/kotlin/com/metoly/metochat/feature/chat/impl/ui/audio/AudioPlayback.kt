@@ -81,10 +81,10 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     var progress: Float by mutableFloatStateOf(0f)
         private set
 
-    var positionMillis: Long by mutableLongStateOf(0L)
-        private set
+    /** Full-resolution clock position used to derive playback progress; the UI does not observe it. */
+    private var positionMillis: Long = 0L
 
-    /** Whole-second position for text labels; the waveform continues to use [positionMillis]. */
+    /** Whole-second position for text labels; the waveform continues to use smooth [progress]. */
     var displayPositionMillis: Long by mutableLongStateOf(0L)
         private set
 
