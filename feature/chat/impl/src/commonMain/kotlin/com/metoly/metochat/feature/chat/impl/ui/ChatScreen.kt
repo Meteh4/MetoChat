@@ -295,69 +295,24 @@ internal fun itemsHaveSameIndexFacts(
 }
 
 /**
- * The message keys a selection may legally point at. Nothing is selected in almost every frame,
- * while the timeline is rebuilt on every reaction, read cursor and upload tick; building an
- * N-entry set for a selection that cannot exist was O(N) main-thread work for no caller (F09/F10).
- * The empty [ImmutableSet] is a singleton, so unrelated state changes cannot hand [MessageList] a
- * fresh set instance either.
+ * Keeps only still-present message keys from the small active selection. [ChatItemIndex] already
+ * indexes every row for quote jumps and selected-message resolution, so checking these keys avoids
+ * rebuilding and comparing a second O(N) set on each timeline update (F09/F11).
+ *
+ * The empty [ImmutableSet] is a singleton; selection-free frames do not read [items] or allocate.
  */
-internal fun selectableMessageKeys(items: List<ChatItemUi>, hasSelection: Boolean): ImmutableSet<String> =
-    if (!hasSelection) {
-        persistentSetOf<String>()
-    } else {
-        // filterIsInstance {}.map {} allocated two throw-away ArrayLists before the immutable copy.
-        // One presized builder keeps the same order, de-duplication and key set.
-        items.mapNotNullTo(ArrayList<String>(items.size)) {
-            (it as? MessageItemUi)?.key
-        }.toImmutableSet()
+internal fun selectedMessageKeysOf(
+    items: List<ChatItemUi>,
+    selectedKeys: Set<String>,
+    index: ChatItemIndex,
+): ImmutableSet<String> {
+    if (selectedKeys.isEmpty()) return persistentSetOf<String>()
+    val validKeys = ArrayList<String>(selectedKeys.size)
+    for (key in selectedKeys) {
+        val position = index.indexOfKey(key) ?: continue
+        if (items.getOrNull(position) is MessageItemUi) validKeys.add(key)
     }
-
-/**
- * Keeps one [ImmutableSet] instance while the message keys a selection can point at are unchanged.
- * A reaction, read cursor or upload tick rebuilds every [ChatItemUi] but not a single key; handing
- * `MessageList` a fresh set for those frames would defeat strong skipping (R-PERF-3, F09/F10/F11).
- */
-internal class SelectableKeys {
-    private var keys: ImmutableSet<String> = persistentSetOf<String>()
-    private var selecting = false
-    private var items: List<ChatItemUi>? = null
-
-    /** The shared empty singleton outside selection mode, otherwise a content-stable set. */
-    fun of(items: List<ChatItemUi>, hasSelection: Boolean): ImmutableSet<String> {
-        if (!hasSelection) {
-            selecting = false
-            this.items = items
-            keys = persistentSetOf<String>()
-            return keys
-        }
-        // The caller invokes this on every screen recomposition (no `remember(state.items, ...)`
-        // in front of it): that outer key paid an O(N) deep data-class equality pass just to decide
-        // whether to call a cache that already compares the keys far more cheaply. Identical frames
-        // are now O(1), so dropping that second guard is strictly cheaper.
-        if (selecting && items === this.items) return keys
-        if (selecting && itemsHaveSameSelectableKeys(items, keys)) {
-            this.items = items
-            return keys
-        }
-        val next = selectableMessageKeys(items, hasSelection = true)
-        keys = next
-        this.items = items
-        selecting = true
-        return next
-    }
-}
-
-/** Whether [items] still describes exactly [keys], without allocating a single collection. */
-internal fun itemsHaveSameSelectableKeys(items: List<ChatItemUi>, keys: ImmutableSet<String>): Boolean {
-    var count = 0
-    for (item in items) {
-        val key = (item as? MessageItemUi)?.key ?: continue
-        if (key !in keys) return false
-        count++
-    }
-    // A repeated key (malformed data) is de-duplicated by toImmutableSet, so it forces a rebuild
-    // rather than a false match.
-    return count == keys.size
+    return if (validKeys.isEmpty()) persistentSetOf<String>() else validKeys.toImmutableSet()
 }
 
 /**
@@ -685,18 +640,14 @@ internal fun ChatScreen(
         }
     }
     val selection = selectedMessageKeysState.value
-    // SelectableKeys already returns one stable instance while the message keys are unchanged;
-    // a `remember(state.items, ...)` in front of it only added a redundant deep equality pass.
-    val selectableKeys = remember { SelectableKeys() }
-    val availableMessageKeys = selectableKeys.of(state.items, hasSelection = selection.isNotEmpty())
-    LaunchedEffect(availableMessageKeys) {
-        selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
+    // Validate only the selected keys against the shared O(1) row index. `remember` uses the index
+    // identity, which survives timeline updates that change no row keys or message ids.
+    val selectedMessageKeys: ImmutableSet<String> = remember(selection, itemIndex) {
+        selectedMessageKeysOf(state.items, selection, itemIndex)
     }
-    // A stable empty ImmutableSet keeps MessageList skippable: an unrelated state change (typing,
-    // presence, offline banner) must not hand the list a brand-new Set instance (R-PERF-3).
-    val selectedMessageKeys: ImmutableSet<String> = remember(selectedMessageKeysState.value, availableMessageKeys) {
-        val selected = selectedMessageKeysState.value.intersect(availableMessageKeys)
-        if (selected.isEmpty()) persistentSetOf<String>() else selected.toImmutableSet()
+    LaunchedEffect(itemIndex, selection) {
+        // selectedMessageKeys is a subset of selection; a size change means a selected row vanished.
+        if (selectedMessageKeys.size != selection.size) selectedMessageKeysState.value = selectedMessageKeys
     }
     // Resolve only selected rows; `remember(state.items, ...)` added deep timeline equality on list replacement.
     // The shared empty result keeps the no-selection path allocation-free; active selection reads current rows.
