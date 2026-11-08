@@ -402,7 +402,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         // Never the placeholder: it would recreate the list and lose the reading position.
-        assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null || !it.isPeerOnline })
+        assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null })
         assertEquals(before.items, viewModel.state.value.items)
     }
 
@@ -449,7 +449,6 @@ class ChatViewModelTest {
         val state = viewModel.state.value
         assertFalse(state.isLoading)
         assertEquals("Jane Doe", state.peer?.title)
-        assertTrue(state.isPeerOnline)
         assertTrue(typingEmissions.last())
         assertEquals(emissionsBeforeTyping, stateEmissions.size)
         assertEquals(listOf(false, true), state.items.mapNotNull { (it as? MessageItemUi)?.isMine })
@@ -2264,32 +2263,44 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun peerPresenceReflectsOnlineLastSeenAndHiddenPrivacyStates() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+    fun peerPresenceIsIndependentFromAggregateChatUiState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.peerPresenceStatus.collect {}
+        }
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
 
         // Hidden by default when offline without a permitted last-seen timestamp.
-        assertFalse(viewModel.state.value.isPeerOnline)
-        assertNull(viewModel.state.value.peerPresenceStatus)
+        assertNull(viewModel.peerPresenceStatus.value)
 
         // Online peer exposes Online status immediately.
         presence.online.value = setOf(jane.id)
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.isPeerOnline)
-        assertEquals(PresenceStatusLabel.Online, viewModel.state.value.peerPresenceStatus)
+        assertEquals(PresenceStatusLabel.Online, viewModel.peerPresenceStatus.value)
 
         // Disconnect transitions peer to offline and shows their last-seen minute bucket.
         presence.online.value = emptySet()
-        presence.lastSeen.value = mapOf(jane.id to Instant.parse("2026-10-08T11:55:00Z"))
+        presence.lastSeen.value = mapOf(jane.id to now - 300.seconds)
         runCurrent()
-        assertFalse(viewModel.state.value.isPeerOnline)
-        assertEquals(PresenceStatusLabel.MinutesAgo(5), viewModel.state.value.peerPresenceStatus)
+        assertEquals(PresenceStatusLabel.MinutesAgo(5), viewModel.peerPresenceStatus.value)
+        val stateEmissionsBeforeMinuteTick = stateEmissions.size
+
+        // A minute-label update refreshes only the top bar, not the aggregate chat screen state.
+        now += 60.seconds
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(PresenceStatusLabel.MinutesAgo(6), viewModel.peerPresenceStatus.value)
+        assertEquals(stateEmissionsBeforeMinuteTick, stateEmissions.size)
 
         // Privacy restricted ('nobody' / non-friend 'friends' / block) clears lastSeenAt cleanly.
         presence.lastSeen.value = emptyMap()
         advanceUntilIdle()
-        assertNull(viewModel.state.value.peerPresenceStatus)
+        assertNull(viewModel.peerPresenceStatus.value)
     }
 
     @Test

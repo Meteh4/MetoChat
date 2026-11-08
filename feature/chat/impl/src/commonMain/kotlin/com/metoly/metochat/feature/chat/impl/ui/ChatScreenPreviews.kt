@@ -9,6 +9,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -18,11 +19,17 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
-private fun ChatPreview(state: ChatUiState, darkTheme: Boolean, isPeerTyping: Boolean = false) {
+private fun ChatPreview(
+    state: ChatUiState,
+    darkTheme: Boolean,
+    isPeerTyping: Boolean = false,
+    peerPresenceStatus: PresenceStatusLabel? = null,
+) {
     MetoChatTheme(darkTheme = darkTheme) {
         ChatScreen(
             state = state,
             isPeerTyping = remember(isPeerTyping) { MutableStateFlow(isPeerTyping) },
+            peerPresenceStatus = remember(peerPresenceStatus) { MutableStateFlow(peerPresenceStatus) },
             recording = { null },
             toastState = MetoToastState(),
             stickerToastState = MetoToastState(),
@@ -45,13 +52,13 @@ private fun ChatConversationDarkPreview() {
     ChatPreview(
         ChatUiState(
             peer = PreviewPeer,
-            isPeerOnline = true,
             isLoading = false,
             items = PreviewItems,
             canRecordVoice = true,
         ),
         darkTheme = true,
         isPeerTyping = true,
+        peerPresenceStatus = PresenceStatusLabel.Online,
     )
 }
 
@@ -61,11 +68,11 @@ private fun ChatConversationLightPreview() {
     ChatPreview(
         ChatUiState(
             peer = PreviewPeer,
-            peerPresenceStatus = com.metoly.metochat.core.ui.time.PresenceStatusLabel.MinutesAgo(5),
             isLoading = false,
             items = PreviewItems,
         ),
         darkTheme = false,
+        peerPresenceStatus = PresenceStatusLabel.MinutesAgo(5),
     )
 }
 
@@ -89,11 +96,11 @@ private fun ChatLastSeenYesterdayDarkPreview() {
     ChatPreview(
         ChatUiState(
             peer = PreviewPeer,
-            peerPresenceStatus = com.metoly.metochat.core.ui.time.PresenceStatusLabel.YesterdayAt("21:40"),
             isLoading = false,
             items = PreviewItems,
         ),
         darkTheme = true,
+        peerPresenceStatus = PresenceStatusLabel.YesterdayAt("21:40"),
     )
 }
 
@@ -141,7 +148,11 @@ private fun ChatLoadingPreview() {
 @Preview
 @Composable
 private fun ChatEmptyPreview() {
-    ChatPreview(ChatUiState(peer = PreviewPeer, isPeerOnline = true, isLoading = false), darkTheme = false)
+    ChatPreview(
+        ChatUiState(peer = PreviewPeer, isLoading = false),
+        darkTheme = false,
+        peerPresenceStatus = PresenceStatusLabel.Online,
+    )
 }
 
 @Preview

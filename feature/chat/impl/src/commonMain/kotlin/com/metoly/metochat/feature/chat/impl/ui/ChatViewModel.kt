@@ -609,7 +609,7 @@ internal class ChatViewModel(
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
         .distinctUntilChanged()
 
-    private val peerPresenceStatus: StateFlow<PresenceStatusLabel?> = peerId.flatMapLatest { id ->
+    val peerPresenceStatus: StateFlow<PresenceStatusLabel?> = peerId.flatMapLatest { id ->
         if (id == null) {
             flowOf(null)
         } else {
@@ -644,13 +644,6 @@ internal class ChatViewModel(
         }
     }.distinctUntilChanged()
 
-    private val presenceHeader = combine(
-        peerPresenceStatus,
-        relevantOnlineUsers,
-    ) { directStatus, onlineUsers ->
-        directStatus to onlineUsers
-    }
-
     // The group member list is expensive to derive (name map, avatar map, one row per member and a
     // sort). It only depends on the conversation preview and the viewer, not on typing, presence,
     // uploads or polls, so one instance survives those emissions (F02).
@@ -674,9 +667,9 @@ internal class ChatViewModel(
     val state: StateFlow<ChatUiState> = combine(
         conversation,
         messages,
-        presenceHeader,
+        relevantOnlineUsers,
         screen,
-    ) { conversation, messages, (presenceStatus, onlineUsers), screen ->
+    ) { conversation, messages, onlineUsers, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
@@ -684,8 +677,6 @@ internal class ChatViewModel(
         val canCompressVideos = useCases.media.compressVideo.isSupported
         ChatUiState(
             peer = chatHeaderCache.of(loaded?.preview, onlineUsers, viewerUserId),
-            isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
-            peerPresenceStatus = presenceStatus,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,

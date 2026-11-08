@@ -96,6 +96,7 @@ import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.designsystem.keyboard.softwareKeyboardCanDismiss
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
@@ -566,6 +567,7 @@ internal fun ChatDestination(
         ChatScreen(
             state = state,
             isPeerTyping = viewModel.isPeerTyping,
+            peerPresenceStatus = viewModel.peerPresenceStatus,
             recording = { recording.value },
             toastState = toastState,
             stickerToastState = stickerToastState,
@@ -591,6 +593,17 @@ private fun TypingStateContent(
     content(isTyping)
 }
 
+@Composable
+private fun ChatTopBarStateContent(
+    isPeerTyping: StateFlow<Boolean>,
+    peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
+    content: @Composable (isTyping: Boolean, presenceStatus: PresenceStatusLabel?) -> Unit,
+) {
+    val isTyping by isPeerTyping.collectAsStateWithLifecycle()
+    val presenceStatus by peerPresenceStatus.collectAsStateWithLifecycle()
+    content(isTyping, presenceStatus)
+}
+
 /**
  * One conversation: live messages of every kind, typing indicator, read receipts, and the
  * composer with attachments and voice recording.
@@ -602,6 +615,7 @@ private fun TypingStateContent(
 internal fun ChatScreen(
     state: ChatUiState,
     isPeerTyping: StateFlow<Boolean>,
+    peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     stickerToastState: MetoToastState,
@@ -1000,11 +1014,14 @@ internal fun ChatScreen(
                                 modifier = topBarModifier,
                             )
                         } else {
-                            TypingStateContent(isPeerTyping) { isTyping ->
+                            ChatTopBarStateContent(
+                                isPeerTyping = isPeerTyping,
+                                peerPresenceStatus = peerPresenceStatus,
+                            ) { isTyping, presenceStatus ->
                                 ChatTopBar(
                                     peer = state.peer,
-                                    isPeerOnline = state.isPeerOnline,
-                                    peerPresenceStatus = state.peerPresenceStatus,
+                                    isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
+                                    peerPresenceStatus = presenceStatus,
                                     isPeerTyping = isTyping,
                                     isMuted = state.isMuted,
                                     onBack = navigation.onBack,
