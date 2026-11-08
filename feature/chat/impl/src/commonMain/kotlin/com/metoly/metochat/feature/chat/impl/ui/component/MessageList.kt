@@ -252,6 +252,10 @@ private val ArrivalShift = 12.dp
 /** How small a sent message is when it lands, as if it had just left the composer. */
 private const val ARRIVAL_ENTER_SCALE = 0.96f
 
+/** Preserve row fades unless a burst/recall overlay owns the removal of a poppable row. */
+internal fun shouldFadeOutMessageRow(canPop: Boolean, deletionPending: Boolean, isSending: Boolean): Boolean =
+    !canPop || (!deletionPending && !isSending)
+
 /**
  * Inserted, removed and moved rows animate their placement and (when [fadeOutOnRemoval] is true)
  * fade out, but **do not fade in** through `animateItem`: a row that appears while the list scrolls
@@ -276,10 +280,13 @@ private fun LazyItemScope.rowAnimation(
     // An explicit deletion burst or send recall paints the bubble after its row leaves, so that
     // row must not fade underneath the overlay. Ordinary list changes still fade out instead of
     // being mistaken for a deletion; rows the burst layer cannot pop keep their fade as well.
-    val animated = if (fadeOutOnRemoval) {
-        Modifier.animateItem(fadeInSpec = null)
-    } else {
-        Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+    // The lazy-item modifier is invariant for this row until its removal policy changes.
+    val animated = remember(fadeOutOnRemoval) {
+        if (fadeOutOnRemoval) {
+            Modifier.animateItem(fadeInSpec = null)
+        } else {
+            Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+        }
     }
     if (!isArrival) return animated
     val motion = MaterialTheme.motionScheme
@@ -497,8 +504,11 @@ internal fun MessageList(
                             modifier = rowAnimation(
                                 isArrival = isArrival,
                                 arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,
-                                fadeOutOnRemoval = !row.body.canPop() ||
-                                    (row.key !in deletionKeys && row.status != MessageStatusUi.Sending),
+                                fadeOutOnRemoval = shouldFadeOutMessageRow(
+                                    canPop = row.body.canPop(),
+                                    deletionPending = row.key in deletionKeys,
+                                    isSending = row.status == MessageStatusUi.Sending,
+                                ),
                             ),
                             // The bubble reports its own bounds in root coordinates, so an explicit
                             // deletion starts exactly where it was even while the list is scrolled.
