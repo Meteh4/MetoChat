@@ -10,18 +10,13 @@ import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ConversationMedia
-import com.metoly.metochat.core.model.message.ConversationMediaItem
-import com.metoly.metochat.core.model.message.MediaFile
-import com.metoly.metochat.core.model.message.isVisual
-import com.metoly.metochat.core.ui.format.MediaFormatter
-import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,12 +44,17 @@ internal class ConversationMediaViewModel(
     private var olderJob: Job? = null
     private var fruitlessLoads = 0
 
-    val state: StateFlow<ConversationMediaUi> = combine(media, loading) { current, loading ->
+    // Project media once per media snapshot: loading flag changes must not regroup and remap every item.
+    private val gallery = media.map { current ->
+        current?.toGallerySnapshot(timeZone()) ?: ConversationMediaGallerySnapshot()
+    }
+
+    val state: StateFlow<ConversationMediaUi> = combine(gallery, loading) { snapshot, loading ->
         ConversationMediaUi(
-            months = current?.toMonths().orEmpty().toImmutableList(),
-            isLoaded = current?.isLoaded == true,
+            months = snapshot.months,
+            isLoaded = snapshot.isLoaded,
             isLoadingOlder = loading.isRunning,
-            canLoadOlder = current?.hasOlderMessages == true && !loading.hasFailed,
+            canLoadOlder = snapshot.hasOlderMessages && !loading.hasFailed,
             hasFailed = loading.hasFailed,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ConversationMediaUi())
@@ -114,35 +114,6 @@ internal class ConversationMediaViewModel(
                 log.w { "Loading older media failed: ${result.error}" }
             }
         }
-    }
-
-    private fun ConversationMedia.toMonths(): List<MediaMonthUi> {
-        val zone = timeZone()
-        return items
-            .filter { it.file.isVisual }
-            .groupBy { item ->
-                val date = MetoDateTimeFormatter.localDate(item.sentAt, zone)
-                date.year to date.month
-            }
-            .map { (_, monthItems) ->
-                val first = MetoDateTimeFormatter.localDate(monthItems.first().sentAt, zone)
-                MediaMonthUi(
-                    label = MetoDateTimeFormatter.monthYear(first),
-                    items = monthItems.map { it.toGalleryItem() }.toImmutableList(),
-                )
-            }
-    }
-
-    private fun ConversationMediaItem.toGalleryItem(): GalleryItemUi = when (val file = file) {
-        is MediaFile.Photo -> GalleryItemUi(clientId.value, position, file.image.source, isVideo = false, durationLabel = null)
-        is MediaFile.Video -> GalleryItemUi(
-            clientId = clientId.value,
-            position = position,
-            source = file.video.thumbnail,
-            isVideo = true,
-            durationLabel = file.video.durationMillis?.let(MediaFormatter::duration),
-        )
-        is MediaFile.Voice, is MediaFile.Audio -> GalleryItemUi(clientId.value, position, null, isVideo = false, durationLabel = null)
     }
 
     private data class LoadingState(val isRunning: Boolean = false, val hasFailed: Boolean = false)
