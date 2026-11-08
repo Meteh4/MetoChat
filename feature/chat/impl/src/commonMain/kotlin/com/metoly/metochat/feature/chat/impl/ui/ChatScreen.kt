@@ -42,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -231,10 +232,16 @@ private const val HIGHLIGHT_MILLIS = 700L
  * caches need no synchronization. [ChatItemIndexCache] keeps one instance while the facts behind
  * those two maps are unchanged, so the maps survive a timeline rebuilt for a reaction or upload.
  */
-internal class ChatItemIndex(private val items: List<ChatItemUi>) {
+@Stable
+internal class ChatItemIndex(private var items: List<ChatItemUi>) {
     private var byKeyCache: Map<String, Int>? = null
     private var byMessageIdCache: Map<String, Int>? = null
     private var messageCountsByIndex: IntArray? = null
+
+    /** A same-revision list has identical index facts; retain only its current rows. */
+    fun updateItems(items: List<ChatItemUi>) {
+        this.items = items
+    }
 
     fun indexOfKey(key: String): Int? = byKey()[key]
 
@@ -304,6 +311,7 @@ internal class ChatItemIndexCache {
             if (items === previous ||
                 (itemIndexRevision != null && owner == this.owner && itemIndexRevision == this.itemIndexRevision)
             ) {
+                cached.updateItems(items)
                 this.items = items
                 this.owner = owner
                 this.itemIndexRevision = itemIndexRevision
@@ -313,6 +321,7 @@ internal class ChatItemIndexCache {
             if (itemIndexRevision == null && this.itemIndexRevision == null &&
                 previous != null && itemsHaveSameIndexFacts(items, previous)
             ) {
+                cached.updateItems(items)
                 this.items = items
                 this.owner = owner
                 return cached

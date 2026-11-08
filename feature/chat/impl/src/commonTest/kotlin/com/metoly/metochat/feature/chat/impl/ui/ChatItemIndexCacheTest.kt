@@ -90,6 +90,52 @@ class ChatItemIndexCacheTest {
     }
 
     @Test
+    fun aSameRevisionRefreshesTheBackingListBeforeALazyIdIndexBuild() {
+        val cache = ChatItemIndexCache()
+        val rows = listOf<ChatItemUi>(separator("day"), message("a", "id-a"))
+        val original = CountingItems(rows)
+        val index = cache.of(original, owner = "conversation-a", itemIndexRevision = 7L)
+        assertEquals(1, index.indexOfKey("a"))
+        val oldReads = original.reads
+
+        val rebuilt = CountingItems(rows.map { item ->
+            (item as? MessageItemUi)?.copy(time = "12:30") ?: item
+        })
+        assertSame(index, cache.of(rebuilt, owner = "conversation-a", itemIndexRevision = 7L))
+
+        assertEquals(1, index.indexOfMessageId("id-a"))
+        assertEquals(rebuilt.size, rebuilt.reads)
+        assertEquals(oldReads, original.reads)
+    }
+
+    @Test
+    fun sameListOwnerChangeCanReuseMapsAndAdoptsTheNewOwnerToken() {
+        val cache = ChatItemIndexCache()
+        val original: List<ChatItemUi> = listOf(message("a", "id-a"))
+        val index = cache.of(original, owner = "conversation-a", itemIndexRevision = 9L)
+
+        assertSame(index, cache.of(original, owner = "conversation-b", itemIndexRevision = 9L))
+        val rebuilt = CountingItems(listOf(message("a", "id-a", time = "12:40")))
+        assertSame(index, cache.of(rebuilt, owner = "conversation-b", itemIndexRevision = 9L))
+        assertEquals(0, rebuilt.reads)
+    }
+
+    @Test
+    fun theUnversionedStructuralFallbackAlsoRefreshesItsBackingList() {
+        val cache = ChatItemIndexCache()
+        val original = CountingItems(listOf<ChatItemUi>(message("a", "id-a")))
+        val index = cache.of(original)
+        index.indexOfKey("a")
+        val oldReads = original.reads
+
+        val rebuilt = CountingItems(listOf(message("a", "id-a", time = "12:55")))
+        assertSame(index, cache.of(rebuilt))
+        assertEquals(0, index.indexOfMessageId("id-a"))
+        assertEquals(rebuilt.size, rebuilt.reads)
+        assertEquals(oldReads, original.reads)
+    }
+
+    @Test
     fun anOwnerOrRevisionChangeBuildsFreshIndexes() {
         val cache = ChatItemIndexCache()
         val first = cache.of(
