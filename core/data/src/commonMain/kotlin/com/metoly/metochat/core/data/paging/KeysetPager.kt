@@ -49,6 +49,18 @@ internal interface PagedLocalSource<T, K> {
     /** Every stored item reduced to its key, in the same order as [observeFirst]. */
     suspend fun storedKeys(): List<StoredKey<K>>
 
+    /**
+     * A narrowed candidate set for first-page reconciliation, or `null` when the source cannot
+     * answer it efficiently. It must include the inclusive [first]..[last] range and, when asked,
+     * keys ordered before/after that range. The pager still applies the canonical stale-key rule.
+     */
+    suspend fun storedKeysForFirstPage(
+        first: K,
+        last: K,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<StoredKey<K>>? = null
+
     /** Trims the tail after [keepCount], returning whether anything was removed. */
     suspend fun trimTo(keepCount: Int): Boolean {
         val droppedIds = storedKeys().drop(keepCount).map { it.id }
@@ -271,7 +283,18 @@ internal class KeysetPager<T, K>(
             (anchor != null && last != null && order.compare(anchor, last) <= 0)
 
         val pageIds = page.mapTo(HashSet(), idOf)
-        val stale = local.storedKeys().filter { stored ->
+        val reconcileKeys = if (first != null && last != null) {
+            local.storedKeysForFirstPage(
+                first = first,
+                last = last,
+                includeBefore = !config.keepItemsAheadOfFirstPage,
+                includeAfter = !isFull || !continuous,
+            )
+        } else {
+            null
+        }
+        val candidates = reconcileKeys ?: local.storedKeys()
+        val stale = candidates.filter { stored ->
             when {
                 stored.id in pageIds -> false
                 first == null || last == null -> !config.keepItemsAheadOfFirstPage

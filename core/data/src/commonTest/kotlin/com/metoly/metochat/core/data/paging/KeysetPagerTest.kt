@@ -67,6 +67,37 @@ class KeysetPagerTest {
         }
     }
 
+    private class RangeAwareStoredItems(private val delegate: StoredItems) : PagedLocalSource<Item, TimeKey> {
+        var rangeReads = 0
+            private set
+        var fullKeyReads = 0
+            private set
+
+        override fun observeFirst(limit: Int): Flow<List<Item>> = delegate.observeFirst(limit)
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> {
+            fullKeyReads++
+            return delegate.storedKeys()
+        }
+        override suspend fun upsert(items: List<Item>) = delegate.upsert(items)
+        override suspend fun delete(ids: List<String>) = delegate.delete(ids)
+
+        override suspend fun storedKeysForFirstPage(
+            first: TimeKey,
+            last: TimeKey,
+            includeBefore: Boolean,
+            includeAfter: Boolean,
+        ): List<StoredKey<TimeKey>> {
+            rangeReads++
+            return delegate.rows.value.values.filter { row ->
+                val relativeToFirst = NewestFirst.compare(row.key, first)
+                val relativeToLast = NewestFirst.compare(row.key, last)
+                (relativeToFirst >= 0 && relativeToLast <= 0) ||
+                    (includeBefore && relativeToFirst < 0) ||
+                    (includeAfter && relativeToLast > 0)
+            }.map { StoredKey(it.id, it.key) }
+        }
+    }
+
     private val stored = StoredItems()
     private val pagingStates = FakePagingStateDao()
     private val isOnline = MutableStateFlow(true)
@@ -129,6 +160,22 @@ class KeysetPagerTest {
         changes.emit(Unit)
         advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
         runCurrent()
+    }
+
+    @Test
+    fun continuousFirstPageRefreshUsesOnlyTheRelevantStoredKeyRange() = runTest {
+        serverItems(1, 2, 3, 4, 5)
+        val rangeAware = RangeAwareStoredItems(stored)
+        val pager = pager(local = rangeAware, keepItemsAheadOfFirstPage = true)
+        observe(pager)
+        assertEquals(setOf("m5", "m4"), stored.rows.value.keys)
+
+        serverItems(6)
+        emitChangeAndWait()
+
+        assertEquals(2, rangeAware.rangeReads)
+        assertEquals(0, rangeAware.fullKeyReads)
+        assertEquals(setOf("m6", "m5", "m4"), stored.rows.value.keys)
     }
 
     @Test
