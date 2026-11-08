@@ -119,9 +119,9 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.UnreadSummary
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.ReactionPickerSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
@@ -133,12 +133,12 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.sameChatItemIndexFacts
@@ -351,6 +351,20 @@ internal fun itemsHaveSameIndexFacts(
 }
 
 /**
+ * Whether [action], taken from a message's menu, ends the selection the long press started.
+ *
+ * A row chosen in the menu was chosen for one message, so the selection that opened the menu goes
+ * with it. Dismissing the menu is not a choice: the user tapped outside to get back to selecting,
+ * so the selection has to survive it (ADR 0005 §7) — anything else would end the multi-select the
+ * menu was opened inside of. Opening the menu is not a choice either: it is the same press that
+ * started the selection.
+ */
+internal fun ChatAction.endsMessageSelection(): Boolean = when (this) {
+    ChatAction.DismissMessageActions, is ChatAction.OpenMessageActions -> false
+    else -> true
+}
+
+/**
  * Keeps only still-present message keys from the small active selection. [ChatItemIndex] already
  * indexes every row for quote jumps and selected-message resolution, so checking these keys avoids
  * rebuilding and comparing a second O(N) set on each timeline update (F09/F11).
@@ -406,17 +420,18 @@ internal fun selectedMessagesOf(
 /**
  * One pass over the selected rows replaces three separate derivations (F09/F11).
  *
- * `selectedDeletableKeys` filtered and mapped, `starCandidates` filtered again, `areAllStarred`
- * walked that list once more and `selectedCopyText` reversed the rows into a `mapNotNull` chain;
- * each was a separate `remember(selectedMessages)` with its own intermediate lists. This walks the
- * rows once in reverse (the order copy text needs), then restores the two key lists in place.
+ * `selectedDeletableKeys` filtered and mapped, `starCandidates` filtered again and `areAllStarred`
+ * walked that list once more; each was a separate `remember(selectedMessages)` with its own
+ * intermediate lists. This walks the rows once, in timeline order, so the key lists stay ordered
+ * and nothing has to be reversed afterwards. Copy is the one thing left to the tap: the pass only
+ * notes whether the batch has text, so no string is built for a menu that is never opened.
  *
  * All selectors are injected so the pure helper is testable without real [MessageItemUi] rows.
  */
 internal data class SelectionSummary(
     val deletableKeys: List<String>,
     val starKeys: List<String>,
-    val copyText: String,
+    val canCopy: Boolean,
     val canDelete: Boolean,
     val canStar: Boolean,
     val areAllStarred: Boolean,
@@ -431,16 +446,16 @@ internal fun <T> selectionSummaryOf(
     copyTextOf: (T) -> String?,
 ): SelectionSummary {
     if (selected.isEmpty()) {
-        return SelectionSummary(emptyList(), emptyList(), "", false, false, false)
+        return SelectionSummary(emptyList(), emptyList(), false, false, false, false)
     }
     val size = selected.size
     val deletableKeys = ArrayList<String>(size)
     val starKeys = ArrayList<String>(size)
-    val copyLines = ArrayList<String>(size)
+    var canCopy = false
     var allDeletable = true
     var allHaveIds = true
     var allStarred = true
-    for (index in size - 1 downTo 0) {
+    for (index in 0 until size) {
         val row = selected[index]
         val key = keyOf(row)
         if (isDeletable(row)) deletableKeys.add(key) else allDeletable = false
@@ -450,15 +465,13 @@ internal fun <T> selectionSummaryOf(
         } else {
             allHaveIds = false
         }
-        val text = copyTextOf(row)
-        if (text != null && text.isNotBlank()) copyLines.add(text)
+        // Only whether there is text to copy: the text itself is joined when Copy is tapped.
+        if (!canCopy && copyTextOf(row) != null) canCopy = true
     }
-    deletableKeys.reverse()
-    starKeys.reverse()
     return SelectionSummary(
         deletableKeys = deletableKeys,
         starKeys = starKeys,
-        copyText = copyLines.joinToString(separator = "\n"),
+        canCopy = canCopy,
         canDelete = allDeletable,
         canStar = allHaveIds,
         areAllStarred = allHaveIds && allStarred,
@@ -908,8 +921,11 @@ private fun ChatDeletionDialogStateContent(
  * One conversation: live messages of every kind, typing indicator, read receipts, and the
  * composer with attachments and voice recording.
  *
- * Messages are long-pressed for reactions, reply, copy, edit and delete, and swiped to reply. The
- * attachment menu opens in the composer's header; back closes it first.
+ * A long press on a message selects it and opens that message's menu (reactions, reply, forward,
+ * copy, star, edit, open in full screen, delete) in a card anchored to its bubble; tapping outside
+ * dismisses the menu and leaves the selection, so several messages can still be selected. Swiping
+ * a message to the right starts a reply. The attachment menu opens in the composer's header; back
+ * closes it first.
  */
 @Composable
 internal fun ChatScreen(
@@ -963,12 +979,18 @@ internal fun ChatScreen(
     val dismissKeyboard = rememberKeyboardDismisser()
     val securityUi by securityState.collectAsStateWithLifecycle()
     val availabilityUi by availabilityState.collectAsStateWithLifecycle()
+    // The bubble menu needs connectivity while it is open: losing it disables Edit and the
+    // reactions in place, with their reasons (R-OFF-10).
+    val offline by isOffline.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
+    // The message whose full emoji picker is open; the bubble menu and that sheet never share one
+    // message, so `+` moves the same actions state from the anchored menu into the sheet.
+    var reactionPickerKey by rememberSaveable { mutableStateOf<String?>(null) }
     // Whether the message field holds focus (the software keyboard is up with it).
     var isComposerFocused by remember { mutableStateOf(false) }
     // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
@@ -1041,6 +1063,8 @@ internal fun ChatScreen(
         scope,
         listState,
         toastState,
+        haptics,
+        playback,
         composerFocus,
         onToggleMessageSelection,
         uriHandler,
@@ -1081,6 +1105,36 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onOpenSeenBy = { key -> seenByState.value = key },
+            // Opening the menu leaves the selection alone: the long press that opened it selected
+            // the message, and that selection is what tapping outside returns the user to.
+            onOpenMessageActions = { key -> onAction(ChatAction.OpenMessageActions(key)) },
+            onChatAction = { action ->
+                // A row chosen in the menu is about that one message, so the selection the long press
+                // started ends with it. Dismissing ends nothing: the selection stays, so tapping
+                // outside and picking more messages keeps working (ADR 0005 §7).
+                if (action.endsMessageSelection()) selectedMessageKeysState.value = emptySet()
+                onAction(action)
+            },
+            onCopyText = { text ->
+                scope.launch {
+                    clipboard.setClipEntry(plainTextClipEntry(text))
+                    selectedMessageKeysState.value = emptySet()
+                    // Android 13+ confirms copies itself; a second message would only repeat it.
+                    if (showsSystemCopyConfirmation) {
+                        haptics.success()
+                    } else {
+                        toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success)
+                    }
+                    // The menu is a row of the screen's state: copying finishes and closes it.
+                    onAction(ChatAction.DismissMessageActions)
+                }
+            },
+            onOpenInViewer = { clientId ->
+                // The viewer plays it itself; two players at once would talk over each other.
+                playback.pause()
+                navigation.onOpenMedia(clientId, 0)
+            },
+            onOpenReactionPicker = { key -> reactionPickerKey = key },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
             votingPollIds = votingPollIds,
             openingDocumentKey = openingDocumentKey,
@@ -1107,13 +1161,19 @@ internal fun ChatScreen(
             copyTextOf = { it.copyableText() },
         )
     }
+    val canCopySelected = selection.canCopy
     val canDeleteSelected = selection.canDelete
     val canStarSelected = selection.canStar
     val areAllSelectedStarred = selection.areAllStarred
     val onCopySelected = {
-        if (selection.copyText.isNotEmpty()) {
+        // Newest first, as a chat transcript reads: the batch is joined only now, for a row the
+        // user actually chose. Blank captions leave the clipboard alone rather than empty it.
+        val text = selectedMessages.asReversed()
+            .mapNotNull { row -> row.copyableText()?.takeIf { line -> line.isNotBlank() } }
+            .joinToString(separator = "\n")
+        if (canCopySelected && text.isNotEmpty()) {
             scope.launch {
-                clipboard.setClipEntry(plainTextClipEntry(selection.copyText))
+                clipboard.setClipEntry(plainTextClipEntry(text))
                 selectedMessageKeysState.value = emptySet()
                 if (showsSystemCopyConfirmation) {
                     haptics.success()
@@ -1135,8 +1195,9 @@ internal fun ChatScreen(
         }
     }
     val onOpenSelectedActions: () -> Unit = {
+        // The same menu the long press opens, and the same promise: the selection stays, so
+        // dismissing the menu returns the user to it rather than out of it (ADR 0005 §7).
         selectedMessages.singleOrNull()?.let { selected ->
-            selectedMessageKeysState.value = emptySet()
             onAction(ChatAction.OpenMessageActions(selected.key))
         }
     }
@@ -1313,9 +1374,13 @@ internal fun ChatScreen(
                                                     messageDeletionAnimations = messageDeletionAnimations,
                                                     onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
                                                     peerName = peerName,
-                                                    // The message whose overflow sheet is open stays tinted.
+                                                    // The message whose menu is open stays tinted.
                                                     highlightedKey = highlightedKey ?: actions?.key,
                                                     selectedMessageKeys = selectedMessageKeys,
+                                                    // The picker sheet shows the same message: its
+                                                    // menu waits, so the two never overlap.
+                                                    actions = actions?.takeIf { it.key != reactionPickerKey },
+                                                    isOffline = offline,
                                                     jumpedKey = highlightedKey,
                                                     unreadDividerIndex = unreadSummary.dividerIndex,
                                                     showUnreadDivider = isScrolledUp,
@@ -1339,7 +1404,7 @@ internal fun ChatScreen(
                         if (isSelectionMode) {
                             MessageSelectionTopBar(
                                 selectedCount = selectedMessages.size,
-                                canCopy = selection.copyText.isNotEmpty(),
+                                canCopy = canCopySelected,
                                 canDelete = canDeleteSelected,
                                 canStar = canStarSelected,
                                 areAllStarred = areAllSelectedStarred,
@@ -1584,28 +1649,18 @@ internal fun ChatScreen(
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
     }
     MessageActionsStateContent(messageActions = messageActions) { actions ->
-        actions?.let { current ->
-            ConnectivityStateContent(isOffline = isOffline) { offline ->
-                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
-                    MessageActionsSheet(
-                        actions = current,
-                        onAction = onAction,
-                        onCopied = {
-                            // Android 13+ confirms copies itself; a second message would only repeat it.
-                            if (showsSystemCopyConfirmation) {
-                                haptics.success()
-                            } else {
-                                scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
-                            }
-                        },
-                        onOpenInViewer = { clientId ->
-                            // The viewer plays it itself; two players at once would talk over each other.
-                            playback.pause()
-                            navigation.onOpenMedia(clientId, 0)
-                        },
-                        isOffline = offline,
-                    )
-                }
+        // Any other end of the menu (a picked reaction, a deletion) takes the picker with it.
+        if (actions == null && reactionPickerKey != null) {
+            LaunchedEffect(Unit) { reactionPickerKey = null }
+        }
+        val pickerActions = actions?.takeIf { it.key == reactionPickerKey }
+        if (pickerActions != null) {
+            CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                ReactionPickerSheet(
+                    actions = pickerActions,
+                    onAction = onAction,
+                    isOffline = offline,
+                )
             }
         }
     }
@@ -1677,6 +1732,7 @@ internal fun ChatScreen(
     )
 }
 
+/** What Copy puts on the clipboard for this row, `null` when it has no text of its own. */
 private fun MessageItemUi.copyableText(): String? = when (val messageBody = body) {
     is MessageBodyUi.Text -> messageBody.text
     is MessageBodyUi.Images -> messageBody.caption

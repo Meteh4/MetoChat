@@ -106,8 +106,8 @@
     <string name="chat_selection_count">%1$d selected</string>
     <string name="chat_selection_exit">Exit selection</string>
     <string name="chat_selection_more">More message actions</string>
-    <string name="chat_selection_copy">Copy selection</string>
     <string name="chat_selection_delete">Delete selection</string>
+    <string name="chat_selection_copy">Copy selection</string>
     <string name="chat_selection_star">Star selection</string>
     <string name="chat_selection_unstar">Unstar selection</string>
     <string name="chat_reply_you">You</string>

@@ -33,7 +33,8 @@ internal sealed interface ComposerModeUi {
 }
 
 /**
- * The actions sheet of the single selected message [key]. Everything not offered is hidden.
+ * The actions of the single message [key], shown in the menu anchored to its bubble. Everything not
+ * offered is hidden.
  *
  * @property reactions one-tap emoji; empty when the message cannot be reacted to.
  * @property recentReactions recently used reactions for the signed-in account.

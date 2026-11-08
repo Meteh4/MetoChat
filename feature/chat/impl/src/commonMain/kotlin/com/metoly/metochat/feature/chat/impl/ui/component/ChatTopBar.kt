@@ -195,7 +195,16 @@ internal fun ChatTopBar(
     }
 }
 
-/** The floating glass action bar shown while one or more messages are selected. */
+/**
+ * The floating glass action bar shown while one or more messages are selected.
+ *
+ * A single selection is not a batch: the message's own menu already holds copy, star, edit and
+ * delete, so the bar only says what is selected and `⋮` points back into that menu. Two or more
+ * messages are a batch, and a batch has two buttons — star and delete — with everything that is
+ * about the whole batch in the `⋮` menu behind them; today that is Copy selection, and the button
+ * is not drawn when nothing in the batch has text to copy. The count is drawn at its own width in
+ * whatever the row leaves it, so the pill stays a pill.
+ */
 @Composable
 internal fun MessageSelectionTopBar(
     selectedCount: Int,
@@ -211,6 +220,10 @@ internal fun MessageSelectionTopBar(
     onOpenActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isBatch = selectedCount > 1
+    // Keyed on the kind of selection: leaving the batch closes its menu instead of keeping it
+    // ready to pop open the next time two messages are selected.
+    var isBatchMenuOpen by remember(isBatch) { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -224,14 +237,14 @@ internal fun MessageSelectionTopBar(
                 contentDescription = stringResource(Res.string.chat_selection_exit),
             )
         }
-        Text(
-            text = stringResource(Res.string.chat_selection_count, selectedCount),
+        // Takes the room between the buttons; the pill itself is only as wide as its content.
+        Box(
             modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.xxs),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (canStar) {
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            SelectionCountPill(selectedCount = selectedCount)
+        }
+        if (isBatch && canStar) {
             MetoGlassIconButton(onClick = onToggleStar, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.Star),
@@ -242,15 +255,7 @@ internal fun MessageSelectionTopBar(
                 )
             }
         }
-        if (canCopy) {
-            MetoGlassIconButton(onClick = onCopy, tint = MetoGlassDefaults.chromeTint) {
-                Icon(
-                    painter = painterResource(MetoIcons.ContentCopy),
-                    contentDescription = stringResource(Res.string.chat_selection_copy),
-                )
-            }
-        }
-        if (canDelete) {
+        if (isBatch && canDelete) {
             MetoGlassIconButton(onClick = onDelete, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.Delete),
@@ -259,13 +264,53 @@ internal fun MessageSelectionTopBar(
                 )
             }
         }
-        if (canOpenActions) {
+        if (isBatch) {
+            // A batch's own menu: what the two buttons beside it would not say. Nothing to copy,
+            // nothing to open.
+            if (canCopy) {
+                Box {
+                    MetoGlassIconButton(onClick = { isBatchMenuOpen = true }, tint = MetoGlassDefaults.chromeTint) {
+                        Icon(
+                            painter = painterResource(MetoIcons.MoreVert),
+                            contentDescription = stringResource(Res.string.chat_selection_more),
+                        )
+                    }
+                    MetoDropdownMenu(
+                        expanded = isBatchMenuOpen,
+                        onDismissRequest = { isBatchMenuOpen = false },
+                    ) {
+                        item(Res.string.chat_selection_copy, MetoIcons.ContentCopy) { onCopy() }
+                    }
+                }
+            }
+        } else if (canOpenActions) {
             MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.MoreVert),
                     contentDescription = stringResource(Res.string.chat_selection_more),
                 )
             }
+        }
+    }
+}
+
+/** "3 selected" in the same tinted glass as the rest of the chat's chrome, never a bare text. */
+@Composable
+private fun SelectionCountPill(selectedCount: Int) {
+    MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = MetoSpacing.touchTarget)
+                .padding(horizontal = MetoSpacing.lg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(Res.string.chat_selection_count, selectedCount),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -417,7 +417,10 @@ internal sealed interface ChatAction {
     @Serializable
     data class DeleteMessage(val clientId: String) : ChatAction
 
-    /** The "more actions" button for a single selected message [key]. */
+    /**
+     * Opens the menu of message [key]: a long press on its bubble, or the selection bar's "more
+     * actions" button while it is the only selected message.
+     */
     @Serializable
     data class OpenMessageActions(val key: String) : ChatAction
 

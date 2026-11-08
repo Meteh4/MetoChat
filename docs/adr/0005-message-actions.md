@@ -138,8 +138,31 @@ Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
      `MessageError.Network` if an action arrives in a race with a lost connection.
 
 ### 7. UI
-- Long press opens `MessageActionsSheet`: quick reactions, reply,
-  copy, edit, delete. Swiping a message to the right starts a reply.
+- **Amended 2026-11-08** — a long press opens the message's menu *on its bubble* instead of a
+  bottom sheet, and that menu is the app's own `MetoDropdownMenu` (`core:designsystem`): pill
+  rows, not a card of its own. Its first pill is the header, holding a strip of quick reactions
+  (WhatsApp's familiar `+` at its end); one pill per action follows (reply, forward, copy, copy
+  link, star, edit, open in full screen, delete), disabled ones carrying their reason as a second
+  line. Tapping anywhere outside — or Back — dismisses the menu.
+- **The dismissal ends nothing.** The long press also starts the selection, and dismissing the
+  menu must leave that selection intact, otherwise the menu would end the multi-select the user
+  is in the middle of: tap outside and the message is still selected, tap others and they add up
+  for a multi-message action (star, delete from `MessageSelectionTopBar`). Opening the menu
+  therefore dispatches `ChatAction.OpenMessageActions` on its own channel
+  (`MessageCallbacks.onOpenMessageActions`), apart from the rows' channel (`onChatAction`), which
+  is the one that ends the selection because a row chosen there was chosen for one message.
+  `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
+- **The bar is for a batch.** A single selection is not one: the message's own menu already holds
+  copy, star, edit and delete, so `MessageSelectionTopBar` shows only the close button, the count
+  and the `⋮` button that reopens that menu. Two or more messages get two buttons, star and delete,
+  and a `⋮` menu (`MetoDropdownMenu`) of their own for what is about the whole batch — today Copy
+  selection, drawn only when something in the batch has text. Copy is not a button of its own in
+  either case; it is a row of a menu. The count is a tinted glass pill (`SelectionCountPill`, as
+  wide as its text and never wider), the same material as the rest of the chat's chrome.
+- *Why not the picker in the card:* the searchable `ReactionEmojiPicker` keeps its field, and a
+  field in a popup window fights the keyboard (the window is not resized by the IME). `+` therefore
+  hands the message to `ReactionPickerSheet` — the same glass bottom sheet, now carrying only the
+  picker — and the menu waits behind it, since both read one `MessageActionsUi` (R-NAV-16).
 - Reply and edit are composer modes (`ComposerModeUi`) shown above the field; editing fills the
   field and saves instead of sending.
 - Tapping a quote scrolls to the quoted message and highlights it, when it is loaded.
@@ -317,6 +340,10 @@ Unicode emojis:
 Therefore **zero database migrations, Edge Functions or DTO changes are needed**.
 
 **Client architecture & UX decisions:**
+> **Amended 2026-11-08** (§7): the strip and the `+` now live in the card anchored to the bubble,
+> and `+` hands the message to `ReactionPickerSheet` instead of expanding the picker inside the
+> sheet. `QuickReactionBar` and the sheet's own Back handler are gone with it; the picker itself,
+> its search, categories and offline rules are unchanged.
 - *Quick strip + inline disclosure:* `QuickReactionBar` renders the six quick slots (`48dp` touch
   targets across a `360dp` narrow phone via seven equal-weight slots) followed by a circular `+`
   button that rotates `45°` into `×` in `graphicsLayer` (`fastSpatialSpec`). Tapping `+` expands

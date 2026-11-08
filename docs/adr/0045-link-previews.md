@@ -104,7 +104,8 @@ oEmbed/API call, and every candidate `og:image` URL passes a five-layer SSRF gat
   `140.dp` top hero banner while `1:1` / portrait art (`< 1.25:1`, e.g. Spotify album art, GitHub
   avatars) renders uncropped in a `60.dp` rounded side-by-side thumbnail, pairing bounded M3 ripple
   (`LocalIndication.current`) with `0.985f` spring press feedback in `graphicsLayer`.
-- **Actions, search & screen-reader parity:** `MessageActionsSheet` exposes a dedicated **Copy link**
+- **Actions, search & screen-reader parity:** the message menu (`MessageActionsMenu`, formerly
+  `MessageActionsSheet`, [ADR 0005](0005-message-actions.md) §7) exposes a dedicated **Copy link**
   action (`primaryLinkUrl`), `ChatViewModel` surfaces unfurled titles & domains in in-chat search
   snippets, `ComposerLinkPreviewBar` announces state changes politely via `LiveRegionMode.Polite`,
   and `MessageBubble` registers disambiguated `CustomAccessibilityAction`s for every link in

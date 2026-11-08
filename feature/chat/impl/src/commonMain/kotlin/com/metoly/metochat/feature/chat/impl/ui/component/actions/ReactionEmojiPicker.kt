@@ -73,7 +73,8 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Searchable, categorized emoji picker shown inline beneath `QUICK_REACTIONS` when expanded.
+ * Searchable, categorized emoji picker, shown by [ReactionPickerSheet] when the message menu's
+ * "More reactions" (`+`) asks for the whole set.
  *
  * Keystrokes remain inside [searchField] (`R-PERF-10`), category tabs use [MetoFilterChip]
  * (`R-COMP-54`), section headers use [MetoSectionCaption] (`R-COMP-48`), and empty searches use
