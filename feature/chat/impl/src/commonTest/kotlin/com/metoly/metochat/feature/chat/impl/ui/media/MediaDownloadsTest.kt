@@ -155,6 +155,31 @@ class MediaDownloadsTest {
     }
 
     @Test
+    fun duplicateStorePathsKeepTheLastLocalPath() {
+        val downloads = MediaDownloads()
+
+        downloads.publish(
+            listOf(
+                stored(localPath = "/files/media/old.mp4"),
+                stored(localPath = "/files/media/new.mp4"),
+            ),
+        )
+
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/new.mp4"), downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun publishingTheStoreDoesNotEraseAFailedState() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+        downloads.fail(PATH)
+
+        downloads.publish(emptyList())
+
+        assertEquals(MediaDownloadUi.Failed, downloads.stateOf(Remote))
+    }
+
+    @Test
     fun aStoreEmissionStillReplacesAChangedLocalPath() {
         val downloads = MediaDownloads()
         downloads.publish(listOf(stored()))

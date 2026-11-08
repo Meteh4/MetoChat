@@ -119,18 +119,22 @@ internal class MediaDownloads {
      * pays for a persistent-map builder per entry (F10), and would invalidate nothing anyway.
      */
     fun publish(stored: List<StoredMediaFile>) {
-        val ready = stored.associate { it.path to it.localPath }
-        ready.forEach { (path, localPath) ->
-            val current = states[path]
-            val alreadyReady = current is MediaDownloadUi.Downloaded && current.localPath == localPath
+        val readyPaths = HashSet<String>(stored.size)
+        // associate() used the last StoredMediaFile for a duplicate path. Walk backwards and keep
+        // only that occurrence while updating state directly, without a temporary path→file map.
+        for (index in stored.lastIndex downTo 0) {
+            val file = stored[index]
+            if (!readyPaths.add(file.path)) continue
+            val current = states[file.path]
+            val alreadyReady = current is MediaDownloadUi.Downloaded && current.localPath == file.localPath
             if (current !is MediaDownloadUi.Downloading && !alreadyReady) {
-                states[path] = MediaDownloadUi.Downloaded(localPath)
+                states[file.path] = MediaDownloadUi.Downloaded(file.localPath)
             }
         }
-        states.keys
-            .toList()
-            .filter { states[it] is MediaDownloadUi.Downloaded && it !in ready }
-            .forEach { states.remove(it) }
+        // Snapshot the keys before removal, but avoid toList().filter()'s second intermediate list.
+        for (path in states.keys.toList()) {
+            if (states[path] is MediaDownloadUi.Downloaded && path !in readyPaths) states.remove(path)
+        }
     }
 }
 
