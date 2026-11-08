@@ -104,6 +104,8 @@ Update this snapshot when reviewing progress. Record the review date here: `2026
 - P09 cutover requires all applicable feature gates and owner evidence. P10 is the owner's release decision, not an automated deployment.
 - P11 MLS, independent key-transparency witnesses, and richer notification decryption are deferred options, not hidden requirements for the Option B release.
 - Work in small changes on the current Arena session branch. Do not create a different branch for this session. A commit/push is not deployment and not validation.
+- **Owner instruction, 2026-11-08:** after every newly completed atomic implementation task, commit only that task's changes and immediately push the fixed Arena session branch before starting another task. Record the task ID, commit hash, branch, and push result in `docs/qa/e2ee-owner-handoff.md`. If push fails, stop new task work and report the blocker; never work around it by changing branches or force-pushing.
+- **Owner command handoff:** after every atomic task, provide all commands the owner should run locally, with working directory, platform/tool prerequisites, expected result, and feedback to report. Explicitly say when no runtime command is needed. The agent does not run owner builds/tests; OWNER checkboxes remain open until the owner reports actual results. The cumulative log and latest response must both identify outstanding commands.
 - A backend migration or Edge Function change requires an explicit owner-approved deployment step. Never infer live state from a file in `supabase/migrations` or `supabase/functions`.
 - Schema work uses expand → compatible clients → controlled new writes → contract. Never erase history or the migration ledger to make a rollback convenient.
 

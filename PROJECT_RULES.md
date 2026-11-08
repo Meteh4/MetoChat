@@ -1006,6 +1006,8 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 - Existing test files/tools are not deleted merely because they are outside the required process; their presence is not evidence that they ran or passed.
 - The owner records build/commit, platform/OS/device, environment, procedure, expected/actual result, and pass/fail/blocked evidence. An unavailable device/platform is **blocked**, not passed.
 - Implementation completion and manual acceptance are separate checkboxes. A failed manual check stays unchecked and links to an atomic fix task.
+- **Owner command handoff (2026-11-08):** after each atomic implementation task, tell the owner every local command needed to inspect/build/manually validate that task. Include the working directory, platform/tool prerequisites, expected result, and what output to report. Say explicitly when no runtime command is needed. The agent MUST NOT run these builds/tests or mark OWNER acceptance from an assumption; the owner runs them on their own devices/tools.
+- Record each task's command handoff in [the E2EE owner handoff log](./docs/qa/e2ee-owner-handoff.md) and repeat the outstanding commands in the response. A pushed commit is available for local validation, not proof that validation passed.
 - If automated tooling is later requested, that is a new explicit owner decision; it must not be inferred from older repository documents.
 
 ---
@@ -1030,6 +1032,9 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 - Direct pushes to `main` are **forbidden**; changes require review and the project owner's recorded manual acceptance. A CI result is not a merge prerequisite.
 - Merge strategy: **squash merge**.
 - Arena agent work stays on the session-provided `arena/...` branch; the generic working-branch naming rule does not authorize switching away from that fixed session branch.
+- **Atomic task push rule (2026-11-08):** after completing each atomic implementation task, stage only that task's files, create one English Conventional Commit, and immediately push the fixed Arena session branch to `origin` before starting the next atomic task. Do not batch several new atomic tasks into one commit. Include the task ID in the commit body and the commit hash/branch in the owner handoff.
+- If a push fails, stop starting new tasks, report the exact failure and local commit hash, and resolve the push problem first. Never switch/create another branch, push `main`, force-push, or bypass authentication to work around it.
+- Pre-existing work created before this rule may be published as one clearly labeled checkpoint; the one-task/one-commit/one-push rule applies to every task started afterward. A push does not merge, deploy, or pass manual acceptance.
 
 ### 16.2 Commit messages — Conventional Commits (English)
 
