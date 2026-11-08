@@ -41,6 +41,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -284,6 +285,60 @@ class ChatItemsMapperTest {
 
         assertEquals(MessageStatusUi.Sending, item.status)
         assertEquals(0.4f, item.uploadProgress)
+    }
+
+    @Test
+    fun uploadProgressOnlyUpdateReusesEveryOtherMappedRow() {
+        val stored = message(1, "me", "2026-10-08T10:00:00Z")
+        val messages = listOf(stored)
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val previousTimeline = MessageTimeline(
+            viewerId = UserId("me"),
+            messages = messages,
+            outgoing = listOf(outgoing),
+            isLoaded = true,
+        )
+        val nextTimeline = previousTimeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.65f))),
+        )
+        val previousItems = build(messages, listOf(outgoing)).toImmutableList()
+
+        val updated = assertNotNull(updateOutgoingProgressRows(previousTimeline, nextTimeline, previousItems))
+
+        assertEquals(0.65f, (updated[0] as MessageItemUi).uploadProgress)
+        assertTrue(updated[1] === previousItems[1])
+        assertEquals(previousItems.size, updated.size)
+    }
+
+    @Test
+    fun uploadProgressFastPathRejectsOtherOutgoingChanges() {
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val timeline = MessageTimeline(viewerId = UserId("me"), outgoing = listOf(outgoing), isLoaded = true)
+        val items = build(messages = emptyList(), outgoing = listOf(outgoing)).toImmutableList()
+
+        val contentChangedMessage = outgoing.copy(
+            content = MessageContent.Text("changed"),
+            status = OutgoingMessageStatus.Uploading(0.5f),
+        )
+        val contentChanged = timeline.copy(outgoing = listOf(contentChangedMessage))
+        val phaseChanged = timeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Preparing(0.5f))),
+        )
+
+        assertNull(updateOutgoingProgressRows(timeline, contentChanged, items))
+        assertNull(updateOutgoingProgressRows(timeline, phaseChanged, items))
     }
 
     @Test

@@ -13,8 +13,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -43,6 +45,67 @@ private class Entry(
 /** A disputed outbox attempt and the stored row with its client id need distinct UI keys. */
 internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String =
     outgoingItemKey(message, ownStoredClientIds())
+
+/**
+ * Reuses the mapped timeline when only an in-flight preparation/upload fraction changed. The
+ * stored window and every other outgoing field must be the same; only active progress phases are
+ * eligible, so status transitions and content rewrites take the full mapper path.
+ */
+internal fun updateOutgoingProgressRows(
+    previousTimeline: MessageTimeline,
+    nextTimeline: MessageTimeline,
+    items: ImmutableList<ChatItemUi>,
+): ImmutableList<ChatItemUi>? {
+    if (previousTimeline.viewerId != nextTimeline.viewerId ||
+        previousTimeline.messages !== nextTimeline.messages ||
+        previousTimeline.hasOlderMessages != nextTimeline.hasOlderMessages ||
+        previousTimeline.isLoaded != nextTimeline.isLoaded ||
+        previousTimeline.outgoing.size != nextTimeline.outgoing.size
+    ) return null
+
+    val changes = HashMap<String, UploadProgressChange>()
+    for (index in previousTimeline.outgoing.indices) {
+        val previous = previousTimeline.outgoing[index]
+        val next = nextTimeline.outgoing[index]
+        if (previous === next) continue
+        if (previous.clientId != next.clientId ||
+            previous.conversationId != next.conversationId ||
+            previous.content !== next.content ||
+            previous.createdAt != next.createdAt ||
+            previous.replyTo !== next.replyTo ||
+            previous.mentions !== next.mentions ||
+            previous.linkPreview !== next.linkPreview
+        ) return null
+        val oldProgress = previous.status.activeProgressWith(next.status) ?: return null
+        val newProgress = next.status.activeProgressWith(previous.status) ?: return null
+        if (oldProgress != newProgress) {
+            if (changes.put(previous.clientId.value, UploadProgressChange(oldProgress, newProgress)) != null) {
+                return null
+            }
+        }
+    }
+    if (changes.isEmpty()) return null
+
+    var updated: PersistentList<ChatItemUi> = items.toPersistentList()
+    for (index in items.indices) {
+        val row = items[index] as? MessageItemUi ?: continue
+        if (row.messageId != null) continue
+        val change = changes[row.clientId] ?: continue
+        if (row.status != MessageStatusUi.Sending || row.uploadProgress != change.previous) return null
+        updated = updated.set(index, row.copy(uploadProgress = change.next))
+        changes.remove(row.clientId)
+        if (changes.isEmpty()) return updated
+    }
+    return null
+}
+
+private fun OutgoingMessageStatus.activeProgressWith(other: OutgoingMessageStatus): Float? = when {
+    this is OutgoingMessageStatus.Preparing && other is OutgoingMessageStatus.Preparing -> progress
+    this is OutgoingMessageStatus.Uploading && other is OutgoingMessageStatus.Uploading -> progress
+    else -> null
+}
+
+private data class UploadProgressChange(val previous: Float, val next: Float)
 
 /**
  * Stored client ids of the viewer, indexed once per timeline. The per-outbox `messages.any { }`

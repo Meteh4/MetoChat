@@ -87,6 +87,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toUi
+import com.metoly.metochat.feature.chat.impl.ui.model.updateOutgoingProgressRows
 import com.metoly.metochat.feature.chat.impl.ui.model.validRecentStickerRefs
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
@@ -525,16 +526,33 @@ internal class ChatViewModel(
         )
 
     /**
-     * Renders the row models off the main thread. Deliberately not deduplicated on the timeline:
-     * a key arriving from the directory can make an unchanged ciphertext readable (ADR 0048), so
-     * `openWithFailures` must run on every timeline emission. The O(N) row rebuild itself is
-     * addressed by row-identity caching (F07, next task).
+     * Renders row models off the main thread. A key arriving from the directory can make unchanged
+     * ciphertext readable (ADR 0048), so every non-progress timeline update still runs
+     * `openWithFailures`; only a proven outbox-progress-only change bypasses that full pass.
      */
     private suspend fun renderMessages(
         timeline: MessageTimeline,
         inputs: MessageRenderInputs,
     ): MessagesState {
         val zone = timeZone()
+        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
+        val previous = lastRender
+        if (previous != null &&
+            previous.inputs == inputs &&
+            previous.today == today &&
+            previous.zone == zone
+        ) {
+            // A progress tick changes only the outbox row, not the stored message window or any
+            // trust/render input. Patch those few immutable row entries directly instead of
+            // reopening every sealed message and rebuilding the whole timeline (F03/F10).
+            val progressItems = updateOutgoingProgressRows(previous.timeline, timeline, previous.state.items)
+            if (progressItems != null) {
+                val updated = previous.state.copy(items = progressItems)
+                openingCache.put(conversationId, updated)
+                lastRender = RenderSnapshot(timeline, inputs, today, zone, previous.failures, updated)
+                return updated
+            }
+        }
         // Each failure stays sealed. A new local pin, a peer row or one bounded retry
         // reopens it; successful rows continue to use the account-scoped plaintext cache.
         val opening = sealedTimeline.openWithFailures(timeline)
@@ -553,13 +571,11 @@ internal class ChatViewModel(
             reportedDecryptionReason = reason
             _effects.trySend(ChatEffect.ShowDecryptionError(reason))
         }
-        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         // openWithFailures has already run above, with its effects and failure reporting. Its
         // output depends only on the source timeline and the local trust state: a new key, a
         // rejection or invalidate() changes opening.failures or bumps refreshTicks (inputs.tick).
         // With neither changed, these same inputs cannot produce different rows, so reuse the last
         // state instead of rebuilding N rows and paying two deep equality passes over them.
-        val previous = lastRender
         if (previous != null &&
             previous.timeline === timeline &&
             previous.inputs == inputs &&
