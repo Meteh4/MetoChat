@@ -66,6 +66,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
@@ -428,6 +429,9 @@ internal fun MessageList(
     unreadDividerIndex: Int = -1,
     showUnreadDivider: Boolean = false,
     modifier: Modifier = Modifier,
+    // The one message whose menu is open; `null` means no bubble hosts a menu (R-NAV-16).
+    actions: MessageActionsUi? = null,
+    isOffline: Boolean = false,
     topInset: () -> Dp = { 0.dp },
     bottomInset: () -> Dp = { 0.dp },
 ) {
@@ -562,6 +566,9 @@ internal fun MessageList(
                             isJumpedTo = row.key == jumpedKey,
                             isSelected = row.key in selectedMessageKeys,
                             isSelectionMode = selectedMessageKeys.isNotEmpty(),
+                            // Only the bubble the menu belongs to anchors it.
+                            actions = actions?.takeIf { it.key == row.key },
+                            isOffline = isOffline,
                             callbacks = callbacks,
                             playback = playback,
                             downloads = downloads,

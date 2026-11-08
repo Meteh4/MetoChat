@@ -88,7 +88,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_select_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
+import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsMenu
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
@@ -108,6 +110,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -211,6 +214,8 @@ internal fun MessageBubble(
     downloads: MediaDownloads,
     listState: LazyListState,
     modifier: Modifier = Modifier,
+    actions: MessageActionsUi? = null,
+    isOffline: Boolean = false,
     onBubbleBounds: (IntRect) -> Unit = {},
     shouldTrackBubbleBounds: () -> Boolean = { false },
 ) {
@@ -235,10 +240,13 @@ internal fun MessageBubble(
     val scope = rememberCoroutineScope()
     val pressScale = remember { Animatable(1f) }
     val pressSpec by rememberUpdatedState(motion.fastSpatialSpec<Float>())
-    val onLongPress = remember(message.key, callbacks, haptics, scope) {
+    // Long press starts a selection and opens the message's own menu on the bubble: dismissing the
+    // menu leaves the selection in place, so selecting several messages keeps working (ADR 0005).
+    val onLongPress = remember(message.key, isSelected, callbacks, haptics, scope) {
         {
             haptics.longPress()
-            callbacks.onToggleSelection(message.key)
+            if (!isSelected) callbacks.onToggleSelection(message.key)
+            callbacks.onChatAction(ChatAction.OpenMessageActions(message.key))
             scope.launch {
                 pressScale.animateTo(PRESSED_SCALE, pressSpec)
                 pressScale.animateTo(1f, pressSpec)
@@ -413,33 +421,47 @@ internal fun MessageBubble(
                         },
                 ) {
                     val reply = message.reply
-                    QuotedBubbleLayout(
-                        quote = if (reply == null) {
-                            null
-                        } else {
-                            {
-                                ReplyQuote(
-                                    reply = reply,
-                                    peerName = peerName,
-                                    accent = if (message.isMine) content else colors.primary,
-                                    container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
-                                    modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
-                                    onClick = if (isSelectionMode) null else ({ callbacks.onOpenQuote(reply.messageId) }),
-                                )
-                            }
-                        },
-                        bodyHasFixedWidth = message.body.hasFixedWidth(),
-                    ) {
-                        BubbleBody(
-                            message = message,
-                            callbacks = callbacks,
-                            playback = playback,
-                            downloads = downloads,
-                            listState = listState,
-                            // A failed message only opens its menu.
-                            interactive = !isFailed && !isSelectionMode,
-                            contentColor = content,
-                        )
+                    // The menu is a window of its own, anchored to this bubble: it is placed here,
+                    // not at the row, so a short message still gets a menu hinged to itself.
+                    Box(propagateMinConstraints = true) {
+                        QuotedBubbleLayout(
+                            quote = if (reply == null) {
+                                null
+                            } else {
+                                {
+                                    ReplyQuote(
+                                        reply = reply,
+                                        peerName = peerName,
+                                        accent = if (message.isMine) content else colors.primary,
+                                        container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
+                                        modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
+                                        onClick = if (isSelectionMode) null else ({ callbacks.onOpenQuote(reply.messageId) }),
+                                    )
+                                }
+                            },
+                            bodyHasFixedWidth = message.body.hasFixedWidth(),
+                        ) {
+                            BubbleBody(
+                                message = message,
+                                callbacks = callbacks,
+                                playback = playback,
+                                downloads = downloads,
+                                listState = listState,
+                                // A failed message only opens its menu.
+                                interactive = !isFailed && !isSelectionMode,
+                                contentColor = content,
+                            )
+                        }
+                        if (actions != null) {
+                            MessageActionsMenu(
+                                actions = actions,
+                                onAction = callbacks.onChatAction,
+                                onCopied = callbacks.onCopied,
+                                onOpenInViewer = callbacks.onOpenInViewer,
+                                onOpenReactionPicker = callbacks.onOpenReactionPicker,
+                                isOffline = isOffline,
+                            )
+                        }
                     }
                 }
             }

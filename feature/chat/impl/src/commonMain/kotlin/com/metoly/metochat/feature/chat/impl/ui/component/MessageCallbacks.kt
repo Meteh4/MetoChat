@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
@@ -53,6 +54,14 @@ internal class MessageCallbacks(
     val onOpenSticker: (messageKey: String, sticker: StickerUi) -> Unit,
     /** Tap on "Seen by …" under a group message: lists who has seen it (ADR 0046). */
     val onOpenSeenBy: (key: String) -> Unit,
+    /** The bubble menu's channel: the row the user chose is applied by the screen (R-NAV-16). */
+    val onChatAction: (ChatAction) -> Unit,
+    /** A menu action copied text: the screen confirms it (Android 13+ confirms copies itself). */
+    val onCopied: () -> Unit,
+    /** "Open in full screen" from the menu: a voice note or audio file plays in the viewer. */
+    val onOpenInViewer: (clientId: String) -> Unit,
+    /** "More reactions" (`+`) in the menu: the searchable picker opens for message [key]. */
+    val onOpenReactionPicker: (key: String) -> Unit,
     /** Tap on an inline link or server-unfurled link preview card: opens the validated URL. */
     val onOpenLink: (url: String) -> Unit = {},
 )

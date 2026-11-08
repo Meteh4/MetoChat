@@ -119,9 +119,9 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.UnreadSummary
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.ReactionPickerSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
@@ -908,8 +908,11 @@ private fun ChatDeletionDialogStateContent(
  * One conversation: live messages of every kind, typing indicator, read receipts, and the
  * composer with attachments and voice recording.
  *
- * Messages are long-pressed for reactions, reply, copy, edit and delete, and swiped to reply. The
- * attachment menu opens in the composer's header; back closes it first.
+ * A long press on a message selects it and opens that message's menu (reactions, reply, forward,
+ * copy, star, edit, open in full screen, delete) in a card anchored to its bubble; tapping outside
+ * dismisses the menu and leaves the selection, so several messages can still be selected. Swiping
+ * a message to the right starts a reply. The attachment menu opens in the composer's header; back
+ * closes it first.
  */
 @Composable
 internal fun ChatScreen(
@@ -963,12 +966,18 @@ internal fun ChatScreen(
     val dismissKeyboard = rememberKeyboardDismisser()
     val securityUi by securityState.collectAsStateWithLifecycle()
     val availabilityUi by availabilityState.collectAsStateWithLifecycle()
+    // The bubble menu needs connectivity while it is open: losing it disables Edit and the
+    // reactions in place, with their reasons (R-OFF-10).
+    val offline by isOffline.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
+    // The message whose full emoji picker is open; the bubble menu and that sheet never share one
+    // message, so `+` moves the same actions state from the anchored menu into the sheet.
+    var reactionPickerKey by rememberSaveable { mutableStateOf<String?>(null) }
     // Whether the message field holds focus (the software keyboard is up with it).
     var isComposerFocused by remember { mutableStateOf(false) }
     // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
@@ -1041,6 +1050,8 @@ internal fun ChatScreen(
         scope,
         listState,
         toastState,
+        haptics,
+        playback,
         composerFocus,
         onToggleMessageSelection,
         uriHandler,
@@ -1081,6 +1092,27 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onOpenSeenBy = { key -> seenByState.value = key },
+            onChatAction = { action ->
+                // An action taken from the menu is about that one message, so the selection the long
+                // press started ends with it; dismissing the menu leaves the selection in place, so
+                // tapping outside and picking more messages keeps working (ADR 0005 §7).
+                if (action != ChatAction.DismissMessageActions) selectedMessageKeysState.value = emptySet()
+                onAction(action)
+            },
+            onCopied = {
+                // Android 13+ confirms copies itself; a second message would only repeat it.
+                if (showsSystemCopyConfirmation) {
+                    haptics.success()
+                } else {
+                    scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+                }
+            },
+            onOpenInViewer = { clientId ->
+                // The viewer plays it itself; two players at once would talk over each other.
+                playback.pause()
+                navigation.onOpenMedia(clientId, 0)
+            },
+            onOpenReactionPicker = { key -> reactionPickerKey = key },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
             votingPollIds = votingPollIds,
             openingDocumentKey = openingDocumentKey,
@@ -1313,9 +1345,13 @@ internal fun ChatScreen(
                                                     messageDeletionAnimations = messageDeletionAnimations,
                                                     onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
                                                     peerName = peerName,
-                                                    // The message whose overflow sheet is open stays tinted.
+                                                    // The message whose menu is open stays tinted.
                                                     highlightedKey = highlightedKey ?: actions?.key,
                                                     selectedMessageKeys = selectedMessageKeys,
+                                                    // The picker sheet shows the same message: its
+                                                    // menu waits, so the two never overlap.
+                                                    actions = actions?.takeIf { it.key != reactionPickerKey },
+                                                    isOffline = offline,
                                                     jumpedKey = highlightedKey,
                                                     unreadDividerIndex = unreadSummary.dividerIndex,
                                                     showUnreadDivider = isScrolledUp,
@@ -1584,28 +1620,18 @@ internal fun ChatScreen(
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
     }
     MessageActionsStateContent(messageActions = messageActions) { actions ->
-        actions?.let { current ->
-            ConnectivityStateContent(isOffline = isOffline) { offline ->
-                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
-                    MessageActionsSheet(
-                        actions = current,
-                        onAction = onAction,
-                        onCopied = {
-                            // Android 13+ confirms copies itself; a second message would only repeat it.
-                            if (showsSystemCopyConfirmation) {
-                                haptics.success()
-                            } else {
-                                scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
-                            }
-                        },
-                        onOpenInViewer = { clientId ->
-                            // The viewer plays it itself; two players at once would talk over each other.
-                            playback.pause()
-                            navigation.onOpenMedia(clientId, 0)
-                        },
-                        isOffline = offline,
-                    )
-                }
+        // Any other end of the menu (a picked reaction, a deletion) takes the picker with it.
+        if (actions == null && reactionPickerKey != null) {
+            LaunchedEffect(Unit) { reactionPickerKey = null }
+        }
+        val pickerActions = actions?.takeIf { it.key == reactionPickerKey }
+        if (pickerActions != null) {
+            CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                ReactionPickerSheet(
+                    actions = pickerActions,
+                    onAction = onAction,
+                    isOffline = offline,
+                )
             }
         }
     }

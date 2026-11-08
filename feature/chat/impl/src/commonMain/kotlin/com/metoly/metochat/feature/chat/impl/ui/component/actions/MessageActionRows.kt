@@ -36,7 +36,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Pure UI state for the Edit row in [MessageActionsSheet], disabling edits offline (`R-OFF-10`). */
+/** Pure UI state for the Edit row in [MessageActionsMenu], disabling edits offline (`R-OFF-10`). */
 @Immutable
 internal data class EditActionRowState(
     val enabled: Boolean,
@@ -60,7 +60,7 @@ internal fun resolveReactionBarState(isOffline: Boolean): ReactionBarState = Rea
     supportingTextRes = if (isOffline) Res.string.chat_actions_react_offline_reason else null,
 )
 
-/** Contextual message action rows shown when the inline emoji picker is collapsed. */
+/** The action rows of one message, shown under the reactions in [MessageActionsMenu]. */
 @Composable
 internal fun MessageActionRowsColumn(
     actions: MessageActionsUi,

@@ -138,8 +138,20 @@ Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
      `MessageError.Network` if an action arrives in a race with a lost connection.
 
 ### 7. UI
-- Long press opens `MessageActionsSheet`: quick reactions, reply,
-  copy, edit, delete. Swiping a message to the right starts a reply.
+- **Amended 2026-11-08** — a long press opens the message's menu *on its bubble* instead of a
+  bottom sheet: one glass card (`MetoAnchoredMenu`, `core:designsystem`) anchored to the bubble,
+  holding a strip of quick reactions (WhatsApp's familiar `+` at its end) and the actions of that
+  one message (reply, forward, copy, copy link, star, edit, open in full screen, delete). Tapping
+  anywhere outside — or Back — dismisses it; the card is one surface, so nothing else on the
+  screen has to be taken over for a single message's actions.
+- The long press also starts the selection (as before), so dismissing the menu leaves the message
+  selected and the user keeps selecting for a multi-message action (star, copy, delete from
+  `MessageSelectionTopBar`). The selection bar's "more actions" button opens the same menu for the
+  single selected message. `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
+- *Why not the picker in the card:* the searchable `ReactionEmojiPicker` keeps its field, and a
+  field in a popup window fights the keyboard (the window is not resized by the IME). `+` therefore
+  hands the message to `ReactionPickerSheet` — the same glass bottom sheet, now carrying only the
+  picker — and the menu waits behind it, since both read one `MessageActionsUi` (R-NAV-16).
 - Reply and edit are composer modes (`ComposerModeUi`) shown above the field; editing fills the
   field and saves instead of sending.
 - Tapping a quote scrolls to the quoted message and highlights it, when it is loaded.
@@ -317,6 +329,10 @@ Unicode emojis:
 Therefore **zero database migrations, Edge Functions or DTO changes are needed**.
 
 **Client architecture & UX decisions:**
+> **Amended 2026-11-08** (§7): the strip and the `+` now live in the card anchored to the bubble,
+> and `+` hands the message to `ReactionPickerSheet` instead of expanding the picker inside the
+> sheet. `QuickReactionBar` and the sheet's own Back handler are gone with it; the picker itself,
+> its search, categories and offline rules are unchanged.
 - *Quick strip + inline disclosure:* `QuickReactionBar` renders the six quick slots (`48dp` touch
   targets across a `360dp` narrow phone via seven equal-weight slots) followed by a circular `+`
   button that rotates `45°` into `×` in `graphicsLayer` (`fastSpatialSpec`). Tapping `+` expands
