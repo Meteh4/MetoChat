@@ -3,6 +3,7 @@
 
 package com.metoly.metochat.feature.chat.impl.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
@@ -182,9 +183,6 @@ private data class LocalState(
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
     val messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi> = persistentListOf(),
-    val isDeleteChatDialogVisible: Boolean = false,
-    val isDeletingChat: Boolean = false,
-    val isMuteDialogVisible: Boolean = false,
     /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
     val security: ChatSecurityUi? = null,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
@@ -205,21 +203,44 @@ private data class LocalState(
     val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
 )
 
-/** [LocalState] with the paging status and connectivity. */
+/** [LocalState] with screen-level controls. */
 @Serializable
-private data class ScreenState(
-    val local: LocalState,
-    val loadOlderStatus: LoadMoreStatus,
-    val isOffline: Boolean,
-    val stickers: StickerLibraryState,
-    val isScreenVisible: Boolean,
-    val isPeerBlocked: Boolean,
-    val recentReactions: ImmutableList<String> = persistentListOf(),
+private data class ScreenState(val local: LocalState)
+
+private data class ChatSecurityInputs(
+    val security: ChatSecurityUi?,
+    val isEncrypted: Boolean,
+    val isDialogVisible: Boolean,
+    val isSafetyNumberMismatch: Boolean,
+    val isPeerKeyChangeMismatch: Boolean,
+    val isPeerKeyChangeDialogVisible: Boolean,
+)
+
+private fun chatSecurityInputsOf(local: LocalState): ChatSecurityInputs = ChatSecurityInputs(
+    security = local.security,
+    isEncrypted = local.isEncrypted,
+    isDialogVisible = local.isSecurityDialogVisible,
+    isSafetyNumberMismatch = local.isSafetyNumberMismatch,
+    isPeerKeyChangeMismatch = local.isPeerKeyChangeMismatch,
+    isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
+)
+
+private fun chatSecurityStateOf(inputs: ChatSecurityInputs): ChatSecurityStateUi = ChatSecurityStateUi(
+    isEncrypted = inputs.isEncrypted,
+    security = inputs.security?.let { security ->
+        security.copy(
+            isDialogVisible = inputs.isDialogVisible,
+            isMismatch = inputs.isSafetyNumberMismatch || security.isRejected,
+            isKeyChangeMismatch = inputs.isPeerKeyChangeMismatch,
+            isKeyChangeDialogVisible = inputs.isPeerKeyChangeDialogVisible,
+        )
+    },
 )
 
 /** The on-device sticker library as the picker shows it: packs, recents and the backup status. */
+@Immutable
 @Serializable
-private data class StickerLibraryState(
+internal data class ChatStickerLibraryState(
     val packs: ImmutableList<StickerPackUi> = persistentListOf(),
     val recents: ImmutableList<StickerRef> = persistentListOf(),
     val backupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
@@ -320,7 +341,93 @@ internal class ChatViewModel(
     val effects: Flow<ChatEffect> = _effects.receiveAsFlow()
 
     private val isVisible = MutableStateFlow(false)
+    val isScreenVisible: StateFlow<Boolean> = isVisible
     private val localState = MutableStateFlow(LocalState())
+
+    /** Original sticker bytes are observed separately by mounted sticker UI, not chat state. */
+    val stickerAssets: StateFlow<ImmutableList<StickerAssetUi>> = localState
+        .map { it.stickerAssets }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.stickerAssets)
+
+    /** Poll rows alone observe the in-flight vote indicator. */
+    val votingPollIds: StateFlow<ImmutableList<String>> = localState
+        .map { it.votingPollIds }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, persistentListOf())
+
+    /** The document row alone observes its temporary download/opening indicator. */
+    val openingDocumentKey: StateFlow<String?> = localState
+        .map { it.openingDocumentKey }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.openingDocumentKey)
+
+    /** The confirmation dialog is the only subscriber to a pending message deletion. */
+    val messageDeletion: StateFlow<MessageDeletionUi?> = localState
+        .map { it.messageDeletion }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.messageDeletion)
+
+    /** Confirmed deletions are consumed only by the timeline's one-shot motion effects. */
+    val messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>> = localState
+        .map { it.messageDeletionAnimations }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.messageDeletionAnimations)
+
+    /** Sticker editing can change frequently and is rendered only by the editor overlay. */
+    val stickerEditor: StateFlow<StickerEditorUi?> = localState
+        .map { it.stickerEditor }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.stickerEditor)
+
+    /** Media editing is rendered by its full-screen overlay, not the chat timeline. */
+    val mediaEditor: StateFlow<MediaEditorUi?> = localState
+        .map { it.mediaEditor }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.mediaEditor)
+
+    /** Staged files, their previews and the send gate are observed only by composer/editor UI. */
+    val stagedAttachments: StateFlow<ChatStagedAttachmentsUi> = localState
+        .map(::stagedAttachmentsOf)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, stagedAttachmentsOf(localState.value))
+
+    /** A one-shot request observed by the search-to-timeline jump effect. */
+    val pendingJumpMessageId: StateFlow<String?> = localState
+        .map { it.pendingJumpMessageId }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.pendingJumpMessageId)
+
+    /** Link unfurl status is a composer-only update; the timeline does not subscribe to it. */
+    val composerLinkPreview: StateFlow<ComposerLinkPreviewUi?> = localState
+        .map { it.composerLinkPreview }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.composerLinkPreview)
+
+    /** The last sticker pack is read only when the user opens the picker. */
+    val activeStickerPackId: StateFlow<String?> = localState
+        .map { it.activeStickerPackId }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.activeStickerPackId)
+
+    /** Visibility and progress of the whole-chat deletion confirmation, used only by its dialog. */
+    val chatDeletionDialog: StateFlow<ChatDeletionDialogUi> = localState
+        .map { ChatDeletionDialogUi(isVisible = it.isDeleteChatDialogVisible, isDeleting = it.isDeletingChat) }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            ChatDeletionDialogUi(
+                isVisible = localState.value.isDeleteChatDialogVisible,
+                isDeleting = localState.value.isDeletingChat,
+            ),
+        )
+
+    /** Mute-duration selection visibility is consumed only by its modal dialog. */
+    val isMuteDialogVisible: StateFlow<Boolean> = localState
+        .map { it.isMuteDialogVisible }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.isMuteDialogVisible)
     private var nextMessageDeletionAnimationId = 0L
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
@@ -391,45 +498,57 @@ internal class ChatViewModel(
             emit(StickerBackupStatus.UpToDate)
         }
 
-    /** Recent uses that still point at a sticker; one whose pack or sticker is gone is dropped. */
-    private val stickerLibrary: Flow<StickerLibraryState> = combine(
+    /**
+     * Sticker data stays out of chat UI state and is collected only while sticker UI is visible.
+     * Recent uses are pruned when their pack or sticker no longer exists.
+     */
+    val stickerLibrary: StateFlow<ChatStickerLibraryState> = combine(
         stickerPacks,
         useCases.stickers.observeRecent().catch { emit(emptyList()) },
         stickerBackupStatus,
     ) { packs, recents, backupStatus ->
         val kept = validRecentStickerRefs(packs = packs, recents = recents)
-        StickerLibraryState(packs = packs, recents = kept.toImmutableList(), backupStatus = backupStatus)
-    }
+        ChatStickerLibraryState(packs = packs, recents = kept.toImmutableList(), backupStatus = backupStatus)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        ChatStickerLibraryState(),
+    )
 
     /** Whether the signed-in user has blocked the peer of this direct chat (ADR 0029). */
-    private val isPeerBlocked = MutableStateFlow(false)
+    private val peerBlockedState = MutableStateFlow(false)
+    val isPeerBlocked: StateFlow<Boolean> = peerBlockedState
     private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+    val isOffline: StateFlow<Boolean> = isOnline
+        .map { !it }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+    val deviceCapabilities: StateFlow<ChatDeviceCapabilitiesUi> = MutableStateFlow(
+        ChatDeviceCapabilitiesUi(
+            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
+            canEditVideos = useCases.media.previewVideo.isSupported,
+            canCompressVideos = useCases.media.compressVideo.isSupported,
+        ),
+    )
     private val recentReactions: StateFlow<ImmutableList<String>> =
         (useCases.observeRecentReactions?.invoke() ?: flowOf(emptyList()))
             .map { list -> list.filter(MessageActionPolicy::isValidReactionEmoji).toImmutableList() }
             .catch { emit(persistentListOf()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), persistentListOf())
 
-    private val screen: Flow<ScreenState> = combine(
-        localState,
-        olderMessages.status,
-        isOnline,
-        stickerLibrary,
-        combine(isVisible, isPeerBlocked, recentReactions) { visible, blocked, recents ->
-            Triple(visible, blocked, recents)
-        },
-    ) { local, loadOlderStatus, online, stickers, (isScreenVisible, isPeerBlocked, recents) ->
-        ScreenState(
-            local = local,
-            loadOlderStatus = loadOlderStatus,
-            isOffline = !online,
-            stickers = stickers,
-            isScreenVisible = isScreenVisible,
-            isPeerBlocked = isPeerBlocked,
-            recentReactions = recents,
+    /** The selected-message actions sheet and its timeline highlight consume this state directly. */
+    val messageActions: StateFlow<MessageActionsUi?> = combine(
+        localState.map { it.messageActions }.distinctUntilChanged(),
+        recentReactions,
+    ) { actions, recents -> messageActionsOf(actions, recents) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageActionsOf(localState.value.messageActions, recentReactions.value),
         )
-    }
+
+    private val screen: Flow<ScreenState> = localState.map(::ScreenState)
 
     /**
      * Keeps the last good value when a refresh fails, and reports the failure once. A state flow,
@@ -443,6 +562,20 @@ internal class ChatViewModel(
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationState.Loading)
+
+    /** Mute status is only consumed by the top bar, not by the aggregate chat screen. */
+    val isMuted: StateFlow<Boolean> = conversation
+        .map { state ->
+            (state as? ConversationState.Loaded)?.preview?.mutedUntil?.let { it > clock.now() } ?: false
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    /** Archive membership is read only by the banner. */
+    val isArchived: StateFlow<Boolean> = conversation
+        .map { state -> (state as? ConversationState.Loaded)?.preview?.isArchived ?: false }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     private val timeline: SharedFlow<MessageTimeline> = flow {
         useCases.observeMessages(conversationId).collect { result ->
@@ -530,6 +663,36 @@ internal class ChatViewModel(
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialMessages,
         )
+
+    /** Reply/edit mode is consumed only by the composer. */
+    val composerMode: StateFlow<ComposerModeUi> = combine(
+        localState,
+        messages,
+        conversationRenderContext,
+    ) { local, messages, renderContext ->
+        composerModeOf(
+            local,
+            viewerId = messages.viewerId?.let(::UserId),
+            names = renderContext.senderNames,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        composerModeOf(
+            localState.value,
+            viewerId = initialMessages.viewerId?.let(::UserId),
+            names = conversationRenderContext.value.senderNames,
+        ),
+    )
+
+    /** Older-page availability and progress are collected only by the message list. */
+    val pagingState: StateFlow<ChatPagingUi> = combine(messages, olderMessages.status) { messages, status ->
+        ChatPagingUi(canLoadOlder = messages.canLoadOlder, loadOlderStatus = status)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        ChatPagingUi(canLoadOlder = initialMessages.canLoadOlder),
+    )
 
     /**
      * Renders row models off the main thread. A key arriving from the directory can make unchanged
@@ -669,6 +832,13 @@ internal class ChatViewModel(
     private val mentionCandidatesCache = MentionCandidatesCache<ConversationPreview> { preview, viewerId ->
         preview?.toMentionCandidates(viewerId) ?: persistentListOf()
     }
+    val mentionCandidates: StateFlow<ImmutableList<MentionCandidateUi>> = combine(
+        conversation,
+        messages.map { it.viewerId?.let(::UserId) }.distinctUntilChanged(),
+    ) { state, viewerId ->
+        mentionCandidatesCache.of((state as? ConversationState.Loaded)?.preview, viewerId)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), persistentListOf())
 
     // The aggregate header holds stable identity/profile fields; group presence is collected by
     // ChatTopBar from peerOnlineMemberCount, so online changes never rebuild ChatUiState (F13).
@@ -684,85 +854,45 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
+    /** Safety-number presentation is consumed by the security controls and dialogs. */
+    private val securityInputs = localState.map(::chatSecurityInputsOf).distinctUntilChanged()
+    val securityState: StateFlow<ChatSecurityStateUi> = securityInputs
+        .map(::chatSecurityStateOf)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            chatSecurityStateOf(chatSecurityInputsOf(localState.value)),
+        )
+
+    /** Loading/unavailable branches are independent from message-window updates. */
+    val availabilityState: StateFlow<ChatAvailabilityUi> = combine(conversation, messages) { conversation, messages ->
+        val empty = messages.items.isEmpty()
+        ChatAvailabilityUi(
+            isUnavailable = conversation is ConversationState.Unavailable && empty,
+            isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
+        )
+    }.distinctUntilChanged().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        ChatAvailabilityUi(
+            isLoading = !initialMessages.isLoaded && initialMessages.items.isEmpty(),
+        ),
+    )
+
     val state: StateFlow<ChatUiState> = combine(
         conversation,
         messages,
-        screen,
-    ) { conversation, messages, screen ->
-        val local = screen.local
+    ) { conversation, messages ->
         val loaded = conversation as? ConversationState.Loaded
-        val empty = messages.items.isEmpty()
         val viewerUserId = messages.viewerId?.let(::UserId)
-        val canCompressVideos = useCases.media.compressVideo.isSupported
         ChatUiState(
             peer = chatHeaderCache.of(loaded?.preview, noOnlineUsers, viewerUserId),
-            isUnavailable = conversation is ConversationState.Unavailable && empty,
-            isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,
-            canLoadOlder = messages.canLoadOlder,
-            loadOlderStatus = screen.loadOlderStatus,
-            attachments = local.attachments,
-            mentionCandidates = mentionCandidatesCache.of(loaded?.preview, viewerUserId),
-            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
-            canEditVideos = useCases.media.previewVideo.isSupported,
-            canCompressVideos = canCompressVideos,
-            hasUnsendableVideo = local.attachments.any { attachment ->
-                attachment.kind == AttachmentKind.Video &&
-                    videoSendNotice(
-                        attachment = attachment,
-                        preview = local.videoPreviews.firstOrNull { it.key == attachment.key },
-                        canCompressVideos = canCompressVideos,
-                    )?.isWarning == true
-            },
-            videoPreviews = local.videoPreviews,
-            openingDocumentKey = local.openingDocumentKey,
-            isOffline = screen.isOffline,
-            composerMode = composerModeOf(
-                local,
-                viewerId = messages.viewerId?.let(::UserId),
-                names = conversationRenderContext.value.senderNames,
-            ),
-            composerLinkPreview = local.composerLinkPreview,
-            messageActions = messageActionsOf(local.messageActions, screen.recentReactions),
-            messageDeletion = messageDeletionOf(local.messageDeletion),
-            messageDeletionAnimations = local.messageDeletionAnimations,
-            isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
-            isDeletingChat = local.isDeletingChat,
-            isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
-            isArchived = loaded?.preview?.isArchived ?: false,
-            isMuteDialogVisible = local.isMuteDialogVisible,
-            stickerPacks = screen.stickers.packs,
-            recentStickers = screen.stickers.recents,
-            stickerBackupStatus = screen.stickers.backupStatus,
-            stickerAssets = local.stickerAssets,
-            isScreenVisible = screen.isScreenVisible,
-            isPeerBlocked = screen.isPeerBlocked,
-            activeStickerPackId = local.activeStickerPackId,
-            stickerEditor = local.stickerEditor,
-            mediaEditor = local.mediaEditor,
-            pendingJumpMessageId = local.pendingJumpMessageId,
-            votingPollIds = local.votingPollIds,
-            isEncrypted = local.isEncrypted,
-            security = local.security?.let { security ->
-                security.copy(
-                    isDialogVisible = local.isSecurityDialogVisible,
-                    isMismatch = local.isSafetyNumberMismatch || security.isRejected,
-                    isKeyChangeMismatch = local.isPeerKeyChangeMismatch,
-                    isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
-                )
-            },
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        ChatUiState(
-            isLoading = !initialMessages.isLoaded && initialMessages.items.isEmpty(),
-            items = initialMessages.items,
-            canLoadOlder = initialMessages.canLoadOlder,
-            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
-            canEditVideos = useCases.media.previewVideo.isSupported,
-            canCompressVideos = useCases.media.compressVideo.isSupported,
-        ),
+        ChatUiState(items = initialMessages.items),
     )
 
     init {
@@ -981,6 +1111,19 @@ internal class ChatViewModel(
         return ComposerModeUi.Replying(preview.toReplyUi(viewerId ?: preview.senderId, names))
     }
 
+    private fun stagedAttachmentsOf(local: LocalState): ChatStagedAttachmentsUi = ChatStagedAttachmentsUi(
+        attachments = local.attachments,
+        videoPreviews = local.videoPreviews,
+        hasUnsendableVideo = local.attachments.any { attachment ->
+            attachment.kind == AttachmentKind.Video &&
+                videoSendNotice(
+                    attachment = attachment,
+                    preview = local.videoPreviews.firstOrNull { it.key == attachment.key },
+                    canCompressVideos = useCases.media.compressVideo.isSupported,
+                )?.isWarning == true
+        },
+    )
+
     /**
      * Keeps an open actions sheet truthful if the message turns into a tombstone or its 15-minute
      * edit window expires while the sheet is on screen (e.g. while waiting for a connection to
@@ -1070,7 +1213,7 @@ internal class ChatViewModel(
                 .flatMapLatest { peerId ->
                     if (peerId == null) flowOf(null) else useCases.peer.observeRelationship(peerId)
                 }
-                .collect { result -> isPeerBlocked.value = (result as? AppResult.Success)?.data?.isBlockedByMe == true }
+                .collect { result -> peerBlockedState.value = (result as? AppResult.Success)?.data?.isBlockedByMe == true }
         }
     }
 
@@ -1485,7 +1628,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             when (val result = useCases.peer.blockUser(peerId, blocked = false)) {
                 is AppResult.Success -> {
-                    isPeerBlocked.value = false
+                    peerBlockedState.value = false
                     emit(ChatEffect.PeerUnblocked)
                 }
                 is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error.toConversationError()))
@@ -1799,8 +1942,8 @@ internal class ChatViewModel(
      * are any) go into the pack under their own format, so an animated sticker stays animated.
      */
     private fun saveStickerToPack(action: ChatAction.SaveStickerToPack) {
-        val packName = state.value.stickerPacks.firstOrNull { it.id == action.packId }?.name ?: return
         viewModelScope.launch {
+            val packName = stickerPacks.first().firstOrNull { it.id == action.packId }?.name ?: return@launch
             val bytes = cachedStickerBytes.get(action.source)
                 ?: when (val loaded = useCases.stickers.loadImageBytes(action.source)) {
                     is AppResult.Success -> loaded.data

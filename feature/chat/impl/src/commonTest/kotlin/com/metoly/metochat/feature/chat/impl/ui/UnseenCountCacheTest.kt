@@ -37,7 +37,6 @@ class UnreadSummaryCacheTest {
         }
     }
 
-    /** Makes the O(k) walk observable without instrumenting production code. */
     private class CountingList(private val backing: List<ChatItemUi>) : AbstractList<ChatItemUi>() {
         var reads = 0
             private set
@@ -49,118 +48,100 @@ class UnreadSummaryCacheTest {
     }
 
     @Test
-    fun aNullAnchorWalksNothing() {
+    fun nullAnchorNeedsNoIndexWalk() {
         val items = CountingList(timeline("d", "c", "b", "a"))
-        val cache = UnreadSummaryCache()
-
-        assertEquals(UnreadSummary(0, -1), cache.of(items, isScrolledUp = true, anchorKey = null))
+        val summary = UnreadSummaryCache().of(ChatItemIndex(items), true, null)
+        assertEquals(UnreadSummary(0, -1), summary)
         assertEquals(0, items.reads)
     }
 
     @Test
-    fun oneSummaryProvidesTheBadgeCountAndDividerIndex() {
+    fun oneIndexedSummaryProvidesTheBadgeCountAndDividerPosition() {
         val items = timeline("d", "c", "b", "a")
-
-        // day | d | c | day | b | a -> two message rows precede b, whose index is 4.
-        assertEquals(UnreadSummary(messageCount = 2, dividerIndex = 4), unreadSummary(items, true, "b"))
-        assertEquals(UnreadSummary(messageCount = 2, dividerIndex = 4), UnreadSummaryCache().of(items, true, "b"))
-        assertEquals(UnreadSummary(messageCount = 0, dividerIndex = 1), unreadSummary(items, true, "d"))
-        assertEquals(UnreadSummary(0, -1), UnreadSummaryCache().of(items, true, "missing"))
+        val index = ChatItemIndex(items)
+        assertEquals(UnreadSummary(2, 4), index.unreadSummary("b"))
+        assertEquals(UnreadSummary(2, 4), unreadSummary(items, true, "b"))
+        assertEquals(UnreadSummary(0, 1), index.unreadSummary("d"))
+        assertEquals(UnreadSummary(0, -1), index.unreadSummary("missing"))
+        assertEquals(UnreadSummary(0, -1), ChatItemIndex(emptyList()).unreadSummary("a"))
+        assertEquals(UnreadSummary(0, -1), ChatItemIndex(listOf(separator("day"))).unreadSummary("day"))
     }
 
     @Test
-    fun theSameInputsReuseTheSameSummaryWithoutReadingRowsAgain() {
+    fun repeatedAnchorsAndScrollChangesReuseTheIndexedPrefixCounts() {
         val items = CountingList(timeline("d", "c", "b", "a"))
+        val index = ChatItemIndex(items)
         val cache = UnreadSummaryCache()
 
-        val first = cache.of(items, isScrolledUp = true, anchorKey = "b")
+        val first = cache.of(index, isScrolledUp = true, anchorKey = "b")
         assertEquals(UnreadSummary(2, 4), first)
-        val firstReads = items.reads
-        assertTrue(firstReads > 0)
-
-        repeat(10) { assertSame(first, cache.of(items, isScrolledUp = true, anchorKey = "b")) }
-        assertEquals(firstReads, items.reads, "an unchanged frame must not read a single row")
+        val readsAfterIndex = items.reads
+        assertTrue(readsAfterIndex > 0)
+        repeat(10) { assertSame(first, cache.of(index, true, "b")) }
+        assertEquals(readsAfterIndex, items.reads)
+        assertEquals(UnreadSummary(0, 4), cache.of(index, false, "b"))
+        assertEquals(UnreadSummary(2, 4), cache.of(index, true, "b"))
+        assertEquals(readsAfterIndex, items.reads)
     }
 
     @Test
-    fun aRebuiltTimelineRecomputesBothValues() {
-        val backing = timeline("d", "c", "b", "a")
-        val first = CountingList(backing)
-        val rebuilt = CountingList(backing.map { item ->
+    fun contentOnlyTimelineRebuildKeepsTheIndexedUnreadSummary() {
+        val originalRows = timeline("d", "c", "b", "a")
+        val rebuiltRows = originalRows.map { item ->
             (item as? MessageItemUi)?.copy(time = "12:09", isEdited = true) ?: item
-        })
+        }
+        val original = CountingList(originalRows)
+        val rebuilt = CountingList(rebuiltRows)
+        val indices = ChatItemIndexCache()
         val cache = UnreadSummaryCache()
+        val index = indices.of(original)
+        val first = cache.of(index, true, "b")
+        val firstReads = original.reads
 
-        assertEquals(UnreadSummary(2, 4), cache.of(first, isScrolledUp = true, anchorKey = "b"))
-        assertEquals(UnreadSummary(2, 4), cache.of(rebuilt, isScrolledUp = true, anchorKey = "b"))
-        assertTrue(rebuilt.reads > 0)
+        val rebuiltIndex = indices.of(rebuilt)
+        assertSame(index, rebuiltIndex, "row content is not part of the unread index facts")
+        assertTrue(rebuilt.reads > 0, "the index cache verifies only key/type/id facts")
+        assertSame(first, cache.of(rebuiltIndex, true, "b"))
+        assertEquals(firstReads, original.reads)
     }
 
     @Test
-    fun changingOnlyTheAnchorRecomputesBothValues() {
-        val items = CountingList(timeline("d", "c", "b", "a"))
+    fun changingAnchorOrTimelineStructureUsesTheMatchingPrefixCounts() {
         val cache = UnreadSummaryCache()
+        val indices = ChatItemIndexCache()
+        val firstRows = timeline("d", "c", "b", "a")
+        val firstIndex = indices.of(firstRows)
+        assertEquals(UnreadSummary(2, 4), cache.of(firstIndex, true, "b"))
+        assertEquals(UnreadSummary(1, 2), cache.of(firstIndex, true, "c"))
+        assertEquals(UnreadSummary(0, 1), cache.of(firstIndex, true, "d"))
 
-        assertEquals(UnreadSummary(2, 4), cache.of(items, isScrolledUp = true, anchorKey = "b"))
-        val before = items.reads
-        assertEquals(UnreadSummary(1, 2), cache.of(items, isScrolledUp = true, anchorKey = "c"))
-        assertTrue(items.reads > before)
-        assertEquals(UnreadSummary(0, 1), cache.of(items, isScrolledUp = true, anchorKey = "d"))
-    }
-
-    @Test
-    fun scrollingChangesTheCountButKeepsTheDividerPosition() {
-        val items = CountingList(timeline("d", "c", "b", "a"))
-        val cache = UnreadSummaryCache()
-
-        assertEquals(UnreadSummary(0, 4), cache.of(items, isScrolledUp = false, anchorKey = "b"))
-        val before = items.reads
-        assertEquals(UnreadSummary(2, 4), cache.of(items, isScrolledUp = true, anchorKey = "b"))
-        assertEquals(before, items.reads, "scrolling alone must reuse the measured summary")
-        val after = items.reads
-        assertEquals(UnreadSummary(0, 4), cache.of(items, isScrolledUp = false, anchorKey = "b"))
-        assertEquals(after, items.reads)
-    }
-
-    @Test
-    fun aMissingAnchorWalksTheWholeListThenStaysCached() {
-        val items = CountingList(timeline("d", "c", "b", "a"))
-        val cache = UnreadSummaryCache()
-
-        assertEquals(UnreadSummary(0, -1), cache.of(items, isScrolledUp = true, anchorKey = "gone"))
-        assertEquals(items.size, items.reads)
-        val before = items.reads
-        assertSame(cache.of(items, isScrolledUp = true, anchorKey = "gone"), cache.of(items, true, "gone"))
-        assertEquals(before, items.reads)
-    }
-
-    @Test
-    fun anEmptyOrSeparatorOnlyTimelineCannotProduceACountOrDivider() {
-        val cache = UnreadSummaryCache()
-        assertEquals(UnreadSummary(0, -1), cache.of(emptyList(), true, "a"))
-        assertEquals(UnreadSummary(0, -1), cache.of(listOf(separator("day")), true, "day"))
+        val changedRows = timeline("new", "d", "c", "b", "a")
+        val changedIndex = indices.of(changedRows)
+        assertTrue(changedIndex !== firstIndex)
+        assertEquals(unreadSummary(changedRows, true, "b"), cache.of(changedIndex, true, "b"))
     }
 
     @Test
     fun randomizedSequencesMatchThePureSummary() {
         val cache = UnreadSummaryCache()
+        val indices = ChatItemIndexCache()
         var keys = listOf("m0", "m1", "m2", "m3", "m4")
         var items: List<ChatItemUi> = timeline(*keys.toTypedArray())
         var scrolling = false
         var anchor: String? = null
 
-        repeat(2_000) { index ->
-            when (index % 8) {
+        repeat(2_000) { frame ->
+            when (frame % 8) {
                 0 -> scrolling = !scrolling
-                1 -> anchor = if (index % 16 == 1) null else keys.getOrNull(index % keys.size)
+                1 -> anchor = if (frame % 16 == 1) null else keys.getOrNull(frame % keys.size)
                 2 -> {
-                    keys = listOf("n$index") + keys
+                    keys = listOf("n$frame") + keys
                     items = timeline(*keys.toTypedArray())
                 }
                 3 -> items = items.map { row ->
-                    (row as? MessageItemUi)?.copy(time = "12:$index") ?: row
+                    (row as? MessageItemUi)?.copy(time = "12:$frame") ?: row
                 }
-                4 -> anchor = "gone-$index"
+                4 -> anchor = "gone-$frame"
                 5 -> items = timeline(*keys.toTypedArray())
                 6 -> if (keys.size > 1) {
                     keys = keys.dropLast(1)
@@ -168,7 +149,8 @@ class UnreadSummaryCacheTest {
                 }
             }
             val expected = unreadSummary(items, scrolling, anchor)
-            assertEquals(expected, cache.of(items, scrolling, anchor), "frame $index")
+            val index = indices.of(items)
+            assertEquals(expected, cache.of(index, scrolling, anchor), "frame $frame")
         }
     }
 }

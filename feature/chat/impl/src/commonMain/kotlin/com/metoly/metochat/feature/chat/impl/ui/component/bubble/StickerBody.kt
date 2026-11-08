@@ -15,8 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.AnimatedStickerImage
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BundledStickers
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -49,7 +53,7 @@ internal fun StickerBody(
     sticker: StickerUi,
     contentColor: Color,
     overlay: (@Composable () -> Unit)?,
-    stickerAsset: StickerAssetUi?,
+    stickerAssets: StateFlow<ImmutableList<StickerAssetUi>>,
     isScreenVisible: Boolean,
     listState: LazyListState,
     onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
@@ -58,6 +62,12 @@ internal fun StickerBody(
     onOpen: () -> Unit,
 ) {
     val uploaded = sticker as? StickerUi.Uploaded
+    val stickerAsset = if (uploaded != null) {
+        val assets by stickerAssets.collectAsStateWithLifecycle()
+        assets.firstOrNull { it.messageKey == message.key }
+    } else {
+        null
+    }
     // Read scroll state inside the image leaf so pausing stickers does not recompose message metadata.
     val isScrolling: () -> Boolean = remember(listState) { { listState.isScrollInProgress } }
     LaunchedEffect(message.key, uploaded?.image?.source, isScreenVisible) {

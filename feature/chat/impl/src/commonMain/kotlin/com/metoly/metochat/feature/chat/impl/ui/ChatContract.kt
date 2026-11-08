@@ -9,7 +9,6 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaQuality
-import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaSource
@@ -21,16 +20,9 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
-import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
-import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
-import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
-import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.VideoEditsUi
@@ -139,92 +131,64 @@ internal fun ChatSecurityUi.attention(): ChatSecurityAttention? = when {
 
 /**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
- * @property isUnavailable the conversation does not exist or the user left it.
- * @property isLoading no messages to show yet (first load).
- * @property items newest first.
- * @property attachments picked files that go out with the next send.
- * @property mentionCandidates the other members of this group, for the composer's `@` picker
- *   (ADR 0040); empty in a direct chat.
- * @property isPeerBlocked the signed-in user has blocked the peer of this direct chat: the
- *   composer gives way to the blocked bar until they unblock (ADR 0029).
- * @property canRecordVoice this device can record voice messages (the mic button is shown).
- * @property canEditVideos this device can trim, mute and compress videos before they are sent
- *   (the media editor shows its video tools, ADR 0028).
- * @property canCompressVideos this device can reduce a video at all; where it cannot, the editor
- *   says that the video goes out as picked and gives its size (ADR 0044).
- * @property hasUnsendableVideo a staged video is known to be too large to send: the composer says
- *   so and holds the send back, instead of failing after the tap (ADR 0044 §4).
- * @property videoPreviews what was read of the staged videos: frames for the trim strip and the
- *   tiles, length and picture size; one entry per staged video, by its key.
- * @property openingDocumentKey message whose document is being downloaded to be opened.
- * @property isOffline the device has no connection: stored messages are shown, new ones wait in
- *   the outbox and go out when it returns.
- * @property composerMode replying to or editing a message.
- * @property messageActions the actions sheet of one selected message, `null` when closed.
- * @property messageDeletion the delete confirmation of a message, `null` when closed.
- * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
- * @property isMuted notifications of this chat are silenced for the user right now.
- * @property isArchived this chat sits in the user's Archive, not in their chat list (ADR 0033). A
- *   new message never brings it back, so the chat says where it is and offers the way out.
- * @property isMuteDialogVisible the user is choosing how long the chat stays silenced.
- * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
- * @property search the chat search, and the bar it shows while it is active.
- * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
- *   picked; `null` when there is nothing to jump to.
- * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
- * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
- *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
- * @property isEncrypted the chat is end-to-end encrypted: no link unfurl and no server-side
- *   search; its message search runs on the opened timeline on this device (ADR 0048 §2.6,
- *   ADR 0054).
+ * @property items newest first. Low-frequency availability and security projections are collected
+ *   separately so this timeline state stays focused on the primary message window.
  */
 @Immutable
 @Serializable
 internal data class ChatUiState(
     val peer: ChatPeerUi? = null,
+    val items: ImmutableList<ChatItemUi> = persistentListOf(),
+)
+
+/** Encryption and safety-number presentation; security changes do not rebuild the timeline state. */
+@Immutable
+@Serializable
+internal data class ChatSecurityStateUi(
+    val security: ChatSecurityUi? = null,
+    val isEncrypted: Boolean = false,
+)
+
+/** Initial-load and unavailable branches for the chat body. */
+@Immutable
+@Serializable
+internal data class ChatAvailabilityUi(
     val isUnavailable: Boolean = false,
     val isLoading: Boolean = true,
-    val items: ImmutableList<ChatItemUi> = persistentListOf(),
+)
+
+/** The confirmation dialog for deleting this conversation. */
+@Immutable
+@Serializable
+internal data class ChatDeletionDialogUi(
+    val isVisible: Boolean = false,
+    val isDeleting: Boolean = false,
+)
+
+/** Staged files and their media-analysis state, consumed by the composer and media editor only. */
+@Immutable
+@Serializable
+internal data class ChatStagedAttachmentsUi(
+    val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
+    val hasUnsendableVideo: Boolean = false,
+)
+
+/** Paging controls consumed only by the message list. */
+@Immutable
+@Serializable
+internal data class ChatPagingUi(
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
-    val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
-    val mentionCandidates: ImmutableList<MentionCandidateUi> = persistentListOf(),
-    val isPeerBlocked: Boolean = false,
+)
+
+/** Device-level features consumed by the composer and media editor. */
+@Immutable
+@Serializable
+internal data class ChatDeviceCapabilitiesUi(
     val canRecordVoice: Boolean = false,
     val canEditVideos: Boolean = false,
     val canCompressVideos: Boolean = false,
-    val hasUnsendableVideo: Boolean = false,
-    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
-    val openingDocumentKey: String? = null,
-    val isOffline: Boolean = false,
-    val composerMode: ComposerModeUi = ComposerModeUi.Compose,
-    val composerLinkPreview: ComposerLinkPreviewUi? = null,
-    val messageActions: MessageActionsUi? = null,
-    val messageDeletion: MessageDeletionUi? = null,
-    /** Confirmed local removals waiting for the message list to consume their one-shot animation. */
-    val messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi> = persistentListOf(),
-    val isDeleteChatDialogVisible: Boolean = false,
-    val isDeletingChat: Boolean = false,
-    val isMuted: Boolean = false,
-    val isMuteDialogVisible: Boolean = false,
-    val isArchived: Boolean = false,
-    val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
-    /** Stickers sent lately, newest first; only ones that still exist in a pack or the app. */
-    val recentStickers: ImmutableList<StickerRef> = persistentListOf(),
-    /**
-     * How far the private backup of the local packs is (ADR 0041). The picker speaks up only
-     * while it is behind; nothing here blocks browsing or sending.
-     */
-    val stickerBackupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
-    val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
-    val isScreenVisible: Boolean = false,
-    val activeStickerPackId: String? = null,
-    val stickerEditor: StickerEditorUi? = null,
-    val mediaEditor: MediaEditorUi? = null,
-    val pendingJumpMessageId: String? = null,
-    val votingPollIds: ImmutableList<String> = persistentListOf(),
-    val security: ChatSecurityUi? = null,
-    val isEncrypted: Boolean = false,
 )
 
 @Serializable

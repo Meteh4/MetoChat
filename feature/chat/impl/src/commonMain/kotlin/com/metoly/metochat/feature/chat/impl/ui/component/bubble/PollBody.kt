@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_poll_results_unavail
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -68,10 +72,17 @@ internal fun PollBody(
     message: MessageItemUi,
     poll: PollUi,
     contentColor: Color,
+    votingPollIds: StateFlow<ImmutableList<String>>,
     interactive: Boolean = true,
-    isVoting: Boolean = false,
     onVote: (List<String>) -> Unit,
 ) {
+    val messageId = message.messageId
+    val isVoting = if (messageId != null) {
+        val inFlightVotes by votingPollIds.collectAsStateWithLifecycle()
+        messageId in inFlightVotes
+    } else {
+        false
+    }
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val haptics = rememberMetoHaptics()

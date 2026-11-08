@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,6 +71,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -371,9 +373,8 @@ internal fun MessageList(
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
     downloads: MediaDownloads,
-    messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi>,
+    messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>>,
     onMessageDeletionAnimationConsumed: (Long) -> Unit,
-    openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,
     // ImmutableSet: strong skipping compares unstable parameters by identity, so a plain Set
@@ -386,6 +387,7 @@ internal fun MessageList(
     topInset: () -> Dp = { 0.dp },
     bottomInset: () -> Dp = { 0.dp },
 ) {
+    val deletionAnimations by messageDeletionAnimations.collectAsStateWithLifecycle()
     val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
@@ -417,10 +419,10 @@ internal fun MessageList(
     val bursts = remember(bubbleCorner) { MessageBursts(cornerRadiusPx = bubbleCorner) }
     // A stable provider read from the bubble's layout callback: while nothing is being deleted,
     // every visible bubble can skip its root-coordinate walk on each frame of a scroll.
-    val currentDeletionAnimations by rememberUpdatedState(messageDeletionAnimations)
+    val currentDeletionAnimations by rememberUpdatedState(deletionAnimations)
     val shouldTrackBubbleBounds = remember { { currentDeletionAnimations.isNotEmpty() } }
-    val deletionKeys = remember(messageDeletionAnimations) {
-        messageDeletionAnimations.mapTo(mutableSetOf()) { it.key }
+    val deletionKeys = remember(deletionAnimations) {
+        deletionAnimations.mapTo(mutableSetOf()) { it.key }
     }
     val onDeletionAnimationConsumed by rememberUpdatedState(onMessageDeletionAnimationConsumed)
     // Only a real change in those five facts, or a new deletion request, needs the O(N) pass.
@@ -430,11 +432,11 @@ internal fun MessageList(
     // facts, so the deduplicated rows are enough to wake the pass (F11).
     val burstRows = remember { BurstRows() }
     val burstRowsForItems = burstRows.of(items)
-    val burstEffectKey: Any = if (messageDeletionAnimations.isEmpty()) burstRowsForItems else items
-    LaunchedEffect(burstEffectKey, messageDeletionAnimations) {
+    val burstEffectKey: Any = if (deletionAnimations.isEmpty()) burstRowsForItems else items
+    LaunchedEffect(burstEffectKey, deletionAnimations) {
         bursts.update(
             rows = burstRowsForItems,
-            deletionAnimations = messageDeletionAnimations,
+            deletionAnimations = deletionAnimations,
         ).forEach(onDeletionAnimationConsumed)
     }
 
@@ -492,7 +494,6 @@ internal fun MessageList(
                             playback = playback,
                             downloads = downloads,
                             listState = listState,
-                            isOpeningDocument = row.key == openingDocumentKey,
                             modifier = rowAnimation(
                                 isArrival = isArrival,
                                 arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,

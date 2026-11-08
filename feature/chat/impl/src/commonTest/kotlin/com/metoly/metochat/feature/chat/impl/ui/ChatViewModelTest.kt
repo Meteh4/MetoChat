@@ -107,6 +107,7 @@ import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.notification.MuteDuration
+import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -379,6 +380,19 @@ class ChatViewModelTest {
         val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
         val effects = mutableListOf<ChatEffect>()
         if (collectState) backgroundScope.launch(collectorDispatcher) { viewModel.state.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.stickerLibrary.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.stickerAssets.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.votingPollIds.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.openingDocumentKey.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.messageDeletionAnimations.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.pendingJumpMessageId.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.mentionCandidates.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.activeStickerPackId.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.messageActions.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.stagedAttachments.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.composerMode.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.pagingState.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.isOffline.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.effects.collect { effects += it } }
         return viewModel to effects
     }
@@ -420,7 +434,7 @@ class ChatViewModelTest {
         // contain the warm messages; no scheduler turn or repository emission is needed first.
         val (reopened, _) = createViewModel(openingCache = openingCache)
 
-        assertFalse(reopened.state.value.isLoading)
+        assertFalse(reopened.availabilityState.value.isLoading)
         assertEquals(expected, reopened.state.value.items)
     }
 
@@ -435,7 +449,8 @@ class ChatViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.isPeerTyping.collect { typingEmissions += it }
         }
-        assertTrue(viewModel.state.value.isLoading)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.availabilityState.collect {} }
+        assertTrue(viewModel.availabilityState.value.isLoading)
 
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
@@ -447,7 +462,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         val state = viewModel.state.value
-        assertFalse(state.isLoading)
+        assertFalse(viewModel.availabilityState.value.isLoading)
         assertEquals("Jane Doe", state.peer?.title)
         assertTrue(typingEmissions.last())
         assertEquals(emissionsBeforeTyping, stateEmissions.size)
@@ -551,14 +566,45 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun missingConversationIsUnavailable() = runTest(dispatcher) {
+    fun missingConversationUpdatesOnlyAvailabilityState() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.availabilityState.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeUnavailable = stateEmissions.size
 
         conversations.conversation.value = AppResult.Success(null)
         messages.timeline.emit(timeline())
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.isUnavailable)
+        assertTrue(viewModel.availabilityState.value.isUnavailable)
+        assertEquals(emissionsBeforeUnavailable, stateEmissions.size)
+    }
+
+    @Test
+    fun securityDialogUpdatesOnlySecurityState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(encrypted = true)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        val securityEmissions = mutableListOf<ChatSecurityStateUi>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.securityState.collect { securityEmissions += it }
+        }
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        val emissionsBeforeOpening = stateEmissions.size
+
+        viewModel.onAction(ChatAction.OpenSecurityDialog)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.securityState.value.security?.isDialogVisible == true)
+        assertTrue(securityEmissions.size > 1)
+        assertEquals(emissionsBeforeOpening, stateEmissions.size)
     }
 
     @Test
@@ -609,19 +655,198 @@ class ChatViewModelTest {
     @Test
     fun theMentionPickerOffersEveryOtherMemberOfAGroup() = runTest(dispatcher) {
         val me = UserProfile(id = UserId("me"), username = "me", displayName = "Me Myself")
-        conversations.conversation.value = AppResult.Success(groupPreview(me, jane))
+        val group = groupPreview(me, jane)
+        conversations.conversation.value = AppResult.Success(group)
         messages.timeline.emit(timeline())
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         advanceUntilIdle()
 
-        assertEquals(listOf("jane"), viewModel.state.value.mentionCandidates.map { it.userId })
-        assertEquals("Jane Doe", viewModel.state.value.mentionCandidates.single().insertName)
+        assertEquals(listOf("jane"), viewModel.mentionCandidates.value.map { it.userId })
+        assertEquals("Jane Doe", viewModel.mentionCandidates.value.single().insertName)
+        val emissionsBeforeMemberProfileChange = stateEmissions.size
+
+        conversations.conversation.value = AppResult.Success(
+            group.copy(
+                participants = group.participants.map { participant ->
+                    if (participant.profile.id == jane.id) {
+                        participant.copy(profile = jane.copy(displayName = "Jane Smith"))
+                    } else {
+                        participant
+                    }
+                },
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals("Jane Smith", viewModel.mentionCandidates.value.single().insertName)
+        assertEquals(emissionsBeforeMemberProfileChange, stateEmissions.size)
 
         // A direct chat has nobody else to call, so it offers no picker at all.
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.mentionCandidates.isEmpty())
+        assertTrue(viewModel.mentionCandidates.value.isEmpty())
+    }
+
+    @Test
+    fun peerBlockChangesOnlyTheBlockedComposerState() = runTest(dispatcher) {
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        advanceUntilIdle()
+        assertFalse(viewModel.isPeerBlocked.value)
+        val emissionsBeforeBlockChange = stateEmissions.size
+
+        friends.relationship.value = AppResult.Success(UserRelationship(isBlockedByMe = true))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isPeerBlocked.value)
+        assertEquals(emissionsBeforeBlockChange, stateEmissions.size)
+    }
+
+    @Test
+    fun muteStatusChangesOnlyTheConversationMuteState() = runTest(dispatcher) {
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.isMuted.collect {}
+        }
+        advanceUntilIdle()
+        assertFalse(viewModel.isMuted.value)
+        val emissionsBeforeMuteChange = stateEmissions.size
+
+        conversations.conversation.value = AppResult.Success(
+            preview(mutedUntil = Instant.parse("2026-10-08T13:00:00Z")),
+        )
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isMuted.value)
+        assertEquals(emissionsBeforeMuteChange, stateEmissions.size)
+    }
+
+    @Test
+    fun visibilityChangesOnlyTheScreenVisibilityFlow() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.isScreenVisible.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeVisibilityChange = stateEmissions.size
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceUntilIdle()
+        assertTrue(viewModel.isScreenVisible.value)
+        assertEquals(emissionsBeforeVisibilityChange, stateEmissions.size)
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        advanceUntilIdle()
+        assertFalse(viewModel.isScreenVisible.value)
+        assertEquals(emissionsBeforeVisibilityChange, stateEmissions.size)
+    }
+
+    @Test
+    fun archivedStatusChangesOnlyTheArchiveBannerState() = runTest(dispatcher) {
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.isArchived.collect {} }
+        advanceUntilIdle()
+        assertFalse(viewModel.isArchived.value)
+        val emissionsBeforeArchiveChange = stateEmissions.size
+
+        conversations.conversation.value = AppResult.Success(preview().copy(archivedAt = now))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isArchived.value)
+        assertEquals(emissionsBeforeArchiveChange, stateEmissions.size)
+    }
+
+    @Test
+    fun muteDialogVisibilityDoesNotEmitAggregateChatState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.isMuteDialogVisible.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeDialog = stateEmissions.size
+
+        viewModel.onAction(ChatAction.OpenMuteDialog)
+        advanceUntilIdle()
+        assertTrue(viewModel.isMuteDialogVisible.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
+
+        viewModel.onAction(ChatAction.DismissMuteDialog)
+        advanceUntilIdle()
+        assertFalse(viewModel.isMuteDialogVisible.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
+    }
+
+    @Test
+    fun chatDeletionDialogVisibilityDoesNotEmitAggregateChatState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.chatDeletionDialog.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeDialog = stateEmissions.size
+
+        viewModel.onAction(ChatAction.RequestChatDeletion)
+        advanceUntilIdle()
+        assertEquals(ChatDeletionDialogUi(isVisible = true), viewModel.chatDeletionDialog.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
+
+        viewModel.onAction(ChatAction.DismissChatDeletion)
+        advanceUntilIdle()
+        assertEquals(ChatDeletionDialogUi(), viewModel.chatDeletionDialog.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
+    }
+
+    @Test
+    fun replyModeChangesOnlyTheComposerModeFlow() = runTest(dispatcher) {
+        val quoted = message(1)
+        messages.timeline.emit(timeline(quoted))
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.composerMode.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeReply = stateEmissions.size
+
+        viewModel.onAction(ChatAction.StartReply(key(quoted)))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.composerMode.value is ComposerModeUi.Replying)
+        assertEquals(emissionsBeforeReply, stateEmissions.size)
+
+        viewModel.onAction(ChatAction.CancelComposerMode)
+        advanceUntilIdle()
+        assertEquals(ComposerModeUi.Compose, viewModel.composerMode.value)
+        assertEquals(emissionsBeforeReply, stateEmissions.size)
     }
 
     @Test
@@ -657,7 +882,7 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(groupPreview(jane))
         advanceUntilIdle()
 
-        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        val reply = (viewModel.composerMode.value as? ComposerModeUi.Replying)?.reply
         assertEquals("Jane Doe", reply?.senderName)
         assertEquals(quoted.id.value, reply?.messageId)
     }
@@ -669,19 +894,19 @@ class ChatViewModelTest {
         val (viewModel, _) = createViewModel()
         messages.timeline.emit(timeline(quoted))
         advanceUntilIdle()
-        assertEquals("Message 1", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+        assertEquals("Message 1", (viewModel.composerMode.value as? ComposerModeUi.Replying)?.reply?.text)
 
         // The quoted message is edited: the bar above the field says what it says now.
         val edited = quoted.copy(content = MessageContent.Text("Message 1, fixed"))
         messages.timeline.emit(timeline(edited))
         advanceUntilIdle()
-        assertEquals("Message 1, fixed", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+        assertEquals("Message 1, fixed", (viewModel.composerMode.value as? ComposerModeUi.Replying)?.reply?.text)
 
         // …and is deleted for everyone: the bar says that instead of quoting text nobody can read.
         val deleted = quoted.copy(content = MessageContent.Deleted)
         messages.timeline.emit(timeline(deleted))
         advanceUntilIdle()
-        assertEquals(MessageKind.Deleted, (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.kind)
+        assertEquals(MessageKind.Deleted, (viewModel.composerMode.value as? ComposerModeUi.Replying)?.reply?.kind)
     }
 
     @Test
@@ -700,7 +925,7 @@ class ChatViewModelTest {
 
         // The edited text was never a draft: the chat's own draft (and its quote) come back.
         assertEquals(ChatEffect.RestoreComposerDraft("Half a thought"), effects.last())
-        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        val reply = (viewModel.composerMode.value as? ComposerModeUi.Replying)?.reply
         assertEquals(quoted.id.value, reply?.messageId)
         assertEquals(ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview()), composerDrafts.drafts[conversationId])
     }
@@ -727,7 +952,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf<ChatEffect>(ChatEffect.RestoreComposerDraft("Half a thought")), effects)
-        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        val mode = viewModel.composerMode.value as? ComposerModeUi.Replying
         assertEquals(quoted.id.value, mode?.reply?.messageId)
 
         // The field reports what it was given once: that is not typing and not a new draft.
@@ -754,6 +979,29 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun stickerAssetUpdatesDoNotEmitAggregateChatState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceUntilIdle()
+        val emissionsBeforeAssetLoad = stateEmissions.size
+
+        viewModel.onAction(
+            ChatAction.LoadStickerAsset(
+                messageKey = "sticker-message",
+                source = MediaSource.Local("/stickers/animated.webp"),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.stickerAssets.value.single().isLoading)
+        assertEquals(emissionsBeforeAssetLoad, stateEmissions.size)
+    }
+
+    @Test
     fun visibleStickerBytesAreCachedAcrossRowRecyclingAndReleasedWhenChatHides() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         val source: MediaSource = MediaSource.Local("/stickers/animated.webp")
@@ -764,13 +1012,13 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(source), media.loadedImages)
-        val asset = viewModel.state.value.stickerAssets.single()
+        val asset = viewModel.stickerAssets.value.single()
         assertFalse(asset.isLoading)
         assertContentEquals(expectedBytes, assertNotNull(asset.mediaBytes))
 
         viewModel.onAction(ChatAction.UnloadStickerAsset(messageKey = "sticker-message"))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.stickerAssets.isEmpty())
+        assertTrue(viewModel.stickerAssets.value.isEmpty())
 
         viewModel.onAction(ChatAction.LoadStickerAsset(messageKey = "sticker-message", source = source))
         advanceUntilIdle()
@@ -778,8 +1026,8 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.stickerAssets.isEmpty())
-        assertFalse(viewModel.state.value.isScreenVisible)
+        assertTrue(viewModel.stickerAssets.value.isEmpty())
+        assertFalse(viewModel.isScreenVisible.value)
 
         // Hiding the chat releases the bounded cache, so returning reloads the source once.
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
@@ -792,21 +1040,33 @@ class ChatViewModelTest {
 
     @Test
     fun stickerPackCanBeCreatedImportedAndSelectedForSending() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel()
+        val (viewModel, effects) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         advanceUntilIdle()
 
         viewModel.onAction(ChatAction.CreateStickerPack("  WhatsApp favorites  "))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
         assertEquals("WhatsApp favorites", pack.name)
-        assertEquals(pack.id, viewModel.state.value.activeStickerPackId)
+        assertEquals(pack.id, viewModel.activeStickerPackId.value)
+        val emissionsBeforeSelection = stateEmissions.size
+
+        viewModel.onAction(ChatAction.SelectStickerPack("another-pack"))
+        advanceUntilIdle()
+        assertEquals("another-pack", viewModel.activeStickerPackId.value)
+        assertEquals(emissionsBeforeSelection, stateEmissions.size)
+        viewModel.onAction(ChatAction.SelectStickerPack(pack.id))
+        advanceUntilIdle()
 
         val sticker = photo(4).copy(name = "thumb.webp", mimeType = "image/webp")
         viewModel.onAction(ChatAction.ImportStickerFiles(pack.id, listOf(sticker)))
         advanceUntilIdle()
-        assertEquals("thumb.webp", viewModel.state.value.stickerPacks.single().stickers.single().name)
+        assertEquals("thumb.webp", viewModel.stickerLibrary.value.packs.single().stickers.single().name)
 
-        val item = viewModel.state.value.stickerPacks.single().stickers.single()
+        val item = viewModel.stickerLibrary.value.packs.single().stickers.single()
         viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
         runCurrent()
         assertEquals(listOf<MessageDraft>(MessageDraft.UploadedSticker(item.toLocalFile())), messages.sent)
@@ -819,10 +1079,10 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
         viewModel.onAction(ChatAction.ImportStickerFiles(pack.id, listOf(photo(1), photo(2))))
         advanceUntilIdle()
-        val first = viewModel.state.value.stickerPacks.single().stickers.first()
+        val first = viewModel.stickerLibrary.value.packs.single().stickers.first()
         val firstRef = StickerRef.Library(pack.id, first.id)
 
         viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(first.toLocalFile()), firstRef))
@@ -831,13 +1091,13 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         // Newest first; the message itself went out as before.
-        assertEquals(listOf(StickerRef.Bundled("wave"), firstRef), viewModel.state.value.recentStickers)
+        assertEquals(listOf(StickerRef.Bundled("wave"), firstRef), viewModel.stickerLibrary.value.recents)
         assertEquals(2, messages.sent.size)
 
         // A sticker removed from its pack leaves the recent ones with it.
         viewModel.onAction(ChatAction.RemoveSticker(pack.id, first.id))
         advanceUntilIdle()
-        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave")), viewModel.state.value.recentStickers)
+        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave")), viewModel.stickerLibrary.value.recents)
         assertEquals(ChatEffect.StickerRemoved, effects.last())
     }
 
@@ -847,11 +1107,11 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
 
         viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "  Reactions "))
         advanceUntilIdle()
-        assertEquals("Reactions", viewModel.state.value.stickerPacks.single().name)
+        assertEquals("Reactions", viewModel.stickerLibrary.value.packs.single().name)
         assertTrue(effects.isEmpty())
 
         viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "   "))
@@ -860,19 +1120,52 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aDelayedBackupIsShownAndItsRetryReachesTheSynchronizer() = runTest(dispatcher) {
+    fun aDelayedBackupUpdatesOnlyTheStickerLibraryState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        advanceUntilIdle()
+        val emissionsBeforeBackupStatus = stateEmissions.size
         val delayed = StickerBackupStatus.Delayed(
             pendingChanges = 2,
             reason = StickerBackupDelayReason.Offline,
         )
         backup.status.value = delayed
-        val (viewModel, _) = createViewModel()
         advanceUntilIdle()
 
-        assertEquals(delayed, viewModel.state.value.stickerBackupStatus)
+        assertEquals(delayed, viewModel.stickerLibrary.value.backupStatus)
+        assertEquals(emissionsBeforeBackupStatus, stateEmissions.size)
 
         viewModel.onAction(ChatAction.RetryStickerBackup)
         assertEquals(1, backup.requestCount)
+    }
+
+    @Test
+    fun connectivityChangesOnlyTheConnectivityState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        val offlineUpdates = mutableListOf<Boolean>()
+        val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
+        backgroundScope.launch(collectorDispatcher) { viewModel.state.collect { stateEmissions += it } }
+        backgroundScope.launch(collectorDispatcher) { viewModel.isOffline.collect { offlineUpdates += it } }
+        advanceUntilIdle()
+        val emissionsBeforeConnectivityChange = stateEmissions.size
+
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOffline.value)
+        assertEquals(emissionsBeforeConnectivityChange, stateEmissions.size)
+        assertEquals(listOf(false, true), offlineUpdates)
+
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isOffline.value)
+        assertEquals(emissionsBeforeConnectivityChange, stateEmissions.size)
+        assertEquals(listOf(false, true, false), offlineUpdates)
     }
 
     @Test
@@ -881,7 +1174,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.CreateStickerPack("Kept"))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
         val gif = ImageKodec.encodeGif(KiteBitmap(2, 2, IntArray(4) { 0xFF2BAA55.toInt() }))
         media.imageBytesResult = AppResult.Success(gif)
         val source = MediaSource.Remote("stickers/received.gif")
@@ -894,7 +1187,7 @@ class ChatViewModelTest {
             stickers.savedStickers,
         )
         assertEquals(ChatEffect.StickerAddedToPack("Kept"), effects.last())
-        assertEquals(pack.id, viewModel.state.value.activeStickerPackId)
+        assertEquals(pack.id, viewModel.activeStickerPackId.value)
 
         // Bytes that are not an image the library can hold are refused before anything is written.
         media.imageBytesResult = AppResult.Success(byteArrayOf(1, 2, 3))
@@ -906,22 +1199,29 @@ class ChatViewModelTest {
 
     @Test
     fun choosingPhotoOpensTheEditorWithoutSavingUntilConfirmed() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         advanceUntilIdle()
         viewModel.onAction(ChatAction.CreateStickerPack("Photo edits"))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
+        val emissionsBeforeEditorOpen = stateEmissions.size
 
         viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
         advanceUntilIdle()
 
-        assertEquals(pack.id, viewModel.state.value.stickerEditor?.packId)
-        assertContentEquals(byteArrayOf(1, 2, 3), viewModel.state.value.stickerEditor?.sourceBytes)
-        assertTrue(viewModel.state.value.stickerPacks.single().stickers.isEmpty())
+        assertEquals(pack.id, viewModel.stickerEditor.value?.packId)
+        assertContentEquals(byteArrayOf(1, 2, 3), viewModel.stickerEditor.value?.sourceBytes)
+        assertTrue(viewModel.stickerLibrary.value.packs.single().stickers.isEmpty())
+        assertEquals(emissionsBeforeEditorOpen, stateEmissions.size)
 
         viewModel.onAction(ChatAction.CancelStickerEditor)
         runCurrent()
-        assertEquals(null, viewModel.state.value.stickerEditor)
+        assertEquals(null, viewModel.stickerEditor.value)
+        assertEquals(emissionsBeforeEditorOpen, stateEmissions.size)
     }
 
     @Test
@@ -930,16 +1230,16 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.CreateStickerPack("Photo edits"))
         advanceUntilIdle()
-        val pack = viewModel.state.value.stickerPacks.single()
+        val pack = viewModel.stickerLibrary.value.packs.single()
         viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
         advanceUntilIdle()
-        assertEquals(true, viewModel.state.value.stickerEditor?.canAutoCutout)
+        assertEquals(true, viewModel.stickerEditor.value?.canAutoCutout)
 
         stickers.cutoutResult = AppResult.Success(byteArrayOf(9, 9))
         viewModel.onAction(ChatAction.RemoveStickerBackground)
         advanceUntilIdle()
 
-        val editor = viewModel.state.value.stickerEditor
+        val editor = viewModel.stickerEditor.value
         assertEquals(false, editor?.isCuttingOut)
         assertEquals(1, editor?.cutout?.revision)
         assertContentEquals(byteArrayOf(9, 9), editor?.cutout?.pngBytes)
@@ -950,7 +1250,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         // The failure is reported; the earlier result stays for the editor to keep using.
-        assertEquals(1, viewModel.state.value.stickerEditor?.cutout?.revision)
+        assertEquals(1, viewModel.stickerEditor.value?.cutout?.revision)
         assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.ProcessingFailed), effects.last())
     }
 
@@ -981,14 +1281,22 @@ class ChatViewModelTest {
 
     @Test
     fun failedLoadOfOlderMessagesIsReported() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel()
+        val (viewModel, effects) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pagingState.collect {} }
+        advanceUntilIdle()
         messages.olderResult = AppResult.Failure(MessageError.Network)
+        val emissionsBeforePaging = stateEmissions.size
 
         viewModel.onAction(ChatAction.LoadOlderMessages)
         advanceUntilIdle()
 
         assertEquals(1, messages.olderLoads)
-        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadOlderStatus)
+        assertEquals(LoadMoreStatus.Failed, viewModel.pagingState.value.loadOlderStatus)
+        assertEquals(emissionsBeforePaging, stateEmissions.size)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
 
         // A failure stops automatic loading (no request loop); only an explicit retry asks again.
@@ -1000,19 +1308,20 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.RetryLoadOlderMessages)
         advanceUntilIdle()
         assertEquals(2, messages.olderLoads)
-        assertEquals(LoadMoreStatus.Idle, viewModel.state.value.loadOlderStatus)
+        assertEquals(LoadMoreStatus.Idle, viewModel.pagingState.value.loadOlderStatus)
+        assertEquals(emissionsBeforePaging, stateEmissions.size)
     }
 
     @Test
     fun offlineStateIsShown() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.isOffline)
+        assertFalse(viewModel.isOffline.value)
 
         connectivity.isOnline.value = false
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.isOffline)
+        assertTrue(viewModel.isOffline.value)
     }
 
     @Test
@@ -1061,9 +1370,15 @@ class ChatViewModelTest {
 
     @Test
     fun aChoiceMadeWhileTheEarlierVoteIsOnItsWayIsSentAfterItLatestOnly() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline(message(1)))
+        advanceUntilIdle()
+        val emissionsBeforeVote = stateEmissions.size
         val gate = CompletableDeferred<Unit>()
         messages.voteGate = gate
         val poll = MessageId("poll")
@@ -1074,7 +1389,8 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a", "b")))
         advanceUntilIdle()
 
-        assertEquals(listOf(poll.value), viewModel.state.value.votingPollIds)
+        assertEquals(listOf(poll.value), viewModel.votingPollIds.value)
+        assertEquals(emissionsBeforeVote, stateEmissions.size)
         assertTrue(messages.votes.isEmpty())
 
         messages.voteGate = null
@@ -1082,7 +1398,8 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(poll to listOf("a"), poll to listOf("a", "b")), messages.votes)
-        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
+        assertTrue(viewModel.votingPollIds.value.isEmpty())
+        assertEquals(emissionsBeforeVote, stateEmissions.size)
     }
 
     @Test
@@ -1106,7 +1423,7 @@ class ChatViewModelTest {
             listOf(ChatEffect.ShowMessageError(MessageError.Network)),
             effects.filterIsInstance<ChatEffect.ShowMessageError>(),
         )
-        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
+        assertTrue(viewModel.votingPollIds.value.isEmpty())
     }
 
     private fun photo(n: Int) = LocalFile(uri = "/picked/$n.jpg", name = "$n.jpg", sizeBytes = 1_000, mimeType = "image/jpeg")
@@ -1127,7 +1444,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), video, photo(2)), source = AttachSource.Media))
         viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
         runCurrent()
-        assertEquals(4, viewModel.state.value.attachments.size)
+        assertEquals(4, viewModel.stagedAttachments.value.attachments.size)
 
         viewModel.onAction(ChatAction.SendMessage(" Holiday "))
         runCurrent()
@@ -1140,7 +1457,7 @@ class ChatViewModelTest {
             ),
             messages.sent,
         )
-        assertTrue(viewModel.state.value.attachments.isEmpty())
+        assertTrue(viewModel.stagedAttachments.value.attachments.isEmpty())
         assertTrue(effects.isEmpty())
     }
 
@@ -1163,8 +1480,8 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(List(5) { photo(it + 6) }, source = AttachSource.Media))
         runCurrent()
 
-        assertEquals(MessageLimits.MAX_IMAGES, viewModel.state.value.attachments.size)
-        assertEquals((0 until MessageLimits.MAX_IMAGES).map { "/picked/$it.jpg" }, viewModel.state.value.attachments.map { it.key })
+        assertEquals(MessageLimits.MAX_IMAGES, viewModel.stagedAttachments.value.attachments.size)
+        assertEquals((0 until MessageLimits.MAX_IMAGES).map { "/picked/$it.jpg" }, viewModel.stagedAttachments.value.attachments.map { it.key })
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.TooManyFiles(MessageLimits.MAX_IMAGES))), effects)
     }
 
@@ -1176,7 +1493,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), source = AttachSource.Media, unreadableCount = 1))
         runCurrent()
 
-        assertEquals(listOf(video.uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(listOf(video.uri), viewModel.stagedAttachments.value.attachments.map { it.key })
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))), effects)
     }
 
@@ -1188,8 +1505,8 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(listOf(huge), source = AttachSource.Media))
         runCurrent()
 
-        assertTrue(viewModel.state.value.attachments.isEmpty())
-        assertFalse(viewModel.state.value.hasUnsendableVideo)
+        assertTrue(viewModel.stagedAttachments.value.attachments.isEmpty())
+        assertFalse(viewModel.stagedAttachments.value.hasUnsendableVideo)
         assertEquals(
             listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES))),
             effects,
@@ -1204,11 +1521,11 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(listOf(large), source = AttachSource.Media))
         runCurrent()
 
-        assertEquals(listOf(large.uri), viewModel.state.value.attachments.map { it.key })
-        assertTrue(viewModel.state.value.canCompressVideos)
+        assertEquals(listOf(large.uri), viewModel.stagedAttachments.value.attachments.map { it.key })
+        assertTrue(viewModel.deviceCapabilities.value.canCompressVideos)
         // Nothing was read of it, so the picked size is all there is: the composer holds the send
         // back with a reason instead of letting it fail after the tap (ADR 0044 §4).
-        assertTrue(viewModel.state.value.hasUnsendableVideo)
+        assertTrue(viewModel.stagedAttachments.value.hasUnsendableVideo)
         assertTrue(effects.isEmpty())
     }
 
@@ -1230,21 +1547,21 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
         runCurrent()
-        assertNull(viewModel.state.value.mediaEditor)
+        assertNull(viewModel.mediaEditor.value)
 
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
         runCurrent()
-        assertEquals(photo(1).uri, viewModel.state.value.mediaEditor?.focusKey)
+        assertEquals(photo(1).uri, viewModel.mediaEditor.value?.focusKey)
 
         // Files added while it is open move it to the first new one.
         viewModel.onAction(ChatAction.AttachFiles(listOf(video), source = AttachSource.Media))
         runCurrent()
-        assertEquals(video.uri, viewModel.state.value.mediaEditor?.focusKey)
+        assertEquals(video.uri, viewModel.mediaEditor.value?.focusKey)
 
         viewModel.onAction(ChatAction.CloseMediaEditor)
         runCurrent()
-        assertNull(viewModel.state.value.mediaEditor)
-        assertEquals(4, viewModel.state.value.attachments.size)
+        assertNull(viewModel.mediaEditor.value)
+        assertEquals(4, viewModel.stagedAttachments.value.attachments.size)
     }
 
     @Test
@@ -1254,30 +1571,42 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
         runCurrent()
-        assertNotNull(viewModel.state.value.mediaEditor)
+        assertNotNull(viewModel.mediaEditor.value)
 
         viewModel.onAction(ChatAction.RemoveAttachment(photo(2).uri))
         runCurrent()
-        assertNull(viewModel.state.value.mediaEditor)
+        assertNull(viewModel.mediaEditor.value)
 
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(3)), source = AttachSource.Media))
         viewModel.onAction(ChatAction.SendMessage(""))
         runCurrent()
-        assertNull(viewModel.state.value.mediaEditor)
+        assertNull(viewModel.mediaEditor.value)
     }
 
     @Test
     fun stagedFilesCanBeReorderedAndOpenedInTheEditor() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.stagedAttachments.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeStaging = stateEmissions.size
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2), photo(3)), source = AttachSource.Media))
         viewModel.onAction(ChatAction.CloseMediaEditor)
-
         viewModel.onAction(ChatAction.MoveAttachment(photo(3).uri, toIndex = 0))
+        runCurrent()
+        val expectedOrder = listOf(photo(3).uri, photo(1).uri, photo(2).uri)
+        assertEquals(expectedOrder, viewModel.stagedAttachments.value.attachments.map { it.key })
+        assertEquals(emissionsBeforeStaging, stateEmissions.size)
+
         viewModel.onAction(ChatAction.OpenMediaEditor(photo(2).uri))
         runCurrent()
 
-        assertEquals(listOf(photo(3).uri, photo(1).uri, photo(2).uri), viewModel.state.value.attachments.map { it.key })
-        assertEquals(photo(2).uri, viewModel.state.value.mediaEditor?.focusKey)
+        assertEquals(listOf(photo(3).uri, photo(1).uri, photo(2).uri), viewModel.stagedAttachments.value.attachments.map { it.key })
+        assertEquals(photo(2).uri, viewModel.mediaEditor.value?.focusKey)
+        assertEquals(emissionsBeforeEditorOpen, stateEmissions.size)
     }
 
     @Test
@@ -1290,7 +1619,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ApplyImageEdits(photo(1).uri, edits, rendered))
         viewModel.onAction(ChatAction.SetAttachmentQuality(photo(2).uri, MediaQuality.High))
         runCurrent()
-        val edited = viewModel.state.value.attachments.first()
+        val edited = viewModel.stagedAttachments.value.attachments.first()
         assertEquals(photo(1).uri, edited.key)
         assertEquals(rendered, edited.file)
         assertEquals(photo(1), edited.source)
@@ -1387,6 +1716,37 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun openingDocumentIndicatorDoesNotEmitAggregateChatState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        advanceUntilIdle()
+        val emissionsBeforeOpening = stateEmissions.size
+        val downloadGate = CompletableDeferred<Unit>()
+        mediaFiles.downloadGate = downloadGate
+
+        viewModel.onAction(
+            ChatAction.OpenDocument(
+                key = "document-message",
+                source = MediaSource.Remote("c/u/1/0.pdf"),
+                fileName = "cv.pdf",
+            ),
+        )
+        runCurrent()
+
+        assertEquals("document-message", viewModel.openingDocumentKey.value)
+        assertEquals(emissionsBeforeOpening, stateEmissions.size)
+
+        downloadGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(viewModel.openingDocumentKey.value)
+        assertEquals(emissionsBeforeOpening, stateEmissions.size)
+    }
+
+    @Test
     fun documentIsDownloadedOnceAndOpened() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         val source = MediaSource.Remote("c/u/1/0.pdf")
@@ -1397,7 +1757,7 @@ class ChatViewModelTest {
 
         assertEquals(listOf("c/u/1/0.pdf"), mediaFiles.downloads)
         assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/files/media/c_u_1_0.pdf/file.pdf")), effects)
-        assertEquals(null, viewModel.state.value.openingDocumentKey)
+        assertEquals(null, viewModel.openingDocumentKey.value)
     }
 
     @Test
@@ -1488,29 +1848,37 @@ class ChatViewModelTest {
 
     @Test
     fun longPressOffersWhatTheMessageAllows() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         val mine = message(2, sender = "me")
         val peers = message(1)
         messages.timeline.emit(timeline(mine, peers))
         advanceUntilIdle()
+        val emissionsBeforeActions = stateEmissions.size
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
         runCurrent()
-        val ownActions = assertNotNull(viewModel.state.value.messageActions)
+        val ownActions = assertNotNull(viewModel.messageActions.value)
         assertTrue(ownActions.canEdit)
         assertTrue(ownActions.canReply)
         assertEquals("Message 2", ownActions.copyText)
         assertEquals(MessageActionPolicy.QUICK_REACTIONS, ownActions.reactions.toList())
         // Texts have nothing to show in the media viewer.
         assertFalse(ownActions.canOpenInViewer)
+        assertEquals(emissionsBeforeActions, stateEmissions.size)
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(peers)))
         runCurrent()
-        assertFalse(assertNotNull(viewModel.state.value.messageActions).canEdit)
+        assertFalse(assertNotNull(viewModel.messageActions.value).canEdit)
+        assertEquals(emissionsBeforeActions, stateEmissions.size)
 
         viewModel.onAction(ChatAction.DismissMessageActions)
         runCurrent()
-        assertNull(viewModel.state.value.messageActions)
+        assertNull(viewModel.messageActions.value)
+        assertEquals(emissionsBeforeActions, stateEmissions.size)
     }
 
     @Test
@@ -1527,13 +1895,13 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(voice)))
         runCurrent()
-        val voiceActions = assertNotNull(viewModel.state.value.messageActions)
+        val voiceActions = assertNotNull(viewModel.messageActions.value)
         assertTrue(voiceActions.canOpenInViewer)
         assertNull(voiceActions.copyText)
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(song)))
         runCurrent()
-        val songActions = assertNotNull(viewModel.state.value.messageActions)
+        val songActions = assertNotNull(viewModel.messageActions.value)
         assertTrue(songActions.canOpenInViewer)
         // The caption is copied and can be edited, like other media.
         assertEquals("Listen", songActions.copyText)
@@ -1562,7 +1930,7 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.StartReply(key(quoted)))
         advanceUntilIdle()
-        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        val mode = viewModel.composerMode.value as? ComposerModeUi.Replying
         assertEquals(quoted.id.value, mode?.reply?.messageId)
 
         viewModel.onAction(ChatAction.SendMessage("Sure"))
@@ -1570,7 +1938,7 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(listOf(quoted.toReplyPreview(), null), messages.replies)
-        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+        assertEquals(ComposerModeUi.Compose, viewModel.composerMode.value)
     }
 
     @Test
@@ -1583,14 +1951,14 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.StartEdit(mine.id.value))
         runCurrent()
         assertEquals(listOf<ChatEffect>(ChatEffect.FillComposer("Message 1")), effects)
-        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertTrue(viewModel.composerMode.value is ComposerModeUi.Editing)
 
         viewModel.onAction(ChatAction.SendMessage("Message 1, fixed"))
         runCurrent()
 
         assertEquals(listOf<Pair<MessageId, String?>>(mine.id to "Message 1, fixed"), messages.edits)
         assertTrue(messages.sent.isEmpty())
-        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+        assertEquals(ComposerModeUi.Compose, viewModel.composerMode.value)
     }
 
     @Test
@@ -1605,7 +1973,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SendMessage("Too late"))
         runCurrent()
 
-        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertTrue(viewModel.composerMode.value is ComposerModeUi.Editing)
         assertEquals(
             listOf(
                 ChatEffect.FillComposer("Message 1"),
@@ -1624,16 +1992,16 @@ class ChatViewModelTest {
         connectivity.isOnline.value = false
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.isOffline)
+        assertTrue(viewModel.isOffline.value)
         viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
         runCurrent()
         // The policy still marks the message as editable so the sheet keeps the row (disabled with reason).
-        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+        assertTrue(assertNotNull(viewModel.messageActions.value).canEdit)
 
         viewModel.onAction(ChatAction.StartEdit(mine.id.value))
         runCurrent()
 
-        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+        assertEquals(ComposerModeUi.Compose, viewModel.composerMode.value)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
         assertTrue(messages.edits.isEmpty())
     }
@@ -1647,16 +2015,16 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.StartEdit(mine.id.value))
         runCurrent()
-        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertTrue(viewModel.composerMode.value is ComposerModeUi.Editing)
 
         connectivity.isOnline.value = false
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.isOffline)
+        assertTrue(viewModel.isOffline.value)
 
         // Even if a save is attempted while offline, the edit and its text stay in place.
         viewModel.onAction(ChatAction.SendMessage("Message 1, offline edit"))
         runCurrent()
-        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertTrue(viewModel.composerMode.value is ComposerModeUi.Editing)
         assertTrue(messages.edits.isEmpty())
         assertEquals(
             listOf(
@@ -1669,12 +2037,36 @@ class ChatViewModelTest {
 
         connectivity.isOnline.value = true
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.isOffline)
+        assertFalse(viewModel.isOffline.value)
 
         viewModel.onAction(ChatAction.SendMessage("Message 1, offline edit"))
         runCurrent()
         assertEquals(listOf<Pair<MessageId, String?>>(mine.id to "Message 1, offline edit"), messages.edits)
-        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+        assertEquals(ComposerModeUi.Compose, viewModel.composerMode.value)
+    }
+
+    @Test
+    fun messageDeletionDialogChangesDoNotEmitAggregateChatState() = runTest(dispatcher) {
+        val mine = message(2, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.messageDeletion.collect {} }
+        advanceUntilIdle()
+        val emissionsBeforeDialog = stateEmissions.size
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        advanceUntilIdle()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
+
+        viewModel.onAction(ChatAction.DismissMessageDeletion)
+        advanceUntilIdle()
+        assertNull(viewModel.messageDeletion.value)
+        assertEquals(emissionsBeforeDialog, stateEmissions.size)
     }
 
     @Test
@@ -1687,24 +2079,24 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
         runCurrent()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
-        assertTrue(viewModel.state.value.isOffline)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
+        assertTrue(viewModel.isOffline.value)
 
         viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
         runCurrent()
         assertTrue(messages.deletedForEveryone.isEmpty())
         assertTrue(messages.deletedForMe.isEmpty())
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
 
         connectivity.isOnline.value = true
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.isOffline)
+        assertFalse(viewModel.isOffline.value)
 
         viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
         runCurrent()
         assertEquals(listOf(mine.id), messages.deletedForEveryone)
-        assertNull(viewModel.state.value.messageDeletion)
+        assertNull(viewModel.messageDeletion.value)
     }
 
     @Test
@@ -1716,13 +2108,13 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
         runCurrent()
-        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+        assertTrue(assertNotNull(viewModel.messageActions.value).canEdit)
 
         // Synced from another device as deleted while the sheet is open.
         val deleted = mine.copy(content = MessageContent.Deleted)
         messages.timeline.emit(timeline(deleted))
         advanceUntilIdle()
-        val updatedActions = assertNotNull(viewModel.state.value.messageActions)
+        val updatedActions = assertNotNull(viewModel.messageActions.value)
         assertFalse(updatedActions.canEdit)
         assertFalse(updatedActions.canForward)
         assertNull(updatedActions.copyText)
@@ -1734,11 +2126,11 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
         runCurrent()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
 
         messages.timeline.emit(timeline(deleted))
         advanceUntilIdle()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.messageDeletion.value)
     }
 
     @Test
@@ -1751,13 +2143,13 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
         runCurrent()
-        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+        assertTrue(assertNotNull(viewModel.messageActions.value).canEdit)
 
         // The 15-minute edit window expires before the connection returns.
         now = mine.sentAt + MessageActionPolicy.EDIT_WINDOW + 1.seconds
         connectivity.isOnline.value = true
         advanceUntilIdle()
-        assertFalse(assertNotNull(viewModel.state.value.messageActions).canEdit)
+        assertFalse(assertNotNull(viewModel.messageActions.value).canEdit)
 
         // Still within the 48-hour delete-for-everyone window when opened offline.
         viewModel.onAction(ChatAction.DismissMessageActions)
@@ -1765,13 +2157,13 @@ class ChatViewModelTest {
         advanceUntilIdle()
         viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
         runCurrent()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
 
         // The 48-hour delete-for-everyone window expires before the connection returns.
         now = mine.sentAt + MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW + 1.seconds
         connectivity.isOnline.value = true
         advanceUntilIdle()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.messageDeletion.value)
     }
 
     @Test
@@ -1808,7 +2200,7 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(withCustom)))
         runCurrent()
-        val openActions = assertNotNull(viewModel.state.value.messageActions)
+        val openActions = assertNotNull(viewModel.messageActions.value)
         assertEquals("🎉", openActions.selectedReaction)
         assertEquals(listOf("👍", "❤️", "😂", "😮", "😢", "🎉"), openActions.reactions.toList())
         assertEquals(listOf("🎉", "🔥"), openActions.recentReactions.toList())
@@ -1816,7 +2208,7 @@ class ChatViewModelTest {
         // Removing the custom reaction in real time restores the standard six quick reactions.
         messages.timeline.emit(timeline(target))
         advanceUntilIdle()
-        val reconciled = assertNotNull(viewModel.state.value.messageActions)
+        val reconciled = assertNotNull(viewModel.messageActions.value)
         assertNull(reconciled.selectedReaction)
         assertEquals(MessageActionPolicy.QUICK_REACTIONS, reconciled.reactions.toList())
     }
@@ -1853,24 +2245,28 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
         viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
         runCurrent()
-        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.messageDeletion.value)
         viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
         runCurrent()
 
         viewModel.onAction(ChatAction.RequestMessageDeletion(key(peers)))
         runCurrent()
-        assertEquals(MessageDeletionUi(peers.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+        assertEquals(MessageDeletionUi(peers.id.value, canDeleteForEveryone = false), viewModel.messageDeletion.value)
         viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
         runCurrent()
 
         assertEquals(listOf(mine.id), messages.deletedForEveryone)
         assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
-        assertNull(viewModel.state.value.messageDeletion)
+        assertNull(viewModel.messageDeletion.value)
     }
 
     @Test
     fun successfulDeleteForMePublishesOneCommittedAnimationUntilTheListAcknowledgesIt() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         val peers = message(1)
         messages.timeline.emit(timeline(peers))
         advanceUntilIdle()
@@ -1881,13 +2277,15 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
-        val request = viewModel.state.value.messageDeletionAnimations.single()
+        val request = viewModel.messageDeletionAnimations.value.single()
         assertEquals(key(peers), request.key)
         assertTrue(request.isCommitted)
+        val emissionsBeforeAnimationConsumed = stateEmissions.size
 
         viewModel.onAction(ChatAction.MessageDeletionAnimationConsumed(request.id))
         runCurrent()
-        assertTrue(viewModel.state.value.messageDeletionAnimations.isEmpty())
+        assertTrue(viewModel.messageDeletionAnimations.value.isEmpty())
+        assertEquals(emissionsBeforeAnimationConsumed, stateEmissions.size)
     }
 
     @Test
@@ -1903,7 +2301,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.messageDeletionAnimations.isEmpty())
+        assertTrue(viewModel.messageDeletionAnimations.value.isEmpty())
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
     }
 
@@ -1937,7 +2335,7 @@ class ChatViewModelTest {
 
         assertEquals(listOf(listOf(stored.id)), messages.deletedForMe)
         assertEquals(listOf(failedClientId), messages.discarded)
-        val deletionAnimations = viewModel.state.value.messageDeletionAnimations
+        val deletionAnimations = viewModel.messageDeletionAnimations.value
         assertEquals(setOf(key(stored), "me:${failedClientId.value}"), deletionAnimations.map { it.key }.toSet())
         assertTrue(deletionAnimations.all { it.isCommitted })
     }
@@ -1964,7 +2362,7 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.OpenMessageActions(outboxKey))
         runCurrent()
-        val actions = assertNotNull(viewModel.state.value.messageActions)
+        val actions = assertNotNull(viewModel.messageActions.value)
         assertNull(actions.messageId)
         assertTrue(actions.canDelete)
         viewModel.onAction(ChatAction.RequestMessageDeletion(outboxKey))
@@ -1973,8 +2371,8 @@ class ChatViewModelTest {
         assertEquals(listOf(stored.clientId), messages.discarded)
         assertTrue(messages.deletedForMe.isEmpty())
         assertTrue(messages.deletedForEveryone.isEmpty())
-        assertEquals(listOf(outboxKey), viewModel.state.value.messageDeletionAnimations.map { it.key })
-        assertTrue(viewModel.state.value.messageDeletionAnimations.single().isCommitted)
+        assertEquals(listOf(outboxKey), viewModel.messageDeletionAnimations.value.map { it.key })
+        assertTrue(viewModel.messageDeletionAnimations.value.single().isCommitted)
     }
 
     @Test
@@ -1998,14 +2396,14 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.RequestChatDeletion)
         runCurrent()
-        assertTrue(viewModel.state.value.isDeleteChatDialogVisible)
+        assertTrue(viewModel.chatDeletionDialog.value.isVisible)
 
         viewModel.onAction(ChatAction.ConfirmChatDeletion)
         runCurrent()
 
         assertEquals(listOf(conversationId), conversations.deleted)
         assertEquals(listOf<ChatEffect>(ChatEffect.ChatDeleted), effects)
-        assertFalse(viewModel.state.value.isDeleteChatDialogVisible)
+        assertFalse(viewModel.chatDeletionDialog.value.isVisible)
     }
 
     @Test
@@ -2043,8 +2441,9 @@ class ChatViewModelTest {
     fun unmutingAConversationClearsTheMuteAndConfirms() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview(mutedUntil = Instant.parse("2026-10-09T12:00:00Z")))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.isMuted.collect {} }
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.isMuted)
+        assertTrue(viewModel.isMuted.value)
 
         viewModel.onAction(ChatAction.UnmuteConversation)
         advanceUntilIdle()
@@ -2257,15 +2656,24 @@ class ChatViewModelTest {
 
     @Test
     fun pickingAMatchClosesTheSearchAndAsksTheTimelineToJumpToIt() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
+        val emissionsBeforeJump = stateEmissions.size
+
         viewModel.onAction(ChatAction.OpenSearchResult(message(1).id.value))
         advanceUntilIdle()
-        assertEquals(message(1).id.value, viewModel.state.value.pendingJumpMessageId)
+        assertEquals(message(1).id.value, viewModel.pendingJumpMessageId.value)
+        assertEquals(emissionsBeforeJump, stateEmissions.size)
+
         viewModel.onAction(ChatAction.SearchJumpHandled)
         advanceUntilIdle()
-        assertNull(viewModel.state.value.pendingJumpMessageId)
+        assertNull(viewModel.pendingJumpMessageId.value)
+        assertEquals(emissionsBeforeJump, stateEmissions.size)
     }
 
     @Test
@@ -2344,22 +2752,22 @@ class ChatViewModelTest {
         val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys)
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
-        val changed = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
-        assertTrue(viewModel.state.value.security?.isKeyChangeDialogVisible == true)
-        assertFalse(viewModel.state.value.security?.isVerified == true)
+        val changed = assertNotNull(viewModel.securityState.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.securityState.value.security?.isKeyChangeDialogVisible == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
 
         viewModel.onAction(ChatAction.OpenSecurityDialog)
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertFalse(viewModel.securityState.value.security?.isDialogVisible == true)
         viewModel.onAction(ChatAction.RecordManualComparison(changed))
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
-        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
 
         viewModel.onAction(ChatAction.AcceptPeerKeyChange("not-the-number", changed))
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
-        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+        assertTrue(viewModel.securityState.value.security?.isKeyChangeMismatch == true)
 
         // A directory update before the user confirms cannot accept the *new* candidate on the
         // strength of the old dialog's number, even when the entered number matched that dialog.
@@ -2368,14 +2776,14 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AcceptPeerKeyChange(changed, changed))
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
-        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        val current = assertNotNull(viewModel.securityState.value.security?.changedSafetyNumber)
         assertNotEquals(changed, current)
 
         viewModel.onAction(ChatAction.AcceptPeerKeyChange(current, current))
         advanceUntilIdle()
         assertEquals(unexpected.publicKey, keys.pinnedKey)
-        assertNull(viewModel.state.value.security?.changedSafetyNumber)
-        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertNull(viewModel.securityState.value.security?.changedSafetyNumber)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
     }
 
     @Test
@@ -2391,20 +2799,20 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        val number = assertNotNull(viewModel.securityState.value.security?.safetyNumber)
         val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel")
 
         viewModel.onAction(ChatAction.OpenSecurityDialog)
         viewModel.onAction(action)
         scanner.deliver(number.take(16))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isRejected == true)
-        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isRejected == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
 
         viewModel.onAction(action)
         scanner.deliver(number)
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
     }
 
     @Test
@@ -2417,14 +2825,14 @@ class ChatViewModelTest {
         val (viewModel, _) = createViewModel(encrypted = true, deviceKeys = keys, qrCodeScanner = scanner)
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
-        val shown = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        val shown = assertNotNull(viewModel.securityState.value.security?.changedSafetyNumber)
 
         val action = ChatAction.ScanSafetyNumber(0L, "Scan", "Peer screen", "Cancel", changedKeyNumber = shown)
         viewModel.onAction(action)
         scanner.deliver("https://example.invalid/$shown")
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
-        assertTrue(viewModel.state.value.security?.isKeyChangeMismatch == true)
+        assertTrue(viewModel.securityState.value.security?.isKeyChangeMismatch == true)
 
         viewModel.onAction(action)
         val another = CryptoPlatform().ensureIdentity()
@@ -2433,12 +2841,12 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertEquals(original.publicKey, keys.pinnedKey)
 
-        val current = assertNotNull(viewModel.state.value.security?.changedSafetyNumber)
+        val current = assertNotNull(viewModel.securityState.value.security?.changedSafetyNumber)
         viewModel.onAction(action.copy(changedKeyNumber = current))
         scanner.deliver(current)
         advanceUntilIdle()
         assertEquals(another.publicKey, keys.pinnedKey)
-        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
     }
 
     @Test
@@ -2449,16 +2857,16 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         runCurrent()
-        assertNull(viewModel.state.value.security)
-        assertTrue(viewModel.state.value.isEncrypted)
+        assertNull(viewModel.securityState.value.security)
+        assertTrue(viewModel.securityState.value.isEncrypted)
 
         keys.pinnedKey = CryptoPlatform().ensureIdentity().publicKey
         keys.notifyKeyChanged()
         runCurrent()
 
-        assertNotNull(viewModel.state.value.security)
-        assertFalse(viewModel.state.value.security?.isVerified == true)
-        assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
+        assertNotNull(viewModel.securityState.value.security)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isPeerIdentified == true)
     }
 
     @Test
@@ -2469,19 +2877,19 @@ class ChatViewModelTest {
         messages.timeline.emit(timeline())
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.isEncrypted)
-        assertNull(viewModel.state.value.security)
+        assertTrue(viewModel.securityState.value.isEncrypted)
+        assertNull(viewModel.securityState.value.security)
 
         conversations.conversation.value = AppResult.Success(preview())
         advanceUntilIdle()
-        assertNull(viewModel.state.value.security?.attention())
+        assertNull(viewModel.securityState.value.security?.attention())
 
         // Once a contact is known, a real pin/account conflict must still be called out.
         conversations.conversation.value = AppResult.Success(
             preview().copy(peer = jane.copy(id = UserId("someone-else"), username = "someone-else")),
         )
         advanceUntilIdle()
-        assertEquals(ChatSecurityAttention.PeerMismatch, viewModel.state.value.security?.attention())
+        assertEquals(ChatSecurityAttention.PeerMismatch, viewModel.securityState.value.security?.attention())
     }
 
     @Test
@@ -2493,37 +2901,37 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.security?.isVerified == true)
-        assertTrue(viewModel.state.value.security?.isPeerIdentified == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isPeerIdentified == true)
 
         viewModel.onAction(ChatAction.SendMessage("First encrypted message"))
         advanceUntilIdle()
         assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("First encrypted message")), messages.sent)
-        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
-        assertFalse(viewModel.state.value.security?.isVerified == true, "sending is not identity verification")
+        assertFalse(viewModel.securityState.value.security?.isDialogVisible == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true, "sending is not identity verification")
 
-        val number = assertNotNull(viewModel.state.value.security?.safetyNumber)
+        val number = assertNotNull(viewModel.securityState.value.security?.safetyNumber)
         // The old self-entry action cannot create a verification outside an exceptional flow.
         viewModel.onAction(ChatAction.VerifySafetyNumber(number))
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
 
         viewModel.onAction(ChatAction.OpenSecurityDialog) // The user opts to compare later.
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isDialogVisible == true)
+        assertTrue(viewModel.securityState.value.security?.isDialogVisible == true)
         viewModel.onAction(ChatAction.VerifySafetyNumber(number))
         viewModel.onAction(ChatAction.RecordManualComparison(number.take(16)))
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.security?.isVerified == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
         viewModel.onAction(ChatAction.RecordManualComparison(number))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isVerified == true)
-        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
+        assertFalse(viewModel.securityState.value.security?.isDialogVisible == true)
 
         viewModel.onAction(ChatAction.OpenSecurityDialog)
         viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isRejected == true)
+        assertTrue(viewModel.securityState.value.security?.isRejected == true)
         viewModel.onAction(ChatAction.DismissSecurityDialog)
         viewModel.onAction(ChatAction.SendMessage("not after a reported mismatch"))
         advanceUntilIdle()
@@ -2533,10 +2941,10 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.RecordManualComparison(number))
         viewModel.onAction(ChatAction.VerifySafetyNumber("0".repeat(number.length)))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isRejected == true)
+        assertTrue(viewModel.securityState.value.security?.isRejected == true)
         viewModel.onAction(ChatAction.VerifySafetyNumber(number))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
         assertEquals(1, messages.sent.size, "comparison never releases an old or blocked draft")
         viewModel.onAction(ChatAction.SendMessage("After comparison"))
         advanceUntilIdle()
@@ -2550,12 +2958,12 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        assertNull(viewModel.state.value.security)
+        assertNull(viewModel.securityState.value.security)
 
         viewModel.onAction(ChatAction.SendMessage("wait for an encryption key"))
         advanceUntilIdle()
         assertTrue(messages.sent.isEmpty())
-        assertFalse(viewModel.state.value.security?.isDialogVisible == true)
+        assertFalse(viewModel.securityState.value.security?.isDialogVisible == true)
         assertTrue(ChatEffect.EncryptionKeyPending in effects)
         assertFalse(ChatEffect.ShowMessageError(MessageError.VerificationRequired) in effects)
     }
@@ -2593,14 +3001,14 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline())
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isVerified == true)
 
         viewModel.onAction(ChatAction.OpenSecurityDialog)
         viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
         advanceUntilIdle()
-        assertFalse(viewModel.state.value.security?.isVerified == true)
-        assertTrue(viewModel.state.value.security?.isMismatch == true)
-        assertTrue(viewModel.state.value.security?.isRejected == true)
+        assertFalse(viewModel.securityState.value.security?.isVerified == true)
+        assertTrue(viewModel.securityState.value.security?.isMismatch == true)
+        assertTrue(viewModel.securityState.value.security?.isRejected == true)
         viewModel.onAction(ChatAction.DismissSecurityDialog)
         viewModel.onAction(ChatAction.SendMessage("do not send"))
         advanceUntilIdle()

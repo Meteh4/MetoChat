@@ -89,6 +89,7 @@ import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -116,7 +117,6 @@ import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.UnreadSummary
-import com.metoly.metochat.feature.chat.impl.ui.component.unreadSummary
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
@@ -130,10 +130,18 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloat
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
 import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
@@ -188,6 +196,7 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableSet
@@ -211,11 +220,11 @@ private const val HIGHLIGHT_MILLIS = 700L
 
 /**
  * Row lookups for the current timeline: O(1) selection, quote/search jump, unread-anchor and
- * seen-by lookups once an index has been asked for (R-PERF-8). Creating one is O(1) too — the two
- * maps are built only when a lookup actually needs them. A reaction, read cursor, upload percentage,
- * typing or presence tick rewrites `state.items` on almost every frame, while a quote jump, a
- * selection or the seen-by sheet is a rare user action: eagerly building two N-entry HashMaps for
- * lookups nobody made was O(N) main-thread work on each of those frames (F09/F10).
+ * seen-by lookups once an index has been asked for (R-PERF-8). Creating one is O(1) too — its
+ * key/id maps and unread prefix counts are built only when a lookup needs them. A reaction, read
+ * cursor, upload percentage, typing or presence tick can rewrite `state.items` frequently, so
+ * eagerly building N-entry lookup structures for unused actions would add avoidable main-thread
+ * work on those frames (F09/F10).
  *
  * Both lookups happen on the UI thread (composition, click handlers and `LaunchedEffect`), so the
  * caches need no synchronization. [ChatItemIndexCache] keeps one instance while the facts behind
@@ -224,13 +233,31 @@ private const val HIGHLIGHT_MILLIS = 700L
 internal class ChatItemIndex(private val items: List<ChatItemUi>) {
     private var byKeyCache: Map<String, Int>? = null
     private var byMessageIdCache: Map<String, Int>? = null
+    private var messageCountsByIndex: IntArray? = null
 
     fun indexOfKey(key: String): Int? = byKey()[key]
 
     fun indexOfMessageId(messageId: String): Int? = byMessageId()[messageId]
 
+    /** One lazily built prefix count serves unread badges for every anchor on this timeline. */
+    fun unreadSummary(anchorKey: String?): UnreadSummary {
+        if (anchorKey == null) return UnreadSummary(messageCount = 0, dividerIndex = -1)
+        val dividerIndex = indexOfKey(anchorKey) ?: return UnreadSummary(0, -1)
+        if (dividerIndex == 0) return UnreadSummary(0, -1)
+        val counts = messageCountsByIndex ?: run {
+            byKey()
+            messageCountsByIndex ?: return UnreadSummary(0, -1)
+        }
+        return UnreadSummary(messageCount = counts[dividerIndex], dividerIndex = dividerIndex)
+    }
+
     private fun byKey(): Map<String, Int> = byKeyCache ?: HashMap<String, Int>(items.size).also { map ->
-        items.forEachIndexed { index, item -> map[item.key] = index }
+        val messageCounts = IntArray(items.size + 1)
+        items.forEachIndexed { index, item ->
+            map[item.key] = index
+            messageCounts[index + 1] = messageCounts[index] + if (item is MessageItemUi) 1 else 0
+        }
+        messageCountsByIndex = messageCounts
         byKeyCache = map
     }
 
@@ -413,20 +440,20 @@ internal fun <T> selectionSummaryOf(
 }
 
 /**
- * Memoises both unread UI projections with one identity-based timeline key (F09/F11). The list is
- * immutable and replaced, never mutated in place, so an unchanged frame is O(1); a new timeline
- * walks only as far as the anchor once, sharing that work between the badge and divider.
+ * Memoises both unread UI projections by the identity of the cached row index (F09/F11). The
+ * index lazily builds the key map and message-count prefix once; the cache then resolves every
+ * anchor in O(1), and content-only timeline rebuilds reuse that summary when index facts are stable.
  */
 internal class UnreadSummaryCache {
-    private var items: List<ChatItemUi>? = null
+    private var index: ChatItemIndex? = null
     private var isScrolledUp = false
     private var anchorKey: String? = null
     private var measured = UnreadSummary(messageCount = 0, dividerIndex = -1)
     private var summary = measured
 
     /** Returns the cached count and divider position only for the exact input tuple. */
-    fun of(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): UnreadSummary {
-        if (items === this.items && anchorKey == this.anchorKey) {
+    fun of(index: ChatItemIndex, isScrolledUp: Boolean, anchorKey: String?): UnreadSummary {
+        if (index === this.index && anchorKey == this.anchorKey) {
             if (isScrolledUp == this.isScrolledUp) return summary
             this.isScrolledUp = isScrolledUp
             summary = if (isScrolledUp) measured else measured.copy(messageCount = 0)
@@ -435,8 +462,8 @@ internal class UnreadSummaryCache {
 
         // Keep the full count in the cache even while the badge is hidden, so changing only the
         // scroll flag can reuse both values without another pass up to the anchor.
-        measured = unreadSummary(items, isScrolledUp = true, anchorKey = anchorKey)
-        this.items = items
+        measured = index.unreadSummary(anchorKey)
+        this.index = index
         this.isScrolledUp = isScrolledUp
         this.anchorKey = anchorKey
         summary = if (isScrolledUp) measured else measured.copy(messageCount = 0)
@@ -521,7 +548,7 @@ internal fun ChatDestination(
                 toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
             }
             is ChatEffect.ShowStickerLibraryError -> scope.launch {
-                val host = if (state.stickerEditor != null) stickerToastState else toastState
+                val host = if (viewModel.stickerEditor.value != null) stickerToastState else toastState
                 host.show(effect.message(), MetoToastKind.Error)
             }
             is ChatEffect.StickerSaved -> navigation.onOpenStickerPicker(effect.packId, true)
@@ -549,7 +576,7 @@ internal fun ChatDestination(
             }
             // Every other effect reports a failure.
             else -> scope.launch {
-                val host = if (state.mediaEditor != null) mediaToastState else toastState
+                val host = if (viewModel.mediaEditor.value != null) mediaToastState else toastState
                 host.show(effect.message(), MetoToastKind.Error)
             }
         }
@@ -569,6 +596,32 @@ internal fun ChatDestination(
             isPeerTyping = viewModel.isPeerTyping,
             peerPresenceStatus = viewModel.peerPresenceStatus,
             peerOnlineMemberCount = viewModel.peerOnlineMemberCount,
+            stickerLibrary = viewModel.stickerLibrary,
+            stickerAssets = viewModel.stickerAssets,
+            votingPollIds = viewModel.votingPollIds,
+            pagingState = viewModel.pagingState,
+            securityState = viewModel.securityState,
+            availabilityState = viewModel.availabilityState,
+            openingDocumentKey = viewModel.openingDocumentKey,
+            messageDeletion = viewModel.messageDeletion,
+            messageActions = viewModel.messageActions,
+            messageDeletionAnimations = viewModel.messageDeletionAnimations,
+            stickerEditor = viewModel.stickerEditor,
+            mediaEditor = viewModel.mediaEditor,
+            stagedAttachments = viewModel.stagedAttachments,
+            composerMode = viewModel.composerMode,
+            deviceCapabilities = viewModel.deviceCapabilities,
+            pendingJumpMessageId = viewModel.pendingJumpMessageId,
+            composerLinkPreview = viewModel.composerLinkPreview,
+            mentionCandidates = viewModel.mentionCandidates,
+            isPeerBlocked = viewModel.isPeerBlocked,
+            activeStickerPackId = viewModel.activeStickerPackId,
+            isMuted = viewModel.isMuted,
+            isArchived = viewModel.isArchived,
+            isMuteDialogVisible = viewModel.isMuteDialogVisible,
+            chatDeletionDialog = viewModel.chatDeletionDialog,
+            isOffline = viewModel.isOffline,
+            isScreenVisible = viewModel.isScreenVisible,
             recording = { recording.value },
             toastState = toastState,
             stickerToastState = stickerToastState,
@@ -586,6 +639,183 @@ internal fun ChatDestination(
 }
 
 @Composable
+private fun SearchResultJumpEffect(
+    pendingJumpMessageId: StateFlow<String?>,
+    pagingState: StateFlow<ChatPagingUi>,
+    items: ImmutableList<ChatItemUi>,
+    itemIndex: ChatItemIndex,
+    listState: LazyListState,
+    toastState: MetoToastState,
+    onAction: (ChatAction) -> Unit,
+    onHighlight: (String?) -> Unit,
+) {
+    val messageId by pendingJumpMessageId.collectAsStateWithLifecycle()
+    val paging by pagingState.collectAsStateWithLifecycle()
+    LaunchedEffect(messageId, items, paging.canLoadOlder, paging.loadOlderStatus) {
+        val target = messageId ?: return@LaunchedEffect
+        val index = itemIndex.indexOfMessageId(target) ?: -1
+        when {
+            index >= 0 -> {
+                listState.animateScrollToItem(index)
+                onHighlight(items.getOrNull(index)?.key)
+                onAction(ChatAction.SearchJumpHandled)
+            }
+            // Not loaded yet: page back until it is (automatic loading stops after a failure).
+            paging.canLoadOlder && paging.loadOlderStatus != LoadMoreStatus.Failed -> {
+                onAction(ChatAction.LoadOlderMessages)
+            }
+            else -> {
+                toastState.show(getString(Res.string.chat_search_result_missing))
+                onAction(ChatAction.SearchJumpHandled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerLinkPreviewStateContent(
+    composerLinkPreview: StateFlow<ComposerLinkPreviewUi?>,
+    content: @Composable (ComposerLinkPreviewUi?) -> Unit,
+) {
+    val preview by composerLinkPreview.collectAsStateWithLifecycle()
+    content(preview)
+}
+
+@Composable
+private fun MessageActionsStateContent(
+    messageActions: StateFlow<MessageActionsUi?>,
+    content: @Composable (MessageActionsUi?) -> Unit,
+) {
+    val actions by messageActions.collectAsStateWithLifecycle()
+    content(actions)
+}
+
+@Composable
+private fun ChatPagingStateContent(
+    pagingState: StateFlow<ChatPagingUi>,
+    content: @Composable (ChatPagingUi) -> Unit,
+) {
+    val paging by pagingState.collectAsStateWithLifecycle()
+    content(paging)
+}
+
+@Composable
+private fun MentionCandidatesStateContent(
+    mentionCandidates: StateFlow<ImmutableList<MentionCandidateUi>>,
+    content: @Composable (ImmutableList<MentionCandidateUi>) -> Unit,
+) {
+    val candidates by mentionCandidates.collectAsStateWithLifecycle()
+    content(candidates)
+}
+
+@Composable
+private fun ScreenVisibilityStateContent(
+    isScreenVisible: StateFlow<Boolean>,
+    content: @Composable (Boolean) -> Unit,
+) {
+    val visible by isScreenVisible.collectAsStateWithLifecycle()
+    content(visible)
+}
+
+@Composable
+private fun DismissKeyboardWhenScreenHidden(
+    isScreenVisible: StateFlow<Boolean>,
+    dismissKeyboard: () -> Unit,
+) {
+    val visible by isScreenVisible.collectAsStateWithLifecycle()
+    LaunchedEffect(visible) {
+        if (!visible) dismissKeyboard()
+    }
+}
+
+@Composable
+private fun ConnectivityStateContent(
+    isOffline: StateFlow<Boolean>,
+    content: @Composable (isOffline: Boolean) -> Unit,
+) {
+    val offline by isOffline.collectAsStateWithLifecycle()
+    content(offline)
+}
+
+@Composable
+private fun MessageDeletionDialogStateContent(
+    messageDeletion: StateFlow<MessageDeletionUi?>,
+    isOffline: StateFlow<Boolean>,
+    onDelete: (forEveryone: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val deletion by messageDeletion.collectAsStateWithLifecycle()
+    deletion?.let { current ->
+        ConnectivityStateContent(isOffline = isOffline) { offline ->
+            MessageDeletionDialog(
+                deletion = current,
+                onDelete = onDelete,
+                onDismiss = onDismiss,
+                isOffline = offline,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeerBlockedStateContent(
+    isPeerBlocked: StateFlow<Boolean>,
+    content: @Composable (Boolean) -> Unit,
+) {
+    val isBlocked by isPeerBlocked.collectAsStateWithLifecycle()
+    content(isBlocked)
+}
+
+@Composable
+private fun DeviceCapabilitiesStateContent(
+    deviceCapabilities: StateFlow<ChatDeviceCapabilitiesUi>,
+    content: @Composable (ChatDeviceCapabilitiesUi) -> Unit,
+) {
+    val capabilities by deviceCapabilities.collectAsStateWithLifecycle()
+    content(capabilities)
+}
+
+@Composable
+private fun ComposerModeStateContent(
+    composerMode: StateFlow<ComposerModeUi>,
+    content: @Composable (ComposerModeUi) -> Unit,
+) {
+    val mode by composerMode.collectAsStateWithLifecycle()
+    content(mode)
+}
+
+@Composable
+private fun StagedAttachmentsStateContent(
+    stagedAttachments: StateFlow<ChatStagedAttachmentsUi>,
+    content: @Composable (ChatStagedAttachmentsUi) -> Unit,
+) {
+    val staged by stagedAttachments.collectAsStateWithLifecycle()
+    content(staged)
+}
+
+@Composable
+private fun StickerEditorStateContent(
+    stickerEditor: StateFlow<StickerEditorUi?>,
+    content: @Composable (StickerEditorUi?) -> Unit,
+) {
+    val editor by stickerEditor.collectAsStateWithLifecycle()
+    content(editor)
+}
+
+@Composable
+private fun MediaEditorStateContent(
+    mediaEditor: StateFlow<MediaEditorUi?>,
+    onEditorOpened: () -> Unit,
+    content: @Composable (MediaEditorUi?) -> Unit,
+) {
+    val editor by mediaEditor.collectAsStateWithLifecycle()
+    LaunchedEffect(editor != null) {
+        if (editor != null) onEditorOpened()
+    }
+    content(editor)
+}
+
+@Composable
 private fun TypingStateContent(
     isPeerTyping: StateFlow<Boolean>,
     content: @Composable (isTyping: Boolean) -> Unit,
@@ -599,12 +829,53 @@ private fun ChatTopBarStateContent(
     isPeerTyping: StateFlow<Boolean>,
     peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
     peerOnlineMemberCount: StateFlow<Int>,
-    content: @Composable (isTyping: Boolean, presenceStatus: PresenceStatusLabel?, onlineMemberCount: Int) -> Unit,
+    isMuted: StateFlow<Boolean>,
+    content: @Composable (isTyping: Boolean, presenceStatus: PresenceStatusLabel?, onlineMemberCount: Int, isMuted: Boolean) -> Unit,
 ) {
     val isTyping by isPeerTyping.collectAsStateWithLifecycle()
     val presenceStatus by peerPresenceStatus.collectAsStateWithLifecycle()
     val onlineMemberCount by peerOnlineMemberCount.collectAsStateWithLifecycle()
-    content(isTyping, presenceStatus, onlineMemberCount)
+    val muted by isMuted.collectAsStateWithLifecycle()
+    content(isTyping, presenceStatus, onlineMemberCount, muted)
+}
+
+@Composable
+private fun ArchivedChatBannerStateContent(
+    isArchived: StateFlow<Boolean>,
+    onUnarchive: () -> Unit,
+) {
+    val archived by isArchived.collectAsStateWithLifecycle()
+    ArchivedChatBanner(isArchived = archived, onUnarchive = onUnarchive)
+}
+
+@Composable
+private fun MuteDialogStateContent(
+    isMuteDialogVisible: StateFlow<Boolean>,
+    onSelect: (MuteDuration) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isVisible by isMuteDialogVisible.collectAsStateWithLifecycle()
+    if (isVisible) {
+        MuteConversationDialog(onSelect = onSelect, onDismiss = onDismiss)
+    }
+}
+
+@Composable
+private fun ChatDeletionDialogStateContent(
+    dialogState: StateFlow<ChatDeletionDialogUi>,
+    peerName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val state by dialogState.collectAsStateWithLifecycle()
+    if (state.isVisible) {
+        ChatDeletionDialog(
+            peerName = peerName,
+            isDeleting = state.isDeleting,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+        )
+    }
 }
 
 /**
@@ -620,6 +891,32 @@ internal fun ChatScreen(
     isPeerTyping: StateFlow<Boolean>,
     peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
     peerOnlineMemberCount: StateFlow<Int>,
+    stickerLibrary: StateFlow<ChatStickerLibraryState>,
+    stickerAssets: StateFlow<ImmutableList<StickerAssetUi>>,
+    votingPollIds: StateFlow<ImmutableList<String>>,
+    pagingState: StateFlow<ChatPagingUi>,
+    securityState: StateFlow<ChatSecurityStateUi>,
+    availabilityState: StateFlow<ChatAvailabilityUi>,
+    openingDocumentKey: StateFlow<String?>,
+    messageDeletion: StateFlow<MessageDeletionUi?>,
+    messageActions: StateFlow<MessageActionsUi?>,
+    messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>>,
+    stickerEditor: StateFlow<StickerEditorUi?>,
+    mediaEditor: StateFlow<MediaEditorUi?>,
+    stagedAttachments: StateFlow<ChatStagedAttachmentsUi>,
+    composerMode: StateFlow<ComposerModeUi>,
+    deviceCapabilities: StateFlow<ChatDeviceCapabilitiesUi>,
+    pendingJumpMessageId: StateFlow<String?>,
+    composerLinkPreview: StateFlow<ComposerLinkPreviewUi?>,
+    mentionCandidates: StateFlow<ImmutableList<MentionCandidateUi>>,
+    isPeerBlocked: StateFlow<Boolean>,
+    activeStickerPackId: StateFlow<String?>,
+    isMuted: StateFlow<Boolean>,
+    isArchived: StateFlow<Boolean>,
+    isMuteDialogVisible: StateFlow<Boolean>,
+    chatDeletionDialog: StateFlow<ChatDeletionDialogUi>,
+    isOffline: StateFlow<Boolean>,
+    isScreenVisible: StateFlow<Boolean>,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     stickerToastState: MetoToastState,
@@ -638,6 +935,8 @@ internal fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val dismissKeyboard = rememberKeyboardDismisser()
+    val securityUi by securityState.collectAsStateWithLifecycle()
+    val availabilityUi by availabilityState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
@@ -653,9 +952,6 @@ internal fun ChatScreen(
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
-    val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
-    val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
-    val currentVotingPollIds by rememberUpdatedState(state.votingPollIds)
     val itemIndexCache = remember { ChatItemIndexCache() }
     val itemIndex = itemIndexCache.of(state.items)
     val currentItemIndex by rememberUpdatedState(itemIndex)
@@ -688,31 +984,16 @@ internal fun ChatScreen(
         delay(HIGHLIGHT_MILLIS.milliseconds)
         if (highlightedKey == jumped) highlightedKey = null
     }
-    // A picked search result: scroll the timeline to that message, paging back until it is there.
-    LaunchedEffect(
-        state.pendingJumpMessageId,
-        state.items,
-        state.canLoadOlder,
-        state.loadOlderStatus,
-    ) {
-        val messageId = state.pendingJumpMessageId ?: return@LaunchedEffect
-        val index = currentItemIndex.indexOfMessageId(messageId) ?: -1
-        when {
-            index >= 0 -> {
-                listState.animateScrollToItem(index)
-                highlightedKey = currentItems.getOrNull(index)?.key
-                onAction(ChatAction.SearchJumpHandled)
-            }
-            // Not loaded yet: page back until it is (automatic loading stops after a failure).
-            state.canLoadOlder && state.loadOlderStatus != LoadMoreStatus.Failed -> {
-                onAction(ChatAction.LoadOlderMessages)
-            }
-            else -> {
-                toastState.show(getString(Res.string.chat_search_result_missing))
-                onAction(ChatAction.SearchJumpHandled)
-            }
-        }
-    }
+    SearchResultJumpEffect(
+        pendingJumpMessageId = pendingJumpMessageId,
+        pagingState = pagingState,
+        items = state.items,
+        itemIndex = currentItemIndex,
+        listState = listState,
+        toastState = toastState,
+        onAction = onAction,
+        onHighlight = { key -> highlightedKey = key },
+    )
     val clipboard = LocalClipboard.current
     val uriHandler = LocalUriHandler.current
     // The message whose "Seen by" list is open (ADR 0046); a screen-only state, kept across rotation.
@@ -724,7 +1005,20 @@ internal fun ChatScreen(
     val onMessageDeletionAnimationConsumed = remember(onAction) {
         { id: Long -> onAction(ChatAction.MessageDeletionAnimationConsumed(id)) }
     }
-    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection, uriHandler, seenByState) {
+    val callbacks = remember(
+        onAction,
+        navigation,
+        scope,
+        listState,
+        toastState,
+        composerFocus,
+        onToggleMessageSelection,
+        uriHandler,
+        seenByState,
+        stickerAssets,
+        votingPollIds,
+        openingDocumentKey,
+    ) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -758,9 +1052,10 @@ internal fun ChatScreen(
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onOpenSeenBy = { key -> seenByState.value = key },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
-            isVotingOnPoll = { messageId -> messageId in currentVotingPollIds },
-            stickerAssetForMessage = { key -> currentStickerAssets.firstOrNull { it.messageKey == key } },
-            isScreenVisible = { currentScreenVisible },
+            votingPollIds = votingPollIds,
+            openingDocumentKey = openingDocumentKey,
+            stickerAssets = stickerAssets,
+            isScreenVisible = { isScreenVisible.value },
             onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },
             onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
             onOpenSticker = { key, sticker -> openedSticker = OpenedSticker(key, sticker) },
@@ -820,13 +1115,13 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val directSecurity = state.security
+    val directSecurity = securityUi.security
     // Identity warnings need a resolved direct-chat contact; an absent peer during the opening
     // load is not evidence that its pinned key belongs to someone else.
-    val securityAttention = if (state.isEncrypted && state.peer?.isGroup == false) {
+    val securityAttention = if (securityUi.isEncrypted && state.peer?.isGroup == false) {
         directSecurity?.attention()
     } else null
-    val sendIsBlocked = (state.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
+    val sendIsBlocked = (securityUi.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
         (directSecurity == null || directSecurity.isRejected || !directSecurity.isPeerIdentified ||
             directSecurity.changedSafetyNumber != null || directSecurity.isMismatch || directSecurity.isKeyChangeMismatch)
     val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, sendIsBlocked) {
@@ -871,7 +1166,7 @@ internal fun ChatScreen(
             onPickSticker = {
                 isAttachMenuOpen = false
                 dismissKeyboard()
-                navigation.onOpenStickerPicker(state.activeStickerPackId, false)
+                navigation.onOpenStickerPicker(activeStickerPackId.value, false)
             },
             onPickPoll = {
                 isAttachMenuOpen = false
@@ -889,25 +1184,27 @@ internal fun ChatScreen(
     }
     val onDeleteChat = remember(onAction) { { onAction(ChatAction.RequestChatDeletion) } }
 
-    // Back closes the attachment menu before it leaves the chat.
-    NavigationBackHandler(
-        state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isAttachMenuOpen && state.isScreenVisible,
-        onBackCompleted = { isAttachMenuOpen = false },
-    )
-    // Back during a recording discards it (as the cancel button does) instead of leaving the chat
-    // with the microphone still on.
-    NavigationBackHandler(
-        state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isRecording && state.isScreenVisible,
-        onBackCompleted = { composerActions.onStopRecording(false) },
-    )
-    NavigationBackHandler(
-        state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = state.isScreenVisible && isSelectionMode && !isRecording && !isAttachMenuOpen &&
-            !isSelectedDeletionDialogVisible && !isPollSheetOpen,
-        onBackCompleted = { selectedMessageKeysState.value = emptySet() },
-    )
+    ScreenVisibilityStateContent(isScreenVisible = isScreenVisible) { visible ->
+        // Back closes the attachment menu before it leaves the chat.
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = isAttachMenuOpen && visible,
+            onBackCompleted = { isAttachMenuOpen = false },
+        )
+        // Back during a recording discards it (as the cancel button does) instead of leaving the chat
+        // with the microphone still on.
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = isRecording && visible,
+            onBackCompleted = { composerActions.onStopRecording(false) },
+        )
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = visible && isSelectionMode && !isRecording && !isAttachMenuOpen &&
+                !isSelectedDeletionDialogVisible && !isPollSheetOpen,
+            onBackCompleted = { selectedMessageKeysState.value = emptySet() },
+        )
+    }
 
     Box(modifier = modifier) {
         Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -918,13 +1215,14 @@ internal fun ChatScreen(
                     .consumeWindowInsets(innerPadding)
                     .imePadding(),
             ) {
-                OfflineBanner(isOffline = state.isOffline)
+                ConnectivityStateContent(isOffline = isOffline) { offline ->
+                    OfflineBanner(isOffline = offline)
+                }
                 // Where the chat is, when it is not in the chat list (ADR 0033): a new message does
                 // not bring an archived chat back, so the way out stays in sight.
-                ArchivedChatBanner(
-                    isArchived = state.isArchived,
-                    onUnarchive = { onAction(ChatAction.UnarchiveConversation) },
-                )
+                ArchivedChatBannerStateContent(isArchived = isArchived) {
+                    onAction(ChatAction.UnarchiveConversation)
+                }
                 // The list runs underneath the floating glass top bar and composer, which blur it; its
                 // padding follows their heights in the layout phase only.
                 val chatBackdrop = rememberMetoBackdropState()
@@ -946,10 +1244,10 @@ internal fun ChatScreen(
                 val newestKey = state.items.firstOrNull()?.key
                 var seenNewestKey by rememberSaveable { mutableStateOf<String?>(null) }
                 val unreadSummaryCache = remember { UnreadSummaryCache() }
-                val unreadSummary = if (state.isUnavailable || state.isLoading) {
+                val unreadSummary = if (availabilityUi.isUnavailable || availabilityUi.isLoading) {
                     UnreadSummary(messageCount = 0, dividerIndex = -1)
                 } else {
-                    unreadSummaryCache.of(state.items, isScrolledUp, seenNewestKey)
+                    unreadSummaryCache.of(itemIndex, isScrolledUp, seenNewestKey)
                 }
                 LaunchedEffect(newestKey, isScrolledUp) {
                     if (!isScrolledUp) seenNewestKey = newestKey
@@ -957,39 +1255,42 @@ internal fun ChatScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
-                            state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
-                            state.isLoading -> MessageListPlaceholder(
+                            availabilityUi.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
+                            availabilityUi.isLoading -> MessageListPlaceholder(
                                 topInset = topBarInset,
                                 bottomInset = composerInset,
                             )
                             else -> {
                                 TypingStateContent(isPeerTyping) { isTyping ->
-                                    CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
-                                        MessageList(
-                                            items = state.items,
-                                            isPeerTyping = isTyping,
-                                            canLoadOlder = state.canLoadOlder,
-                                            loadOlderStatus = state.loadOlderStatus,
-                                            listState = listState,
-                                            followState = followState,
-                                            onLoadOlder = onLoadOlder,
-                                            onRetryLoadOlder = onRetryLoadOlder,
-                                            callbacks = callbacks,
-                                            playback = playback,
-                                            downloads = downloads,
-                                            messageDeletionAnimations = state.messageDeletionAnimations,
-                                            onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
-                                            openingDocumentKey = state.openingDocumentKey,
-                                            peerName = peerName,
-                                            // The message whose overflow sheet is open stays tinted.
-                                            highlightedKey = highlightedKey ?: state.messageActions?.key,
-                                            selectedMessageKeys = selectedMessageKeys,
-                                            jumpedKey = highlightedKey,
-                                            unreadDividerIndex = unreadSummary.dividerIndex,
-                                            showUnreadDivider = isScrolledUp,
-                                            topInset = topBarInset,
-                                            bottomInset = composerInset,
-                                        )
+                                    ChatPagingStateContent(pagingState = pagingState) { paging ->
+                                        MessageActionsStateContent(messageActions = messageActions) { actions ->
+                                            CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                                                MessageList(
+                                                    items = state.items,
+                                                    isPeerTyping = isTyping,
+                                                    canLoadOlder = paging.canLoadOlder,
+                                                    loadOlderStatus = paging.loadOlderStatus,
+                                                    listState = listState,
+                                                    followState = followState,
+                                                    onLoadOlder = onLoadOlder,
+                                                    onRetryLoadOlder = onRetryLoadOlder,
+                                                    callbacks = callbacks,
+                                                    playback = playback,
+                                                    downloads = downloads,
+                                                    messageDeletionAnimations = messageDeletionAnimations,
+                                                    onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
+                                                    peerName = peerName,
+                                                    // The message whose overflow sheet is open stays tinted.
+                                                    highlightedKey = highlightedKey ?: actions?.key,
+                                                    selectedMessageKeys = selectedMessageKeys,
+                                                    jumpedKey = highlightedKey,
+                                                    unreadDividerIndex = unreadSummary.dividerIndex,
+                                                    showUnreadDivider = isScrolledUp,
+                                                    topInset = topBarInset,
+                                                    bottomInset = composerInset,
+                                                )
+                                            }
+                                        }
                                     }
                                     if (state.items.isEmpty() && !isTyping) {
                                         CenteredMessage(stringResource(Res.string.chat_empty))
@@ -1022,7 +1323,8 @@ internal fun ChatScreen(
                                 isPeerTyping = isPeerTyping,
                                 peerPresenceStatus = peerPresenceStatus,
                                 peerOnlineMemberCount = peerOnlineMemberCount,
-                            ) { isTyping, presenceStatus, onlineMemberCount ->
+                                isMuted = isMuted,
+                            ) { isTyping, presenceStatus, onlineMemberCount, muted ->
                                 val peer = remember(state.peer, onlineMemberCount) {
                                     state.peer?.copy(onlineMemberCount = onlineMemberCount)
                                 }
@@ -1031,7 +1333,7 @@ internal fun ChatScreen(
                                     isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
                                     peerPresenceStatus = presenceStatus,
                                     isPeerTyping = isTyping,
-                                    isMuted = state.isMuted,
+                                    isMuted = muted,
                                     onBack = navigation.onBack,
                                     onOpenPeer = state.peer?.let { peer ->
                                         val userId = peer.userId
@@ -1047,8 +1349,8 @@ internal fun ChatScreen(
                                     onUnmute = { onAction(ChatAction.UnmuteConversation) },
                                     onDeleteChat = onDeleteChat,
                                     modifier = topBarModifier,
-                                    isEncrypted = state.isEncrypted,
-                                    onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
+                                    isEncrypted = securityUi.isEncrypted,
+                                    onOpenSecurity = if (securityUi.isEncrypted && state.peer?.isGroup != true) {
                                         { onAction(ChatAction.OpenSecurityDialog) }
                                     } else null,
                                 )
@@ -1059,7 +1361,7 @@ internal fun ChatScreen(
                                 // One floating action over the list: the keyboard's own dismissal
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
-                                if (!state.isUnavailable && !state.isLoading) {
+                                if (!availabilityUi.isUnavailable && !availabilityUi.isLoading) {
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
                                         canHideKeyboard = softwareKeyboardCanDismiss,
@@ -1089,57 +1391,75 @@ internal fun ChatScreen(
                                         .padding(MetoSpacing.md),
                                 )
                             }
-                            if (state.isPeerBlocked && !state.isUnavailable) {
-                                BlockedPeerBar(
-                                    peerName = peerName,
-                                    onUnblock = { onAction(ChatAction.UnblockPeer) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onSizeChanged { size -> composerHeight = size.height },
-                                )
-                            } else if (!state.isUnavailable) {
-                                if (securityAttention != null) {
-                                    // Only a changed/rejected/misattributed key interrupts an
-                                    // encrypted chat. An untouched TOFU key never asks for codes.
-                                    Text(
-                                        text = stringResource(
-                                            when (securityAttention) {
-                                                ChatSecurityAttention.KeyChanged -> Res.string.chat_e2ee_changed_warning
-                                                ChatSecurityAttention.NumberRejected -> Res.string.chat_e2ee_mismatch_warning
-                                                ChatSecurityAttention.PeerMismatch -> Res.string.chat_e2ee_identity_warning
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.fillMaxWidth()
-                                            .clickable(
-                                                role = Role.Button,
-                                                onClickLabel = stringResource(Res.string.chat_menu_security),
-                                            ) { onAction(ChatAction.OpenSecurityDialog) }
-                                            .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
+                            PeerBlockedStateContent(isPeerBlocked = isPeerBlocked) { peerBlocked ->
+                                if (peerBlocked && !availabilityUi.isUnavailable) {
+                                    BlockedPeerBar(
+                                        peerName = peerName,
+                                        onUnblock = { onAction(ChatAction.UnblockPeer) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onSizeChanged { size -> composerHeight = size.height },
                                     )
+                                } else if (!availabilityUi.isUnavailable) {
+                                    if (securityAttention != null) {
+                                        // Only a changed/rejected/misattributed key interrupts an
+                                        // encrypted chat. An untouched TOFU key never asks for codes.
+                                        Text(
+                                            text = stringResource(
+                                                when (securityAttention) {
+                                                    ChatSecurityAttention.KeyChanged -> Res.string.chat_e2ee_changed_warning
+                                                    ChatSecurityAttention.NumberRejected -> Res.string.chat_e2ee_mismatch_warning
+                                                    ChatSecurityAttention.PeerMismatch -> Res.string.chat_e2ee_identity_warning
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = stringResource(Res.string.chat_menu_security),
+                                                ) { onAction(ChatAction.OpenSecurityDialog) }
+                                                .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
+                                        )
+                                    }
+                                    ConnectivityStateContent(isOffline = isOffline) { offline ->
+                                        ComposerLinkPreviewStateContent(
+                                            composerLinkPreview = composerLinkPreview,
+                                        ) { preview ->
+                                            MentionCandidatesStateContent(
+                                                mentionCandidates = mentionCandidates,
+                                            ) { candidates ->
+                                                StagedAttachmentsStateContent(stagedAttachments = stagedAttachments) { staged ->
+                                                    ComposerModeStateContent(composerMode = composerMode) { mode ->
+                                                        DeviceCapabilitiesStateContent(deviceCapabilities = deviceCapabilities) { capabilities ->
+                                                            ChatComposer(
+                                                                state = composerState,
+                                                                attachments = staged.attachments,
+                                                                videoPreviews = staged.videoPreviews,
+                                                                canRecordVoice = capabilities.canRecordVoice,
+                                                                hasUnsendableVideo = staged.hasUnsendableVideo,
+                                                                recording = recording,
+                                                                mode = mode,
+                                                                peerName = peerName,
+                                                                mentionCandidates = candidates,
+                                                                isAttachMenuOpen = isAttachMenuOpen,
+                                                                pickers = pickers,
+                                                                focusRequester = composerFocus,
+                                                                actions = composerActions,
+                                                                isOffline = offline,
+                                                                composerLinkPreview = preview,
+                                                                canPoll = true,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .onSizeChanged { size -> composerHeight = size.height },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                ChatComposer(
-                                    state = composerState,
-                                    attachments = state.attachments,
-                                    videoPreviews = state.videoPreviews,
-                                    canRecordVoice = state.canRecordVoice,
-                                    hasUnsendableVideo = state.hasUnsendableVideo,
-                                    recording = recording,
-                                    mode = state.composerMode,
-                                    peerName = peerName,
-                                    mentionCandidates = state.mentionCandidates,
-                                    isAttachMenuOpen = isAttachMenuOpen,
-                                    pickers = pickers,
-                                    focusRequester = composerFocus,
-                                    actions = composerActions,
-                                    isOffline = state.isOffline,
-                                    composerLinkPreview = state.composerLinkPreview,
-                                    canPoll = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onSizeChanged { size -> composerHeight = size.height },
-                                )
                             }
                         }
                     }
@@ -1147,47 +1467,54 @@ internal fun ChatScreen(
             }
         }
         // The editors cover the chat, as the map screens do, with their own back handling.
-        state.stickerEditor?.let { editor ->
-            StickerEditorScreen(
-                editor = editor,
-                toastState = stickerToastState,
-                onAutoCutout = { onAction(ChatAction.RemoveStickerBackground) },
-                onSave = { packId, name, pngBytes -> onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes)) },
-                onClose = { onAction(ChatAction.CancelStickerEditor) },
-                modifier = Modifier.fillMaxSize(),
-            )
+        StickerEditorStateContent(stickerEditor = stickerEditor) { editor ->
+            editor?.let {
+                StickerEditorScreen(
+                    editor = it,
+                    toastState = stickerToastState,
+                    onAutoCutout = { onAction(ChatAction.RemoveStickerBackground) },
+                    onSave = { packId, name, pngBytes ->
+                        onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes))
+                    },
+                    onClose = { onAction(ChatAction.CancelStickerEditor) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
-        state.mediaEditor?.let { editor ->
-            MediaEditorScreen(
-                editor = editor,
-                attachments = state.attachments,
-                videoPreviews = state.videoPreviews,
-                canEditVideos = state.canEditVideos,
-                canCompressVideos = state.canCompressVideos,
-                captionState = composerState,
-                isSendBlocked = sendIsBlocked,
-                toastState = mediaToastState,
-                onAction = onAction,
-                onAddMore = pickers.pickMedia,
-                onClose = { onAction(ChatAction.CloseMediaEditor) },
-                modifier = Modifier.fillMaxSize(),
-            )
+        MediaEditorStateContent(
+            mediaEditor = mediaEditor,
+            onEditorOpened = {
+                focusManager.clearFocus()
+                isAttachMenuOpen = false
+            },
+        ) { editor ->
+            if (editor != null) {
+                StagedAttachmentsStateContent(stagedAttachments = stagedAttachments) { staged ->
+                    DeviceCapabilitiesStateContent(deviceCapabilities = deviceCapabilities) { capabilities ->
+                        MediaEditorScreen(
+                            editor = editor,
+                            attachments = staged.attachments,
+                            videoPreviews = staged.videoPreviews,
+                            canEditVideos = capabilities.canEditVideos,
+                            canCompressVideos = capabilities.canCompressVideos,
+                            captionState = composerState,
+                            isSendBlocked = sendIsBlocked,
+                            toastState = mediaToastState,
+                            onAction = onAction,
+                            onAddMore = pickers.pickMedia,
+                            onClose = { onAction(ChatAction.CloseMediaEditor) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
         }
     }
     // The media editor takes over the screen: the keyboard and the attachment menu go.
-    LaunchedEffect(state.isScreenVisible) {
-        if (!state.isScreenVisible) dismissKeyboard()
-    }
-    val isMediaEditorOpen = state.mediaEditor != null
-    LaunchedEffect(isMediaEditorOpen) {
-        if (isMediaEditorOpen) {
-            focusManager.clearFocus()
-            isAttachMenuOpen = false
-        }
-    }
-
+    DismissKeyboardWhenScreenHidden(isScreenVisible = isScreenVisible, dismissKeyboard = dismissKeyboard)
     ChatStickerSheets(
-        state = state,
+        stickerLibrary = stickerLibrary,
+        stickerAssets = stickerAssets,
         openedSticker = openedSticker,
         onCloseOpenedSticker = { openedSticker = null },
         onAction = onAction,
@@ -1223,42 +1550,43 @@ internal fun ChatScreen(
     seenByReceipt?.let { receipt ->
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
     }
-    state.messageActions?.let { actions ->
-        CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
-            MessageActionsSheet(
-                actions = actions,
-                onAction = onAction,
-                onCopied = {
-                    // Android 13+ confirms copies itself; a second message would only repeat it.
-                    if (showsSystemCopyConfirmation) {
-                        haptics.success()
-                    } else {
-                        scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
-                    }
-                },
-                onOpenInViewer = { clientId ->
-                    // The viewer plays it itself; two players at once would talk over each other.
-                    playback.pause()
-                    navigation.onOpenMedia(clientId, 0)
-                },
-                isOffline = state.isOffline,
-            )
+    MessageActionsStateContent(messageActions = messageActions) { actions ->
+        actions?.let { current ->
+            ConnectivityStateContent(isOffline = isOffline) { offline ->
+                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                    MessageActionsSheet(
+                        actions = current,
+                        onAction = onAction,
+                        onCopied = {
+                            // Android 13+ confirms copies itself; a second message would only repeat it.
+                            if (showsSystemCopyConfirmation) {
+                                haptics.success()
+                            } else {
+                                scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+                            }
+                        },
+                        onOpenInViewer = { clientId ->
+                            // The viewer plays it itself; two players at once would talk over each other.
+                            playback.pause()
+                            navigation.onOpenMedia(clientId, 0)
+                        },
+                        isOffline = offline,
+                    )
+                }
+            }
         }
     }
-    state.messageDeletion?.let { deletion ->
-        MessageDeletionDialog(
-            deletion = deletion,
-            onDelete = { forEveryone -> onAction(ChatAction.ConfirmMessageDeletion(forEveryone)) },
-            onDismiss = { onAction(ChatAction.DismissMessageDeletion) },
-            isOffline = state.isOffline,
-        )
-    }
-    if (state.isMuteDialogVisible) {
-        MuteConversationDialog(
-            onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
-            onDismiss = { onAction(ChatAction.DismissMuteDialog) },
-        )
-    }
+    MessageDeletionDialogStateContent(
+        messageDeletion = messageDeletion,
+        isOffline = isOffline,
+        onDelete = { forEveryone -> onAction(ChatAction.ConfirmMessageDeletion(forEveryone)) },
+        onDismiss = { onAction(ChatAction.DismissMessageDeletion) },
+    )
+    MuteDialogStateContent(
+        isMuteDialogVisible = isMuteDialogVisible,
+        onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
+        onDismiss = { onAction(ChatAction.DismissMuteDialog) },
+    )
     // The native camera sheet lives outside Compose: resolve its copy before opening either
     // safety-number dialog, and carry the number shown when the scan started for key changes.
     val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
@@ -1278,7 +1606,7 @@ internal fun ChatScreen(
             )
         }
     }
-    state.security?.takeIf { security -> security.isDialogVisible && security.changedSafetyNumber == null }
+    securityUi.security?.takeIf { security -> security.isDialogVisible && security.changedSafetyNumber == null }
         ?.let { security ->
             SafetyNumberVerificationDialog(
                 safetyNumber = security.safetyNumber,
@@ -1295,7 +1623,7 @@ internal fun ChatScreen(
         }
     // A reinstall, restore or directory substitution: a different key stays pending until the
     // number on the peer's screen is entered/scanned, not merely accepted with a tap.
-    state.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
+    securityUi.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
         security.changedSafetyNumber?.let { changedSafetyNumber ->
             PeerKeyChangedDialog(
                 newSafetyNumber = changedSafetyNumber,
@@ -1308,14 +1636,12 @@ internal fun ChatScreen(
             )
         }
     }
-    if (state.isDeleteChatDialogVisible) {
-        ChatDeletionDialog(
-            peerName = peerName,
-            isDeleting = state.isDeletingChat,
-            onConfirm = { onAction(ChatAction.ConfirmChatDeletion) },
-            onDismiss = { onAction(ChatAction.DismissChatDeletion) },
-        )
-    }
+    ChatDeletionDialogStateContent(
+        dialogState = chatDeletionDialog,
+        peerName = peerName,
+        onConfirm = { onAction(ChatAction.ConfirmChatDeletion) },
+        onDismiss = { onAction(ChatAction.DismissChatDeletion) },
+    )
 }
 
 private fun MessageItemUi.copyableText(): String? = when (val messageBody = body) {

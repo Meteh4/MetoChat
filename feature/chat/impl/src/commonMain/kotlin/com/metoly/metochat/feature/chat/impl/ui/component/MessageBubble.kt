@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -205,7 +206,6 @@ internal fun MessageBubble(
     playback: AudioPlayback,
     downloads: MediaDownloads,
     listState: LazyListState,
-    isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
     onBubbleBounds: (IntRect) -> Unit = {},
     shouldTrackBubbleBounds: () -> Boolean = { false },
@@ -429,7 +429,6 @@ internal fun MessageBubble(
                             playback = playback,
                             downloads = downloads,
                             listState = listState,
-                            isOpeningDocument = isOpeningDocument,
                             // A failed message only opens its menu.
                             interactive = !isFailed && !isSelectionMode,
                             contentColor = content,
@@ -634,7 +633,6 @@ private fun BubbleBody(
     playback: AudioPlayback,
     downloads: MediaDownloads,
     listState: LazyListState,
-    isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
 ) {
@@ -793,24 +791,27 @@ private fun BubbleBody(
                 )
             }
 
-            is MessageBodyUi.Document -> Column(modifier = Modifier.padding(MediaInset)) {
-                DocumentRow(
-                    document = body,
-                    isBusy = isOpeningDocument || (isSending && message.uploadProgress == null),
-                    uploadProgress = message.uploadProgress,
-                    enabled = interactive,
-                    onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
-                    shape = mediaShape,
-                )
-                Caption(body.caption)
-                MessageMeta(
-                    message.time,
-                    message.status,
-                    message.isEdited,
-                    contentColor,
-                    Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-                    isStarred = message.isStarred,
-                )
+            is MessageBodyUi.Document -> {
+                val openingDocumentKey by callbacks.openingDocumentKey.collectAsStateWithLifecycle()
+                Column(modifier = Modifier.padding(MediaInset)) {
+                    DocumentRow(
+                        document = body,
+                        isBusy = message.key == openingDocumentKey || (isSending && message.uploadProgress == null),
+                        uploadProgress = message.uploadProgress,
+                        enabled = interactive,
+                        onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
+                        shape = mediaShape,
+                    )
+                    Caption(body.caption)
+                    MessageMeta(
+                        message.time,
+                        message.status,
+                        message.isEdited,
+                        contentColor,
+                        Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                        isStarred = message.isStarred,
+                    )
+                }
             }
 
             is MessageBodyUi.Sticker -> StickerBody(
@@ -818,7 +819,7 @@ private fun BubbleBody(
                 sticker = body.sticker,
                 contentColor = contentColor,
                 overlay = uploadOverlay,
-                stickerAsset = callbacks.stickerAssetForMessage(message.key),
+                stickerAssets = callbacks.stickerAssets,
                 isScreenVisible = callbacks.isScreenVisible(),
                 listState = listState,
                 onLoadStickerAsset = callbacks.onLoadStickerAsset,
@@ -830,8 +831,8 @@ private fun BubbleBody(
                 message = message,
                 poll = body.poll,
                 contentColor = contentColor,
+                votingPollIds = callbacks.votingPollIds,
                 interactive = interactive,
-                isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
                 onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
             )
             is MessageBodyUi.System -> Unit
