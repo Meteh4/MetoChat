@@ -106,12 +106,13 @@ private const val CONTENT_TYPE_NEW_MESSAGES = CONTENT_TYPE_GROUP_EVENT + 1
  * the map was 2N allocations for a lookup nobody made. A single `indexOfLast` has no allocations,
  * and with no [anchorKey] the list is not walked at all.
  *
- * `indexOfLast` deliberately matches the old `toMap()` rule: keys are unique in a LazyColumn, but
- * if malformed data ever repeats one, the last occurrence still wins.
+ * `buildChatItems` guarantees unique row keys for LazyColumn. Searching from the newest edge with
+ * `indexOfFirst` stops after the small number of messages that arrived above the anchor, rather than
+ * walking older history from the end of the list.
  */
 internal fun unreadAnchorIndex(items: List<ChatItemUi>, anchorKey: String?): Int {
     if (anchorKey == null) return -1
-    val anchor = items.indexOfLast { it.key == anchorKey }
+    val anchor = items.indexOfFirst { it.key == anchorKey }
     // An anchor that is still the newest row has no new messages above it, and an extra row at the
     // bottom of the list would put the newest message out of reach of the jump button.
     return if (anchor > 0) anchor else -1

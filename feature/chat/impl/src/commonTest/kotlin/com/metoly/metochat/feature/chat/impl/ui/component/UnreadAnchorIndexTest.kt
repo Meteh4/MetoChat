@@ -71,9 +71,11 @@ class UnreadAnchorIndexTest {
     }
 
     @Test
-    fun aRepeatedKeyKeepsTheLastOccurrenceLikeTheOldMap() {
-        val items = listOf<ChatItemUi>(message("c"), message("a"), message("b"), message("a"))
-        assertEquals(3, unreadAnchorIndex(items, "a"))
+    fun aNearNewestAnchorDoesNotReadOlderHistory() {
+        val items = CountingItems(rows("new-1", "new-2", "anchor", "old-1", "old-2", "old-3"))
+
+        assertEquals(2, unreadAnchorIndex(items, "anchor"))
+        assertEquals(3, items.reads)
     }
 
     @Test
