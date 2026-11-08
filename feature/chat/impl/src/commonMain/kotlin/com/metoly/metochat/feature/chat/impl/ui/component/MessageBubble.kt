@@ -445,53 +445,62 @@ internal fun MessageBubble(
                     MutableTransitionState(message.reactions.isNotEmpty())
                 }
                 reactionsVisibility.targetState = message.reactions.isNotEmpty()
-                AnimatedVisibility(
-                    visibleState = reactionsVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
-                        scaleIn(
-                            motion.fastSpatialSpec(),
-                            initialScale = REACTIONS_ENTER_SCALE,
-                            transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
-                        ) +
-                        fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
-                    // Overlaps the bubble edge a little, like a sticker.
-                    modifier = Modifier.offset(y = -ReactionOverlap),
-                ) {
-                    ReactionChips(
-                        reactions = message.reactions,
-                        enabled = message.messageId != null && !isSelectionMode,
-                        onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
-                        modifier = Modifier.padding(horizontal = MetoSpacing.sm),
-                    )
+                // Keep the animation subtree out of the common no-reactions row; retain it while
+                // either the enter target or the exit's current state is visible (F08).
+                if (reactionsVisibility.currentState || reactionsVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = reactionsVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
+                            scaleIn(
+                                motion.fastSpatialSpec(),
+                                initialScale = REACTIONS_ENTER_SCALE,
+                                transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
+                            ) +
+                            fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) +
+                            fadeOut(motion.fastEffectsSpec()),
+                        // Overlaps the bubble edge a little, like a sticker.
+                        modifier = Modifier.offset(y = -ReactionOverlap),
+                    ) {
+                        ReactionChips(
+                            reactions = message.reactions,
+                            enabled = message.messageId != null && !isSelectionMode,
+                            onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
+                            modifier = Modifier.padding(horizontal = MetoSpacing.sm),
+                        )
+                    }
                 }
                 // Under the last message of a run a group has read: who has seen it (ADR 0046).
                 val seenBy = message.groupReceipt?.takeIf { message.isLastInGroup && !isSelectionMode && it.seen.isNotEmpty() }
                 val seenByVisibility = remember(message.key) { MutableTransitionState(seenBy != null) }
                 seenByVisibility.targetState = seenBy != null
-                AnimatedVisibility(
-                    visibleState = seenByVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    seenBy?.let { receipt ->
-                        // Aligned to the end by the bubble column, like the failure note.
-                        SeenByLine(receipt = receipt, onClick = onSeenBy)
+                if (seenByVisibility.currentState || seenByVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = seenByVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        seenBy?.let { receipt ->
+                            // Aligned to the end by the bubble column, like the failure note.
+                            SeenByLine(receipt = receipt, onClick = onSeenBy)
+                        }
                     }
                 }
                 val failedVisibility = remember(message.key) { MutableTransitionState(isFailed) }
                 failedVisibility.targetState = isFailed
-                AnimatedVisibility(
-                    visibleState = failedVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.chat_message_failed),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.error,
-                        modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
-                    )
+                if (failedVisibility.currentState || failedVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = failedVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.chat_message_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.error,
+                            modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
+                        )
+                    }
                 }
                 MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
                     item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
