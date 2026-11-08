@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 72 | 16 | 56 |
+| P00 | 72 | 17 | 55 |
 | P01 | 55 | 0 | 55 |
 | P02 | 54 | 0 | 54 |
 | P03 | 79 | 0 | 79 |
@@ -86,9 +86,9 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **690** | **16** | **674** |
+| **Total** | **690** | **17** | **673** |
 
-Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work and P00 implementation artifacts; no owner manual device/backend validation is claimed.
+Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
 Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — P00 implementation batch 1`.
@@ -205,7 +205,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 ### P00-A — Record the delivery model and architecture
 
-- [ ] **P00-001 [OWNER][DECISION]** Record approval of this roadmap's no-CI/CD, owner-only manual-validation model in the evidence register. **Acceptance:** the decision names this file/version and does not claim any device test has passed.
+- [x] **P00-001 [OWNER][DECISION]** Record approval of this roadmap's no-CI/CD, owner-only manual-validation model in the evidence register. **Acceptance:** the decision names this file/version and does not claim any device test has passed.
 - [x] **P00-002 [IMPL]** Replace the green-CI merge prerequisite in `PROJECT_RULES.md` §16.1 with the owner's manual acceptance prerequisite. **Acceptance:** no rule requires a nonexistent CI pipeline for this roadmap.
 - [x] **P00-003 [IMPL]** Replace the GitHub Actions pipeline prescription in `PROJECT_RULES.md` §16.3 with a manual-only validation policy. **Acceptance:** the section explicitly excludes new CI/CD and agent-run tests.
 - [x] **P00-004 [IMPL]** Remove CI-based automatic version increment from `PROJECT_RULES.md` §16.4 and assign version selection to the owner. **Acceptance:** release versioning has a documented manual owner.
@@ -1125,6 +1125,7 @@ Use synthetic identifiers. Add one row per executed procedure; do not overwrite 
 | Date | Task/procedure ID | Commit/build | Platform/OS/device alias | Environment | Expected result | Actual result | Pass/Fail/Blocked | Evidence reference | Owner notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | — | — | — | — | — | — | — | Not run | — | — |
+| 2026-11-08 | P00-001 | Roadmap v2.1 / process commit `9e268f6` | Delivery process; no device test | Local/Git repository | Owner approves no-CI/CD and owner-only manual validation for `MetoChat_E2EE_Remediation_Roadmap.md` v2.1 | Owner explicitly requested no CI/CD, manual device testing, per-task push, and command handoff; rules were persisted | Decision recorded; no device test claimed | Conversation 2026-11-08; `PROJECT_RULES.md` §§14/16; `docs/qa/e2ee-owner-handoff.md` | Implementation publication is not manual acceptance |
 
 ## 6. Change and blocker log
 
