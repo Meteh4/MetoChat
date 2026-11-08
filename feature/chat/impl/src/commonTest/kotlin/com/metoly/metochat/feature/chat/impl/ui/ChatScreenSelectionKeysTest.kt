@@ -159,4 +159,92 @@ class ChatScreenSelectionKeysTest {
         assertEquals(40, first.size)
     }
 
+    /** Counts element reads, so a test can prove the identity fast path walks nothing. */
+    private class CountingItems(private val delegate: List<ChatItemUi>) : AbstractList<ChatItemUi>() {
+        var reads = 0
+            private set
+        override val size: Int get() = delegate.size
+        override fun get(index: Int): ChatItemUi {
+            reads++
+            return delegate[index]
+        }
+    }
+
+    @Test
+    fun theSameTimelineInstanceIsAnO1CacheHit() {
+        val counting = CountingItems(timeline("c", "b", "a"))
+        val cache = SelectableKeys()
+        val first = cache.of(counting, hasSelection = true)
+        val afterBuild = counting.reads
+
+        assertTrue(afterBuild > 0)
+        repeat(8) { assertSame(first, cache.of(counting, hasSelection = true)) }
+        assertEquals(afterBuild, counting.reads, "an identical frame must not read a single row")
+    }
+
+    @Test
+    fun aFieldChangeFrameComparesOnlyTheNewTimeline() {
+        val cache = SelectableKeys()
+        val original = CountingItems(timeline("c", "b", "a"))
+        val first = cache.of(original, hasSelection = true)
+        val fieldChanged = CountingItems(rebuilt(original))
+        val before = fieldChanged.reads
+
+        assertEquals(0, before)
+        assertSame(first, cache.of(fieldChanged, hasSelection = true))
+        assertTrue(fieldChanged.reads > before, "the cheap key comparison walked the new rows")
+        assertEquals(setOf("a", "b", "c"), first.toSet())
+    }
+
+    @Test
+    fun directCallsWithoutAnOuterRememberKeepOneInstance() {
+        val cache = SelectableKeys()
+        val items = timeline("c", "b", "a")
+        val first = cache.of(items, hasSelection = true)
+
+        // The screen recomposes for typing, presence, toasts and insets; none of those changes the
+        // selectable keys, so the set handed to MessageList and LaunchedEffect stays the same one.
+        repeat(12) { frame ->
+            val frameItems = if (frame % 3 == 0) items else rebuilt(items)
+            assertSame(first, cache.of(frameItems, hasSelection = true))
+        }
+        assertSame(persistentSetOf<String>(), cache.of(items, hasSelection = false))
+        // Re-entering selection must not reuse the empty singleton.
+        assertNotSame(first, cache.of(items, hasSelection = true))
+    }
+
+    @Test
+    fun theIdentityPathDoesNotHideAChangedKey() {
+        val cache = SelectableKeys()
+        val first = cache.of(timeline("c", "b", "a"), hasSelection = true)
+
+        val more = cache.of(timeline("d", "c", "b", "a"), hasSelection = true)
+        assertNotSame(first, more)
+        assertEquals(setOf("a", "b", "c", "d"), more.toSet())
+        assertSame(more, cache.of(rebuilt(timeline("d", "c", "b", "a")), hasSelection = true))
+    }
+
+    @Test
+    fun randomizedDirectCallsMatchTheEagerBuilder() {
+        val cache = SelectableKeys()
+        var items: List<ChatItemUi> = (1..12).map { message("m-$it") }
+        var selecting = false
+
+        repeat(2_000) { index ->
+            when (index % 8) {
+                0 -> selecting = !selecting
+                1 -> items = listOf(message("n$index")) + items
+                2 -> items = items.map { row ->
+                    (row as? MessageItemUi)?.copy(time = "12:$index") ?: row
+                }
+                3 -> if (items.size > 1) items = items.dropLast(1)
+                4 -> items = items + separator("day-$index")
+                5 -> items = items.reversed()
+                6 -> items = items.map { row -> row }   // a new, deeply equal list
+            }
+            val expected = selectableMessageKeys(items, hasSelection = selecting)
+            assertEquals(expected, cache.of(items, hasSelection = selecting), "frame $index")
+        }
+    }
+
 }

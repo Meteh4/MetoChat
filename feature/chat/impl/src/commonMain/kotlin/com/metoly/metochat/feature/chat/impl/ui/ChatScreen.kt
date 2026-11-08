@@ -320,17 +320,28 @@ internal fun selectableMessageKeys(items: List<ChatItemUi>, hasSelection: Boolea
 internal class SelectableKeys {
     private var keys: ImmutableSet<String> = persistentSetOf<String>()
     private var selecting = false
+    private var items: List<ChatItemUi>? = null
 
     /** The shared empty singleton outside selection mode, otherwise a content-stable set. */
     fun of(items: List<ChatItemUi>, hasSelection: Boolean): ImmutableSet<String> {
         if (!hasSelection) {
             selecting = false
+            this.items = items
             keys = persistentSetOf<String>()
             return keys
         }
-        if (selecting && itemsHaveSameSelectableKeys(items, keys)) return keys
+        // The caller invokes this on every screen recomposition (no `remember(state.items, ...)`
+        // in front of it): that outer key paid an O(N) deep data-class equality pass just to decide
+        // whether to call a cache that already compares the keys far more cheaply. Identical frames
+        // are now O(1), so dropping that second guard is strictly cheaper.
+        if (selecting && items === this.items) return keys
+        if (selecting && itemsHaveSameSelectableKeys(items, keys)) {
+            this.items = items
+            return keys
+        }
         val next = selectableMessageKeys(items, hasSelection = true)
         keys = next
+        this.items = items
         selecting = true
         return next
     }
@@ -580,10 +591,10 @@ internal fun ChatScreen(
         }
     }
     val selection = selectedMessageKeysState.value
+    // SelectableKeys already returns one stable instance while the message keys are unchanged;
+    // a `remember(state.items, ...)` in front of it only added a redundant deep equality pass.
     val selectableKeys = remember { SelectableKeys() }
-    val availableMessageKeys = remember(state.items, selection.isEmpty()) {
-        selectableKeys.of(state.items, hasSelection = selection.isNotEmpty())
-    }
+    val availableMessageKeys = selectableKeys.of(state.items, hasSelection = selection.isNotEmpty())
     LaunchedEffect(availableMessageKeys) {
         selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
     }
