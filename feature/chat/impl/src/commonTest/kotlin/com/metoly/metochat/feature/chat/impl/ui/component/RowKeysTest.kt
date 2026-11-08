@@ -84,6 +84,51 @@ class RowKeysTest {
     }
 
     @Test
+    fun unchangedOwnerAndRevisionReuseKeysForContentOnlyFrames() {
+        val cache = RowKeys()
+        val original: List<ChatItemUi> = listOf(message("b"), separator("day"), message("a"))
+        val first = cache.of(original, isPeerTyping = false, owner = "chat-a", revision = 7L)
+        val rebuilt = original.map { item ->
+            (item as? MessageItemUi)?.copy(time = "12:30") ?: item
+        }
+
+        assertSame(first, cache.of(rebuilt, isPeerTyping = false, owner = "chat-a", revision = 7L))
+    }
+
+    @Test
+    fun ownerChangeCannotReuseARevisionForDifferentRows() {
+        val cache = RowKeys()
+        cache.of(listOf(message("a"), message("b")), isPeerTyping = false, owner = "chat-a", revision = 3L)
+
+        val next = cache.of(listOf(message("b"), message("a")), isPeerTyping = false, owner = "chat-b", revision = 3L)
+
+        assertEquals(listOf("b", "a"), next)
+    }
+
+    @Test
+    fun changedRevisionStillRebuildsWhenTheKeySequenceChanges() {
+        val cache = RowKeys()
+        val first = cache.of(listOf(message("a"), message("b")), isPeerTyping = false, owner = "chat-a", revision = 3L)
+
+        val next = cache.of(listOf(message("c"), message("a")), isPeerTyping = false, owner = "chat-a", revision = 4L)
+
+        assertNotSame(first, next)
+        assertEquals(listOf("c", "a"), next)
+    }
+
+    @Test
+    fun typingChangeInvalidatesKeysEvenWhenTheTimelineRevisionIsStable() {
+        val cache = RowKeys()
+        val items: List<ChatItemUi> = listOf(message("a"))
+        val idle = cache.of(items, isPeerTyping = false, owner = "chat-a", revision = 3L)
+
+        val typing = cache.of(items, isPeerTyping = true, owner = "chat-a", revision = 3L)
+
+        assertNotSame(idle, typing)
+        assertEquals(listOf(typingKey, "a"), typing)
+    }
+
+    @Test
     fun aChangedKeyForcesAFreshList() {
         val cache = RowKeys()
         val first = cache.of(listOf(message("c"), message("b"), message("a")), isPeerTyping = false)

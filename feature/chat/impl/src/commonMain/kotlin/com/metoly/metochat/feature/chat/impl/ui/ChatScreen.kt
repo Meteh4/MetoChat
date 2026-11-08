@@ -1297,6 +1297,8 @@ internal fun ChatScreen(
                                             CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
                                                 MessageList(
                                                     items = state.items,
+                                                    itemIndexOwner = state.itemIndexOwner,
+                                                    itemIndexRevision = state.itemIndexRevision,
                                                     isPeerTyping = isTyping,
                                                     canLoadOlder = paging.canLoadOlder,
                                                     loadOlderStatus = paging.loadOlderStatus,

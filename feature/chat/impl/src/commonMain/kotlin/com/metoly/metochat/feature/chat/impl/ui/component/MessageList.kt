@@ -171,26 +171,48 @@ internal fun itemsHaveSameBurstFacts(items: List<ChatItemUi>, rows: List<BurstRo
  * The ordered row keys the arrival bookkeeping reads, kept as one instance while the keys stay the
  * same (F11). A reaction, read receipt, edit or upload tick rebuilds every [ChatItemUi], so
  * `remember(items, isPeerTyping)` paid an O(N) deep data-class equality pass and then allocated a
- * fresh N-entry `ArrayList` on each of those frames. Comparing only the keys is cheaper, allocates
- * nothing, and lets `MessageArrivals.publish` take its identity fast path instead of comparing all
- * N strings again. The typing row is part of the frame, so appearing/disappearing still rebuilds.
+ * fresh N-entry `ArrayList` on each of those frames. The mapper's owner/revision token proves in
+ * O(1) that content-only frames keep the same key sequence; unversioned callers retain the
+ * allocation-free structural fallback. This lets `MessageArrivals.publish` take its identity fast
+ * path instead of comparing all N strings again. The typing row is part of the frame, so
+ * appearing/disappearing still rebuilds.
  */
 internal class RowKeys {
     private var items: List<ChatItemUi>? = null
+    private var owner: String? = null
+    private var revision: Long? = null
     private var typing = false
     private var keys: List<String> = emptyList()
 
     /** The same list instance while neither the key sequence nor the typing row changed. */
-    fun of(items: List<ChatItemUi>, isPeerTyping: Boolean): List<String> {
-        if (items === this.items && isPeerTyping == typing) return keys
+    fun of(
+        items: List<ChatItemUi>,
+        isPeerTyping: Boolean,
+        owner: String = "",
+        revision: Long? = null,
+    ): List<String> {
+        if (items === this.items && isPeerTyping == typing) {
+            this.items = items
+            this.owner = owner
+            this.revision = revision
+            return keys
+        }
+        if (isPeerTyping == typing && revision != null && owner == this.owner && revision == this.revision) {
+            this.items = items
+            return keys
+        }
         if (isPeerTyping == typing && itemsHaveSameRowKeys(items, keys, isPeerTyping)) {
             this.items = items
+            this.owner = owner
+            this.revision = revision
             return keys
         }
         val next = ArrayList<String>(items.size + 1)
         if (isPeerTyping) next.add(KEY_TYPING)
         items.forEach { next.add(it.key) }
         this.items = items
+        this.owner = owner
+        this.revision = revision
         typing = isPeerTyping
         keys = next
         return next
@@ -364,6 +386,9 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
+ * @param itemIndexOwner the conversation identity for the mapper's row-key revision.
+ * @param itemIndexRevision the stable row-key revision, allowing content-only updates to reuse
+ *   lazy keys without an O(N) comparison.
  * @param jumpedKey the row the chat just scrolled to: its tint pulses instead of resting (P8).
  * @param unreadDividerIndex the row boundary derived from the screen's shared unread summary;
  *   [showUnreadDivider] marks rows above it when the reader is further up.
@@ -373,6 +398,8 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
 @Composable
 internal fun MessageList(
     items: ImmutableList<ChatItemUi>,
+    itemIndexOwner: String = "",
+    itemIndexRevision: Long? = null,
     isPeerTyping: Boolean,
     canLoadOlder: Boolean,
     loadOlderStatus: LoadMoreStatus,
@@ -419,7 +446,12 @@ internal fun MessageList(
     // One instance survives every frame whose keys are unchanged, so publish's identity guard skips
     // the O(N) arrival scan (see MessageArrivals) without a deep equality pass over the rows.
     val rowKeys = remember { RowKeys() }
-    val rows = rowKeys.of(items, isPeerTyping)
+    val rows = rowKeys.of(
+        items = items,
+        isPeerTyping = isPeerTyping,
+        owner = itemIndexOwner,
+        revision = itemIndexRevision,
+    )
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
