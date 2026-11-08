@@ -60,7 +60,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_menu_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
-import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_exit
@@ -195,22 +194,30 @@ internal fun ChatTopBar(
     }
 }
 
-/** The floating glass action bar shown while one or more messages are selected. */
+/**
+ * The floating glass action bar shown while one or more messages are selected.
+ *
+ * A single selection is not a batch: the message's own menu already holds copy, star, edit and
+ * delete, so the bar only says what is selected and offers a way back into that menu. Two or more
+ * messages are a batch, and a batch has two actions — star and delete; copy belongs to the one
+ * message the menu is about, so the bar does not repeat it. Keeping the bar to two actions is also
+ * what leaves the count its room: the pill is drawn at its natural width, squeezed only by what
+ * sits beside it.
+ */
 @Composable
 internal fun MessageSelectionTopBar(
     selectedCount: Int,
-    canCopy: Boolean,
     canDelete: Boolean,
     canStar: Boolean,
     areAllStarred: Boolean,
     canOpenActions: Boolean,
     onExit: () -> Unit,
-    onCopy: () -> Unit,
     onDelete: () -> Unit,
     onToggleStar: () -> Unit,
     onOpenActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isBatch = selectedCount > 1
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -224,14 +231,14 @@ internal fun MessageSelectionTopBar(
                 contentDescription = stringResource(Res.string.chat_selection_exit),
             )
         }
-        Text(
-            text = stringResource(Res.string.chat_selection_count, selectedCount),
+        // Takes the room between the buttons; the pill itself is only as wide as its content.
+        Box(
             modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.xxs),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (canStar) {
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            SelectionCountPill(selectedCount = selectedCount)
+        }
+        if (isBatch && canStar) {
             MetoGlassIconButton(onClick = onToggleStar, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.Star),
@@ -242,15 +249,7 @@ internal fun MessageSelectionTopBar(
                 )
             }
         }
-        if (canCopy) {
-            MetoGlassIconButton(onClick = onCopy, tint = MetoGlassDefaults.chromeTint) {
-                Icon(
-                    painter = painterResource(MetoIcons.ContentCopy),
-                    contentDescription = stringResource(Res.string.chat_selection_copy),
-                )
-            }
-        }
-        if (canDelete) {
+        if (isBatch && canDelete) {
             MetoGlassIconButton(onClick = onDelete, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.Delete),
@@ -266,6 +265,27 @@ internal fun MessageSelectionTopBar(
                     contentDescription = stringResource(Res.string.chat_selection_more),
                 )
             }
+        }
+    }
+}
+
+/** "3 selected" in the same tinted glass as the rest of the chat's chrome, never a bare text. */
+@Composable
+private fun SelectionCountPill(selectedCount: Int) {
+    MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = MetoSpacing.touchTarget)
+                .padding(horizontal = MetoSpacing.lg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(Res.string.chat_selection_count, selectedCount),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

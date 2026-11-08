@@ -147,12 +147,18 @@ Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
 - **The dismissal ends nothing.** The long press also starts the selection, and dismissing the
   menu must leave that selection intact, otherwise the menu would end the multi-select the user
   is in the middle of: tap outside and the message is still selected, tap others and they add up
-  for a multi-message action (star, copy, delete from `MessageSelectionTopBar`). Opening the menu
+  for a multi-message action (star, delete from `MessageSelectionTopBar`). Opening the menu
   therefore dispatches `ChatAction.OpenMessageActions` on its own channel
   (`MessageCallbacks.onOpenMessageActions`), apart from the rows' channel (`onChatAction`), which
-  is the one that ends the selection because a row chosen there was chosen for one message. The
-  selection bar's "more actions" button opens the same menu for the single selected message.
+  is the one that ends the selection because a row chosen there was chosen for one message.
   `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
+- **The bar is for a batch.** A single selection is not one: the message's own menu already holds
+  copy, star, edit and delete, so `MessageSelectionTopBar` shows only the close button, the count
+  and the "more actions" button that reopens that menu. Two or more messages get exactly two
+  actions, star and delete; copy stays in the menu, because copy is about one message. The count
+  is a tinted glass pill of its own (`SelectionCountPill`, as wide as its text and never wider),
+  the same material as the rest of the chat's chrome — with two icons beside it the pill has the
+  room to be a pill at all.
 - *Why not the picker in the card:* the searchable `ReactionEmojiPicker` keeps its field, and a
   field in a popup window fights the keyboard (the window is not resized by the IME). `+` therefore
   hands the message to `ReactionPickerSheet` — the same glass bottom sheet, now carrying only the
