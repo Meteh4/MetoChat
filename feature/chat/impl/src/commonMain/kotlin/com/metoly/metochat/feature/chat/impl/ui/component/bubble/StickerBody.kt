@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,9 +58,8 @@ internal fun StickerBody(
     onOpen: () -> Unit,
 ) {
     val uploaded = sticker as? StickerUi.Uploaded
-    // Scroll state changes only at gesture start/end; the sticker scope can pause work without
-    // invalidating the message row or the list on every scroll pixel.
-    val isScrolling = listState.isScrollInProgress
+    // Read scroll state inside the image leaf so pausing stickers does not recompose message metadata.
+    val isScrolling: () -> Boolean = remember(listState) { { listState.isScrollInProgress } }
     LaunchedEffect(message.key, uploaded?.image?.source, isScreenVisible) {
         if (!isScreenVisible || uploaded == null) return@LaunchedEffect
         // Do not start sticker file reads while the list is moving; this effect is canceled if
@@ -109,7 +109,7 @@ private fun Modifier.openOnTap(enabled: Boolean, onOpen: () -> Unit): Modifier =
 private fun StickerImage(
     source: MediaSource,
     asset: StickerAssetUi?,
-    isScrolling: Boolean,
+    isScrolling: () -> Boolean,
     contentDescription: String,
 ) {
     val mediaBytes = asset?.mediaBytes
