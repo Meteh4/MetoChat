@@ -9,7 +9,10 @@ import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -154,13 +157,55 @@ class StarredMessagesViewModelTest {
 
         viewModel.onAction(StarredMessagesAction.FilterSelected(StarredFilter.Files))
         assertEquals(listOf("m-2"), viewModel.state.value.items.map { it.messageId })
+        assertEquals(3, viewModel.state.value.totalCount)
 
         viewModel.onAction(StarredMessagesAction.FilterSelected(StarredFilter.Audio))
         assertEquals(listOf("m-3"), viewModel.state.value.items.map { it.messageId })
+        assertEquals(3, viewModel.state.value.totalCount)
 
         viewModel.onAction(StarredMessagesAction.ClearFilters)
         viewModel.onAction(StarredMessagesAction.QueryChanged("harbour"))
         assertEquals(listOf("m-1"), viewModel.state.value.items.map { it.messageId })
+        assertEquals(3, viewModel.state.value.totalCount)
+    }
+
+    @Test
+    fun starredGroupMessagesReuseConversationDetailsWithoutChangingNames() = runTest(dispatcher) {
+        val groupId = ConversationId("group-1")
+        val member = UserProfile(id = UserId("member-1"), username = "member", displayName = "Group Member")
+        conversations.conversations.value = AppResult.Success(
+            PagedList(
+                items = listOf(
+                    ConversationPreview(
+                        id = groupId,
+                        peer = null,
+                        lastActivityAt = now,
+                        kind = ConversationKind.Group,
+                        title = "Project Team",
+                        participants = listOf(ConversationParticipant(member, ConversationRole.Member)),
+                    ),
+                ),
+                isLoaded = true,
+            ),
+        )
+        messages.starredMessages = listOf("m-1", "m-2").mapIndexed { index, id ->
+            Message(
+                id = MessageId(id),
+                clientId = ClientMessageId("c-$id"),
+                conversationId = groupId,
+                senderId = member.id,
+                content = MessageContent.Text("Note $index"),
+                sentAt = now,
+                isStarred = true,
+            )
+        }
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(listOf("m-1", "m-2"), viewModel.state.value.items.map { it.messageId })
+        assertTrue(viewModel.state.value.items.all { it.conversationTitle == "Project Team" })
+        assertTrue(viewModel.state.value.items.all { it.senderName == "Group Member" })
     }
 
     @Test
