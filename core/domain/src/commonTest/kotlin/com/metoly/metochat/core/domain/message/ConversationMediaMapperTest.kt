@@ -120,6 +120,24 @@ class ConversationMediaMapperTest {
     }
 
     @Test
+    fun emptyAlbumsAddNoItemsAndSingleFilesKeepAOneFileCount() {
+        val timeline = MessageTimeline(
+            viewerId = me,
+            messages = listOf(
+                message("empty-album", MessageContent.MultiImage(emptyList())),
+                message("single", MessageContent.Image(photo("single"))),
+            ),
+            isLoaded = true,
+        )
+
+        val items = timeline.toConversationMedia().items
+
+        assertEquals(listOf("single" to 0), items.map { it.clientId.value to it.position })
+        assertEquals(1, items.single().fileCount)
+        assertEquals(MediaFile.Photo(photo("single")), items.single().file)
+    }
+
+    @Test
     fun deletedAndNonMediaMessagesAreLeftOut() {
         val timeline = MessageTimeline(
             viewerId = me,

@@ -40,29 +40,57 @@ private fun MutableList<ConversationMediaItem>.addMediaOf(
     sentAt: Instant,
     message: Message?,
 ) {
-    val files: List<MediaFile> = when (content) {
-        is MessageContent.Image -> listOf(MediaFile.Photo(content.image))
-        is MessageContent.MultiImage -> content.images.map { MediaFile.Photo(it) }
-        is MessageContent.Video -> listOf(MediaFile.Video(content.video))
-        is MessageContent.Audio -> listOf(MediaFile.Voice(content.audio))
-        is MessageContent.AudioFile -> listOf(MediaFile.Audio(content.audio))
+    when (content) {
+        is MessageContent.Image -> addMediaItem(
+            clientId, senderId, sentAt, message, position = 0, fileCount = 1, file = MediaFile.Photo(content.image),
+        )
+        is MessageContent.MultiImage -> {
+            val images = content.images
+            val fileCount = images.size
+            for (position in images.indices.reversed()) {
+                addMediaItem(
+                    clientId, senderId, sentAt, message,
+                    position = position,
+                    fileCount = fileCount,
+                    file = MediaFile.Photo(images[position]),
+                )
+            }
+        }
+        is MessageContent.Video -> addMediaItem(
+            clientId, senderId, sentAt, message, position = 0, fileCount = 1, file = MediaFile.Video(content.video),
+        )
+        is MessageContent.Audio -> addMediaItem(
+            clientId, senderId, sentAt, message, position = 0, fileCount = 1, file = MediaFile.Voice(content.audio),
+        )
+        is MessageContent.AudioFile -> addMediaItem(
+            clientId, senderId, sentAt, message, position = 0, fileCount = 1, file = MediaFile.Audio(content.audio),
+        )
         is MessageContent.Text, is MessageContent.Document, is MessageContent.Location, is MessageContent.Sticker,
         is MessageContent.Poll, is MessageContent.System, MessageContent.Unsupported, MessageContent.Deleted,
         // Sealed content carries no media file this device can show (ADR 0048).
         is MessageContent.Encrypted,
-        -> return
+        -> Unit
     }
-    for (position in files.indices.reversed()) {
-        add(
-            ConversationMediaItem(
-                clientId = clientId,
-                position = position,
-                fileCount = files.size,
-                file = files[position],
-                senderId = senderId,
-                sentAt = sentAt,
-                message = message,
-            ),
-        )
-    }
+}
+
+private fun MutableList<ConversationMediaItem>.addMediaItem(
+    clientId: ClientMessageId,
+    senderId: UserId,
+    sentAt: Instant,
+    message: Message?,
+    position: Int,
+    fileCount: Int,
+    file: MediaFile,
+) {
+    add(
+        ConversationMediaItem(
+            clientId = clientId,
+            position = position,
+            fileCount = fileCount,
+            file = file,
+            senderId = senderId,
+            sentAt = sentAt,
+            message = message,
+        ),
+    )
 }
