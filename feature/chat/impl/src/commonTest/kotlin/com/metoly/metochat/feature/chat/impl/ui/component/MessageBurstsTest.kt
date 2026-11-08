@@ -10,6 +10,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -532,4 +533,78 @@ class MessageBurstsTest {
         }
         return (abs(sum) / 2.0).toFloat()
     }
+
+    @Test
+    fun anUntrackedBubbleAlwaysNeedsItsFirstRectangle() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        assertTrue(bursts.needsBoundsRefresh("never-seen", bubble))
+        bursts.track("never-seen", bubble)
+        assertFalse(bursts.needsBoundsRefresh("never-seen", bubble))
+        assertEquals(bubble, bursts.boundsOf("never-seen"))
+    }
+
+    @Test
+    fun aMovedBubbleRefreshesItsRectangleAndBurstsThere() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        val moved = IntRect(10, 20, 250, 100)
+        bursts.track("a", bubble)
+        assertTrue(bursts.needsBoundsRefresh("a", moved))
+        bursts.track("a", moved)
+        assertFalse(bursts.needsBoundsRefresh("a", moved))
+        assertEquals(moved, bursts.boundsOf("a"))
+
+        bursts.update(listOf(BurstRow("a", poppable = true, isMine = true)))
+        val request = MessageDeletionAnimationUi(id = 3L, key = "a", isCommitted = true)
+        bursts.update(emptyList(), listOf(request))
+        assertEquals(moved, bursts.active.single().bounds)
+    }
+
+    @Test
+    fun repeatedIdenticalPlacementsStillRefreshTheGeometryLru() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("anchor", bubble)
+        // 128 newer keys must not evict a bubble that is still being placed on every frame.
+        for (index in 0 until 128) {
+            bursts.touch("anchor")
+            bursts.track("k$index", bubble)
+        }
+        assertEquals(bubble, bursts.boundsOf("anchor"))
+    }
+
+    @Test
+    fun unchangedPlacementsStillBurstAfterTheRowFactsChange() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        val sending = BurstRow("a", poppable = true, isMine = true, sending = true)
+        val sent = BurstRow("a", poppable = true, isMine = true)
+        bursts.track("a", bubble, sending)
+        bursts.update(listOf(sending))
+        assertFalse(bursts.needsBoundsRefresh("a", bubble))
+        bursts.touch("a")
+        bursts.touch("a")
+        assertEquals(bubble, bursts.boundsOf("a"))
+
+        // A status change is a real facts change: update() refreshes the row, and an explicit
+        // delete still bursts at the last known rectangle.
+        bursts.update(listOf(sent))
+        val request = MessageDeletionAnimationUi(id = 7L, key = "a", isCommitted = true)
+        assertEquals(listOf(request.id), bursts.update(emptyList(), listOf(request)))
+        assertEquals(bubble, bursts.active.single().bounds)
+        assertTrue(bursts.active.single().isMine)
+    }
+
+    @Test
+    fun twoRowsAreTheSameOnlyWhenAllFiveFactsAgree() {
+        val row = BurstRow("k", poppable = true, isMine = true)
+        assertTrue(sameBurstRow(row, row))
+        assertTrue(sameBurstRow(row, BurstRow("k", poppable = true, isMine = true)))
+        assertTrue(sameBurstRow(null, null))
+        assertFalse(sameBurstRow(row, BurstRow("k", poppable = true, isMine = false)))
+        assertFalse(sameBurstRow(row, BurstRow("k", poppable = false, isMine = true)))
+        assertFalse(sameBurstRow(row, BurstRow("k", poppable = true, isMine = true, sending = true)))
+        assertFalse(sameBurstRow(row, BurstRow("k", poppable = true, isMine = true, isDeleted = true)))
+        assertFalse(sameBurstRow(row, BurstRow("other", poppable = true, isMine = true)))
+        assertFalse(sameBurstRow(row, null))
+        assertFalse(sameBurstRow(null, row))
+    }
+
 }

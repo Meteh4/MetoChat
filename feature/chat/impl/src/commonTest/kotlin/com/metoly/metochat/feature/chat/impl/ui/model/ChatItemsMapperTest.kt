@@ -41,6 +41,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -68,6 +69,7 @@ class ChatItemsMapperTest {
         peerLastReadAt: Instant? = null,
         senderNames: Map<String, String> = emptyMap(),
         groupMembers: List<ConversationParticipant> = emptyList(),
+        rowIdentityCache: ChatItemIdentityCache? = null,
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -81,7 +83,148 @@ class ChatItemsMapperTest {
         timeZone = TimeZone.UTC,
         today = today,
         groupMembers = groupMembers,
+        rowIdentityCache = rowIdentityCache,
     )
+
+    @Test
+    fun unchangedRowsKeepIdentityAcrossPrependAndOnlyChangedContentIsReplaced() {
+        val cache = ChatItemIdentityCache()
+        val newer = message(2, "alice", "2026-10-08T10:02:00Z")
+        val older = message(1, "bob", "2026-10-08T10:01:00Z")
+        val initial = build(listOf(newer, older), rowIdentityCache = cache)
+        val newMessage = message(3, "carol", "2026-10-08T10:03:00Z")
+        val afterPrepend = build(listOf(newMessage, newer, older), rowIdentityCache = cache)
+        val repeated = build(listOf(newMessage, newer, older), rowIdentityCache = cache)
+
+        assertTrue(initial.first { it.key == "alice:client-2" } === afterPrepend.first { it.key == "alice:client-2" })
+        assertTrue(initial.first { it.key == "bob:client-1" } === afterPrepend.first { it.key == "bob:client-1" })
+        assertTrue(afterPrepend === repeated)
+
+        val edited = newer.copy(content = MessageContent.Text("Edited"))
+        val afterEdit = build(listOf(newMessage, edited, older), rowIdentityCache = cache)
+        assertFalse(
+            afterPrepend.first { it.key == "alice:client-2" } === afterEdit.first { it.key == "alice:client-2" },
+        )
+        assertTrue(afterPrepend.first { it.key == "bob:client-1" } === afterEdit.first { it.key == "bob:client-1" })
+    }
+
+    @Test
+    fun indexRevisionIgnoresContentChangesButTracksAStoredIdTransition() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-revision"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        val optimisticRevision = cache.itemIndexRevision()
+
+        build(
+            messages = emptyList(),
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.7f))),
+            rowIdentityCache = cache,
+        )
+        assertEquals(optimisticRevision, cache.itemIndexRevision())
+
+        val stored = Message(
+            id = MessageId("server-revision"),
+            clientId = outgoing.clientId,
+            conversationId = conversation,
+            senderId = UserId("me"),
+            content = outgoing.content,
+            sentAt = outgoing.createdAt,
+        )
+        build(messages = listOf(stored), rowIdentityCache = cache)
+        assertTrue(cache.itemIndexRevision() > optimisticRevision)
+    }
+
+    @Test
+    fun burstRevisionIgnoresUploadProgressButTracksTheSendingTransition() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-burst-revision"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        val sendingRevision = cache.burstRevision()
+
+        build(
+            messages = emptyList(),
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.8f))),
+            rowIdentityCache = cache,
+        )
+        assertEquals(sendingRevision, cache.burstRevision())
+
+        val stored = Message(
+            id = MessageId("server-burst-revision"),
+            clientId = outgoing.clientId,
+            conversationId = conversation,
+            senderId = UserId("me"),
+            content = outgoing.content,
+            sentAt = outgoing.createdAt,
+        )
+        build(messages = listOf(stored), rowIdentityCache = cache)
+        assertTrue(cache.burstRevision() > sendingRevision)
+    }
+
+    @Test
+    fun burstRevisionTracksOnlyFactsUsedByDeletionAnimations() {
+        val cache = ChatItemIdentityCache()
+        val ordinary = MessageItemUi(
+            key = "me:burst-cache",
+            clientId = "burst-cache",
+            body = MessageBodyUi.Text("hello"),
+            time = "12:00",
+            isMine = false,
+            status = MessageStatusUi.Sent,
+            isFirstInGroup = true,
+            isLastInGroup = true,
+        )
+        cache.reuse(arrayListOf(ordinary))
+        var revision = cache.burstRevision()
+
+        val changedFacts = listOf(
+            ordinary.copy(isMine = true),
+            ordinary.copy(status = MessageStatusUi.Sending),
+            ordinary.copy(body = MessageBodyUi.Sticker(StickerUi.Bundled("sticker"))),
+            ordinary.copy(body = MessageBodyUi.Deleted),
+        )
+        for (row in changedFacts) {
+            cache.reuse(arrayListOf(row))
+            assertTrue(cache.burstRevision() > revision)
+            revision = cache.burstRevision()
+        }
+    }
+
+    @Test
+    fun outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val first = build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        assertEquals(0, cache.outgoingItemIndices()["client-progress"])
+
+        val prepended = build(
+            messages = listOf(message(2, "me", "2026-10-08T10:10:00Z")),
+            outgoing = listOf(outgoing),
+            rowIdentityCache = cache,
+        )
+        val outgoingIndex = assertNotNull(cache.outgoingItemIndices()["client-progress"])
+
+        assertEquals(1, outgoingIndex)
+        assertEquals("client-progress", (prepended[outgoingIndex] as MessageItemUi).clientId)
+        assertEquals("client-progress", (first[0] as MessageItemUi).clientId)
+    }
 
     @Test
     fun groupReplyQuoteUsesTheSenderName() {
@@ -284,6 +427,115 @@ class ChatItemsMapperTest {
 
         assertEquals(MessageStatusUi.Sending, item.status)
         assertEquals(0.4f, item.uploadProgress)
+    }
+
+    @Test
+    fun uploadProgressOnlyUpdateReusesEveryOtherMappedRow() {
+        val stored = message(1, "me", "2026-10-08T10:00:00Z")
+        val messages = listOf(stored)
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val previousTimeline = MessageTimeline(
+            viewerId = UserId("me"),
+            messages = messages,
+            outgoing = listOf(outgoing),
+            isLoaded = true,
+        )
+        val nextTimeline = previousTimeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.65f))),
+        )
+        val previousItems = build(messages, listOf(outgoing)).toImmutableList()
+
+        val updated = assertNotNull(
+            updateOutgoingProgressRows(
+                previousTimeline = previousTimeline,
+                nextTimeline = nextTimeline,
+                items = previousItems,
+                outgoingItemIndices = mapOf("client-progress" to 0),
+            ),
+        )
+
+        assertEquals(0.65f, (updated[0] as MessageItemUi).uploadProgress)
+        assertTrue(updated[1] === previousItems[1])
+        assertEquals(previousItems.size, updated.size)
+    }
+
+    @Test
+    fun uploadProgressFastPathPatchesMultipleRowsUsingTheirCachedIndices() {
+        val stored = message(1, "me", "2026-10-08T10:00:00Z")
+        val first = OutgoingMessage(
+            clientId = ClientMessageId("client-first"),
+            conversationId = conversation,
+            content = MessageContent.Text("first"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.1f),
+        )
+        val second = OutgoingMessage(
+            clientId = ClientMessageId("client-second"),
+            conversationId = conversation,
+            content = MessageContent.Text("second"),
+            createdAt = Instant.parse("2026-10-08T10:08:00Z"),
+            status = OutgoingMessageStatus.Preparing(0.3f),
+        )
+        val previousTimeline = MessageTimeline(
+            viewerId = UserId("me"),
+            messages = listOf(stored),
+            outgoing = listOf(first, second),
+            isLoaded = true,
+        )
+        val nextTimeline = previousTimeline.copy(
+            outgoing = listOf(
+                first.copy(status = OutgoingMessageStatus.Uploading(0.2f)),
+                second.copy(status = OutgoingMessageStatus.Preparing(0.4f)),
+            ),
+        )
+        val previousItems = build(listOf(stored), listOf(first, second)).toImmutableList()
+        val indexCache = ChatItemIdentityCache(previousItems)
+        val indices = indexCache.outgoingItemIndices()
+
+        val updated = assertNotNull(
+            updateOutgoingProgressRows(previousTimeline, nextTimeline, previousItems, indices),
+        )
+
+        assertEquals(0.2f, (updated[indices.getValue("client-first")] as MessageItemUi).uploadProgress)
+        assertEquals(0.4f, (updated[indices.getValue("client-second")] as MessageItemUi).uploadProgress)
+        val storedIndex = previousItems.indexOfFirst { it is MessageItemUi && it.messageId == "id-1" }
+        assertTrue(updated[storedIndex] === previousItems[storedIndex])
+    }
+
+    @Test
+    fun uploadProgressFastPathRejectsOtherOutgoingChanges() {
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val timeline = MessageTimeline(viewerId = UserId("me"), outgoing = listOf(outgoing), isLoaded = true)
+        val items = build(messages = emptyList(), outgoing = listOf(outgoing)).toImmutableList()
+
+        val contentChangedMessage = outgoing.copy(
+            content = MessageContent.Text("changed"),
+            status = OutgoingMessageStatus.Uploading(0.5f),
+        )
+        val contentChanged = timeline.copy(outgoing = listOf(contentChangedMessage))
+        val phaseChanged = timeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Preparing(0.5f))),
+        )
+
+        val outgoingIndices = mapOf("client-progress" to 0)
+        assertNull(updateOutgoingProgressRows(timeline, contentChanged, items, outgoingIndices))
+        assertNull(updateOutgoingProgressRows(timeline, phaseChanged, items, outgoingIndices))
+        val progressChanged = timeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.5f))),
+        )
+        assertNull(updateOutgoingProgressRows(timeline, progressChanged, items, emptyMap()))
     }
 
     @Test
@@ -732,4 +984,78 @@ class ChatItemsMapperTest {
         assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
         assertEquals(listOf("Ben"), receiptOf(items, "id-1")?.notSeen?.map { it.name })
     }
+
+    @Test
+    fun groupReceiptKeepsBothOrdersWithMixedReadersAndLateJoiners() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:05:00Z"),
+                member("ben", readAt = null, joinedAt = "2026-10-08T09:00:00Z"),
+                member("cy", readAt = "2026-10-08T10:02:00Z"),
+                member("dee", readAt = null, joinedAt = "2026-10-08T10:20:00Z"),
+                member("ed", readAt = "2026-10-08T10:07:00Z"),
+                member("fay", readAt = "2026-10-08T10:04:00Z"),
+                member("me", readAt = "2026-10-08T10:09:00Z", role = ConversationRole.Admin),
+            ),
+        )
+
+        val receipt = receiptOf(items, "id-1")
+        // seen follows the once-sorted "most recent reader first" order, not membership order.
+        assertEquals(listOf("Ed", "Ann", "Fay"), receipt?.seen?.map { it.name })
+        // notSeen keeps membership order; Dee joined after the message and is not waiting for it.
+        assertEquals(listOf("Ben", "Cy"), receipt?.notSeen?.map { it.name })
+        assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
+    }
+
+    @Test
+    fun groupReceiptWithNoEligibleReaderIsPresentButEmpty() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("late-a", readAt = null, joinedAt = "2026-10-08T11:00:00Z"),
+                member("late-b", readAt = null, joinedAt = "2026-10-08T12:00:00Z"),
+            ),
+        )
+
+        val receipt = assertNotNull(receiptOf(items, "id-1"))
+        assertEquals(emptyList<String>(), receipt.seen.map { it.name })
+        assertEquals(emptyList<String>(), receipt.notSeen.map { it.name })
+    }
+
+    @Test
+    fun everyOwnMessageIsJudgedByItsOwnSentAt() {
+        val items = build(
+            messages = listOf(
+                message(1, "me", "2026-10-08T10:01:00Z"),
+                message(2, "me", "2026-10-08T10:05:00Z"),
+                message(3, "ann", "2026-10-08T10:06:00Z"),
+            ),
+            groupMembers = listOf(member("ann", readAt = "2026-10-08T10:04:00Z")),
+        )
+
+        // Ann's cursor reaches the earlier message but not the later one.
+        assertEquals(listOf("Ann"), receiptOf(items, "id-1")?.seen?.map { it.name })
+        assertEquals(listOf("Ann"), receiptOf(items, "id-2")?.notSeen?.map { it.name })
+        assertNull(receiptOf(items, "id-3"))
+    }
+
+    @Test
+    fun keysStayUniqueAcrossALongTimelineWithManyDaySeparators() {
+        // 240 rows, each on its own day: the presized key set must still de-duplicate both the
+        // message keys and the day separator keys without dropping or duplicating a row.
+        val messages = (1..240).map { n ->
+            val month = (n - 1) / 20 + 1
+            val day = (n - 1) % 20 + 1
+            val monthText = month.toString().padStart(2, '0')
+            val dayText = day.toString().padStart(2, '0')
+            message(n, "me", "2026-$monthText-${dayText}T12:00:00Z")
+        }
+        val items = build(messages = messages)
+
+        assertEquals(items.size, items.map { it.key }.toSet().size)
+        assertEquals(240, items.count { it is DaySeparatorUi })
+        assertEquals(240, items.count { it is MessageItemUi })
+    }
+
 }

@@ -209,7 +209,7 @@ internal fun LibraryStickerImage(sticker: StickerPackItemUi, isScrolling: Boolea
     AnimatedStickerImage(
         source = MediaSource.Local(sticker.uri),
         mediaBytes = stickerBytes,
-        isScrolling = isScrolling,
+        isScrolling = { isScrolling },
         contentDescription = sticker.name,
         modifier = Modifier.fillMaxSize(),
         onDecodeFailed = {},

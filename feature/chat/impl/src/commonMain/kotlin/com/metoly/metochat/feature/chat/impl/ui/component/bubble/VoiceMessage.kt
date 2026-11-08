@@ -120,7 +120,7 @@ internal fun VoiceMessage(
         Column(modifier = Modifier.weight(1f)) {
             VoiceWaveform(
                 waveform = audio.waveform,
-                progress = if (isActive) playback.progress else 0f,
+                progress = { if (isActive) playback.progress else 0f },
                 activeColor = MaterialTheme.colorScheme.primary,
                 inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
                 enabled = enabled && isReady && !isSending,
@@ -267,9 +267,9 @@ private fun formatVoiceTime(
             "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis > 0L -> {
-            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
+            "${MediaFormatter.duration(playback.displayPositionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.duration(playback.positionMillis)
+        isActive -> MediaFormatter.duration(playback.displayPositionMillis)
         else -> MediaFormatter.duration(totalMillis)
     }
 }

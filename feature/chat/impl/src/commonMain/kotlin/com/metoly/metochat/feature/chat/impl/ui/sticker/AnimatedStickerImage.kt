@@ -53,15 +53,17 @@ private val log = Logger.withTag("AnimatedStickerImage")
 internal fun AnimatedStickerImage(
     source: MediaSource,
     mediaBytes: ByteArray,
-    isScrolling: Boolean,
+    isScrolling: () -> Boolean,
     contentDescription: String,
     modifier: Modifier = Modifier,
     onDecodeFailed: () -> Unit,
     fallback: @Composable (isLoading: Boolean) -> Unit,
 ) {
+    // Observe scrolling in this leaf, not the message row that hosts the sticker.
+    val scrolling = isScrolling()
     var result by remember(source, mediaBytes) { mutableStateOf<StickerDecodeResult>(StickerDecodeResult.Loading) }
-    LaunchedEffect(source, mediaBytes, isScrolling) {
-        if (isScrolling || result !is StickerDecodeResult.Loading) return@LaunchedEffect
+    LaunchedEffect(source, mediaBytes, scrolling) {
+        if (scrolling || result !is StickerDecodeResult.Loading) return@LaunchedEffect
         val cached = decodedStickerCache.get(source)
         if (cached != null) {
             result = StickerDecodeResult.Ready(cached)
@@ -83,13 +85,13 @@ internal fun AnimatedStickerImage(
             fallback(false)
         } else {
             // While moving, show Coil's poster image rather than a shimmer while decode is deferred.
-            fallback(!isScrolling)
+            fallback(!scrolling)
         }
         return
     }
 
     var frameIndex by remember(animation) { mutableIntStateOf(0) }
-    val currentIsScrolling = rememberUpdatedState(isScrolling)
+    val currentIsScrolling = rememberUpdatedState(scrolling)
     LaunchedEffect(animation) {
         val lastIndex = animation.bitmaps.lastIndex
         if (lastIndex == 0) return@LaunchedEffect

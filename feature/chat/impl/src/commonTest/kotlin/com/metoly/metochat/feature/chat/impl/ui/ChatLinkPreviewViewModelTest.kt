@@ -226,6 +226,8 @@ class ChatLinkPreviewViewModelTest {
             mappingDispatcher = dispatcher,
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.composerLinkPreview.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.messageActions.collect {} }
         runCurrent()
         return vm
     }
@@ -242,19 +244,27 @@ class ChatLinkPreviewViewModelTest {
             ),
         )
         val vm = createViewModel()
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { stateEmissions += it }
+        }
+        advanceUntilIdle()
+        val emissionsBeforePreview = stateEmissions.size
 
         vm.onAction(ChatAction.InputChanged("Look at https://kotlinlang.org"))
         advanceTimeBy(500)
         runCurrent()
 
-        val loading = assertIs<ComposerLinkPreviewUi.Loading>(vm.state.value.composerLinkPreview)
+        val loading = assertIs<ComposerLinkPreviewUi.Loading>(vm.composerLinkPreview.value)
         assertEquals("kotlinlang.org", loading.domain)
+        assertEquals(emissionsBeforePreview, stateEmissions.size)
 
         gate.complete(Unit)
         advanceUntilIdle()
 
-        val loaded = assertIs<ComposerLinkPreviewUi.Loaded>(vm.state.value.composerLinkPreview)
+        val loaded = assertIs<ComposerLinkPreviewUi.Loaded>(vm.composerLinkPreview.value)
         assertEquals("Kotlin Programming Language", loaded.preview.title)
+        assertEquals(emissionsBeforePreview, stateEmissions.size)
 
         vm.onAction(ChatAction.SendMessage("Look at https://kotlinlang.org"))
         runCurrent()
@@ -262,7 +272,7 @@ class ChatLinkPreviewViewModelTest {
         val sent = assertIs<MessageDraft.Text>(messages.sent.single())
         assertFalse(sent.suppressLinkPreview)
         assertEquals("Kotlin Programming Language", sent.linkPreview?.title)
-        assertNull(vm.state.value.composerLinkPreview)
+        assertNull(vm.composerLinkPreview.value)
     }
 
     @Test
@@ -278,17 +288,17 @@ class ChatLinkPreviewViewModelTest {
         vm.onAction(ChatAction.InputChanged("https://kotlinlang.org"))
         advanceTimeBy(500)
         advanceUntilIdle()
-        assertIs<ComposerLinkPreviewUi.Loaded>(vm.state.value.composerLinkPreview)
+        assertIs<ComposerLinkPreviewUi.Loaded>(vm.composerLinkPreview.value)
 
         vm.onAction(ChatAction.DismissComposerLinkPreview)
         runCurrent()
-        assertNull(vm.state.value.composerLinkPreview)
+        assertNull(vm.composerLinkPreview.value)
 
         // Switching to a different URL resolves the new preview:
         vm.onAction(ChatAction.InputChanged("https://github.com"))
         advanceTimeBy(500)
         advanceUntilIdle()
-        val second = assertIs<ComposerLinkPreviewUi.Loaded>(vm.state.value.composerLinkPreview)
+        val second = assertIs<ComposerLinkPreviewUi.Loaded>(vm.composerLinkPreview.value)
         assertEquals("GitHub", second.preview.title)
 
         // Dismissing the second URL sends `suppressLinkPreview = true`:
@@ -312,7 +322,7 @@ class ChatLinkPreviewViewModelTest {
         advanceTimeBy(1_000)
         advanceUntilIdle()
 
-        assertNull(vm.state.value.composerLinkPreview)
+        assertNull(vm.composerLinkPreview.value)
         assertTrue(messages.unfurledUrls.isEmpty())
     }
 
@@ -348,7 +358,7 @@ class ChatLinkPreviewViewModelTest {
 
         assertEquals(
             "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
-            vm.state.value.messageActions?.primaryLinkUrl,
+            vm.messageActions.value?.primaryLinkUrl,
         )
 
         // Tombstoning the message clears `primaryLinkUrl` on open actions sheet:
@@ -362,7 +372,7 @@ class ChatLinkPreviewViewModelTest {
             ),
         )
         runCurrent()
-        assertNull(vm.state.value.messageActions?.primaryLinkUrl)
+        assertNull(vm.messageActions.value?.primaryLinkUrl)
 
         // Searching "Tame Impala" displays the unfurled title & domain in `ChatSearchResultUi`:
         val searchVm = ChatSearchViewModel(

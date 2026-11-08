@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,9 +52,22 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 
 private val Gap = MetoSpacing.xxs
+
+/**
+ * Waits for the first moment the list is no longer scrolling. The flag is read through a
+ * [snapshotFlow] rather than in composition, so a gesture cannot invalidate the message row. A
+ * tile that virtualization removes before the list settles has its effect cancelled and therefore
+ * never asks for its photo: one automatic download per photo that is actually on screen (F10).
+ */
+internal suspend fun awaitScrollSettled(scrollState: Flow<Boolean>) {
+    scrollState.first { scrolling -> !scrolling }
+}
+
 private val TallCell = MetoSpacing.messageAlbumTallTileHeight
 private val ShortCell = MetoSpacing.messageAlbumShortTileHeight
 private const val MIN_SINGLE_RATIO = 0.75f
@@ -83,6 +98,8 @@ private val BottomEndTileShape = RoundedCornerShape(bottomEnd = BubbleCornerRadi
  *
  * [onDownload] is asked with `isAutomatic = true` when a tile fetches its own photo and with
  * `isAutomatic = false` when the user pressed the button: only the second may complain aloud.
+ * [listState] lets an automatic ask wait for a fling to settle, so photos scrolled past in a
+ * hurry do not all start downloading at once (F10).
  */
 @Composable
 internal fun ImageAlbum(
@@ -92,6 +109,7 @@ internal fun ImageAlbum(
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
     /**
      * The message's client id: the tiles are then the same elements the media viewer pages, so a
@@ -111,6 +129,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
+                    listState = listState,
                     modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
                     clipShape = albumTileShape(images.size, 0),
@@ -125,6 +144,7 @@ internal fun ImageAlbum(
                 enabled = enabled,
                 onOpen = onOpen,
                 onDownload = onDownload,
+                listState = listState,
                 sharedKeyPrefix = sharedKeyPrefix,
             )
             3 -> {
@@ -135,6 +155,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
+                    listState = listState,
                     modifier = Modifier.fillMaxWidth().height(TallCell),
                     sharedKey = sharedKey(sharedKeyPrefix, 0),
                     clipShape = albumTileShape(images.size, 0),
@@ -148,6 +169,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    listState = listState,
                     sharedKeyPrefix = sharedKeyPrefix,
                 )
             }
@@ -161,6 +183,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    listState = listState,
                     sharedKeyPrefix = sharedKeyPrefix,
                 )
                 AlbumRow(
@@ -172,6 +195,7 @@ internal fun ImageAlbum(
                     enabled = enabled,
                     onOpen = onOpen,
                     onDownload = onDownload,
+                    listState = listState,
                     sharedKeyPrefix = sharedKeyPrefix,
                     hiddenCount = images.size - MAX_TILES,
                 )
@@ -213,6 +237,7 @@ private fun AlbumRow(
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
+    listState: LazyListState,
     sharedKeyPrefix: String? = null,
     hiddenCount: Int = 0,
 ) {
@@ -227,6 +252,7 @@ private fun AlbumRow(
                     enabled = enabled,
                     onClick = { onOpen(index) },
                     onDownload = { automatic -> onDownload(image, automatic) },
+                    listState = listState,
                     modifier = Modifier.fillMaxSize(),
                     sharedKey = sharedKey(sharedKeyPrefix, index),
                     clipShape = albumTileShape(images.size, index),
@@ -329,6 +355,7 @@ private fun AlbumTile(
     enabled: Boolean,
     onClick: () -> Unit,
     onDownload: (isAutomatic: Boolean) -> Unit,
+    listState: LazyListState,
     modifier: Modifier,
     sharedKey: Any? = null,
     clipShape: RoundedCornerShape,
@@ -339,7 +366,13 @@ private fun AlbumTile(
     // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
     val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
     LaunchedEffect(needsFetch) {
-        if (needsFetch) onDownload(true)
+        if (!needsFetch) return@LaunchedEffect
+        // A fling composes dozens of tiles the reader never stops at. Reading the scroll flag in a
+        // snapshotFlow (not in composition) cannot invalidate the row, and the effect is cancelled
+        // when virtualization disposes the tile — so only the photos that are still on screen once
+        // the list settles start a download (F10, the same gate StickerBody uses).
+        awaitScrollSettled(snapshotFlow { listState.isScrollInProgress })
+        onDownload(true)
     }
     val model: MediaSource? = when {
         localPath != null -> MediaSource.Local(localPath)

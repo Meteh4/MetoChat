@@ -171,7 +171,7 @@ private fun StickerPreview(sticker: StickerUi, asset: StickerAssetUi?) {
                 AnimatedStickerImage(
                     source = sticker.image.source,
                     mediaBytes = bytes,
-                    isScrolling = false,
+                    isScrolling = { false },
                     contentDescription = description,
                     modifier = Modifier.fillMaxSize(),
                     onDecodeFailed = {},

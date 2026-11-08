@@ -18,6 +18,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
@@ -55,6 +56,11 @@ internal class StarredMessagesViewModel(
     val effects: Flow<StarredMessagesEffect> = _effects.receiveAsFlow()
 
     private var isRequestRunning = false
+
+    private data class ConversationUiContext(
+        val header: ChatPeerUi?,
+        val senderNames: Map<String, String>,
+    )
 
     init {
         if (observeConversations != null) {
@@ -145,8 +151,18 @@ internal class StarredMessagesViewModel(
 
     private fun unstar(messageId: String) {
         val previous = rawMessages.value
-        val removed = previous.firstOrNull { it.id.value == messageId } ?: return
-        rawMessages.value = previous.filterNot { it.id.value == messageId }
+        var removed: Message? = null
+        val remaining = buildList(previous.size) {
+            for (message in previous) {
+                if (message.id.value == messageId) {
+                    if (removed == null) removed = message
+                } else {
+                    add(message)
+                }
+            }
+        }
+        val removedMessage = removed ?: return
+        rawMessages.value = remaining
         rebuildItems()
         _effects.trySend(StarredMessagesEffect.MessageUnstarred)
 
@@ -154,7 +170,7 @@ internal class StarredMessagesViewModel(
         viewModelScope.launch {
             val result = useCase(MessageId(messageId), starred = false)
             if (result is AppResult.Failure) {
-                rawMessages.value = (rawMessages.value + removed).sortedByDescending { it.sentAt }
+                rawMessages.value = (rawMessages.value + removedMessage).sortedByDescending { it.sentAt }
                 rebuildItems()
             }
         }
@@ -165,40 +181,52 @@ internal class StarredMessagesViewModel(
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         val previews = conversationsById.value
         val viewerId = currentUserId.value
-        val allItems = rawMessages.value.map { message ->
-            message.toStarredUi(
-                preview = previews[message.conversationId.value],
-                viewerId = viewerId,
-                zone = zone,
-                today = today,
-            )
-        }
+        val messages = rawMessages.value
         val current = _state.value
+        val filter = current.filter
         val normalizedQuery = current.query.trim()
-        val filtered = allItems.filter { item ->
-            item.matchesFilter(current.filter) && item.matchesQuery(normalizedQuery)
+        val contexts = mutableMapOf<String, ConversationUiContext>()
+        val filtered = buildList {
+            for (message in messages) {
+                val context = contexts.getOrPut(message.conversationId.value) {
+                    val preview = previews[message.conversationId.value]
+                    val header = preview?.toChatHeaderUi()
+                    ConversationUiContext(
+                        header = header,
+                        senderNames = if (header?.isGroup == true) preview?.toGroupMemberNames().orEmpty() else emptyMap(),
+                    )
+                }
+                val item = message.toStarredUi(
+                    header = context.header,
+                    senderNames = context.senderNames,
+                    viewerId = viewerId,
+                    zone = zone,
+                    today = today,
+                )
+                if (item.matchesFilter(filter) && item.matchesQuery(normalizedQuery)) add(item)
+            }
         }
         _state.update { state ->
             state.copy(
                 items = filtered.toImmutableList(),
-                totalCount = allItems.size,
+                totalCount = messages.size,
             )
         }
     }
 }
 
 private fun Message.toStarredUi(
-    preview: ConversationPreview?,
+    header: ChatPeerUi?,
+    senderNames: Map<String, String>,
     viewerId: String?,
     zone: TimeZone,
     today: LocalDate,
 ): StarredMessageUi {
-    val header = preview?.toChatHeaderUi()
     val isGroup = header?.isGroup == true
     val isOwn = viewerId != null && senderId.value == viewerId
     val senderName = when {
         isOwn -> null
-        isGroup -> preview.toGroupMemberNames()[senderId.value]
+        isGroup -> senderNames[senderId.value]
         else -> header?.title
     }
     return StarredMessageUi(

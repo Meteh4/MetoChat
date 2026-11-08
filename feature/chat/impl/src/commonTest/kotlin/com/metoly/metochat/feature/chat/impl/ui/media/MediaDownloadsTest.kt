@@ -136,4 +136,78 @@ class MediaDownloadsTest {
 
         assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
     }
+
+    @Test
+    fun repeatedStoreEmissionsKeepTheSameReadyFileWithoutDisturbingADownload() {
+        val downloads = MediaDownloads()
+
+        repeat(3) { downloads.publish(listOf(stored())) }
+        assertEquals(MediaDownloadUi.Downloaded(LOCAL), downloads.stateOf(Remote))
+
+        val inFlight = "c/u/1/in-flight.mp4"
+        val storedInFlight = stored(localPath = "/other.bin").copy(path = inFlight)
+        downloads.begin(inFlight)
+        repeat(3) { downloads.publish(listOf(stored(), storedInFlight)) }
+        assertEquals(
+            MediaDownloadUi.Downloading(null),
+            downloads.stateOf(MediaSource.Remote(inFlight)),
+        )
+    }
+
+    @Test
+    fun duplicateStorePathsKeepTheLastLocalPath() {
+        val downloads = MediaDownloads()
+
+        downloads.publish(
+            listOf(
+                stored(localPath = "/files/media/old.mp4"),
+                stored(localPath = "/files/media/new.mp4"),
+            ),
+        )
+
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/new.mp4"), downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun publishingTheStoreDoesNotEraseAFailedState() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+        downloads.fail(PATH)
+
+        downloads.publish(emptyList())
+
+        assertEquals(MediaDownloadUi.Failed, downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun aStoreEmissionStillReplacesAChangedLocalPath() {
+        val downloads = MediaDownloads()
+        downloads.publish(listOf(stored()))
+
+        downloads.publish(listOf(stored(localPath = "/files/media/moved.mp4")))
+
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/moved.mp4"), downloads.stateOf(Remote))
+    }
+
+    @Test
+    fun repeatedProgressAndOutcomeReportsKeepTheirLastTransition() {
+        val downloads = MediaDownloads()
+        downloads.begin(PATH)
+
+        downloads.progress(PATH, null)
+        assertEquals(MediaDownloadUi.Downloading(null), downloads.stateOf(Remote))
+
+        downloads.progress(PATH, 0.5f)
+        downloads.progress(PATH, 0.5f)
+        assertEquals(MediaDownloadUi.Downloading(0.5f), downloads.stateOf(Remote))
+
+        downloads.complete(PATH, LOCAL)
+        downloads.complete(PATH, LOCAL)
+        assertEquals(MediaDownloadUi.Downloaded(LOCAL), downloads.stateOf(Remote))
+
+        downloads.begin(PATH)
+        downloads.fail(PATH)
+        downloads.fail(PATH)
+        assertEquals(MediaDownloadUi.Failed, downloads.stateOf(Remote))
+    }
 }

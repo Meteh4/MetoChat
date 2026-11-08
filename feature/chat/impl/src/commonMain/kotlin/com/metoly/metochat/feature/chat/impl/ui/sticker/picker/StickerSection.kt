@@ -70,13 +70,34 @@ internal sealed interface StickerTile {
     }
 }
 
-/** The recent references as tiles, skipping any this version cannot show. */
-internal fun recentTiles(recents: ImmutableList<StickerRef>, packs: ImmutableList<StickerPackUi>): List<StickerTile> =
-    recents.mapNotNull { ref ->
-        when (ref) {
-            is StickerRef.Bundled -> BundledStickers.find(ref.id)?.let(StickerTile::Bundled)
-            is StickerRef.Library -> packs.firstOrNull { it.id == ref.packId }
-                ?.stickers?.firstOrNull { it.id == ref.stickerId }
-                ?.let(StickerTile::Library)
+/** Indexes the library stickers in pack order; duplicate ids keep the old first-match behavior. */
+internal class StickerPackItemIndex(packs: List<StickerPackUi>) {
+    private val itemsByRef = HashMap<StickerRef.Library, StickerPackItemUi>()
+
+    init {
+        val seenPackIds = HashSet<String>()
+        for (pack in packs) {
+            if (!seenPackIds.add(pack.id)) continue
+            for (item in pack.stickers) {
+                val ref = StickerRef.Library(pack.id, item.id)
+                if (ref !in itemsByRef) itemsByRef[ref] = item
+            }
         }
     }
+
+    operator fun get(ref: StickerRef.Library): StickerPackItemUi? = itemsByRef[ref]
+}
+
+/** The recent references as tiles, skipping any this version cannot show. */
+internal fun recentTiles(recents: ImmutableList<StickerRef>, packs: ImmutableList<StickerPackUi>): List<StickerTile> {
+    if (recents.isEmpty()) return emptyList()
+    val libraryItems = StickerPackItemIndex(packs)
+    val tiles = ArrayList<StickerTile>(recents.size)
+    for (ref in recents) {
+        when (ref) {
+            is StickerRef.Bundled -> BundledStickers.find(ref.id)?.let { tiles.add(StickerTile.Bundled(it)) }
+            is StickerRef.Library -> libraryItems[ref]?.let { tiles.add(StickerTile.Library(it)) }
+        }
+    }
+    return tiles
+}

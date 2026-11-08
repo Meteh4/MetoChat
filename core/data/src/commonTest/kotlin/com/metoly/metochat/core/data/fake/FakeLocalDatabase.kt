@@ -58,7 +58,44 @@ internal class FakeMessageDao : MessageDao {
         }
 
     override suspend fun sortKeys(conversationId: String): List<TimeKeyRow> =
-        rows.value.values.filter { it.conversationId == conversationId }.map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
+        rows.value.values
+            .filter { it.conversationId == conversationId }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
+
+    override suspend fun keysForFirstPageReconcile(
+        conversationId: String,
+        firstMicros: Long,
+        firstId: String,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<TimeKeyRow> {
+        fun compare(micros: Long, id: String, otherMicros: Long, otherId: String): Int =
+            if (micros == otherMicros) otherId.compareTo(id) else otherMicros.compareTo(micros)
+
+        return rows.value.values
+            .filter { it.conversationId == conversationId }
+            .filter { row ->
+                val relativeToFirst = compare(row.sentAtMicros, row.id, firstMicros, firstId)
+                val relativeToLast = compare(row.sentAtMicros, row.id, lastMicros, lastId)
+                (relativeToFirst >= 0 && relativeToLast <= 0) ||
+                    (includeBefore && relativeToFirst < 0) ||
+                    (includeAfter && relativeToLast > 0)
+            }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
+    }
+
+    override suspend fun trimTo(conversationId: String, keepCount: Int): Int {
+        val dropped = rows.value.values
+            .filter { it.conversationId == conversationId }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .drop(keepCount)
+        delete(dropped.map { it.id })
+        return dropped.size
+    }
 
     override suspend fun upsert(messages: List<MessageEntity>) {
         rows.update { current -> current + messages.associateBy { it.id } }

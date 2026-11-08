@@ -75,7 +75,7 @@ private const val HAPTIC_BAR_STRIDE = 2
 @Composable
 internal fun VoiceWaveform(
     waveform: List<Int>,
-    progress: Float,
+    progress: () -> Float,
     activeColor: Color,
     inactiveColor: Color,
     enabled: Boolean,
@@ -87,7 +87,8 @@ internal fun VoiceWaveform(
     val motion = MaterialTheme.motionScheme
     val haptics = rememberMetoHaptics()
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val targetProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
+    // Read the playback state here, inside the seek control, not in the surrounding message row.
+    val targetProgress = (dragFraction ?: progress()).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = if (isPlaying && dragFraction == null && targetProgress > 0f) {

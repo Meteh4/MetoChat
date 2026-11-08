@@ -12,6 +12,8 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.user.UserId
@@ -49,6 +51,54 @@ class SealedTimelineOpenerTest {
         assertEquals(MessageContent.Text("opened message-1"), second.messages.single().content)
         // One message, one decryption: the second emission came from what was opened.
         assertEquals(1, decryptions)
+    }
+
+    @Test
+    fun aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain() = runTest {
+        val rows = CountingMessages(listOf(sealedMessage("message-1", ciphertext = "ciphertext-1")))
+        var decryptions = 0
+        val opener = SealedTimelineOpener(
+            decryptMessage = { messageId ->
+                decryptions++
+                AppResult.Success(opened("opened ${messageId.value}"))
+            },
+        )
+        val source = MessageTimeline(viewerId = UserId(USER), messages = rows, isLoaded = true)
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-upload"),
+            conversationId = ConversationId(CHAT),
+            content = MessageContent.Text("upload"),
+            createdAt = SENT_AT,
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+
+        val first = opener.openWithFailures(source)
+        val readsAfterFirst = rows.reads
+        val next = opener.openWithFailures(
+            source.copy(outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.65f)))),
+        )
+
+        assertEquals(1, decryptions)
+        assertEquals(readsAfterFirst, rows.reads)
+        assertEquals(MessageContent.Text("opened message-1"), next.timeline.messages.single().content)
+        assertEquals(0.65f, (next.timeline.outgoing.single().status as OutgoingMessageStatus.Uploading).progress)
+        assertEquals(first.failures, next.failures)
+    }
+
+    @Test
+    fun invalidateClearsTheWholeFrameAndPerMessagePlaintext() = runTest {
+        var decryptions = 0
+        val opener = SealedTimelineOpener(decryptMessage = {
+            decryptions++
+            AppResult.Success(opened("opened"))
+        })
+        val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))
+
+        opener.open(sealed)
+        opener.invalidate()
+        opener.open(sealed)
+
+        assertEquals(2, decryptions)
     }
 
     @Test
@@ -286,6 +336,61 @@ class SealedTimelineOpenerTest {
         )
 
         assertEquals(plain, opener.open(plain))
+    }
+
+    @Test
+    fun aTimelineWithoutQuotesKeepsEveryOpenedMessageAndNeedsNoIndex() = runTest {
+        val opener = SealedTimelineOpener(
+            decryptMessage = { id -> AppResult.Success(opened("opened ${id.value}")) },
+        )
+        val rows = (1..8).map { sealedMessage("message-$it", "ciphertext-$it") }
+
+        val first = opener.open(timeline(*rows.toTypedArray()))
+        val second = opener.open(timeline(*rows.toTypedArray()))
+
+        assertEquals(
+            (1..8).map { MessageContent.Text("opened message-$it") },
+            first.messages.map { it.content },
+        )
+        assertEquals(List(8) { null }, first.messages.map { it.replyTo })
+        // A repeated emission with no quotes must produce exactly the same opened timeline.
+        assertEquals(first, second)
+    }
+
+    @Test
+    fun onlyRowsQuotedOnThisPageAreRewrittenWhenTheTimelineIsLong() = runTest {
+        val quote = ReplyPreview(MessageId("target"), UserId(PEER), MessageKind.Text)
+        val opener = SealedTimelineOpener(
+            decryptMessage = { id ->
+                AppResult.Success(opened(if (id.value == "target") "quoted plaintext" else "answer"))
+            },
+        )
+        val reply = sealedMessage("reply", "reply-ciphertext").copy(replyTo = quote)
+        val target = sealedMessage("target", "target-ciphertext")
+        val others = (1..12).map { sealedMessage("other-$it", "ciphertext-$it") }
+
+        val result = opener.open(timeline(reply, target, *others.toTypedArray()))
+
+        // The quote still resolves to the freshly opened content even though the index now holds
+        // only the ids that were actually quoted, not every row on the page.
+        assertEquals("quoted plaintext", result.messages.first().replyTo?.text)
+        assertEquals(List(12) { null }, result.messages.drop(2).map { it.replyTo })
+        assertEquals(
+            List(12) { MessageContent.Text("answer") },
+            result.messages.drop(2).map { it.content },
+        )
+    }
+
+    private class CountingMessages(private val rows: List<Message>) : AbstractList<Message>() {
+        var reads: Int = 0
+            private set
+
+        override val size: Int get() = rows.size
+
+        override fun get(index: Int): Message {
+            reads++
+            return rows[index]
+        }
     }
 
     private fun opened(text: String, replyTo: ReplyPreview? = null) =

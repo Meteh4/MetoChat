@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_poll_results_unavail
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -68,10 +73,17 @@ internal fun PollBody(
     message: MessageItemUi,
     poll: PollUi,
     contentColor: Color,
+    votingPollIds: StateFlow<ImmutableList<String>>,
     interactive: Boolean = true,
-    isVoting: Boolean = false,
-    onVote: (List<String>) -> Unit,
+    onVote: (ImmutableList<String>) -> Unit,
 ) {
+    val messageId = message.messageId
+    val isVoting = if (messageId != null) {
+        val inFlightVotes by votingPollIds.collectAsStateWithLifecycle()
+        messageId in inFlightVotes
+    } else {
+        false
+    }
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val haptics = rememberMetoHaptics()
@@ -133,7 +145,7 @@ internal fun PollBody(
                 visible = hasVoted && enabled,
                 onClick = {
                     haptics.toggled(false)
-                    onVote(emptyList())
+                    onVote(persistentListOf())
                 },
                 modifier = Modifier.align(Alignment.End),
             )
@@ -203,11 +215,18 @@ private fun WithdrawVote(visible: Boolean, onClick: () -> Unit, modifier: Modifi
 }
 
 /** The choices after tapping [option]: several choices toggle, a single choice replaces (or withdraws). */
-private fun PollUi.choiceAfterTap(option: PollOptionUi): List<String> {
-    val chosen = options.filter(PollOptionUi::selected).map(PollOptionUi::id)
-    return when {
-        multiple -> if (option.id in chosen) chosen - option.id else chosen + option.id
-        option.id in chosen -> emptyList()
-        else -> listOf(option.id)
+internal fun PollUi.choiceAfterTap(option: PollOptionUi): ImmutableList<String> {
+    if (!multiple) {
+        return if (options.any { it.id == option.id && it.selected }) persistentListOf()
+        else persistentListOf(option.id)
     }
+    val choice = persistentListOf<String>().builder()
+    var wasSelected = false
+    options.forEach { current ->
+        if (current.selected) {
+            if (current.id == option.id) wasSelected = true else choice.add(current.id)
+        }
+    }
+    if (!wasSelected) choice.add(option.id)
+    return choice.build()
 }

@@ -39,7 +39,7 @@ private fun AudioPreview(
                         isUnavailable = unavailable,
                     ),
                     isPlaying = playing, isPreparing = preparing,
-                    progress = { 0.38f }, positionMillis = { 92_000L }, durationMillis = { 243_000L },
+                    progress = { 0.38f }, displayPositionMillis = { 92_000L }, durationMillis = { 243_000L },
                     onTogglePlay = {}, onSeek = {},
                 )
             }

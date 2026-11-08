@@ -7,6 +7,8 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * What a tap inside a message does. One instance per screen (created with `remember`), so
@@ -34,11 +36,13 @@ internal class MessageCallbacks(
     val onOpenQuote: (messageId: String) -> Unit,
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
     /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
-    val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
-    /** Whether a vote on poll [messageId] is still on its way to the server (its answer already shows). */
-    val isVotingOnPoll: (messageId: String) -> Boolean,
-    /** The loaded original bytes for [messageKey], if its sticker is visible. */
-    val stickerAssetForMessage: (messageKey: String) -> StickerAssetUi?,
+    val onVotePoll: (messageId: String, optionIds: ImmutableList<String>) -> Unit,
+    /** Poll rows' in-flight vote ids, isolated from aggregate chat state. */
+    val votingPollIds: StateFlow<ImmutableList<String>>,
+    /** The message key whose document is currently being downloaded/opened, if any. */
+    val openingDocumentKey: StateFlow<String?>,
+    /** The visible sticker rows' separately observed original bytes. */
+    val stickerAssets: StateFlow<ImmutableList<StickerAssetUi>>,
     /** Whether the chat destination is currently resumed. */
     val isScreenVisible: () -> Boolean,
     /** Loads original sticker bytes while the bubble is visible and the list is idle. */

@@ -74,6 +74,40 @@ internal fun ConversationPreview.toMentionCandidates(viewerId: UserId?): Immutab
 }
 
 /**
+ * Memoises [toMentionCandidates] for one conversation preview and viewer (F02/F09/F11).
+ *
+ * The wide `ChatUiState` combine rebuilds all of its fields on every emission — a typing tick,
+ * presence change, upload percentage or poll vote — even though `conversation` is still the exact
+ * same immutable [ConversationPreview] instance. Deriving the `@` candidates again walks every
+ * group member, builds a name map and an avatar map, allocates one [MentionCandidateUi] per member
+ * and sorts them by a lowercase name. Handing the composer a fresh [ImmutableList] each time also
+ * invalidates its `LaunchedEffect(state, mentionCandidates)`.
+ *
+ * Identity is enough for the preview: it is a `StateFlow` value and is immutable. `viewerId` is a
+ * value class compared by equality, so an account switch still invalidates the list. `compute` is
+ * injected so this cache stays pure and testable without constructing a real conversation.
+ */
+internal class MentionCandidatesCache<P : Any>(
+    private val compute: (P?, UserId?) -> ImmutableList<MentionCandidateUi>,
+) {
+    private var preview: P? = null
+    private var viewerId: UserId? = null
+    private var candidates: ImmutableList<MentionCandidateUi> = persistentListOf()
+    private var initialized = false
+
+    /** The same list instance until the preview or the signed-in viewer actually changes. */
+    fun of(preview: P?, viewerId: UserId?): ImmutableList<MentionCandidateUi> {
+        if (initialized && preview === this.preview && viewerId == this.viewerId) return candidates
+        val next = compute(preview, viewerId)
+        this.preview = preview
+        this.viewerId = viewerId
+        candidates = next
+        initialized = true
+        return next
+    }
+}
+
+/**
  * How each member is written after `@` (ADR 0040), keyed by user id — everyone, the reader
  * included: a message that mentions the reader has to find their name too. A direct chat has
  * nobody to name.

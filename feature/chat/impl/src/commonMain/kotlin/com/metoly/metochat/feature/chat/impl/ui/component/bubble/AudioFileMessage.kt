@@ -121,7 +121,7 @@ internal fun AudioFileMessage(
                 badge = audioFormatBadgeLabel(audio.fileName, audio.file.mimeType),
             )
             AudioSeekBar(
-                progress = if (isActive) playback.progress else 0f,
+                progress = { if (isActive) playback.progress else 0f },
                 activeColor = accentColor,
                 inactiveColor = MaterialTheme.colorScheme.outline,
                 enabled = enabled && isReady && !isSending,
@@ -267,9 +267,9 @@ private fun formatAudioFileTime(
             "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis != null -> {
-            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
+            "${MediaFormatter.duration(playback.displayPositionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.duration(playback.positionMillis)
+        isActive -> MediaFormatter.duration(playback.displayPositionMillis)
         totalMillis != null -> MediaFormatter.duration(totalMillis)
         else -> null
     }

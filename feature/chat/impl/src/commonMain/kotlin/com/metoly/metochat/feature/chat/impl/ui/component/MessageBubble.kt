@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -132,6 +133,10 @@ private const val HIGHLIGHT_ALPHA = 0.18f
 /** How long a jumped-to message pulses its tint before the chat lets it go (P8). */
 private const val JUMP_PULSE_MILLIS = 640
 
+/** A reduced-motion jump keeps one soft pulse; standard motion uses the full two-beat highlight. */
+internal fun jumpPulseDurationMillis(reduceMotion: Boolean): Int =
+    if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
+
 /** A long-pressed bubble dips to this scale and springs back. */
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
@@ -150,6 +155,21 @@ private val BubbleShape = RoundedCornerShape(BubbleCornerRadius)
 
 /** Space between the bubble edge and media and attachment cards. */
 private val MediaInset = MetoSpacing.xxs
+
+/**
+ * Whether a placement needs the root-coordinate walk (F08).
+ *
+ * `MessageList` only uses the reported bounds for a bubble the deletion layer can pop; a sticker
+ * and a tombstone have none, yet their placements still paid for `boundsInRoot()` and an `IntRect`
+ * on every frame. The scroll gate from task 1 stays exactly as it was: while the list is moving
+ * and no deletion is pending, even a poppable bubble skips the walk. `deletionPending` stays a
+ * provider so the pending-deletion read is still short-circuited when it is not needed.
+ */
+internal fun shouldMeasureBubbleBounds(
+    canPop: Boolean,
+    isScrolling: Boolean,
+    deletionPending: () -> Boolean,
+): Boolean = canPop && (!isScrolling || deletionPending())
 
 /**
  * A chat bubble: own messages on the end side in the primary container, the peer's on the start side.
@@ -173,6 +193,10 @@ private val MediaInset = MetoSpacing.xxs
  * @param isSelectionMode whether taps select messages instead of activating their content.
  * @param onBubbleBounds where the bubble itself was laid out, in root coordinates — the burst that
  *   pops a deleted bubble starts from the bubble, not from the full-width row it sits in.
+ * @param shouldTrackBubbleBounds whether the burst layer needs those bounds right now. A scroll
+ *   re-places every visible bubble on every frame; unless a deletion is pending, that frame does
+ *   not need a root-coordinate walk or a bounds write. A sticker or a tombstone never needs one
+ *   (R-PERF-5/R-PERF-8, F08).
  */
 @Composable
 internal fun MessageBubble(
@@ -186,9 +210,9 @@ internal fun MessageBubble(
     playback: AudioPlayback,
     downloads: MediaDownloads,
     listState: LazyListState,
-    isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
     onBubbleBounds: (IntRect) -> Unit = {},
+    shouldTrackBubbleBounds: () -> Boolean = { false },
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -233,6 +257,26 @@ internal fun MessageBubble(
         textBody = textBody,
         onOpenLink = callbacks.onOpenLink,
     )
+    // A screen-reader action list is pure allocation when the bubble has not changed. Keeping it
+    // behind `remember` also keeps the very same CustomAccessibilityAction instances, so the
+    // semantics tree of a scrolling list is not rebuilt from fresh lambdas on every pass (F08).
+    val canReply = message.messageId != null && isActive && !isSelectionMode
+    val includeLinks = isActive && !isFailed && !isSelectionMode
+    val bubbleCustomActions = remember(
+        canReply,
+        replyActionLabel,
+        onReply,
+        linkAccessibilityActions,
+        includeLinks,
+    ) {
+        chatBubbleCustomActions(
+            canReply = canReply,
+            replyActionLabel = replyActionLabel,
+            onReply = onReply,
+            linkActions = linkAccessibilityActions,
+            includeLinks = includeLinks,
+        )
+    }
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
@@ -246,26 +290,29 @@ internal fun MessageBubble(
     // A jump moves the whole screen first: a tint that faded in at the same moment would be lost in
     // the scroll, so it pulses twice and rests on the second beat (P8). Under reduce motion it
     // pulses once — the information stays, the repetition does not.
-    val reduceMotion = rememberMetoReduceMotion()
-    val pulse = remember { Animatable(0f) }
-    LaunchedEffect(isJumpedTo) {
-        if (!isJumpedTo) return@LaunchedEffect
-        pulse.snapTo(0f)
-        pulse.animateTo(
-            targetValue = 0f,
-            animationSpec = keyframes {
-                durationMillis = if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
-                if (reduceMotion) {
-                    1f at JUMP_PULSE_MILLIS / 6
-                    0f at JUMP_PULSE_MILLIS / 3
-                } else {
-                    1f at JUMP_PULSE_MILLIS / 6
-                    0f at JUMP_PULSE_MILLIS / 3
-                    1f at JUMP_PULSE_MILLIS / 2
-                    0f at JUMP_PULSE_MILLIS * 4 / 5
-                }
-            },
-        )
+    // Only the row currently jumped to owns a pulse animation/effect; ordinary visible messages
+    // do not need a dormant Animatable or LaunchedEffect (F08).
+    val pulse = remember(isJumpedTo) { if (isJumpedTo) Animatable(0f) else null }
+    if (pulse != null) {
+        val reduceMotion = rememberMetoReduceMotion()
+        LaunchedEffect(pulse) {
+            pulse.snapTo(0f)
+            pulse.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = jumpPulseDurationMillis(reduceMotion)
+                    if (reduceMotion) {
+                        1f at JUMP_PULSE_MILLIS / 6
+                        0f at JUMP_PULSE_MILLIS / 3
+                    } else {
+                        1f at JUMP_PULSE_MILLIS / 6
+                        0f at JUMP_PULSE_MILLIS / 3
+                        1f at JUMP_PULSE_MILLIS / 2
+                        0f at JUMP_PULSE_MILLIS * 4 / 5
+                    }
+                },
+            )
+        }
     }
 
     Row(
@@ -274,7 +321,7 @@ internal fun MessageBubble(
             .fillMaxWidth()
             .drawBehind {
                 if (isJumpedTo) {
-                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * pulse.value))
+                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * (pulse?.value ?: 0f)))
                 } else {
                     drawRect(restingHighlight.value)
                 }
@@ -328,6 +375,20 @@ internal fun MessageBubble(
                         // the sender name and the delivery note, so a burst from those bounds would
                         // paint a rectangle around the message instead of the message.
                         .onGloballyPositioned { coordinates ->
+                            // This callback runs for every placed bubble on every frame of a
+                            // scroll. Reading listState here is a layout-phase read, not a
+                            // composition read: it cannot schedule a recomposition. Bounds are
+                            // still reported while a deletion burst is pending, and once the
+                            // scroll settles the next placement refreshes them. Rows with no
+                            // bubble to pop skip the walk: MessageList's callback ignored them.
+                            if (!shouldMeasureBubbleBounds(
+                                    canPop = message.body.canPop(),
+                                    isScrolling = listState.isScrollInProgress,
+                                    deletionPending = shouldTrackBubbleBounds,
+                                )
+                            ) {
+                                return@onGloballyPositioned
+                            }
                             val bounds = coordinates.boundsInRoot()
                             onBubbleBounds(
                                 IntRect(
@@ -348,19 +409,7 @@ internal fun MessageBubble(
                                 }
                             }
                             if (mentionsViewer) stateDescription = mentionDescription
-                            customActions = buildList {
-                                if (message.messageId != null && isActive && !isSelectionMode) {
-                                    add(
-                                        CustomAccessibilityAction(replyActionLabel) {
-                                            onReply()
-                                            true
-                                        },
-                                    )
-                                }
-                                if (isActive && !isFailed && !isSelectionMode) {
-                                    addAll(linkAccessibilityActions)
-                                }
-                            }
+                            customActions = bubbleCustomActions
                         },
                 ) {
                     val reply = message.reply
@@ -387,7 +436,6 @@ internal fun MessageBubble(
                             playback = playback,
                             downloads = downloads,
                             listState = listState,
-                            isOpeningDocument = isOpeningDocument,
                             // A failed message only opens its menu.
                             interactive = !isFailed && !isSelectionMode,
                             contentColor = content,
@@ -403,53 +451,62 @@ internal fun MessageBubble(
                     MutableTransitionState(message.reactions.isNotEmpty())
                 }
                 reactionsVisibility.targetState = message.reactions.isNotEmpty()
-                AnimatedVisibility(
-                    visibleState = reactionsVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
-                        scaleIn(
-                            motion.fastSpatialSpec(),
-                            initialScale = REACTIONS_ENTER_SCALE,
-                            transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
-                        ) +
-                        fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
-                    // Overlaps the bubble edge a little, like a sticker.
-                    modifier = Modifier.offset(y = -ReactionOverlap),
-                ) {
-                    ReactionChips(
-                        reactions = message.reactions,
-                        enabled = message.messageId != null && !isSelectionMode,
-                        onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
-                        modifier = Modifier.padding(horizontal = MetoSpacing.sm),
-                    )
+                // Keep the animation subtree out of the common no-reactions row; retain it while
+                // either the enter target or the exit's current state is visible (F08).
+                if (reactionsVisibility.currentState || reactionsVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = reactionsVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
+                            scaleIn(
+                                motion.fastSpatialSpec(),
+                                initialScale = REACTIONS_ENTER_SCALE,
+                                transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
+                            ) +
+                            fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) +
+                            fadeOut(motion.fastEffectsSpec()),
+                        // Overlaps the bubble edge a little, like a sticker.
+                        modifier = Modifier.offset(y = -ReactionOverlap),
+                    ) {
+                        ReactionChips(
+                            reactions = message.reactions,
+                            enabled = message.messageId != null && !isSelectionMode,
+                            onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
+                            modifier = Modifier.padding(horizontal = MetoSpacing.sm),
+                        )
+                    }
                 }
                 // Under the last message of a run a group has read: who has seen it (ADR 0046).
                 val seenBy = message.groupReceipt?.takeIf { message.isLastInGroup && !isSelectionMode && it.seen.isNotEmpty() }
                 val seenByVisibility = remember(message.key) { MutableTransitionState(seenBy != null) }
                 seenByVisibility.targetState = seenBy != null
-                AnimatedVisibility(
-                    visibleState = seenByVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    seenBy?.let { receipt ->
-                        // Aligned to the end by the bubble column, like the failure note.
-                        SeenByLine(receipt = receipt, onClick = onSeenBy)
+                if (seenByVisibility.currentState || seenByVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = seenByVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        seenBy?.let { receipt ->
+                            // Aligned to the end by the bubble column, like the failure note.
+                            SeenByLine(receipt = receipt, onClick = onSeenBy)
+                        }
                     }
                 }
                 val failedVisibility = remember(message.key) { MutableTransitionState(isFailed) }
                 failedVisibility.targetState = isFailed
-                AnimatedVisibility(
-                    visibleState = failedVisibility,
-                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.chat_message_failed),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.error,
-                        modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
-                    )
+                if (failedVisibility.currentState || failedVisibility.targetState) {
+                    AnimatedVisibility(
+                        visibleState = failedVisibility,
+                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.chat_message_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.error,
+                            modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
+                        )
+                    }
                 }
                 MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
                     item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
@@ -583,7 +640,6 @@ private fun BubbleBody(
     playback: AudioPlayback,
     downloads: MediaDownloads,
     listState: LazyListState,
-    isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
 ) {
@@ -633,18 +689,20 @@ private fun BubbleBody(
                         ),
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    AnimatedVisibility(
-                        visibleState = previewVisibility,
-                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-                    ) {
-                        lastLinkPreview[0]?.let { preview ->
-                            LinkPreviewCard(
-                                preview = preview,
-                                enabled = interactive,
-                                onOpen = callbacks.onOpenLink,
-                                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
-                            )
+                    if (previewVisibility.currentState || previewVisibility.targetState) {
+                        AnimatedVisibility(
+                            visibleState = previewVisibility,
+                            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                            exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                        ) {
+                            lastLinkPreview[0]?.let { preview ->
+                                LinkPreviewCard(
+                                    preview = preview,
+                                    enabled = interactive,
+                                    onOpen = callbacks.onOpenLink,
+                                    modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
+                                )
+                            }
                         }
                     }
                     MessageMeta(
@@ -668,6 +726,7 @@ private fun BubbleBody(
                         enabled = interactive,
                         onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
                         onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
+                        listState = listState,
                         modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                         // The tiles carry the viewer's own page keys, so the photo the user taps is
                         // the element the viewer opens with (P5).
@@ -739,24 +798,27 @@ private fun BubbleBody(
                 )
             }
 
-            is MessageBodyUi.Document -> Column(modifier = Modifier.padding(MediaInset)) {
-                DocumentRow(
-                    document = body,
-                    isBusy = isOpeningDocument || (isSending && message.uploadProgress == null),
-                    uploadProgress = message.uploadProgress,
-                    enabled = interactive,
-                    onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
-                    shape = mediaShape,
-                )
-                Caption(body.caption)
-                MessageMeta(
-                    message.time,
-                    message.status,
-                    message.isEdited,
-                    contentColor,
-                    Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-                    isStarred = message.isStarred,
-                )
+            is MessageBodyUi.Document -> {
+                val openingDocumentKey by callbacks.openingDocumentKey.collectAsStateWithLifecycle()
+                Column(modifier = Modifier.padding(MediaInset)) {
+                    DocumentRow(
+                        document = body,
+                        isBusy = message.key == openingDocumentKey || (isSending && message.uploadProgress == null),
+                        uploadProgress = message.uploadProgress,
+                        enabled = interactive,
+                        onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
+                        shape = mediaShape,
+                    )
+                    Caption(body.caption)
+                    MessageMeta(
+                        message.time,
+                        message.status,
+                        message.isEdited,
+                        contentColor,
+                        Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                        isStarred = message.isStarred,
+                    )
+                }
             }
 
             is MessageBodyUi.Sticker -> StickerBody(
@@ -764,7 +826,7 @@ private fun BubbleBody(
                 sticker = body.sticker,
                 contentColor = contentColor,
                 overlay = uploadOverlay,
-                stickerAsset = callbacks.stickerAssetForMessage(message.key),
+                stickerAssets = callbacks.stickerAssets,
                 isScreenVisible = callbacks.isScreenVisible(),
                 listState = listState,
                 onLoadStickerAsset = callbacks.onLoadStickerAsset,
@@ -776,8 +838,8 @@ private fun BubbleBody(
                 message = message,
                 poll = body.poll,
                 contentColor = contentColor,
+                votingPollIds = callbacks.votingPollIds,
                 interactive = interactive,
-                isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
                 onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
             )
             is MessageBodyUi.System -> Unit
@@ -916,20 +978,42 @@ internal data class AccessibleLinkTarget(
     val labelTarget: String,
 )
 
+/**
+ * Builds the bubble's screen-reader actions: reply first, then every openable link in reading
+ * order. Pure on purpose so [MessageBubble] can cache the result across recompositions (F08).
+ */
+internal fun chatBubbleCustomActions(
+    canReply: Boolean,
+    replyActionLabel: String,
+    onReply: () -> Unit,
+    linkActions: List<CustomAccessibilityAction>,
+    includeLinks: Boolean,
+): List<CustomAccessibilityAction> = buildList {
+    if (canReply) {
+        add(CustomAccessibilityAction(replyActionLabel) { onReply(); true })
+    }
+    if (includeLinks) addAll(linkActions)
+}
+
 @Composable
 private fun rememberLinkAccessibilityActions(
     textBody: MessageBodyUi.Text?,
     onOpenLink: (String) -> Unit,
 ): List<CustomAccessibilityAction> {
-    if (textBody == null) return emptyList()
     val currentOnOpenLink by rememberUpdatedState(onOpenLink)
-    val targets = remember(textBody) { resolveAccessibleLinkTargets(textBody) }
-    if (targets.isEmpty()) return emptyList()
-    return targets.map { target ->
-        val label = stringResource(Res.string.chat_link_open_domain, target.labelTarget)
-        CustomAccessibilityAction(label) {
-            currentOnOpenLink(target.url)
-            true
+    val targets = remember(textBody) { textBody?.let(::resolveAccessibleLinkTargets) ?: emptyList() }
+    // Labels are resolved in composition so a locale change is seen; the actions themselves are
+    // cached by a String key, otherwise every recomposition would allocate a fresh list again.
+    val labels = targets.map { target ->
+        stringResource(Res.string.chat_link_open_domain, target.labelTarget)
+    }
+    val labelsKey = labels.joinToString(separator = "\u0000")
+    return remember(targets, labelsKey) {
+        labels.mapIndexed { index, label ->
+            CustomAccessibilityAction(label) {
+                currentOnOpenLink(targets[index].url)
+                true
+            }
         }
     }
 }

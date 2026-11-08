@@ -13,6 +13,8 @@ import com.metoly.metochat.core.database.entity.PagingStateEntity
 import com.metoly.metochat.core.model.paging.PagedList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -32,14 +35,39 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 
+/** Quiet window that collapses a burst of realtime changes into one remote refresh. */
+internal const val REALTIME_REFRESH_DEBOUNCE_MILLIS = 200L
+
+private const val MAX_PAGER_DELETE_IDS_PER_STATEMENT = 500
+
 /** The device-side storage of one paged list. */
 internal interface PagedLocalSource<T, K> {
 
     /** The first [limit] stored items, in list order; re-emits on every change. */
     fun observeFirst(limit: Int): Flow<List<T>>
 
-    /** Every stored item of the list, reduced to its key. */
+    /** Every stored item reduced to its key, in the same order as [observeFirst]. */
     suspend fun storedKeys(): List<StoredKey<K>>
+
+    /**
+     * A narrowed candidate set for first-page reconciliation, or `null` when the source cannot
+     * answer it efficiently. It must include the inclusive [first]..[last] range and, when asked,
+     * keys ordered before/after that range. The pager still applies the canonical stale-key rule.
+     */
+    suspend fun storedKeysForFirstPage(
+        first: K,
+        last: K,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<StoredKey<K>>? = null
+
+    /** Trims the tail after [keepCount], returning whether anything was removed. */
+    suspend fun trimTo(keepCount: Int): Boolean {
+        val droppedIds = storedKeys().drop(keepCount).map { it.id }
+        if (droppedIds.isEmpty()) return false
+        for (chunk in droppedIds.chunked(MAX_PAGER_DELETE_IDS_PER_STATEMENT)) delete(chunk)
+        return true
+    }
 
     suspend fun upsert(items: List<T>)
 
@@ -96,7 +124,7 @@ internal sealed interface PagerEvent<out T> {
  * applied meanwhile); a failure fails the refresh, which is then retried. Messages use it to sync
  * changes of stored items outside the first page.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class KeysetPager<T, K>(
     private val listKey: String,
     private val config: PagerConfig,
@@ -120,8 +148,6 @@ internal class KeysetPager<T, K>(
     private val fetchMutex = Mutex()
     private val loadMoreMutex = Mutex()
 
-    private val storedKeyOrder: Comparator<StoredKey<K>> = Comparator { a, b -> order.compare(a.key, b.key) }
-
     /**
      * The list while collected: stored items at once, refreshed whenever [isOnline] and on every
      * signal of [changes]. Failed refreshes are retried with backoff until they succeed, unless
@@ -137,13 +163,28 @@ internal class KeysetPager<T, K>(
             launch {
                 isOnline.collectLatest { online ->
                     if (!online) return@collectLatest
-                    changes
-                        .keepListening(log, description = listKey)
-                        .onStart { emit(Unit) }
-                        // A newer signal restarts the refresh (and its retries).
-                        .collectLatest {
-                            refreshWithRetry(isFatal) { error -> if (isOnline.value) send(PagerEvent.RefreshFailed(error)) }
+                    // Keep signal collection independent from the serial refresher. A conflated
+                    // request waits while an RPC is in flight, so a later realtime event schedules
+                    // at most one follow-up refresh instead of cancelling/restarting that RPC.
+                    val refreshRequests = Channel<Unit>(capacity = Channel.CONFLATED)
+                    val signalCollector = launch {
+                        changes
+                            .keepListening(log, description = listKey)
+                            .debounce(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+                            // The first refresh remains immediate; only later live bursts wait.
+                            .onStart { emit(Unit) }
+                            .collect { refreshRequests.trySend(Unit) }
+                    }
+                    try {
+                        for (ignored in refreshRequests) {
+                            refreshWithRetry(isFatal) { error ->
+                                if (isOnline.value) send(PagerEvent.RefreshFailed(error))
+                            }
                         }
+                    } finally {
+                        signalCollector.cancel()
+                        refreshRequests.close()
+                    }
                 }
             }
             window(isOnline).collect { send(PagerEvent.Loaded(it)) }
@@ -242,7 +283,18 @@ internal class KeysetPager<T, K>(
             (anchor != null && last != null && order.compare(anchor, last) <= 0)
 
         val pageIds = page.mapTo(HashSet(), idOf)
-        val stale = local.storedKeys().filter { stored ->
+        val reconcileKeys = if (first != null && last != null) {
+            local.storedKeysForFirstPage(
+                first = first,
+                last = last,
+                includeBefore = !config.keepItemsAheadOfFirstPage,
+                includeAfter = !isFull || !continuous,
+            )
+        } else {
+            null
+        }
+        val candidates = reconcileKeys ?: local.storedKeys()
+        val stale = candidates.filter { stored ->
             when {
                 stored.id in pageIds -> false
                 first == null || last == null -> !config.keepItemsAheadOfFirstPage
@@ -291,10 +343,7 @@ internal class KeysetPager<T, K>(
     private suspend fun trim() {
         fetchMutex.withLock {
             transactions.write {
-                val stored = local.storedKeys()
-                if (stored.size <= config.maxStoredItems) return@write
-                val dropped = stored.sortedWith(storedKeyOrder).drop(config.maxStoredItems)
-                deleteInChunks(dropped.map { it.id })
+                if (!local.trimTo(config.maxStoredItems)) return@write
                 pagingStates.get(listKey)?.let { state ->
                     if (state.endReached) pagingStates.upsert(state.copy(endReached = false))
                 }
@@ -305,14 +354,10 @@ internal class KeysetPager<T, K>(
 
     /** SQLite limits the number of bound parameters per statement. */
     private suspend fun deleteInChunks(ids: List<String>) {
-        for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) local.delete(chunk)
+        for (chunk in ids.chunked(MAX_PAGER_DELETE_IDS_PER_STATEMENT)) local.delete(chunk)
     }
 
     private fun encodeKey(key: K): String = LocalJson.encodeToString(keySerializer, key)
 
     private fun decodeKey(json: String): K? = runCatching { LocalJson.decodeFromString(keySerializer, json) }.getOrNull()
-
-    private companion object {
-        const val MAX_IDS_PER_STATEMENT = 500
-    }
 }

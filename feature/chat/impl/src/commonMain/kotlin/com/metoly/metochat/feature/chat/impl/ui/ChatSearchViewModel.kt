@@ -48,6 +48,75 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
+/**
+ * One device-only search result per loaded-timeline snapshot and query (F11).
+ *
+ * `state` combines three flows: the search box, the observed timeline and the conversation
+ * preview. A preview update, a load-status transition or an unrelated search flag change wakes
+ * that combine even though neither the decrypted messages nor the query changed. Recomputing the
+ * local search there would filter and sort every loaded message again on each of those frames.
+ *
+ * The `input` is compared by identity: [ChatSearchViewModel] builds a fresh `SearchTimeline` for
+ * every `observeMessages` emission, so a new timeline always recomputes, while unrelated
+ * emissions reuse the very same [ImmutableList] result and keep strong skipping intact.
+ */
+internal class SearchResultsCache<I : Any, T>(
+    private val compute: (I, String) -> ImmutableList<T>,
+) {
+    private var input: I? = null
+    private var query: String? = null
+    private var results: ImmutableList<T> = persistentListOf()
+
+    /** The cached result for this exact snapshot and query, computing it only on a real change. */
+    fun of(input: I, query: String): ImmutableList<T> {
+        if (input === this.input && query == this.query) return results
+        val next = compute(input, query)
+        this.input = input
+        this.query = query
+        results = next
+        return next
+    }
+}
+
+/**
+ * Memoises the mapped UI rows of a search page (F02/F11/R-PERF-8).
+ *
+ * `state` combines the search box, the observed timeline and the conversation preview. A query
+ * keystroke, a load-status transition, a preview change or an unrelated search flag wakes that
+ * combine, and every emission formats a snippet, a day and a clock time for every single match.
+ * Those rows depend only on the result list, the preview, the viewer, the zone and the current
+ * day, so the same [ImmutableList] instance survives the other frames and keeps strong skipping.
+ *
+ * The key comparison is injected so callers can use identity for immutable collections and
+ * equality for scalars; `compute` is injected to keep this cache pure and testable.
+ */
+internal class MappedSearchRowsCache<K : Any, R>(
+    private val sameAs: (K, K) -> Boolean,
+    private val compute: (K) -> ImmutableList<R>,
+) {
+    private var key: K? = null
+    private var rows: ImmutableList<R> = persistentListOf()
+
+    /** The same rows until `sameAs` says the key changed. */
+    fun of(key: K): ImmutableList<R> {
+        val previous = this.key
+        if (previous != null && sameAs(previous, key)) return rows
+        val next = compute(key)
+        this.key = key
+        rows = next
+        return next
+    }
+}
+
+/** Only these inputs change a mapped search row; cheap status fields stay live in `ChatSearchUi`. */
+private data class SearchRowKey(
+    val results: ImmutableList<Message>,
+    val preview: ConversationPreview?,
+    val viewerId: String?,
+    val zone: TimeZone,
+    val today: LocalDate,
+)
+
 /** Route-scoped search. It never starts chat presence, composer, media or typing observers. */
 internal class ChatSearchViewModel(
     private val conversationId: ConversationId,
@@ -63,6 +132,40 @@ internal class ChatSearchViewModel(
 ) : ViewModel() {
     private val search = MutableStateFlow(SearchState())
     private var searchJob: Job? = null
+    // A fresh SearchTimeline means a new decrypted emission; anything else can reuse the
+    // last device-only matches instead of filtering and sorting the whole page again.
+    private val localResults = SearchResultsCache<SearchTimeline, Message> { timeline, query ->
+        LocalMessageSearch.search(timeline.searchableMessages, query).toImmutableList()
+    }
+    // Rows format a snippet, a day and a time per match. Reuse them until their inputs change;
+    // query, status, hasMore and failure still update on every emission.
+    private val mappedRows = MappedSearchRowsCache<SearchRowKey, ChatSearchResultUi>(
+        sameAs = { a, b ->
+            a.results === b.results && a.preview === b.preview && a.viewerId == b.viewerId &&
+                a.zone.id == b.zone.id && a.today == b.today
+        },
+        compute = { key ->
+            val current = key.preview
+            val senderNames = if (current != null && current.kind == ConversationKind.Group) {
+                current.toGroupMemberNames()
+            } else emptyMap()
+            val senderAvatars = when {
+                current == null -> emptyMap()
+                current.kind == ConversationKind.Group ->
+                    current.participants.associate { it.profile.id.value to it.profile.avatarUrl }
+                else -> current.peer?.let { mapOf(it.id.value to it.avatarUrl) } ?: emptyMap()
+            }
+            key.results.map { message ->
+                message.toSearchResultUi(
+                    senderNames = senderNames,
+                    senderAvatars = senderAvatars,
+                    viewerId = key.viewerId,
+                    zone = key.zone,
+                    today = key.today,
+                )
+            }.toImmutableList()
+        },
+    )
     private val opener = openingCache.timelineOpener(conversationId, decryptMessage)
     private val messages = observeMessages(conversationId).map { result ->
         when (result) {
@@ -87,7 +190,7 @@ internal class ChatSearchViewModel(
         val current = if (search.isLocal && search.isLoaded && messages.failure != null) {
             search.copy(status = LoadMoreStatus.Failed, failure = messages.failure)
         } else if (search.isLocal && search.isLoaded && search.status == LoadMoreStatus.Idle) {
-            search.copy(results = LocalMessageSearch.search(messages.searchableMessages, search.query).toImmutableList())
+            search.copy(results = localResults.of(messages, search.query))
         } else search
         searchUi(current, preview, messages.viewerId, messages.canLoadOlder)
     }.flowOn(mappingDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatSearchUi())
@@ -156,25 +259,11 @@ internal class ChatSearchViewModel(
     ): ChatSearchUi {
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
-        val senderNames = if (preview?.kind == ConversationKind.Group) preview.toGroupMemberNames() else emptyMap()
-        val senderAvatars = when (preview?.kind) {
-            ConversationKind.Group -> preview.participants.associate { it.profile.id.value to it.profile.avatarUrl }
-            ConversationKind.Direct -> preview.peer?.let { mapOf(it.id.value to it.avatarUrl) } ?: emptyMap()
-            null -> emptyMap()
-        }
         return ChatSearchUi(
             isLocal = search.isLocal,
             localHistoryLimited = search.isLocal && localHistoryLimited,
             query = search.query,
-            results = search.results.map { message ->
-                message.toSearchResultUi(
-                    senderNames = senderNames,
-                    senderAvatars = senderAvatars,
-                    viewerId = viewerId,
-                    zone = zone,
-                    today = today,
-                )
-            }.toImmutableList(),
+            results = mappedRows.of(SearchRowKey(search.results, preview, viewerId, zone, today)),
             isSearching = search.status == LoadMoreStatus.Loading,
             isLoaded = search.isLoaded,
             hasMore = search.hasMore,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +40,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,6 +71,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -110,8 +114,146 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
  * Whether deleting this row pops its bubble (R-MOT-7). A sticker has no bubble to break, and a row
  * that already holds a tombstone has nothing left to burst — it is a bubble that has already gone.
  */
-private fun MessageBodyUi.canPop(): Boolean =
+internal fun MessageBodyUi.canPop(): Boolean =
     this !is MessageBodyUi.Sticker && this !is MessageBodyUi.Deleted
+
+/**
+ * The deletion-burst layer needs only five facts from each message row. A timeline rebuild for an
+ * upload percentage, a read receipt or a presence tick changes none of them, yet it creates brand
+ * new `MessageItemUi` objects and would rerun the O(N) `MessageBursts.update` pass for a frame in
+ * which nothing burst-relevant changed (F11). The mapper's owner/revision token proves in O(1) that
+ * these facts are unchanged on content-only frames; unversioned callers retain the structural
+ * fallback. Keeping one instance lets the `LaunchedEffect` below keep its previous pass.
+ */
+internal class BurstRows {
+    private var items: List<ChatItemUi>? = null
+    private var owner: String? = null
+    private var revision: Long? = null
+    private var rows: List<BurstRow> = emptyList()
+
+    /** The same list instance while the burst-relevant facts are unchanged. */
+    fun of(items: List<ChatItemUi>, owner: String = "", revision: Long? = null): List<BurstRow> {
+        if (items === this.items) {
+            this.owner = owner
+            this.revision = revision
+            return rows
+        }
+        if (revision != null && owner == this.owner && revision == this.revision) {
+            this.items = items
+            return rows
+        }
+        // Compare the facts straight against the cached rows first. Building `next` for an upload
+        // tick, reaction or read receipt allocated N BurstRow objects (and a list) only to compare
+        // them and throw them away; the check below allocates nothing (F11).
+        if (itemsHaveSameBurstFacts(items, rows)) {
+            this.items = items
+            this.owner = owner
+            this.revision = revision
+            return rows
+        }
+        val next = burstRowsOf(items)
+        this.items = items
+        this.owner = owner
+        this.revision = revision
+        rows = next
+        return next
+    }
+}
+
+/**
+ * Whether [items] still describes exactly [rows] without materialising a single [BurstRow]: the
+ * same message rows, in the same order, with the same five facts the burst layer reads. Non-message
+ * rows are skipped here exactly as [burstRowsOf] skips them. A timeline rebuilt for an upload
+ * percentage, a formatted time or a read receipt changes none of these facts.
+ */
+internal fun itemsHaveSameBurstFacts(items: List<ChatItemUi>, rows: List<BurstRow>): Boolean {
+    var index = 0
+    for (item in items) {
+        val message = item as? MessageItemUi ?: continue
+        if (index >= rows.size) return false
+        val row = rows[index++]
+        if (row.key != message.key ||
+            row.poppable != message.body.canPop() ||
+            row.isMine != message.isMine ||
+            row.isDeleted != (message.body is MessageBodyUi.Deleted) ||
+            row.sending != (message.status == MessageStatusUi.Sending)
+        ) return false
+    }
+    return index == rows.size
+}
+
+/**
+ * The ordered row keys the arrival bookkeeping reads, kept as one instance while the keys stay the
+ * same (F11). A reaction, read receipt, edit or upload tick rebuilds every [ChatItemUi], so
+ * `remember(items, isPeerTyping)` paid an O(N) deep data-class equality pass and then allocated a
+ * fresh N-entry `ArrayList` on each of those frames. The mapper's owner/revision token proves in
+ * O(1) that content-only frames keep the same key sequence; unversioned callers retain the
+ * allocation-free structural fallback. This lets `MessageArrivals.publish` take its identity fast
+ * path instead of comparing all N strings again. The typing row is overlaid as a small frame
+ * wrapper, so its appearance/disappearance does not copy the timeline's N keys.
+ */
+internal class RowKeys {
+    private var items: List<ChatItemUi>? = null
+    private var owner: String? = null
+    private var revision: Long? = null
+    private var rowKeys: List<String> = emptyList()
+    private var frame: ArrivalKeyFrame? = null
+
+    /** Reuses the timeline key list; toggling typing creates only a small frame wrapper. */
+    fun of(
+        items: List<ChatItemUi>,
+        isPeerTyping: Boolean,
+        owner: String = "",
+        revision: Long? = null,
+    ): List<String> {
+        val rowKeysAreCurrent = when {
+            items === this.items -> true
+            revision != null && owner == this.owner && revision == this.revision -> true
+            else -> itemsHaveSameItemKeys(items, rowKeys)
+        }
+        if (!rowKeysAreCurrent) {
+            rowKeys = ArrayList<String>(items.size).also { keys -> items.forEach { keys.add(it.key) } }
+        }
+        this.items = items
+        this.owner = owner
+        this.revision = revision
+
+        val previousFrame = frame
+        if (previousFrame != null && previousFrame.rowKeys === rowKeys &&
+            previousFrame.owner == owner && previousFrame.hasTypingRow == isPeerTyping
+        ) return previousFrame
+        return ArrivalKeyFrame(
+            rowKeys = rowKeys,
+            owner = owner,
+            hasTypingRow = isPeerTyping,
+            typingKey = KEY_TYPING,
+        ).also { frame = it }
+    }
+}
+
+/** Whether [items] still carries the cached timeline keys, without constructing a row list. */
+/** Whether [items] still carries exactly [keys], without constructing a collection. */
+internal fun itemsHaveSameItemKeys(items: List<ChatItemUi>, keys: List<String>): Boolean {
+    if (items.size != keys.size) return false
+    for (index in items.indices) if (items[index].key != keys[index]) return false
+    return true
+}
+
+/** Only message rows can pop; separators and group events never had a bubble. */
+internal fun burstRowsOf(items: List<ChatItemUi>): List<BurstRow> =
+    items.mapNotNull { item ->
+        (item as? MessageItemUi)?.let {
+            BurstRow(
+                key = it.key,
+                poppable = it.body.canPop(),
+                isMine = it.isMine,
+                isDeleted = it.body is MessageBodyUi.Deleted,
+                // A sending bubble that goes away was cancelled, not deleted: it goes back to the
+                // composer instead of coming apart (P7).
+                sending = it.status == MessageStatusUi.Sending,
+            )
+        }
+    }
 
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.Text -> if (linkPreview != null) 12 else 0
@@ -129,6 +271,10 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
     MessageBodyUi.Encrypted -> 13
 }
 
+/** Physical edge an arriving row starts from for its logical side and current layout direction. */
+internal fun arrivalStartsFromRight(arrivalSide: ArrivalSide, layoutDirection: LayoutDirection): Boolean =
+    (arrivalSide == ArrivalSide.End) == (layoutDirection == LayoutDirection.Ltr)
+
 /** How far below its resting place an arriving row starts before it rises into place. */
 private val ArrivalRise = 12.dp
 
@@ -137,6 +283,10 @@ private val ArrivalShift = 12.dp
 
 /** How small a sent message is when it lands, as if it had just left the composer. */
 private const val ARRIVAL_ENTER_SCALE = 0.96f
+
+/** Preserve row fades unless a burst/recall overlay owns the removal of a poppable row. */
+internal fun shouldFadeOutMessageRow(canPop: Boolean, deletionPending: Boolean, isSending: Boolean): Boolean =
+    !canPop || (!deletionPending && !isSending)
 
 /**
  * Inserted, removed and moved rows animate their placement and (when [fadeOutOnRemoval] is true)
@@ -155,6 +305,9 @@ private const val ARRIVAL_ENTER_SCALE = 0.96f
  */
 @Composable
 private fun LazyItemScope.rowAnimation(
+    motion: MotionScheme,
+    reduceMotion: Boolean,
+    layoutDirection: LayoutDirection,
     isArrival: Boolean = false,
     arrivalSide: ArrivalSide = ArrivalSide.Start,
     fadeOutOnRemoval: Boolean = true,
@@ -162,20 +315,18 @@ private fun LazyItemScope.rowAnimation(
     // An explicit deletion burst or send recall paints the bubble after its row leaves, so that
     // row must not fade underneath the overlay. Ordinary list changes still fade out instead of
     // being mistaken for a deletion; rows the burst layer cannot pop keep their fade as well.
-    val animated = if (fadeOutOnRemoval) {
-        Modifier.animateItem(fadeInSpec = null)
-    } else {
-        Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+    // The lazy-item modifier is invariant for this row until its removal policy changes.
+    val animated = remember(fadeOutOnRemoval) {
+        if (fadeOutOnRemoval) {
+            Modifier.animateItem(fadeInSpec = null)
+        } else {
+            Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+        }
     }
     if (!isArrival) return animated
-    val motion = MaterialTheme.motionScheme
-    // Reduce motion keeps the fade and drops the travel: the row still has to appear, it just
-    // appears where it belongs instead of flying in (R-MOT-8).
-    val reduceMotion = rememberMetoReduceMotion()
     // The offset and the transform origin are physical, the side is logical: a sent bubble grows
     // from whichever edge its own side is on in this layout direction.
-    val fromRight = (arrivalSide == ArrivalSide.End) ==
-        (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    val fromRight = arrivalStartsFromRight(arrivalSide, layoutDirection)
     val origin = TransformOrigin(if (fromRight) 1f else 0f, 1f)
     val alpha = remember { Animatable(0f) }
     val settle = remember { Animatable(0f) }
@@ -240,15 +391,22 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
+ * @param itemIndexOwner the conversation identity for the mapper's row-key revision.
+ * @param itemIndexRevision the stable row-key revision, allowing content-only updates to reuse
+ *   lazy keys without an O(N) comparison.
+ * @param burstRevision the revision of message facts consumed by deletion animation bookkeeping.
  * @param jumpedKey the row the chat just scrolled to: its tint pulses instead of resting (P8).
- * @param unreadAnchorKey the row that was newest when the reader last had the bottom of the list;
- *   [showUnreadDivider] marks the rows above it, the ones that arrived while they were further up.
+ * @param unreadDividerIndex the row boundary derived from the screen's shared unread summary;
+ *   [showUnreadDivider] marks rows above it when the reader is further up.
  * @param topInset The height of what floats over the top of the list, e.g., the top bar.
  * @param bottomInset The height of what floats over the bottom of the list, e.g., the composer.
  */
 @Composable
 internal fun MessageList(
     items: ImmutableList<ChatItemUi>,
+    itemIndexOwner: String = "",
+    itemIndexRevision: Long? = null,
+    burstRevision: Long? = null,
     isPeerTyping: Boolean,
     canLoadOlder: Boolean,
     loadOlderStatus: LoadMoreStatus,
@@ -259,20 +417,27 @@ internal fun MessageList(
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
     downloads: MediaDownloads,
-    messageDeletionAnimations: ImmutableList<MessageDeletionAnimationUi>,
+    messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>>,
     onMessageDeletionAnimationConsumed: (Long) -> Unit,
-    openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,
-    selectedMessageKeys: Set<String>,
+    // ImmutableSet: strong skipping compares unstable parameters by identity, so a plain Set
+    // rebuilt on every timeline change used to force the whole list to recompose (R-PERF-3).
+    selectedMessageKeys: ImmutableSet<String>,
     jumpedKey: String? = null,
-    unreadAnchorKey: String? = null,
+    unreadDividerIndex: Int = -1,
     showUnreadDivider: Boolean = false,
     modifier: Modifier = Modifier,
     topInset: () -> Dp = { 0.dp },
     bottomInset: () -> Dp = { 0.dp },
 ) {
+    val deletionAnimations by messageDeletionAnimations.collectAsStateWithLifecycle()
     val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
+    // Resolve animation locals once for the list rather than once per composed lazy row (F08).
+    val rowMotion = MaterialTheme.motionScheme
+    // Reduced motion retains the arrival fade but suppresses its spatial settle.
+    val reduceMotion = rememberMetoReduceMotion()
+    val layoutDirection = LocalLayoutDirection.current
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
     LoadMoreNearEnd(
@@ -285,23 +450,20 @@ internal fun MessageList(
     // Rows that arrived at the newest edge this frame (a live message or the typing indicator);
     // history pages append at the tail and stay silent. Rows consume the set when they first
     // compose, and the list retires it once laid out so scrolling never replays an arrival.
-    val rows = buildList {
-        if (isPeerTyping) add(KEY_TYPING)
-        items.forEach { add(it.key) }
-    }
+    // One instance survives every frame whose keys are unchanged, so publish's identity guard skips
+    // the O(N) arrival scan (see MessageArrivals) without a deep equality pass over the rows.
+    val rowKeys = remember { RowKeys() }
+    val rows = rowKeys.of(
+        items = items,
+        isPeerTyping = isPeerTyping,
+        owner = itemIndexOwner,
+        revision = itemIndexRevision,
+    )
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows, repeatableKeys = REPEATABLE_ARRIVAL_KEYS)
 
-    // Where the rows the reader has not read start. The anchor is the row that was newest the last
-    // time they had the bottom, so everything above it in the list arrived while they were reading
-    // further up — the same rows the jump-to-latest button counts.
-    val unreadIndex = remember(items, unreadAnchorKey) {
-        // Only where there is something to point at: an anchor that is still the newest row has no
-        // new messages above it, and an extra row at the bottom of the list would put the newest
-        // message out of reach of the jump button.
-        val anchor = if (unreadAnchorKey == null) -1 else items.indexOfFirst { it.key == unreadAnchorKey }
-        if (anchor > 0) anchor else -1
-    }
+    // ChatScreen computes this with the badge count in one cached walk to the shared anchor.
+    val unreadIndex = unreadDividerIndex
 
     // A confirmed deletion pops at the bubble's last bounds (R-MOT-7). Missing keys by themselves
     // say nothing about why a row left (paging, refresh and list resets also remove keys), so only
@@ -309,26 +471,30 @@ internal fun MessageList(
     // radius comes from the bubble shape, so the pieces tile the bubble rather than its row bounds.
     val bubbleCorner = with(LocalDensity.current) { BubbleCornerRadius.toPx() }
     val bursts = remember(bubbleCorner) { MessageBursts(cornerRadiusPx = bubbleCorner) }
-    val deletionKeys = remember(messageDeletionAnimations) {
-        messageDeletionAnimations.mapTo(mutableSetOf()) { it.key }
+    // A stable provider read from the bubble's layout callback: while nothing is being deleted,
+    // every visible bubble can skip its root-coordinate walk on each frame of a scroll.
+    val currentDeletionAnimations by rememberUpdatedState(deletionAnimations)
+    val shouldTrackBubbleBounds = remember { { currentDeletionAnimations.isNotEmpty() } }
+    val deletionKeys = remember(deletionAnimations) {
+        deletionAnimations.mapTo(mutableSetOf()) { it.key }
     }
     val onDeletionAnimationConsumed by rememberUpdatedState(onMessageDeletionAnimationConsumed)
-    LaunchedEffect(items, messageDeletionAnimations) {
+    // Only a real change in those five facts, or a new deletion request, needs the O(N) pass.
+    // While a deletion is in flight, keep the original keying: its bubble bounds may still arrive
+    // from a later layout pass, and every timeline frame must get the chance to consume it. With
+    // nothing pending, any transition that could burst or recall a row changes one of the five
+    // facts, so the deduplicated rows are enough to wake the pass (F11).
+    val burstRows = remember { BurstRows() }
+    val burstRowsForItems = burstRows.of(
+        items = items,
+        owner = itemIndexOwner,
+        revision = burstRevision,
+    )
+    val burstEffectKey: Any = if (deletionAnimations.isEmpty()) burstRowsForItems else items
+    LaunchedEffect(burstEffectKey, deletionAnimations) {
         bursts.update(
-            rows = items.mapNotNull { item ->
-                (item as? MessageItemUi)?.let {
-                    BurstRow(
-                        key = it.key,
-                        poppable = it.body.canPop(),
-                        isMine = it.isMine,
-                        isDeleted = it.body is MessageBodyUi.Deleted,
-                        // A sending bubble that goes away was cancelled, not deleted: it goes
-                        // back to the composer instead of coming apart (P7).
-                        sending = it.status == MessageStatusUi.Sending,
-                    )
-                }
-            },
-            deletionAnimations = messageDeletionAnimations,
+            rows = burstRowsForItems,
+            deletionAnimations = deletionAnimations,
         ).forEach(onDeletionAnimationConsumed)
     }
 
@@ -346,18 +512,47 @@ internal fun MessageList(
             if (isPeerTyping) {
                 item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
                     val isArrival = remember { arrivals.isArriving(KEY_TYPING) }
-                    TypingIndicator(modifier = rowAnimation(isArrival))
+                    TypingIndicator(
+                        modifier = rowAnimation(
+                            motion = rowMotion,
+                            reduceMotion = reduceMotion,
+                            layoutDirection = layoutDirection,
+                            isArrival = isArrival,
+                        ),
+                    )
                 }
             }
-            items.forEachIndexed { index, row ->
-                // The line the reader looks for when they come back up: it sits where the rows they
-                // had already seen end, so it moves with the anchor rather than with the scroll.
-                if (index == unreadIndex) {
-                    item(key = KEY_NEW_MESSAGES, contentType = CONTENT_TYPE_NEW_MESSAGES) {
-                        NewMessagesDivider(visible = showUnreadDivider, modifier = rowAnimation())
-                    }
-                }
-                item(key = row.key, contentType = row.contentType()) {
+            // One LazyColumn interval instead of one item() descriptor per row (F01). The unread
+            // divider is folded into the same interval at its index, so a content change rebuilds
+            // a handful of item descriptors rather than one per loaded message. Declaration order,
+            // keys, contentTypes and the LazyItemScope row animations stay exactly the same, and
+            // no wrapper objects are allocated for the rows.
+            val dividerIndex = if (unreadIndex >= 0 && unreadIndex < items.size) unreadIndex else -1
+            val rowCount = items.size + if (dividerIndex >= 0) 1 else 0
+            fun isDivider(index: Int) = dividerIndex >= 0 && index == dividerIndex
+            fun itemIndex(index: Int) = if (dividerIndex >= 0 && index > dividerIndex) index - 1 else index
+            items(
+                count = rowCount,
+                key = { index ->
+                    if (isDivider(index)) KEY_NEW_MESSAGES else items[itemIndex(index)].key
+                },
+                contentType = { index ->
+                    if (isDivider(index)) CONTENT_TYPE_NEW_MESSAGES else items[itemIndex(index)].contentType()
+                },
+            ) { index ->
+                if (isDivider(index)) {
+                    // The line the reader looks for when they come back up: it sits where the rows
+                    // they had already seen end, so it moves with the anchor rather than with scroll.
+                    NewMessagesDivider(
+                        visible = showUnreadDivider,
+                        modifier = rowAnimation(
+                            motion = rowMotion,
+                            reduceMotion = reduceMotion,
+                            layoutDirection = layoutDirection,
+                        ),
+                    )
+                } else {
+                    val row = items[itemIndex(index)]
                     val isArrival = remember(row.key) { arrivals.isArriving(row.key) }
                     when (row) {
                         is MessageItemUi -> MessageBubble(
@@ -371,34 +566,63 @@ internal fun MessageList(
                             playback = playback,
                             downloads = downloads,
                             listState = listState,
-                            isOpeningDocument = row.key == openingDocumentKey,
                             modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
                                 isArrival = isArrival,
                                 arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,
-                                fadeOutOnRemoval = !row.body.canPop() ||
-                                    (row.key !in deletionKeys && row.status != MessageStatusUi.Sending),
+                                fadeOutOnRemoval = shouldFadeOutMessageRow(
+                                    canPop = row.body.canPop(),
+                                    deletionPending = row.key in deletionKeys,
+                                    isSending = row.status == MessageStatusUi.Sending,
+                                ),
                             ),
                             // The bubble reports its own bounds in root coordinates, so an explicit
                             // deletion starts exactly where it was even while the list is scrolled.
                             // A tombstone retains the last bubble bounds for its one real deletion
                             // transition; stickers have no bubble to pop.
                             onBubbleBounds = { bounds ->
+                                // Only a first-seen or moved bubble needs a fresh BurstRow. Row
+                                // facts change through bursts.update(), not through a placement, so
+                                // an unchanged rectangle only refreshes the geometry LRU order.
                                 if (row.body.canPop()) {
-                                    bursts.track(
-                                        key = row.key,
-                                        rect = bounds,
-                                        row = BurstRow(
+                                    if (bursts.needsBoundsRefresh(row.key, bounds)) {
+                                        bursts.track(
                                             key = row.key,
-                                            poppable = true,
-                                            isMine = row.isMine,
-                                            sending = row.status == MessageStatusUi.Sending,
-                                        ),
-                                    )
+                                            rect = bounds,
+                                            row = BurstRow(
+                                                key = row.key,
+                                                poppable = true,
+                                                isMine = row.isMine,
+                                                sending = row.status == MessageStatusUi.Sending,
+                                            ),
+                                        )
+                                    } else {
+                                        bursts.touch(row.key)
+                                    }
                                 }
                             },
+                            shouldTrackBubbleBounds = shouldTrackBubbleBounds,
                         )
-                        is GroupEventItemUi -> GroupEventRow(event = row, modifier = rowAnimation(isArrival))
-                        is DaySeparatorUi -> DaySeparator(separator = row, modifier = rowAnimation(isArrival))
+                        is GroupEventItemUi -> GroupEventRow(
+                            event = row,
+                            modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
+                                isArrival = isArrival,
+                            ),
+                        )
+                        is DaySeparatorUi -> DaySeparator(
+                            separator = row,
+                            modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
+                                isArrival = isArrival,
+                            ),
+                        )
                     }
                 }
             }

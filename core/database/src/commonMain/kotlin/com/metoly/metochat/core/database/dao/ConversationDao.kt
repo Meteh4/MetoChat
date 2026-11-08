@@ -61,22 +61,139 @@ public interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id")
     public suspend fun get(id: String): ConversationEntity?
 
-    @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
+    @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind ORDER BY last_activity_micros DESC, id DESC")
     public suspend fun sortKeys(kind: String): List<TimeKeyRow>
+
+    /** Keys in and around a refreshed ordinary kind page (the group list). */
+    @Query(
+        "SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind AND (" +
+            "(((last_activity_micros < :firstMicros) OR " +
+            "(last_activity_micros = :firstMicros AND id <= :firstId)) AND " +
+            "((last_activity_micros > :lastMicros) OR " +
+            "(last_activity_micros = :lastMicros AND id >= :lastId))) " +
+            "OR (:includeBefore AND ((last_activity_micros > :firstMicros) OR " +
+            "(last_activity_micros = :firstMicros AND id > :firstId))) " +
+            "OR (:includeAfter AND ((last_activity_micros < :lastMicros) OR " +
+            "(last_activity_micros = :lastMicros AND id < :lastId)))) " +
+            "ORDER BY last_activity_micros DESC, id DESC",
+    )
+    public suspend fun keysForKindPageReconcile(
+        kind: String,
+        firstMicros: Long,
+        firstId: String,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<TimeKeyRow>
 
     /** Every stored chat-list conversation of [kind], reduced to its key (ADR 0032, ADR 0033). */
     @Query(
         "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
-            "WHERE kind = :kind AND archived_at_micros IS NULL",
+            "WHERE kind = :kind AND archived_at_micros IS NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
     )
     public suspend fun pinnedKeys(kind: String): List<ConversationKeyRow>
 
     /** Every stored archived conversation of [kind], reduced to its key (ADR 0033). */
     @Query(
         "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
-            "WHERE kind = :kind AND archived_at_micros IS NOT NULL",
+            "WHERE kind = :kind AND archived_at_micros IS NOT NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
     )
     public suspend fun archivedKeys(kind: String): List<ConversationKeyRow>
+
+    /** Keys in and around a refreshed pinned-first direct chat page. */
+    @Query(
+        "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
+            "WHERE kind = :kind AND archived_at_micros IS NULL AND (" +
+            "(((pinned_at_micros IS NOT NULL) < :firstPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :firstPinned AND " +
+            "(last_activity_micros < :firstMicros OR " +
+            "(last_activity_micros = :firstMicros AND id <= :firstId)))) AND " +
+            "((pinned_at_micros IS NOT NULL) > :lastPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :lastPinned AND " +
+            "(last_activity_micros > :lastMicros OR " +
+            "(last_activity_micros = :lastMicros AND id >= :lastId))))) " +
+            "OR (:includeBefore AND ((pinned_at_micros IS NOT NULL) > :firstPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :firstPinned AND " +
+            "(last_activity_micros > :firstMicros OR " +
+            "(last_activity_micros = :firstMicros AND id > :firstId))))) " +
+            "OR (:includeAfter AND ((pinned_at_micros IS NOT NULL) < :lastPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :lastPinned AND " +
+            "(last_activity_micros < :lastMicros OR " +
+            "(last_activity_micros = :lastMicros AND id < :lastId)))))) " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
+    )
+    public suspend fun pinnedKeysForPageReconcile(
+        kind: String,
+        firstPinned: Boolean,
+        firstMicros: Long,
+        firstId: String,
+        lastPinned: Boolean,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<ConversationKeyRow>
+
+    /** Keys in and around a refreshed pinned-first archive page. */
+    @Query(
+        "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
+            "WHERE kind = :kind AND archived_at_micros IS NOT NULL AND (" +
+            "(((pinned_at_micros IS NOT NULL) < :firstPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :firstPinned AND " +
+            "(last_activity_micros < :firstMicros OR " +
+            "(last_activity_micros = :firstMicros AND id <= :firstId)))) AND " +
+            "((pinned_at_micros IS NOT NULL) > :lastPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :lastPinned AND " +
+            "(last_activity_micros > :lastMicros OR " +
+            "(last_activity_micros = :lastMicros AND id >= :lastId))))) " +
+            "OR (:includeBefore AND ((pinned_at_micros IS NOT NULL) > :firstPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :firstPinned AND " +
+            "(last_activity_micros > :firstMicros OR " +
+            "(last_activity_micros = :firstMicros AND id > :firstId))))) " +
+            "OR (:includeAfter AND ((pinned_at_micros IS NOT NULL) < :lastPinned OR " +
+            "((pinned_at_micros IS NOT NULL) = :lastPinned AND " +
+            "(last_activity_micros < :lastMicros OR " +
+            "(last_activity_micros = :lastMicros AND id < :lastId)))))) " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
+    )
+    public suspend fun archivedKeysForPageReconcile(
+        kind: String,
+        firstPinned: Boolean,
+        firstMicros: Long,
+        firstId: String,
+        lastPinned: Boolean,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<ConversationKeyRow>
+
+    /** Trims a kind's ordinary list to its most recent rows (used for the group list). */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind " +
+            "ORDER BY last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimKindTo(kind: String, keepCount: Int): Int
+
+    /** Trims the direct chat list in pinned-first order, without loading its keys into memory. */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND archived_at_micros IS NULL AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind AND archived_at_micros IS NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimPinnedTo(kind: String, keepCount: Int): Int
+
+    /** Trims the archive in pinned-first order, without loading its keys into memory. */
+    @Query(
+        "DELETE FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL AND id NOT IN (" +
+            "SELECT id FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimArchivedTo(kind: String, keepCount: Int): Int
 
     /**
      * The unread count of every archived conversation, for the count its filter pill wears

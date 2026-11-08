@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 class FakeMediaFileRepository : MediaFileRepository {
     var downloadResult: AppResult<String, MediaError> = AppResult.Success("/files/media/c_u_1_0.pdf/file.pdf")
+    var downloadGate: CompletableDeferred<Unit>? = null
 
     /** Local copies this device holds, by Storage path. */
     val localCopies = mutableMapOf<String, String>()
@@ -53,6 +55,7 @@ class FakeMediaFileRepository : MediaFileRepository {
         downloadNames += fileName
         downloadKinds += kind
         onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
+        downloadGate?.await()
         val result = downloadResult
         if (result is AppResult.Success) {
             localCopies[path] = result.data

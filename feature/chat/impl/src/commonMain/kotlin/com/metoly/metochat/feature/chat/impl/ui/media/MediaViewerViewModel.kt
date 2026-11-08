@@ -100,6 +100,7 @@ internal class MediaViewerViewModel(
 
     /** The latest media of the conversation; `null` until the first emission. */
     private val media = MutableStateFlow<ConversationMedia?>(null)
+    private val mediaItemIndex = ConversationMediaItemIndex()
     /** The Storage paths this device already saved to its gallery, per the store's records. */
     private val savedPaths = MutableStateFlow<Set<String>>(emptySet())
     private val conversationNames = MutableStateFlow(ConversationNames())
@@ -280,7 +281,7 @@ internal class MediaViewerViewModel(
     }
 
     private fun ConversationMedia.indexOfStart(): Int =
-        items.indexOfFirst { it.clientId.value == startClientId && it.position == startPosition }
+        mediaItemIndex.indexOf(items, "$startClientId:$startPosition") ?: -1
 
     private fun startAt(index: Int) {
         currentKey = media.value?.items?.getOrNull(index)?.key
@@ -307,7 +308,7 @@ internal class MediaViewerViewModel(
     private fun shouldLoadOlder(): Boolean {
         val latest = media.value ?: return false
         if (startPage.value == null || !latest.hasOlderMessages || olderFailed || fruitlessLoads >= MAX_FRUITLESS_LOADS) return false
-        val index = latest.items.indexOfFirst { it.key == currentKey }
+        val index = currentKey?.let { mediaItemIndex.indexOf(latest.items, it) } ?: -1
         return index < 0 || latest.items.lastIndex - index <= PREFETCH_DISTANCE
     }
 
@@ -326,7 +327,7 @@ internal class MediaViewerViewModel(
         }
     }
 
-    private fun item(key: String): ConversationMediaItem? = media.value?.items?.firstOrNull { it.key == key }
+    private fun item(key: String): ConversationMediaItem? = media.value?.let { mediaItemIndex.item(it.items, key) }
 
     private fun resolvePlayback(key: String, force: Boolean = false) {
         val item = item(key) ?: return
@@ -444,7 +445,7 @@ internal class MediaViewerViewModel(
     private fun deletionOf(deletion: MediaDeletionUi?, current: ConversationMedia?): MediaDeletionUi? {
         val active = deletion ?: return null
         val latest = current ?: media.value ?: return active
-        val message = latest.items.firstOrNull { it.key == active.key }?.message ?: return active
+        val message = mediaItemIndex.item(latest.items, active.key)?.message ?: return active
         val canStillDeleteForEveryone = active.canDeleteForEveryone &&
             MessageActionPolicy.canDeleteForEveryone(message, latest.viewerId, clock.now())
         return if (canStillDeleteForEveryone == active.canDeleteForEveryone) {

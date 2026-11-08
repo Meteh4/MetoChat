@@ -45,8 +45,37 @@ public interface MessageDao {
         limit: Int,
     ): Flow<List<MessageEntity>>
 
-    @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId")
+    @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId ORDER BY sent_at_micros DESC, id DESC")
     public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
+
+    /** Keys that can become stale after a first-page refresh; routine continuous refreshes read one range. */
+    @Query(
+        "SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId AND (" +
+            "(((sent_at_micros < :firstMicros) OR (sent_at_micros = :firstMicros AND id <= :firstId)) " +
+            "AND ((sent_at_micros > :lastMicros) OR (sent_at_micros = :lastMicros AND id >= :lastId))) " +
+            "OR (:includeBefore AND ((sent_at_micros > :firstMicros) OR " +
+            "(sent_at_micros = :firstMicros AND id > :firstId))) " +
+            "OR (:includeAfter AND ((sent_at_micros < :lastMicros) OR " +
+            "(sent_at_micros = :lastMicros AND id < :lastId)))) " +
+            "ORDER BY sent_at_micros DESC, id DESC",
+    )
+    public suspend fun keysForFirstPageReconcile(
+        conversationId: String,
+        firstMicros: Long,
+        firstId: String,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<TimeKeyRow>
+
+    /** Deletes the stored tail in SQL, retaining the newest [keepCount] rows without materializing keys. */
+    @Query(
+        "DELETE FROM messages WHERE conversation_id = :conversationId AND id NOT IN (" +
+            "SELECT id FROM messages WHERE conversation_id = :conversationId " +
+            "ORDER BY sent_at_micros DESC, id DESC LIMIT :keepCount)",
+    )
+    public suspend fun trimTo(conversationId: String, keepCount: Int): Int
 
     @Upsert
     public suspend fun upsert(messages: List<MessageEntity>)
