@@ -373,6 +373,49 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun uploadProgressFastPathPatchesMultipleRowsUsingTheirCachedIndices() {
+        val stored = message(1, "me", "2026-10-08T10:00:00Z")
+        val first = OutgoingMessage(
+            clientId = ClientMessageId("client-first"),
+            conversationId = conversation,
+            content = MessageContent.Text("first"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.1f),
+        )
+        val second = OutgoingMessage(
+            clientId = ClientMessageId("client-second"),
+            conversationId = conversation,
+            content = MessageContent.Text("second"),
+            createdAt = Instant.parse("2026-10-08T10:08:00Z"),
+            status = OutgoingMessageStatus.Preparing(0.3f),
+        )
+        val previousTimeline = MessageTimeline(
+            viewerId = UserId("me"),
+            messages = listOf(stored),
+            outgoing = listOf(first, second),
+            isLoaded = true,
+        )
+        val nextTimeline = previousTimeline.copy(
+            outgoing = listOf(
+                first.copy(status = OutgoingMessageStatus.Uploading(0.2f)),
+                second.copy(status = OutgoingMessageStatus.Preparing(0.4f)),
+            ),
+        )
+        val previousItems = build(listOf(stored), listOf(first, second)).toImmutableList()
+        val indexCache = ChatItemIdentityCache(previousItems)
+        val indices = indexCache.outgoingItemIndices()
+
+        val updated = assertNotNull(
+            updateOutgoingProgressRows(previousTimeline, nextTimeline, previousItems, indices),
+        )
+
+        assertEquals(0.2f, (updated[indices.getValue("client-first")] as MessageItemUi).uploadProgress)
+        assertEquals(0.4f, (updated[indices.getValue("client-second")] as MessageItemUi).uploadProgress)
+        val storedIndex = previousItems.indexOfFirst { it is MessageItemUi && it.messageId == "id-1" }
+        assertTrue(updated[storedIndex] === previousItems[storedIndex])
+    }
+
+    @Test
     fun uploadProgressFastPathRejectsOtherOutgoingChanges() {
         val outgoing = OutgoingMessage(
             clientId = ClientMessageId("client-progress"),

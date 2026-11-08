@@ -66,7 +66,7 @@ internal fun updateOutgoingProgressRows(
         previousTimeline.outgoing.size != nextTimeline.outgoing.size
     ) return null
 
-    val changes = HashMap<String, UploadProgressChange>()
+    val changes = HashMap<String, UploadProgressChange>(previousTimeline.outgoing.size)
     for (index in previousTimeline.outgoing.indices) {
         val previous = previousTimeline.outgoing[index]
         val next = nextTimeline.outgoing[index]
@@ -117,7 +117,7 @@ private data class UploadProgressChange(val previous: Float, val next: Float)
 internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = null) {
     private data class CachedRow(var generation: Long, var item: ChatItemUi)
 
-    private val rows = HashMap<String, CachedRow>()
+    private val rows = HashMap<String, CachedRow>(initialItems?.size ?: 16)
     private val outgoingIndices = HashMap<String, Int>()
     private var generation = 0L
     private var items = initialItems
@@ -136,7 +136,7 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
     fun reuse(next: ArrayList<ChatItemUi>): ImmutableList<ChatItemUi> {
         val nextGeneration = generation + 1
         val previousItems = items
-        val nextOutgoingIndices = HashMap<String, Int>()
+        val nextOutgoingIndices = HashMap<String, Int>(outgoingIndices.size)
         var unchanged = previousItems?.size == next.size
         for (index in next.indices) {
             val candidate = next[index]

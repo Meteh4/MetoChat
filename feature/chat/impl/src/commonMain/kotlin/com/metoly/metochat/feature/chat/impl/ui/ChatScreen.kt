@@ -261,7 +261,7 @@ internal class ChatItemIndex(private val items: List<ChatItemUi>) {
         byKeyCache = map
     }
 
-    private fun byMessageId(): Map<String, Int> = byMessageIdCache ?: HashMap<String, Int>().also { map ->
+    private fun byMessageId(): Map<String, Int> = byMessageIdCache ?: HashMap<String, Int>(items.size).also { map ->
         items.forEachIndexed { index, item ->
             if (item is MessageItemUi) {
                 val messageId = item.messageId
