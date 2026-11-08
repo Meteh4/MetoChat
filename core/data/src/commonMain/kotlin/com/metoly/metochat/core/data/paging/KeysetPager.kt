@@ -13,6 +13,7 @@ import com.metoly.metochat.core.database.entity.PagingStateEntity
 import com.metoly.metochat.core.model.paging.PagedList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -31,6 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+
+/** Quiet window that collapses a burst of realtime changes into one remote refresh. */
+internal const val REALTIME_REFRESH_DEBOUNCE_MILLIS = 200L
 
 /** The device-side storage of one paged list. */
 internal interface PagedLocalSource<T, K> {
@@ -96,7 +101,7 @@ internal sealed interface PagerEvent<out T> {
  * applied meanwhile); a failure fails the refresh, which is then retried. Messages use it to sync
  * changes of stored items outside the first page.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class KeysetPager<T, K>(
     private val listKey: String,
     private val config: PagerConfig,
@@ -139,8 +144,10 @@ internal class KeysetPager<T, K>(
                     if (!online) return@collectLatest
                     changes
                         .keepListening(log, description = listKey)
+                        .debounce(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+                        // The first refresh remains immediate; only subsequent live bursts wait.
                         .onStart { emit(Unit) }
-                        // A newer signal restarts the refresh (and its retries).
+                        // A coalesced newer signal restarts the refresh (and its retries).
                         .collectLatest {
                             refreshWithRetry(isFatal) { error -> if (isOnline.value) send(PagerEvent.RefreshFailed(error)) }
                         }

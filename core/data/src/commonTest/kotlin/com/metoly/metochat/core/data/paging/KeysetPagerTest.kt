@@ -100,6 +100,12 @@ class KeysetPagerTest {
         runCurrent()
     }
 
+    private suspend fun TestScope.emitChangeAndWait() {
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+        runCurrent()
+    }
+
     @Test
     fun firstPageIsFetchedAndStored() = runTest {
         serverItems(1, 2, 3, 4, 5)
@@ -111,6 +117,30 @@ class KeysetPagerTest {
         assertTrue(latest.isLoaded)
         assertTrue(latest.hasMore)
         assertEquals(setOf("m5", "m4"), stored.rows.value.keys)
+    }
+
+    @Test
+    fun rapidRealtimeSignalsCollapseIntoOneRefresh() = runTest {
+        serverItems(1, 2, 3)
+        val pager = pager()
+        observe(pager)
+        val initialFetches = cursors.size
+        serverItems(4, 5, 6)
+
+        changes.emit(Unit)
+        advanceTimeBy(100)
+        changes.emit(Unit)
+        advanceTimeBy(100)
+        changes.emit(Unit)
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS - 1)
+        runCurrent()
+        assertEquals(initialFetches, cursors.size)
+
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertEquals(initialFetches + 1, cursors.size)
+        assertEquals(listOf("m6", "m5"), shownIds)
     }
 
     @Test
@@ -182,8 +212,7 @@ class KeysetPagerTest {
         runCurrent()
 
         server.removeAll { it.id == "m4" }
-        changes.emit(Unit)
-        runCurrent()
+        emitChangeAndWait()
 
         assertEquals(listOf("m5", "m3", "m2"), shownIds)
         assertFalse("m4" in stored.rows.value)
@@ -199,8 +228,7 @@ class KeysetPagerTest {
 
         // More new items than one page: the stored ones may no longer connect to the first page.
         serverItems(6, 7, 8)
-        changes.emit(Unit)
-        runCurrent()
+        emitChangeAndWait()
 
         assertEquals(setOf("m8", "m7"), stored.rows.value.keys)
         assertEquals(listOf("m8", "m7"), shownIds)
@@ -220,8 +248,7 @@ class KeysetPagerTest {
         runCurrent()
 
         serverItems(6)
-        changes.emit(Unit)
-        runCurrent()
+        emitChangeAndWait()
 
         assertEquals(setOf("m6", "m5", "m4", "m3", "m2"), stored.rows.value.keys)
         assertEquals(listOf("m6", "m5", "m4", "m3"), shownIds)
@@ -235,8 +262,7 @@ class KeysetPagerTest {
 
         // E.g. the user's own message, confirmed while a refresh was on its way.
         pager.insert(listOf(Item("m9", 9)))
-        changes.emit(Unit)
-        runCurrent()
+        emitChangeAndWait()
 
         assertEquals("m9", shownIds.first())
     }
