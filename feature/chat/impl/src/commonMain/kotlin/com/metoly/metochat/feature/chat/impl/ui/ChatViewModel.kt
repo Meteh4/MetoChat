@@ -664,19 +664,19 @@ internal class ChatViewModel(
         preview?.toChatHeaderUi(onlineUserIds = online, viewerId = viewerId)
     }
 
-    private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
+    val isPeerTyping: StateFlow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }
         // Deduplicate the initial false too when the typing source starts empty (F13).
         .onStart { emit(false) }
         .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val state: StateFlow<ChatUiState> = combine(
         conversation,
         messages,
         presenceHeader,
-        isPeerTyping,
         screen,
-    ) { conversation, messages, (presenceStatus, onlineUsers), typing, screen ->
+    ) { conversation, messages, (presenceStatus, onlineUsers), screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
@@ -686,7 +686,6 @@ internal class ChatViewModel(
             peer = chatHeaderCache.of(loaded?.preview, onlineUsers, viewerUserId),
             isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
             peerPresenceStatus = presenceStatus,
-            isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,

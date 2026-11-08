@@ -15,12 +15,14 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ReplyUi
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayer
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
-private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
+private fun ChatPreview(state: ChatUiState, darkTheme: Boolean, isPeerTyping: Boolean = false) {
     MetoChatTheme(darkTheme = darkTheme) {
         ChatScreen(
             state = state,
+            isPeerTyping = remember(isPeerTyping) { MutableStateFlow(isPeerTyping) },
             recording = { null },
             toastState = MetoToastState(),
             stickerToastState = MetoToastState(),
@@ -44,12 +46,12 @@ private fun ChatConversationDarkPreview() {
         ChatUiState(
             peer = PreviewPeer,
             isPeerOnline = true,
-            isPeerTyping = true,
             isLoading = false,
             items = PreviewItems,
             canRecordVoice = true,
         ),
         darkTheme = true,
+        isPeerTyping = true,
     )
 }
 

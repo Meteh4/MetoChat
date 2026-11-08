@@ -425,13 +425,24 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun showsPeerMessagesAndLiveStatus() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+    fun showsPeerMessagesAndIsolatesTypingFromChatUiState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        val typingEmissions = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.isPeerTyping.collect { typingEmissions += it }
+        }
         assertTrue(viewModel.state.value.isLoading)
 
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
         presence.online.value = setOf(jane.id)
+        advanceUntilIdle()
+        val emissionsBeforeTyping = stateEmissions.size
+
         typing.typingUserIds.value = setOf(jane.id)
         advanceUntilIdle()
 
@@ -439,7 +450,8 @@ class ChatViewModelTest {
         assertFalse(state.isLoading)
         assertEquals("Jane Doe", state.peer?.title)
         assertTrue(state.isPeerOnline)
-        assertTrue(state.isPeerTyping)
+        assertTrue(typingEmissions.last())
+        assertEquals(emissionsBeforeTyping, stateEmissions.size)
         assertEquals(listOf(false, true), state.items.mapNotNull { (it as? MessageItemUi)?.isMine })
     }
 

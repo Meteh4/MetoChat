@@ -185,7 +185,6 @@ internal data class ChatUiState(
     val peer: ChatPeerUi? = null,
     val isPeerOnline: Boolean = false,
     val peerPresenceStatus: PresenceStatusLabel? = null,
-    val isPeerTyping: Boolean = false,
     val isUnavailable: Boolean = false,
     val isLoading: Boolean = true,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),

@@ -191,6 +191,7 @@ import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -564,6 +565,7 @@ internal fun ChatDestination(
     CompositionLocalProvider(LocalMetoToastState provides toastState) {
         ChatScreen(
             state = state,
+            isPeerTyping = viewModel.isPeerTyping,
             recording = { recording.value },
             toastState = toastState,
             stickerToastState = stickerToastState,
@@ -580,6 +582,15 @@ internal fun ChatDestination(
     }
 }
 
+@Composable
+private fun TypingStateContent(
+    isPeerTyping: StateFlow<Boolean>,
+    content: @Composable (isTyping: Boolean) -> Unit,
+) {
+    val isTyping by isPeerTyping.collectAsStateWithLifecycle()
+    content(isTyping)
+}
+
 /**
  * One conversation: live messages of every kind, typing indicator, read receipts, and the
  * composer with attachments and voice recording.
@@ -590,6 +601,7 @@ internal fun ChatDestination(
 @Composable
 internal fun ChatScreen(
     state: ChatUiState,
+    isPeerTyping: StateFlow<Boolean>,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     stickerToastState: MetoToastState,
@@ -933,35 +945,37 @@ internal fun ChatScreen(
                                 bottomInset = composerInset,
                             )
                             else -> {
-                                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
-                                    MessageList(
-                                        items = state.items,
-                                        isPeerTyping = state.isPeerTyping,
-                                        canLoadOlder = state.canLoadOlder,
-                                        loadOlderStatus = state.loadOlderStatus,
-                                        listState = listState,
-                                        followState = followState,
-                                        onLoadOlder = onLoadOlder,
-                                        onRetryLoadOlder = onRetryLoadOlder,
-                                        callbacks = callbacks,
-                                        playback = playback,
-                                        downloads = downloads,
-                                        messageDeletionAnimations = state.messageDeletionAnimations,
-                                        onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
-                                        openingDocumentKey = state.openingDocumentKey,
-                                        peerName = peerName,
-                                        // The message whose overflow sheet is open stays tinted.
-                                        highlightedKey = highlightedKey ?: state.messageActions?.key,
-                                        selectedMessageKeys = selectedMessageKeys,
-                                        jumpedKey = highlightedKey,
-                                        unreadDividerIndex = unreadSummary.dividerIndex,
-                                        showUnreadDivider = isScrolledUp,
-                                        topInset = topBarInset,
-                                        bottomInset = composerInset,
-                                    )
-                                }
-                                if (state.items.isEmpty() && !state.isPeerTyping) {
-                                    CenteredMessage(stringResource(Res.string.chat_empty))
+                                TypingStateContent(isPeerTyping) { isTyping ->
+                                    CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                                        MessageList(
+                                            items = state.items,
+                                            isPeerTyping = isTyping,
+                                            canLoadOlder = state.canLoadOlder,
+                                            loadOlderStatus = state.loadOlderStatus,
+                                            listState = listState,
+                                            followState = followState,
+                                            onLoadOlder = onLoadOlder,
+                                            onRetryLoadOlder = onRetryLoadOlder,
+                                            callbacks = callbacks,
+                                            playback = playback,
+                                            downloads = downloads,
+                                            messageDeletionAnimations = state.messageDeletionAnimations,
+                                            onMessageDeletionAnimationConsumed = onMessageDeletionAnimationConsumed,
+                                            openingDocumentKey = state.openingDocumentKey,
+                                            peerName = peerName,
+                                            // The message whose overflow sheet is open stays tinted.
+                                            highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                            selectedMessageKeys = selectedMessageKeys,
+                                            jumpedKey = highlightedKey,
+                                            unreadDividerIndex = unreadSummary.dividerIndex,
+                                            showUnreadDivider = isScrolledUp,
+                                            topInset = topBarInset,
+                                            bottomInset = composerInset,
+                                        )
+                                    }
+                                    if (state.items.isEmpty() && !isTyping) {
+                                        CenteredMessage(stringResource(Res.string.chat_empty))
+                                    }
                                 }
                             }
                         }
@@ -986,32 +1000,34 @@ internal fun ChatScreen(
                                 modifier = topBarModifier,
                             )
                         } else {
-                            ChatTopBar(
-                                peer = state.peer,
-                                isPeerOnline = state.isPeerOnline,
-                                peerPresenceStatus = state.peerPresenceStatus,
-                                isPeerTyping = state.isPeerTyping,
-                                isMuted = state.isMuted,
-                                onBack = navigation.onBack,
-                                onOpenPeer = state.peer?.let { peer ->
-                                    val userId = peer.userId
-                                    when {
-                                        peer.isGroup -> navigation.onOpenGroup
-                                        userId != null -> { { navigation.onOpenContact(userId) } }
-                                        else -> null
-                                    }
-                                },
-                                onOpenSearch = { onAction(ChatAction.OpenSearch) },
-                                onOpenStarred = navigation.onOpenStarred,
-                                onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
-                                onUnmute = { onAction(ChatAction.UnmuteConversation) },
-                                onDeleteChat = onDeleteChat,
-                                modifier = topBarModifier,
-                                isEncrypted = state.isEncrypted,
-                                onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
-                                    { onAction(ChatAction.OpenSecurityDialog) }
-                                } else null,
-                            )
+                            TypingStateContent(isPeerTyping) { isTyping ->
+                                ChatTopBar(
+                                    peer = state.peer,
+                                    isPeerOnline = state.isPeerOnline,
+                                    peerPresenceStatus = state.peerPresenceStatus,
+                                    isPeerTyping = isTyping,
+                                    isMuted = state.isMuted,
+                                    onBack = navigation.onBack,
+                                    onOpenPeer = state.peer?.let { peer ->
+                                        val userId = peer.userId
+                                        when {
+                                            peer.isGroup -> navigation.onOpenGroup
+                                            userId != null -> { { navigation.onOpenContact(userId) } }
+                                            else -> null
+                                        }
+                                    },
+                                    onOpenSearch = { onAction(ChatAction.OpenSearch) },
+                                    onOpenStarred = navigation.onOpenStarred,
+                                    onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
+                                    onUnmute = { onAction(ChatAction.UnmuteConversation) },
+                                    onDeleteChat = onDeleteChat,
+                                    modifier = topBarModifier,
+                                    isEncrypted = state.isEncrypted,
+                                    onOpenSecurity = if (state.isEncrypted && state.peer?.isGroup != true) {
+                                        { onAction(ChatAction.OpenSecurityDialog) }
+                                    } else null,
+                                )
+                            }
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                             Box(modifier = Modifier.fillMaxWidth()) {
