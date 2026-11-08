@@ -60,6 +60,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_menu_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_exit
@@ -198,26 +199,31 @@ internal fun ChatTopBar(
  * The floating glass action bar shown while one or more messages are selected.
  *
  * A single selection is not a batch: the message's own menu already holds copy, star, edit and
- * delete, so the bar only says what is selected and offers a way back into that menu. Two or more
- * messages are a batch, and a batch has two actions — star and delete; copy belongs to the one
- * message the menu is about, so the bar does not repeat it. Keeping the bar to two actions is also
- * what leaves the count its room: the pill is drawn at its natural width, squeezed only by what
- * sits beside it.
+ * delete, so the bar only says what is selected and `⋮` points back into that menu. Two or more
+ * messages are a batch, and a batch has two buttons — star and delete — with everything that is
+ * about the whole batch in the `⋮` menu behind them; today that is Copy selection, and the button
+ * is not drawn when nothing in the batch has text to copy. The count is drawn at its own width in
+ * whatever the row leaves it, so the pill stays a pill.
  */
 @Composable
 internal fun MessageSelectionTopBar(
     selectedCount: Int,
+    canCopy: Boolean,
     canDelete: Boolean,
     canStar: Boolean,
     areAllStarred: Boolean,
     canOpenActions: Boolean,
     onExit: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
     onToggleStar: () -> Unit,
     onOpenActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isBatch = selectedCount > 1
+    // Keyed on the kind of selection: leaving the batch closes its menu instead of keeping it
+    // ready to pop open the next time two messages are selected.
+    var isBatchMenuOpen by remember(isBatch) { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -258,7 +264,26 @@ internal fun MessageSelectionTopBar(
                 )
             }
         }
-        if (canOpenActions) {
+        if (isBatch) {
+            // A batch's own menu: what the two buttons beside it would not say. Nothing to copy,
+            // nothing to open.
+            if (canCopy) {
+                Box {
+                    MetoGlassIconButton(onClick = { isBatchMenuOpen = true }, tint = MetoGlassDefaults.chromeTint) {
+                        Icon(
+                            painter = painterResource(MetoIcons.MoreVert),
+                            contentDescription = stringResource(Res.string.chat_selection_more),
+                        )
+                    }
+                    MetoDropdownMenu(
+                        expanded = isBatchMenuOpen,
+                        onDismissRequest = { isBatchMenuOpen = false },
+                    ) {
+                        item(Res.string.chat_selection_copy, MetoIcons.ContentCopy) { onCopy() }
+                    }
+                }
+            }
+        } else if (canOpenActions) {
             MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
                     painter = painterResource(MetoIcons.MoreVert),

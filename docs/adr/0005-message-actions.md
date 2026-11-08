@@ -154,11 +154,11 @@ Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
   `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
 - **The bar is for a batch.** A single selection is not one: the message's own menu already holds
   copy, star, edit and delete, so `MessageSelectionTopBar` shows only the close button, the count
-  and the "more actions" button that reopens that menu. Two or more messages get exactly two
-  actions, star and delete; copy stays in the menu, because copy is about one message. The count
-  is a tinted glass pill of its own (`SelectionCountPill`, as wide as its text and never wider),
-  the same material as the rest of the chat's chrome — with two icons beside it the pill has the
-  room to be a pill at all.
+  and the `⋮` button that reopens that menu. Two or more messages get two buttons, star and delete,
+  and a `⋮` menu (`MetoDropdownMenu`) of their own for what is about the whole batch — today Copy
+  selection, drawn only when something in the batch has text. Copy is not a button of its own in
+  either case; it is a row of a menu. The count is a tinted glass pill (`SelectionCountPill`, as
+  wide as its text and never wider), the same material as the rest of the chat's chrome.
 - *Why not the picker in the card:* the searchable `ReactionEmojiPicker` keeps its field, and a
   field in a popup window fights the keyboard (the window is not resized by the IME). `+` therefore
   hands the message to `ReactionPickerSheet` — the same glass bottom sheet, now carrying only the

@@ -138,6 +138,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.sameChatItemIndexFacts
@@ -422,13 +423,15 @@ internal fun selectedMessagesOf(
  * `selectedDeletableKeys` filtered and mapped, `starCandidates` filtered again and `areAllStarred`
  * walked that list once more; each was a separate `remember(selectedMessages)` with its own
  * intermediate lists. This walks the rows once, in timeline order, so the key lists stay ordered
- * and nothing has to be reversed afterwards.
+ * and nothing has to be reversed afterwards. Copy is the one thing left to the tap: the pass only
+ * notes whether the batch has text, so no string is built for a menu that is never opened.
  *
  * All selectors are injected so the pure helper is testable without real [MessageItemUi] rows.
  */
 internal data class SelectionSummary(
     val deletableKeys: List<String>,
     val starKeys: List<String>,
+    val canCopy: Boolean,
     val canDelete: Boolean,
     val canStar: Boolean,
     val areAllStarred: Boolean,
@@ -440,13 +443,15 @@ internal fun <T> selectionSummaryOf(
     isDeletable: (T) -> Boolean,
     hasMessageId: (T) -> Boolean,
     isStarred: (T) -> Boolean,
+    copyTextOf: (T) -> String?,
 ): SelectionSummary {
     if (selected.isEmpty()) {
-        return SelectionSummary(emptyList(), emptyList(), false, false, false)
+        return SelectionSummary(emptyList(), emptyList(), false, false, false, false)
     }
     val size = selected.size
     val deletableKeys = ArrayList<String>(size)
     val starKeys = ArrayList<String>(size)
+    var canCopy = false
     var allDeletable = true
     var allHaveIds = true
     var allStarred = true
@@ -460,10 +465,13 @@ internal fun <T> selectionSummaryOf(
         } else {
             allHaveIds = false
         }
+        // Only whether there is text to copy: the text itself is joined when Copy is tapped.
+        if (!canCopy && copyTextOf(row) != null) canCopy = true
     }
     return SelectionSummary(
         deletableKeys = deletableKeys,
         starKeys = starKeys,
+        canCopy = canCopy,
         canDelete = allDeletable,
         canStar = allHaveIds,
         areAllStarred = allHaveIds && allStarred,
@@ -1150,11 +1158,31 @@ internal fun ChatScreen(
             isDeletable = { it.messageId != null || it.status == MessageStatusUi.Failed },
             hasMessageId = { it.messageId != null },
             isStarred = { it.isStarred },
+            copyTextOf = { it.copyableText() },
         )
     }
+    val canCopySelected = selection.canCopy
     val canDeleteSelected = selection.canDelete
     val canStarSelected = selection.canStar
     val areAllSelectedStarred = selection.areAllStarred
+    val onCopySelected = {
+        // Newest first, as a chat transcript reads: the batch is joined only now, for a row the
+        // user actually chose. Blank captions leave the clipboard alone rather than empty it.
+        val text = selectedMessages.asReversed()
+            .mapNotNull { row -> row.copyableText()?.takeIf { line -> line.isNotBlank() } }
+            .joinToString(separator = "\n")
+        if (canCopySelected && text.isNotEmpty()) {
+            scope.launch {
+                clipboard.setClipEntry(plainTextClipEntry(text))
+                selectedMessageKeysState.value = emptySet()
+                if (showsSystemCopyConfirmation) {
+                    haptics.success()
+                } else {
+                    toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success)
+                }
+            }
+        }
+    }
     val onToggleSelectedStars = {
         if (canStarSelected) {
             onAction(
@@ -1376,11 +1404,13 @@ internal fun ChatScreen(
                         if (isSelectionMode) {
                             MessageSelectionTopBar(
                                 selectedCount = selectedMessages.size,
+                                canCopy = canCopySelected,
                                 canDelete = canDeleteSelected,
                                 canStar = canStarSelected,
                                 areAllStarred = areAllSelectedStarred,
                                 canOpenActions = selectedMessages.size == 1,
                                 onExit = { selectedMessageKeysState.value = emptySet() },
+                                onCopy = onCopySelected,
                                 onDelete = onDeleteSelected,
                                 onToggleStar = onToggleSelectedStars,
                                 onOpenActions = onOpenSelectedActions,
@@ -1700,6 +1730,19 @@ internal fun ChatScreen(
         onConfirm = { onAction(ChatAction.ConfirmChatDeletion) },
         onDismiss = { onAction(ChatAction.DismissChatDeletion) },
     )
+}
+
+/** What Copy puts on the clipboard for this row, `null` when it has no text of its own. */
+private fun MessageItemUi.copyableText(): String? = when (val messageBody = body) {
+    is MessageBodyUi.Text -> messageBody.text
+    is MessageBodyUi.Images -> messageBody.caption
+    is MessageBodyUi.Video -> messageBody.caption
+    is MessageBodyUi.AudioFile -> messageBody.caption
+    is MessageBodyUi.Document -> messageBody.caption
+    is MessageBodyUi.Location -> messageBody.label
+    is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll, is MessageBodyUi.System,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted, MessageBodyUi.Encrypted,
+    -> null
 }
 
 /** Focuses the field; does nothing while it is not shown (e.g. during a voice recording). */
