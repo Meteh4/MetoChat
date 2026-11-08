@@ -3,6 +3,10 @@
 package com.metoly.metochat.core.data.fake
 
 import com.metoly.metochat.core.data.local.instantOfEpochMicros
+import com.metoly.metochat.core.data.paging.ConversationKey
+import com.metoly.metochat.core.data.paging.NewestFirst
+import com.metoly.metochat.core.data.paging.PinnedFirstNewest
+import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.ConversationKeyRow
@@ -115,6 +119,88 @@ internal class FakeConversationDao : ConversationDao {
                     .thenByDescending { it.id },
             )
             .map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
+
+    override suspend fun keysForKindPageReconcile(
+        kind: String,
+        firstMicros: Long,
+        firstId: String,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<TimeKeyRow> {
+        val first = TimeKey(firstMicros, firstId)
+        val last = TimeKey(lastMicros, lastId)
+        return rows.value.values.filter { it.kind == kind }.filter { row ->
+            val key = TimeKey(row.lastActivityMicros, row.id)
+            val relativeToFirst = NewestFirst.compare(key, first)
+            val relativeToLast = NewestFirst.compare(key, last)
+            (relativeToFirst >= 0 && relativeToLast <= 0) ||
+                (includeBefore && relativeToFirst < 0) ||
+                (includeAfter && relativeToLast > 0)
+        }.sortedWith(compareByDescending<ConversationEntity> { it.lastActivityMicros }.thenByDescending { it.id })
+            .map { TimeKeyRow(id = it.id, micros = it.lastActivityMicros) }
+    }
+
+    override suspend fun pinnedKeysForPageReconcile(
+        kind: String,
+        firstPinned: Boolean,
+        firstMicros: Long,
+        firstId: String,
+        lastPinned: Boolean,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<ConversationKeyRow> = conversationKeysForPageReconcile(
+        kind = kind,
+        archived = false,
+        first = ConversationKey(firstPinned, firstMicros, firstId),
+        last = ConversationKey(lastPinned, lastMicros, lastId),
+        includeBefore = includeBefore,
+        includeAfter = includeAfter,
+    )
+
+    override suspend fun archivedKeysForPageReconcile(
+        kind: String,
+        firstPinned: Boolean,
+        firstMicros: Long,
+        firstId: String,
+        lastPinned: Boolean,
+        lastMicros: Long,
+        lastId: String,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<ConversationKeyRow> = conversationKeysForPageReconcile(
+        kind = kind,
+        archived = true,
+        first = ConversationKey(firstPinned, firstMicros, firstId),
+        last = ConversationKey(lastPinned, lastMicros, lastId),
+        includeBefore = includeBefore,
+        includeAfter = includeAfter,
+    )
+
+    private fun conversationKeysForPageReconcile(
+        kind: String,
+        archived: Boolean,
+        first: ConversationKey,
+        last: ConversationKey,
+        includeBefore: Boolean,
+        includeAfter: Boolean,
+    ): List<ConversationKeyRow> = rows.value.values.filter {
+        it.kind == kind && (it.archivedAtMicros != null) == archived
+    }.filter { row ->
+        val key = ConversationKey(row.pinnedAtMicros != null, row.lastActivityMicros, row.id)
+        val relativeToFirst = PinnedFirstNewest.compare(key, first)
+        val relativeToLast = PinnedFirstNewest.compare(key, last)
+        (relativeToFirst >= 0 && relativeToLast <= 0) ||
+            (includeBefore && relativeToFirst < 0) ||
+            (includeAfter && relativeToLast > 0)
+    }.sortedWith(
+        compareByDescending<ConversationEntity> { it.pinnedAtMicros != null }
+            .thenByDescending { it.lastActivityMicros }
+            .thenByDescending { it.id },
+    ).map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
 
     override suspend fun trimKindTo(kind: String, keepCount: Int): Int {
         val dropped = rows.value.values

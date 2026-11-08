@@ -70,6 +70,20 @@ internal class OfflineFirstFriendRepository(
 
         override suspend fun storedKeys(): List<StoredKey<NameKey>> = friends.sortKeys().map { it.toStoredKey() }
 
+        override suspend fun storedKeysForFirstPage(
+            first: NameKey,
+            last: NameKey,
+            includeBefore: Boolean,
+            includeAfter: Boolean,
+        ): List<StoredKey<NameKey>> = friends.keysForPageReconcile(
+            firstSortKey = first.sortKey,
+            firstId = first.id,
+            lastSortKey = last.sortKey,
+            lastId = last.id,
+            includeBefore = includeBefore,
+            includeAfter = includeAfter,
+        ).map { it.toStoredKey() }
+
         override suspend fun trimTo(keepCount: Int): Boolean = friends.trimTo(keepCount) > 0
 
         override suspend fun upsert(items: List<FriendEntity>) = friends.upsert(items)
@@ -81,6 +95,20 @@ internal class OfflineFirstFriendRepository(
         override fun observeFirst(limit: Int): Flow<List<FriendRequestEntity>> = requests.observeFirst(limit)
 
         override suspend fun storedKeys(): List<StoredKey<TimeKey>> = requests.sortKeys().map { it.toStoredKey() }
+
+        override suspend fun storedKeysForFirstPage(
+            first: TimeKey,
+            last: TimeKey,
+            includeBefore: Boolean,
+            includeAfter: Boolean,
+        ): List<StoredKey<TimeKey>> = requests.keysForPageReconcile(
+            firstMicros = first.micros,
+            firstId = first.id,
+            lastMicros = last.micros,
+            lastId = last.id,
+            includeBefore = includeBefore,
+            includeAfter = includeAfter,
+        ).map { it.toStoredKey() }
 
         override suspend fun trimTo(keepCount: Int): Boolean = requests.trimTo(keepCount) > 0
 

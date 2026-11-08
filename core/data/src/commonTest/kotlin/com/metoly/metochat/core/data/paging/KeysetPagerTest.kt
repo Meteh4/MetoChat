@@ -67,11 +67,25 @@ class KeysetPagerTest {
         }
     }
 
+    private class FullScanStoredItems(private val delegate: StoredItems) : PagedLocalSource<Item, TimeKey> {
+        var fullKeyReads = 0
+            private set
+
+        override fun observeFirst(limit: Int): Flow<List<Item>> = delegate.observeFirst(limit)
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> {
+            fullKeyReads++
+            return delegate.storedKeys()
+        }
+        override suspend fun upsert(items: List<Item>) = delegate.upsert(items)
+        override suspend fun delete(ids: List<String>) = delegate.delete(ids)
+    }
+
     private class RangeAwareStoredItems(private val delegate: StoredItems) : PagedLocalSource<Item, TimeKey> {
         var rangeReads = 0
             private set
         var fullKeyReads = 0
             private set
+        val rangeRequests = mutableListOf<Pair<Boolean, Boolean>>()
 
         override fun observeFirst(limit: Int): Flow<List<Item>> = delegate.observeFirst(limit)
         override suspend fun storedKeys(): List<StoredKey<TimeKey>> {
@@ -88,6 +102,7 @@ class KeysetPagerTest {
             includeAfter: Boolean,
         ): List<StoredKey<TimeKey>> {
             rangeReads++
+            rangeRequests += includeBefore to includeAfter
             return delegate.rows.value.values.filter { row ->
                 val relativeToFirst = NewestFirst.compare(row.key, first)
                 val relativeToLast = NewestFirst.compare(row.key, last)
@@ -174,8 +189,35 @@ class KeysetPagerTest {
         emitChangeAndWait()
 
         assertEquals(2, rangeAware.rangeReads)
+        assertEquals(listOf(false to true, false to false), rangeAware.rangeRequests)
         assertEquals(0, rangeAware.fullKeyReads)
         assertEquals(setOf("m6", "m5", "m4"), stored.rows.value.keys)
+    }
+
+    @Test
+    fun firstPageRangeRequestIncludesBothStaleOutsideRangesWhenRequired() = runTest {
+        serverItems(1, 2, 3, 4, 5)
+        stored.upsert(listOf(Item(id = "m6", micros = 6), Item(id = "m0", micros = 0)))
+        val rangeAware = RangeAwareStoredItems(stored)
+        val pager = pager(local = rangeAware)
+
+        observe(pager)
+
+        assertEquals(listOf(true to true), rangeAware.rangeRequests)
+        assertEquals(0, rangeAware.fullKeyReads)
+        assertEquals(setOf("m5", "m4"), stored.rows.value.keys)
+    }
+
+    @Test
+    fun firstPageReconciliationKeepsFullScanFallbackForLegacySources() = runTest {
+        serverItems(1, 2, 3, 4, 5)
+        val fullScan = FullScanStoredItems(stored)
+        val pager = pager(local = fullScan)
+
+        observe(pager)
+
+        assertEquals(1, fullScan.fullKeyReads)
+        assertEquals(setOf("m5", "m4"), stored.rows.value.keys)
     }
 
     @Test

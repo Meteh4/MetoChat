@@ -95,6 +95,21 @@ internal class OfflineFirstGroupRepository(
             override suspend fun storedKeys(): List<StoredKey<TimeKey>> =
                 conversations.sortKeys(ConversationKind.Group.value).map { it.toStoredKey() }
 
+            override suspend fun storedKeysForFirstPage(
+                first: TimeKey,
+                last: TimeKey,
+                includeBefore: Boolean,
+                includeAfter: Boolean,
+            ): List<StoredKey<TimeKey>> = conversations.keysForKindPageReconcile(
+                kind = ConversationKind.Group.value,
+                firstMicros = first.micros,
+                firstId = first.id,
+                lastMicros = last.micros,
+                lastId = last.id,
+                includeBefore = includeBefore,
+                includeAfter = includeAfter,
+            ).map { it.toStoredKey() }
+
             override suspend fun trimTo(keepCount: Int): Boolean =
                 conversations.trimKindTo(ConversationKind.Group.value, keepCount) > 0
 
