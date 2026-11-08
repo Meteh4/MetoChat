@@ -73,9 +73,9 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 22 | 69 |
+| P00 | 91 | 23 | 68 |
 | P01 | 55 | 0 | 55 |
-| P02 | 54 | 0 | 54 |
+| P02 | 61 | 0 | 61 |
 | P03 | 79 | 0 | 79 |
 | P04 | 56 | 0 | 56 |
 | P05 | 49 | 0 | 49 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **709** | **22** | **687** |
+| **Total** | **716** | **23** | **693** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -296,7 +296,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 
 - [x] **P00-066 [IMPL]** Add this MLS realignment task block to the roadmap. **Acceptance:** the realignment work is separately checkable and no owner validation is implied.
 - [x] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
-- [ ] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
+- [x] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
 - [ ] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
 - [ ] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
 - [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
@@ -399,14 +399,14 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 ## P02 — Per-device identity, authenticated directory, and session lifecycle
 
-**Prerequisites:** M01; ADRs 0064/0065 approved. **Exit:** M02. Auth login is not cryptographic device approval, and Auth logout is not historical key erasure.
+**Prerequisites:** M01; ADRs 0064/0065 approved; P00-074/P00-075/P00-077 recorded. **Exit:** M02. Auth login is not cryptographic device approval, and Auth logout is not historical key erasure. In MLS, a device is a group leaf carrying a credential and a leaf signature key; Supabase is the Delivery Service, not the Authentication Service.
 
 ### P02-A — Identity model and local generation
 
-- [ ] **P02-001 [IMPL]** Draft ADR 0065 separating account authentication, account trust root, device identity, prekeys, and recovery authority. **Acceptance:** ADR 0052's shared-key model is explicitly superseded only after approval.
+- [ ] **P02-001 [IMPL]** Draft ADR 0065 separating account authentication, account trust root, MLS leaf credential/signature identity, KeyPackage material, and recovery authority. **Acceptance:** ADR 0052's shared-key model is explicitly superseded only after approval, and the AS/DS split from P00-077 is reflected.
 - [ ] **P02-002 [IMPL]** Define stable local device identifiers that are not reusable account-wide private-key identifiers. **Acceptance:** reinstall/new-device semantics are explicit and identifier collisions are rejected.
-- [ ] **P02-003 [IMPL]** Generate the selected library's device identity through the protected vault boundary. **Acceptance:** private identity material never enters Room/preferences as plaintext.
-- [ ] **P02-004 [IMPL]** Define the account/device binding payload signed by the device key. **Acceptance:** account ID, device ID, key version, and protocol suite are authenticated.
+- [ ] **P02-003 [IMPL]** Generate the device's MLS leaf signature key pair and credential through OpenMLS and the protected vault boundary. **Acceptance:** private signature/HPKE init material never enters Room/preferences as plaintext.
+- [ ] **P02-004 [IMPL]** Define the account/device binding payload signed by the MLS leaf signature key and encoded in the credential identity. **Acceptance:** account ID, device ID, key version, and MLS ciphersuite are authenticated, and the credential cannot be reinterpreted as another account/device.
 - [ ] **P02-005 [IMPL]** Implement the device-registration proof of possession in the client repository. **Acceptance:** a public key cannot be published with a copied or absent proof.
 - [ ] **P02-006 [IMPL]** Define device states: pending approval, active, revoked, replaced, and legacy-only. **Acceptance:** only approved active devices enter new-protocol recipient sets.
 - [ ] **P02-007 [IMPL]** Implement a local pending-device state that cannot send as an approved device. **Acceptance:** authentication alone does not activate the directory entry.
@@ -425,7 +425,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-017 [IMPL]** Implement key-change classification: first seen, expected approved change, unexplained change, and history rollback. **Acceptance:** each class has a distinct security outcome without leaking private relationship decisions.
 - [ ] **P02-018 [IMPL]** Block new sensitive sends when an unexplained identity change requires user review. **Acceptance:** the user is not silently switched to the new key.
 - [ ] **P02-019 [IMPL]** Add the owner-facing device list with key fingerprints and state. **Acceptance:** the current device and other devices are distinguishable.
-- [ ] **P02-020 [IMPL]** Add safety-number/QR comparison for device identity verification. **Acceptance:** scanning alone is not labeled physical verification unless the approval ceremony is completed.
+- [ ] **P02-020 [IMPL]** Add safety-number/QR comparison over the MLS leaf signature key fingerprint and credential identity. **Acceptance:** scanning alone is not labeled physical verification unless the approval ceremony is completed.
 - [ ] **P02-021 [IMPL]** Persist explicit verification decisions bound to the exact key fingerprint. **Acceptance:** a later key replacement invalidates the old verification state.
 - [ ] **P02-022 [IMPL]** Update chat security UI to distinguish unverified first contact from explicitly verified identity. **Acceptance:** TOFU is never displayed as independent authentication.
 - [ ] **P02-023 [IMPL]** Add a key-change notice/action that lets the owner review the affected device. **Acceptance:** the notice cannot be dismissed by a background directory refresh that silently trusts the new key.
@@ -434,8 +434,8 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P02-024 [IMPL]** Implement an account-authorized device-revocation RPC. **Acceptance:** only the rightful account can revoke its device and the entry cannot become a fan-out target again.
 - [ ] **P02-025 [IMPL]** Record revocation in append-only device history. **Acceptance:** clients can observe the revocation generation.
-- [ ] **P02-026 [IMPL]** Invalidate local sessions/recipient snapshots for a revoked device. **Acceptance:** later sends re-resolve the directory rather than reuse the revoked target.
-- [ ] **P02-027 [IMPL]** Add a group-epoch invalidation trigger/action for cryptographic device revocation. **Acceptance:** removal from Auth sessions alone is not treated as removal from future group keys.
+- [ ] **P02-026 [IMPL]** Invalidate local recipient snapshots for a revoked device and require a Remove proposal/commit in every affected MLS group. **Acceptance:** later sends re-resolve membership from the committed group state rather than reusing the revoked leaf.
+- [ ] **P02-027 [IMPL]** Add an MLS Remove-proposal/commit trigger for cryptographic device revocation in every conversation the device participates in. **Acceptance:** removal from Auth sessions or the directory alone is not treated as removal from future epoch secrets, and pending revocations are tracked until committed.
 - [ ] **P02-028 [IMPL]** Delete/revoke the departing device's push registration through its authenticated cleanup path. **Acceptance:** cleanup is device-scoped and result-bearing.
 - [ ] **P02-029 [IMPL]** Separate current-session logout, other-session logout, and cryptographic device revocation in domain APIs. **Acceptance:** normal logout does not accidentally invoke GLOBAL Auth logout or claim historical erasure.
 - [ ] **P02-030 [IMPL]** Preserve `SignOutScope.LOCAL` for normal current-session logout. **Acceptance:** the corrected MC-021 behavior is retained.
@@ -453,6 +453,16 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-039 [IMPL]** Add server-side revocation audit fields without private key material. **Acceptance:** the initiating account/device and time can be investigated without logging secrets.
 - [ ] **P02-040 [IMPL]** Update `supabase/README.md` with directory trust limits and RPC/grant boundaries. **Acceptance:** administrators can distinguish RLS authorization from key authenticity.
 
+### P02-F — MLS credential validation and leaf identity
+
+- [ ] **P02-056 [IMPL]** Implement the application-side credential-validation policy used when joining a group and when processing Add/Update proposals. **Acceptance:** an untrusted or mismatched credential blocks the join/staged commit rather than being accepted because the DS delivered it.
+- [ ] **P02-057 [IMPL]** Bind each MLS leaf index to the exact account/device/credential fingerprint in local state. **Acceptance:** a leaf index reused after a Remove/Add cannot inherit the previous device's verification state.
+- [ ] **P02-058 [IMPL]** Surface the group's current leaf set and credential fingerprints in the security UI. **Acceptance:** the user can see which devices, not just which accounts, can read the conversation.
+- [ ] **P02-059 [IMPL]** Require re-verification when a member's leaf credential changes through an Update proposal or external commit. **Acceptance:** a replaced credential is not silently trusted because the epoch advanced.
+- [ ] **P02-060 [OWNER]** Manually join a synthetic group containing a credential that fails the validation policy. **Acceptance:** the client refuses the join with a typed reason and records the result.
+- [ ] **P02-061 [OWNER]** Manually process a synthetic Add proposal carrying an invalid or cross-account credential. **Acceptance:** the staged commit is rejected and no epoch advance is committed locally.
+- [ ] **P02-062 [OWNER]** Manually replace a member device's credential and inspect the verification state. **Acceptance:** the prior verification does not carry over to the new fingerprint.
+
 ### P02-M — Owner-only manual acceptance
 
 - [ ] **P02-041 [OWNER]** Manually register two synthetic devices under one account. **Acceptance:** their fingerprints/private storage are distinct and each device appears separately.
@@ -467,7 +477,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-050 [OWNER]** Manually exceed the approved registration/key-update quota with synthetic requests. **Acceptance:** the limit is enforced server-side and no unbounded history growth occurs.
 ### P02-E — Transparency and session/device semantics
 
-- [ ] **P02-052 [IMPL]** Draft ADR 0075 for the Option B key-history/transparency level. **Acceptance:** client-checkpoint tamper-evidence is distinguished from independent witness-based transparency.
+- [ ] **P02-052 [IMPL]** Draft ADR 0075 for the MLS key-history/transparency level. **Acceptance:** client-checkpoint tamper-evidence is distinguished from independent witness-based transparency, and DS equivocation/split-view limits are stated.
 - [ ] **P02-053 [OWNER][DECISION]** Approve the transparency claim level for the first release. **Acceptance:** operator-controlled append-only history is not marketed as independent key transparency.
 - [ ] **P02-054 [IMPL]** Reconcile Auth session list semantics with cryptographic device list semantics in UI/documentation. **Acceptance:** revoking an Auth session, revoking a crypto device, and deleting local data are not presented as the same operation.
 
