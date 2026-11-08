@@ -8,6 +8,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -74,7 +76,8 @@ import org.jetbrains.compose.resources.stringResource
  * (above it when there is no room), lines up with the anchor's nearer window edge, and the pills
  * spring out one after another, starting with the one next to the anchor.
  *
- * Choosing an item closes the menu ([onDismissRequest]) and then runs the item's action.
+ * Choosing an item closes the menu ([onDismissRequest]) and then runs the item's action; a
+ * [header] pill (e.g. a strip of one-tap reactions) sits above the items and runs nothing itself.
  *
  * ```
  * MetoDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
@@ -85,6 +88,10 @@ import org.jetbrains.compose.resources.stringResource
  *
  * @param offset Gap between the anchor and the menu; `x` moves the menu in from the anchor edge
  *   it lines up with.
+ * @param maxWidth How wide the pills may grow before their content is cut: raise it for a header
+ *   that is wider than a label.
+ * @param header A pill shown above the items, laid out by the caller (a reaction strip and its
+ *   "more" button, say). It is as wide as the widest pill and never takes the menu down by itself.
  */
 @Composable
 public fun MetoDropdownMenu(
@@ -92,6 +99,8 @@ public fun MetoDropdownMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, MetoSpacing.xs),
+    maxWidth: Dp = PillMaxWidth,
+    header: (@Composable () -> Unit)? = null,
     content: MetoDropdownMenuScope.() -> Unit,
 ) {
     // Kept true until the closing animation ends, so the popup outlives `expanded`.
@@ -104,7 +113,9 @@ public fun MetoDropdownMenu(
     val motion = MaterialTheme.motionScheme
     val enterSpec = motion.fastSpatialSpec<Float>()
     val exitSpec = motion.fastEffectsSpec<Float>()
-    val progresses = remember(items.size) { List(items.size) { Animatable(0f) } }
+    // The header is the pill next to the anchor, so it takes part in the stagger.
+    val pillCount = items.size + if (header == null) 0 else 1
+    val progresses = remember(pillCount) { List(pillCount) { Animatable(0f) } }
     // Written by the position provider (layout), read only while drawing.
     var transformOrigin by remember { mutableStateOf(TransformOrigin(0f, 0f)) }
 
@@ -144,28 +155,91 @@ public fun MetoDropdownMenu(
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true),
     ) {
-        Column(
-            modifier = modifier
-                .widthIn(min = PillMinWidth, max = PillMaxWidth)
-                // Every pill as wide as the widest label.
-                .width(IntrinsicSize.Max),
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
-        ) {
-            items.forEachIndexed { index, item ->
-                val progress = progresses.getOrNull(index) ?: return@forEachIndexed
-                MenuPill(
-                    item = item,
-                    enabled = expanded,
-                    onClick = {
-                        onDismissRequest()
-                        item.onClick()
-                    },
+        MetoDropdownMenuStack(
+            items = items,
+            header = header,
+            progresses = progresses,
+            enabled = expanded,
+            enterShiftPx = enterShiftPx,
+            transformOrigin = { transformOrigin },
+            onItemClick = { item ->
+                onDismissRequest()
+                item.onClick()
+            },
+            modifier = modifier,
+            maxWidth = maxWidth,
+        )
+    }
+}
+
+/**
+ * The pills of [MetoDropdownMenu], without its window: what the menu looks like while it is open.
+ */
+@Composable
+internal fun MetoDropdownMenuStack(
+    items: List<MenuItem>,
+    header: (@Composable () -> Unit)?,
+    progresses: List<Animatable<Float, AnimationVector1D>>,
+    enabled: Boolean,
+    enterShiftPx: Float,
+    transformOrigin: () -> TransformOrigin,
+    onItemClick: (MenuItem) -> Unit,
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = PillMaxWidth,
+) {
+    val headerOffset = if (header == null) 0 else 1
+    // Without a header every pill is as wide as the widest label. A header can hold a lazy row,
+    // whose intrinsic width is not there to ask for, so with one the menu takes [maxWidth] and
+    // the pills share it: the header's own minimum is drawn within the same stadium row.
+    val width = if (header == null) {
+        modifier.widthIn(min = PillMinWidth, max = maxWidth).width(IntrinsicSize.Max)
+    } else {
+        modifier.widthIn(min = PillMinWidth, max = maxWidth).width(maxWidth)
+    }
+    Column(
+        modifier = width,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+    ) {
+        if (header != null) {
+            val progress = progresses.firstOrNull()
+            if (progress != null) {
+                MenuHeaderPill(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .popIn(progress, enterShiftPx) { transformOrigin },
+                        .popIn(progress, enterShiftPx, transformOrigin),
+                    content = header,
                 )
             }
         }
+        items.forEachIndexed { index, item ->
+            val progress = progresses.getOrNull(index + headerOffset) ?: return@forEachIndexed
+            MenuPill(
+                item = item,
+                enabled = enabled,
+                onClick = { onItemClick(item) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .popIn(progress, enterShiftPx, transformOrigin),
+            )
+        }
+    }
+}
+
+/** The glass pill that hosts a [MetoDropdownMenu]'s header: one stadium, no ripple of its own. */
+@Composable
+private fun MenuHeaderPill(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = LocalMetoOverlayBackdropState.current ?: LocalMetoBackdropState.current
+    val fill = glassFill(
+        backdrop = backdrop,
+        shape = CircleShape,
+        opaqueColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        fullyBlurred = true,
+    )
+    Box(modifier = modifier.clip(CircleShape).then(fill.modifier)) {
+        content()
     }
 }
 
@@ -173,15 +247,24 @@ public fun MetoDropdownMenu(
 public class MetoDropdownMenuScope internal constructor() {
     internal val items: MutableList<MenuItem> = mutableListOf()
 
-    /** An item labeled with a string resource. */
+    /** An item labeled with a string resource, and optionally explained by a quieter second line. */
     public fun item(
         label: StringResource,
         icon: DrawableResource? = null,
         isDestructive: Boolean = false,
         enabled: Boolean = true,
+        supportingText: StringResource? = null,
         onClick: () -> Unit,
     ) {
-        items += MenuItem(labelRes = label, labelText = null, icon, isDestructive, enabled, onClick)
+        items += MenuItem(
+            labelRes = label,
+            labelText = null,
+            icon = icon,
+            isDestructive = isDestructive,
+            enabled = enabled,
+            supportingText = supportingText,
+            onClick = onClick,
+        )
     }
 
     /** An item labeled with a ready string, e.g. one carrying a name. */
@@ -192,7 +275,15 @@ public class MetoDropdownMenuScope internal constructor() {
         enabled: Boolean = true,
         onClick: () -> Unit,
     ) {
-        items += MenuItem(labelRes = null, labelText = label, icon, isDestructive, enabled, onClick)
+        items += MenuItem(
+            labelRes = null,
+            labelText = label,
+            icon = icon,
+            isDestructive = isDestructive,
+            enabled = enabled,
+            supportingText = null,
+            onClick = onClick,
+        )
     }
 }
 
@@ -203,6 +294,7 @@ internal class MenuItem(
     val icon: DrawableResource?,
     val isDestructive: Boolean,
     val enabled: Boolean,
+    val supportingText: StringResource?,
     val onClick: () -> Unit,
 )
 
@@ -260,7 +352,12 @@ private fun MenuPill(
                     onClick = onClick,
                 )
                 .heightIn(min = PillMinHeight)
-                .padding(horizontal = PillHorizontalPadding)
+                .padding(
+                    start = PillHorizontalPadding,
+                    end = PillHorizontalPadding,
+                    top = if (item.supportingText == null) 0.dp else MetoSpacing.sm,
+                    bottom = if (item.supportingText == null) 0.dp else MetoSpacing.sm,
+                )
                 .alpha(if (item.enabled) 1f else DISABLED_ALPHA),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -268,12 +365,21 @@ private fun MenuPill(
                 Icon(painter = painterResource(item.icon), contentDescription = null, modifier = Modifier.size(IconSize))
                 Spacer(Modifier.width(MetoSpacing.md))
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                item.supportingText?.let { reason ->
+                    Text(
+                        text = stringResource(reason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

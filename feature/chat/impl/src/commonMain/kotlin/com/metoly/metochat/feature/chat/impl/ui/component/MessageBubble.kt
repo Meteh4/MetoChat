@@ -88,7 +88,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_select_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
-import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsMenu
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
@@ -246,7 +245,7 @@ internal fun MessageBubble(
         {
             haptics.longPress()
             if (!isSelected) callbacks.onToggleSelection(message.key)
-            callbacks.onChatAction(ChatAction.OpenMessageActions(message.key))
+            callbacks.onOpenMessageActions(message.key)
             scope.launch {
                 pressScale.animateTo(PRESSED_SCALE, pressSpec)
                 pressScale.animateTo(1f, pressSpec)
@@ -456,7 +455,7 @@ internal fun MessageBubble(
                             MessageActionsMenu(
                                 actions = actions,
                                 onAction = callbacks.onChatAction,
-                                onCopied = callbacks.onCopied,
+                                onCopyText = callbacks.onCopyText,
                                 onOpenInViewer = callbacks.onOpenInViewer,
                                 onOpenReactionPicker = callbacks.onOpenReactionPicker,
                                 isOffline = isOffline,

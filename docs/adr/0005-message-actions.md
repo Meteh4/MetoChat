@@ -139,15 +139,20 @@ Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
 
 ### 7. UI
 - **Amended 2026-11-08** — a long press opens the message's menu *on its bubble* instead of a
-  bottom sheet: one glass card (`MetoAnchoredMenu`, `core:designsystem`) anchored to the bubble,
-  holding a strip of quick reactions (WhatsApp's familiar `+` at its end) and the actions of that
-  one message (reply, forward, copy, copy link, star, edit, open in full screen, delete). Tapping
-  anywhere outside — or Back — dismisses it; the card is one surface, so nothing else on the
-  screen has to be taken over for a single message's actions.
-- The long press also starts the selection (as before), so dismissing the menu leaves the message
-  selected and the user keeps selecting for a multi-message action (star, copy, delete from
-  `MessageSelectionTopBar`). The selection bar's "more actions" button opens the same menu for the
-  single selected message. `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
+  bottom sheet, and that menu is the app's own `MetoDropdownMenu` (`core:designsystem`): pill
+  rows, not a card of its own. Its first pill is the header, holding a strip of quick reactions
+  (WhatsApp's familiar `+` at its end); one pill per action follows (reply, forward, copy, copy
+  link, star, edit, open in full screen, delete), disabled ones carrying their reason as a second
+  line. Tapping anywhere outside — or Back — dismisses the menu.
+- **The dismissal ends nothing.** The long press also starts the selection, and dismissing the
+  menu must leave that selection intact, otherwise the menu would end the multi-select the user
+  is in the middle of: tap outside and the message is still selected, tap others and they add up
+  for a multi-message action (star, copy, delete from `MessageSelectionTopBar`). Opening the menu
+  therefore dispatches `ChatAction.OpenMessageActions` on its own channel
+  (`MessageCallbacks.onOpenMessageActions`), apart from the rows' channel (`onChatAction`), which
+  is the one that ends the selection because a row chosen there was chosen for one message. The
+  selection bar's "more actions" button opens the same menu for the single selected message.
+  `MessageActionsSheet` is gone; `MessageActionsMenu` replaced it.
 - *Why not the picker in the card:* the searchable `ReactionEmojiPicker` keeps its field, and a
   field in a popup window fights the keyboard (the window is not resized by the IME). `+` therefore
   hands the message to `ReactionPickerSheet` — the same glass bottom sheet, now carrying only the

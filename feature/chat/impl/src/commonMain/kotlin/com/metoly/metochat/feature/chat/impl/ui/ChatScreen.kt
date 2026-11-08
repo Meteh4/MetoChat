@@ -351,6 +351,20 @@ internal fun itemsHaveSameIndexFacts(
 }
 
 /**
+ * Whether [action], taken from a message's menu, ends the selection the long press started.
+ *
+ * A row chosen in the menu was chosen for one message, so the selection that opened the menu goes
+ * with it. Dismissing the menu is not a choice: the user tapped outside to get back to selecting,
+ * so the selection has to survive it (ADR 0005 §7) — anything else would end the multi-select the
+ * menu was opened inside of. Opening the menu is not a choice either: it is the same press that
+ * started the selection.
+ */
+internal fun ChatAction.endsMessageSelection(): Boolean = when (this) {
+    ChatAction.DismissMessageActions, is ChatAction.OpenMessageActions -> false
+    else -> true
+}
+
+/**
  * Keeps only still-present message keys from the small active selection. [ChatItemIndex] already
  * indexes every row for quote jumps and selected-message resolution, so checking these keys avoids
  * rebuilding and comparing a second O(N) set on each timeline update (F09/F11).
@@ -1092,19 +1106,28 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onOpenSeenBy = { key -> seenByState.value = key },
+            // Opening the menu leaves the selection alone: the long press that opened it selected
+            // the message, and that selection is what tapping outside returns the user to.
+            onOpenMessageActions = { key -> onAction(ChatAction.OpenMessageActions(key)) },
             onChatAction = { action ->
-                // An action taken from the menu is about that one message, so the selection the long
-                // press started ends with it; dismissing the menu leaves the selection in place, so
-                // tapping outside and picking more messages keeps working (ADR 0005 §7).
-                if (action != ChatAction.DismissMessageActions) selectedMessageKeysState.value = emptySet()
+                // A row chosen in the menu is about that one message, so the selection the long press
+                // started ends with it. Dismissing ends nothing: the selection stays, so tapping
+                // outside and picking more messages keeps working (ADR 0005 §7).
+                if (action.endsMessageSelection()) selectedMessageKeysState.value = emptySet()
                 onAction(action)
             },
-            onCopied = {
-                // Android 13+ confirms copies itself; a second message would only repeat it.
-                if (showsSystemCopyConfirmation) {
-                    haptics.success()
-                } else {
-                    scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+            onCopyText = { text ->
+                scope.launch {
+                    clipboard.setClipEntry(plainTextClipEntry(text))
+                    selectedMessageKeysState.value = emptySet()
+                    // Android 13+ confirms copies itself; a second message would only repeat it.
+                    if (showsSystemCopyConfirmation) {
+                        haptics.success()
+                    } else {
+                        toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success)
+                    }
+                    // The menu is a row of the screen's state: copying finishes and closes it.
+                    onAction(ChatAction.DismissMessageActions)
                 }
             },
             onOpenInViewer = { clientId ->
@@ -1167,8 +1190,9 @@ internal fun ChatScreen(
         }
     }
     val onOpenSelectedActions: () -> Unit = {
+        // The same menu the long press opens, and the same promise: the selection stays, so
+        // dismissing the menu returns the user to it rather than out of it (ADR 0005 §7).
         selectedMessages.singleOrNull()?.let { selected ->
-            selectedMessageKeysState.value = emptySet()
             onAction(ChatAction.OpenMessageActions(selected.key))
         }
     }
