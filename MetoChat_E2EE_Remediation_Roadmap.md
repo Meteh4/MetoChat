@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 72 | 19 | 53 |
+| P00 | 80 | 20 | 60 |
 | P01 | 55 | 0 | 55 |
 | P02 | 54 | 0 | 54 |
 | P03 | 79 | 0 | 79 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **690** | **19** | **671** |
+| **Total** | **698** | **20** | **678** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -289,6 +289,19 @@ These are owner-run feasibility checks, not agent-run builds or automated tests.
 - [ ] **P00-062 [OWNER]** Manually verify that no service-role key or private deployment credential exists in client source/build configuration. **Acceptance:** the inspection result is recorded and any finding becomes an atomic fix task.
 - [x] **P00-063 [IMPL]** Create a message-kind/security coverage matrix. **Acceptance:** text, photo/album, video, voice, document, location, poll, sticker, group photo, avatar, and export classes each have encryption/action/lifecycle rules.
 - [ ] **P00-064 [OWNER][DECISION]** Approve the private manual-evidence storage location and redaction workflow. **Acceptance:** evidence can be linked by identifier without committing secrets or personal content.
+
+### P00-F — MLS realignment after the owner's OpenMLS 0.9.2 selection
+
+The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The roadmap was originally written for Signal-family DMs plus sender-chain groups. These tasks convert the plan itself to MLS. They change documents only; they do not add a dependency, run a build, or check any owner validation.
+
+- [x] **P00-066 [IMPL]** Add this MLS realignment task block to the roadmap. **Acceptance:** the realignment work is separately checkable and no owner validation is implied.
+- [ ] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
+- [ ] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
+- [ ] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
+- [ ] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
+- [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
+- [ ] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
+- [ ] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
