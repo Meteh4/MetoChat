@@ -684,18 +684,20 @@ private fun BubbleBody(
                         ),
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    AnimatedVisibility(
-                        visibleState = previewVisibility,
-                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-                    ) {
-                        lastLinkPreview[0]?.let { preview ->
-                            LinkPreviewCard(
-                                preview = preview,
-                                enabled = interactive,
-                                onOpen = callbacks.onOpenLink,
-                                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
-                            )
+                    if (previewVisibility.currentState || previewVisibility.targetState) {
+                        AnimatedVisibility(
+                            visibleState = previewVisibility,
+                            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                            exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                        ) {
+                            lastLinkPreview[0]?.let { preview ->
+                                LinkPreviewCard(
+                                    preview = preview,
+                                    enabled = interactive,
+                                    onOpen = callbacks.onOpenLink,
+                                    modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
+                                )
+                            }
                         }
                     }
                     MessageMeta(
