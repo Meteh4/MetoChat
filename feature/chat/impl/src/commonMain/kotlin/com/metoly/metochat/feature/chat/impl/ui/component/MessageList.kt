@@ -161,15 +161,21 @@ internal fun MessageBodyUi.canPop(): Boolean =
  * `LaunchedEffect` below keep its previous pass instead.
  */
 internal class BurstRows {
+    private var items: List<ChatItemUi>? = null
     private var rows: List<BurstRow> = emptyList()
 
     /** The same list instance while the burst-relevant facts are unchanged. */
     fun of(items: List<ChatItemUi>): List<BurstRow> {
+        if (items === this.items) return rows
         // Compare the facts straight against the cached rows first. Building `next` for an upload
         // tick, reaction or read receipt allocated N BurstRow objects (and a list) only to compare
         // them and throw them away; the check below allocates nothing (F11).
-        if (itemsHaveSameBurstFacts(items, rows)) return rows
+        if (itemsHaveSameBurstFacts(items, rows)) {
+            this.items = items
+            return rows
+        }
         val next = burstRowsOf(items)
+        this.items = items
         rows = next
         return next
     }
@@ -466,7 +472,7 @@ internal fun MessageList(
     // nothing pending, any transition that could burst or recall a row changes one of the five
     // facts, so the deduplicated rows are enough to wake the pass (F11).
     val burstRows = remember { BurstRows() }
-    val burstRowsForItems = remember(items) { burstRows.of(items) }
+    val burstRowsForItems = burstRows.of(items)
     val burstEffectKey: Any = if (messageDeletionAnimations.isEmpty()) burstRowsForItems else items
     LaunchedEffect(burstEffectKey, messageDeletionAnimations) {
         bursts.update(

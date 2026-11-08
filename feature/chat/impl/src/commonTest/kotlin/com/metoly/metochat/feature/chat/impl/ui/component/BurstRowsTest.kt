@@ -43,6 +43,16 @@ class BurstRowsTest {
         listOf(it.key, it.poppable, it.isMine, it.isDeleted, it.sending)
     }
 
+    private class CountingItems(private val delegate: List<ChatItemUi>) : AbstractList<ChatItemUi>() {
+        var reads = 0
+            private set
+        override val size: Int get() = delegate.size
+        override fun get(index: Int): ChatItemUi {
+            reads++
+            return delegate[index]
+        }
+    }
+
     @Test
     fun aTimelineRebuildThatOnlyChangesUnrelatedFieldsReusesTheSameRows() {
         val cache = BurstRows()
@@ -204,6 +214,31 @@ class BurstRowsTest {
         assertTrue(itemsHaveSameBurstFacts(listOf(separator("d1"), separator("d2")), emptyList()))
         assertFalse(itemsHaveSameBurstFacts(listOf(message("a")), emptyList()))
         assertFalse(itemsHaveSameBurstFacts(emptyList(), burstRowsOf(listOf(message("a")))))
+    }
+
+    @Test
+    fun theExactTimelineInstanceTakesTheIdentityFastPath() {
+        val items = CountingItems(listOf(message(key = "a"), separator("day")))
+        val cache = BurstRows()
+        val first = cache.of(items)
+        val reads = items.reads
+
+        assertTrue(reads > 0)
+        assertSame(first, cache.of(items))
+        assertEquals(reads, items.reads)
+    }
+
+    @Test
+    fun aRebuiltTimelineWithTheSameBurstFactsIsScannedOnceAndThenCached() {
+        val cache = BurstRows()
+        val first = cache.of(listOf(message(uploadProgress = 0.1f)))
+        val rebuilt = CountingItems(listOf(message(uploadProgress = 0.9f, time = "12:05")))
+
+        assertSame(first, cache.of(rebuilt))
+        val reads = rebuilt.reads
+        assertTrue(reads > 0)
+        assertSame(first, cache.of(rebuilt))
+        assertEquals(reads, rebuilt.reads)
     }
 
     @Test
