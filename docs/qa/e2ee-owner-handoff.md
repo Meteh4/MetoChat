@@ -50,3 +50,74 @@ Do not apply `20270118120300_retention_storage_safety_guard.sql` to production m
 ## Task handoffs
 
 New entries are appended one at a time. An entry records implementation publication separately from owner validation status.
+
+### 2026-11-08 — `9e268f6` — atomic-push and command-handoff rules
+
+- **Branch:** `arena/5c0fb8bf-metochat`
+- **Commit:** `9e268f6` (`docs(process): persist atomic push and owner command handoff`)
+- **Push:** succeeded to `origin/arena/5c0fb8bf-metochat`.
+- **Scope:** persisted the owner's no-CI/CD, atomic-task push, and local-command handoff workflow in `PROJECT_RULES.md`, the roadmap, and this log.
+- **Not performed:** builds, tests, device acceptance, Supabase deployment, protocol dependency integration.
+- **Runtime command needed:** none. This was a process/documentation publication.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log -1 --oneline 9e268f6
+```
+
+Expected: the commit exists on the remote branch. No build or deployment is implied.
+
+### 2026-11-08 — `c078ab8` — P00-001 manual-delivery decision
+
+- **Branch:** `arena/5c0fb8bf-metochat`
+- **Commit:** `c078ab8` (`docs(security): record manual delivery model approval`)
+- **Push:** succeeded to `origin/arena/5c0fb8bf-metochat`.
+- **Task:** P00-001.
+- **Scope:** recorded the owner's approval of the no-CI/CD, owner-only manual-validation delivery model in the roadmap evidence register and refreshed the progress snapshot.
+- **Not performed:** device tests, backend validation, Supabase deployment, protocol dependency integration.
+- **Runtime command needed:** none. This was a decision record, not a passed manual test.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log -1 --oneline c078ab8
+```
+
+Expected: the P00-001 decision commit exists. OWNER manual device/backend acceptance remains separate.
+
+### 2026-11-08 — `2b79768` — P00-009 libsignal NO-GO and alternative shortlist
+
+- **Branch:** `arena/5c0fb8bf-metochat`
+- **Commit:** `2b79768` (`docs(security): record libsignal no-go and alternative shortlist`)
+- **Push:** succeeded to `origin/arena/5c0fb8bf-metochat`.
+- **Task:** P00-009.
+- **Scope:** recorded the owner's libsignal NO-GO, blocked original Option B pending P00-010, updated ADR 0064 and the dependency/license inventory, and documented OpenMLS/Matrix/vodozemac/mls-rs alternatives. OpenMLS 0.9.2 is the recommended primary feasibility candidate; Matrix `matrix-sdk-crypto` 0.19.1 is secondary.
+- **Not performed:** builds, tests, device acceptance, Supabase deployment, protocol dependency integration. No `libsignal`, OpenMLS, Matrix, vodozemac, or mls-rs dependency was added.
+- **Runtime command needed:** none for this documentation/decision task.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log -1 --oneline 2b79768
+git status --short --branch
+```
+
+Expected: the remote branch contains `2b79768`; the working tree is clean unless the owner has local work. Do not add a protocol dependency until P00-010 records the owner's exact alternative selection.
+
+## Outstanding owner commands
+
+These commands remain outstanding from earlier handoffs unless the owner has already reported results:
+
+1. **Retention candidate build** from the pre-rule P00 checkpoint, if not already run. From `<repo>` with the normal Android JDK/SDK/local configuration:
+
+   ```bash
+   ./gradlew :androidApp:assembleDebug
+   ```
+
+   Expected: build succeeds, or the owner reports the first concrete compilation/configuration error. This is not retention safety acceptance and does not deploy the SQL guard.
+
+2. **Backend containment deployment:** no command is requested yet. The owner selected an isolated test environment direction, but no test Supabase project ref has been supplied. Do not deploy `20270118120300_retention_storage_safety_guard.sql` to production or to the only known project ref `wflcfgmqwymgqnuuxwqc` without explicit test-environment approval and the P00-B inventory.
