@@ -87,6 +87,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toUi
+import com.metoly.metochat.feature.chat.impl.ui.model.validRecentStickerRefs
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
@@ -390,14 +391,7 @@ internal class ChatViewModel(
         useCases.stickers.observeRecent().catch { emit(emptyList()) },
         stickerBackupStatus,
     ) { packs, recents, backupStatus ->
-        val kept = recents.map { it.ref }.filter { ref ->
-            when (ref) {
-                is StickerRef.Bundled -> true
-                is StickerRef.Library -> packs.any { pack ->
-                    pack.id == ref.packId && pack.stickers.any { it.id == ref.stickerId }
-                }
-            }
-        }
+        val kept = validRecentStickerRefs(packs = packs, recents = recents)
         StickerLibraryState(packs = packs, recents = kept.toImmutableList(), backupStatus = backupStatus)
     }
 
