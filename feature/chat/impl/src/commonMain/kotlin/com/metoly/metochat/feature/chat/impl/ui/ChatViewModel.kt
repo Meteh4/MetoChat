@@ -80,6 +80,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.outgoingItemKey
+import com.metoly.metochat.feature.chat.impl.ui.model.relevantOnlineUserIds
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toConversationRenderContext
 import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
@@ -635,13 +636,7 @@ internal class ChatViewModel(
     ) { onlineUsers, state ->
         val preview = (state as? ConversationState.Loaded)?.preview
         if (preview == null) return@combine emptySet<UserId>()
-        when (preview.kind) {
-            ConversationKind.Direct ->
-                preview.peer?.id?.takeIf { it in onlineUsers }?.let { setOf(it) } ?: emptySet()
-            ConversationKind.Group -> preview.participants.mapNotNullTo(HashSet<UserId>()) { participant ->
-                participant.profile.id.takeIf { it in onlineUsers }
-            }
-        }
+        preview.relevantOnlineUserIds(onlineUsers)
     }.distinctUntilChanged()
 
     // The group member list is expensive to derive (name map, avatar map, one row per member and a

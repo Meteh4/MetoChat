@@ -102,6 +102,14 @@ internal fun ConversationPreview.toConversationRenderContext(): ConversationRend
     )
 }
 
+/** Only group headers display member presence; direct peers use their separate presence label. */
+internal fun ConversationPreview.relevantOnlineUserIds(onlineUserIds: Set<UserId>): Set<UserId> = when (kind) {
+    ConversationKind.Direct -> emptySet()
+    ConversationKind.Group -> participants.mapNotNullTo(HashSet(participants.size)) { participant ->
+        participant.profile.id.takeIf { it in onlineUserIds }
+    }
+}
+
 internal fun ConversationPreview.toChatHeaderUi(
     onlineUserIds: Set<UserId> = emptySet(),
     viewerId: UserId? = null,

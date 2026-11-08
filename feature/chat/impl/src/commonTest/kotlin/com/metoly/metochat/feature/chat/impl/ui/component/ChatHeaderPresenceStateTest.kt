@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.feature.chat.impl.ui.model.relevantOnlineUserIds
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +35,11 @@ class ChatHeaderPresenceStateTest {
                 ConversationParticipant(profile = alice, role = ConversationRole.Admin),
                 ConversationParticipant(profile = bob, role = ConversationRole.Member),
             ),
+        )
+
+        assertEquals(
+            setOf(alice.id, bob.id),
+            group.relevantOnlineUserIds(setOf(me.id, alice.id, bob.id, UserId("outsider"))),
         )
 
         // Only self is online -> onlineMemberCount is 0 -> "3 members".
@@ -61,6 +67,17 @@ class ChatHeaderPresenceStateTest {
             GroupSubtitleState.Typing,
             resolveGroupSubtitleState(peer = twoOnline, isPeerTyping = true),
         )
+    }
+
+    @Test
+    fun `direct peer presence is excluded from the group-member projection`() {
+        val direct = ConversationPreview(
+            id = ConversationId("direct-1"),
+            peer = alice,
+            lastActivityAt = Instant.fromEpochSeconds(0),
+        )
+
+        assertEquals(emptySet(), direct.relevantOnlineUserIds(setOf(alice.id)))
     }
 
     @Test
