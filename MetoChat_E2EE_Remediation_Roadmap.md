@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 72 | 18 | 54 |
+| P00 | 72 | 19 | 53 |
 | P01 | 55 | 0 | 55 |
 | P02 | 54 | 0 | 54 |
 | P03 | 79 | 0 | 79 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **690** | **18** | **672** |
+| **Total** | **690** | **19** | **671** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -214,7 +214,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-007 [IMPL]** Align the quality checklist in `PROJECT_RULES.md` §18 with owner-run manual checks and remove green automated-suite/coverage claims as completion requirements. **Acceptance:** no checkbox can be satisfied by a pipeline that will not exist.
 - [x] **P00-008 [IMPL]** Create ADR 0064 with the Option A/B/C comparison and the Option B recommendation. **Acceptance:** the ADR is marked Proposed until the owner decides and separates protocol goals from library choice.
 - [x] **P00-009 [OWNER][DECISION]** Decide whether the intended distribution satisfies libsignal's AGPL obligations and unsupported-external-use risk. **Acceptance:** a written go/no-go records obligations, counsel input where needed, and the fallback if rejected. **Result:** owner NO-GO for libsignal on 2026-11-08; fallback alternatives recorded in ADR 0064 and the dependency/license inventory.
-- [ ] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. BLOCKED: owner selection pending; recommended primary feasibility candidate is OpenMLS 0.9.2.
+- [x] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. **Result:** owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT) on 2026-11-08; ADR 0064 accepted for protocol/library selection; no dependency added.
 - [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
 - [ ] **P00-013 [OWNER][DECISION]** Approve the current group-size ceiling and the explicit Option C trigger for larger groups. **Acceptance:** the baseline ceiling is recorded, with MLS deferred rather than silently included.
@@ -1127,6 +1127,7 @@ Use synthetic identifiers. Add one row per executed procedure; do not overwrite 
 | — | — | — | — | — | — | — | Not run | — | — |
 | 2026-11-08 | P00-001 | Roadmap v2.1 / process commit `9e268f6` | Delivery process; no device test | Local/Git repository | Owner approves no-CI/CD and owner-only manual validation for `MetoChat_E2EE_Remediation_Roadmap.md` v2.1 | Owner explicitly requested no CI/CD, manual device testing, per-task push, and command handoff; rules were persisted | Decision recorded; no device test claimed | Conversation 2026-11-08; `PROJECT_RULES.md` §§14/16; `docs/qa/e2ee-owner-handoff.md` | Implementation publication is not manual acceptance |
 | 2026-11-08 | P00-009 | ADR 0064 amendment / P00-009 decision publication | Decision record; no device test | Local/Git repository | Written go/no-go for libsignal AGPL/distribution and unsupported-external-use risk | Owner requested a different alternative due to legal risk; libsignal path recorded as NO-GO and fallback candidates documented | Decision recorded; no device test claimed | Conversation 2026-11-08; `docs/adr/0064-e2ee-protocol-and-library-selection.md`; `docs/security/dependency-license-inventory.md` | Not a legal opinion; P00-010 alternative selection remains open |
+| 2026-11-08 | P00-010 | ADR 0064 accepted for protocol/library selection | Decision record; no device test | Local/Git repository | Exact protocol/library/version recorded without claiming integration | Owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT); ADR 0064 records the decision, alternatives, and open sub-decisions | Decision recorded; no device test claimed | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi"; `docs/adr/0064-e2ee-protocol-and-library-selection.md` | No dependency added; P00 sub-decisions and feasibility gates still open |
 
 ## 6. Change and blocker log
 
@@ -1138,6 +1139,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-08 | Roadmap v2.1 | Completeness review split compound manual procedures, normalized unchecked phase-review IDs to phase end, added navigation, PQ/group-library decisions, ADR 0074/0075 tasks, backend trust matrix, message-kind/location coverage, sticker/link-preview lifecycle, extension regressions, recovery parameters, SECURITY/CHANGELOG/SBOM tasks, and manual non-functional checks. | Planning gaps closed; no security implementation or device validation claimed. | Owner request: check the file and complete missing parts |
 | 2026-11-08 | P00 batch 1 | Implemented ADR 0064/0074 drafts, dependency/license inventory, threat model, frozen SR requirements, Supabase trust-boundary matrix, message-kind matrix, retention containment migration, fail-closed `RunRetentionJobUseCase`, and retention UI/repository wording. | Implementation artifacts created; migration not deployed; owner manual acceptance and decisions remain open. | Owner request: start tasks professionally |
 | 2026-11-08 | P00-009 / P00-010 | Owner rejected libsignal due to legal/distribution risk; ADR 0064 and inventory record NO-GO and alternative shortlist. | Original Option B blocked; OpenMLS 0.9.2 recommended for feasibility, Matrix `matrix-sdk-crypto` secondary; no protocol dependency added; P00-010 remains open. | Conversation 2026-11-08: request for a different alternative |
+| 2026-11-08 | P00-010 | Owner selected OpenMLS 0.9.2; ADR 0064 rewritten as an accepted MLS selection with Option A/B/C/M/X comparison. | Signal-family Option B retired; MLS becomes the single DM+group protocol target; roadmap realignment tracked as new P00-066…P00-073 tasks. | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi" |
 
 ## 7. Primary references and verification boundaries
 

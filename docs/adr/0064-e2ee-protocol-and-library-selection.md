@@ -1,166 +1,169 @@
 # ADR 0064: E2EE protocol and library selection
 
-- **Status:** Proposed; libsignal path rejected by owner on 2026-11-08; alternative candidate pending (roadmap P00-010/P00-051/P00-053)
+- **Status:** Accepted for protocol/library selection (owner decision, 2026-11-08): **MLS (RFC 9420) through OpenMLS 0.9.2**. Downstream design ADRs 0065–0073 and the P00 sub-decisions listed below remain Proposed/unapproved.
 - **Date:** 2026-11-08
 - **Owners:** security-architect, protocol-engineer, mobile-lead, backend-lead
-- **Supersedes:** No accepted ADR yet. If approved, this ADR supersedes the shared-account-key direction in ADR 0052 for new-protocol devices and revises the protocol assumptions in ADRs 0048/0057/0059/0060.
-- **Validation:** No build, device test, live deployment, or independent audit is claimed by this document.
+- **Roadmap tasks:** P00-009 (libsignal NO-GO), P00-010 (this decision), P00-053 (group implementation), P00-051/P00-052 (post-quantum posture)
+- **Supersedes:** For new-protocol devices, this ADR supersedes the shared-account-key direction in ADR 0052 and revises the protocol assumptions in ADRs 0048/0057/0059/0060. It also retires the earlier "Option B = Signal DMs + Sender Keys" baseline of this same ADR.
+- **Validation:** No build, device test, live deployment, dependency integration, or independent audit of MetoChat is claimed by this document. Selecting a library is not integrating it.
 
-## 2026-11-08 owner amendment: libsignal no-go
+## Decision
 
-The owner stopped the libsignal path because AGPL/distribution obligations and upstream's unsupported-external-use posture create unacceptable project risk. This is a project risk decision, not a legal opinion.
+MetoChat's new end-to-end encryption protocol is **MLS (RFC 9420)**, implemented with **OpenMLS 0.9.2** (MIT), reached through a project-owned Rust core and mobile FFI boundary.
 
-Consequences:
+- **Direct messages and groups use the same protocol.** A conversation is an MLS group; every approved cryptographic device is a separate leaf. There is no separate Signal-style pairwise DM protocol and no Sender Keys group layer.
+- **Supabase is the Delivery Service (DS), not the Authentication Service (AS).** Identity authenticity comes from the device credential/verification design in ADR 0065, not from the fact that Supabase returned a row.
+- **libsignal is rejected** and must not be added, vendored, or used as a fallback.
+- **No protocol dependency is added by this ADR.** Integration starts only after the P00 sub-decisions and owner feasibility gates are recorded.
 
-- Do not add `signalapp/libsignal`, archived `libsignal-protocol-java`, or archived `libsignal-protocol-c` dependencies.
-- Do not describe MetoChat as Signal-compatible or Signal-equivalent.
-- Option B as originally written is blocked because no maintained permissive Signal Protocol implementation has been verified for this project.
-- The next protocol decision must choose a maintained alternative with acceptable license, mobile binding path, audit/security history, and Supabase delivery-service fit.
-- Rejecting libsignal does not reject the Double Ratchet design goal. It rejects this implementation path and any claim that primitive libraries alone are a complete protocol.
+## Context
 
-Primary alternative candidates recorded for P00-010:
+The audited implementation provides application-layer content encryption but no professional DM forward secrecy (FS) or post-compromise security (PCS), no cryptographic device isolation, and a static group epoch key instead of a progressing key schedule.
 
-1. **OpenMLS 0.9.2** — MIT, RFC 9420 MLS, independent SRLabs audit, active maintenance; Android/iOS targets are built upstream but not tested, and a project-owned mobile FFI/binding path is required. This would move DMs and groups toward MLS rather than Signal DM + Sender Keys.
-2. **Matrix Rust SDK / matrix-sdk-crypto 0.19.1** — Apache-2.0, production-used in Element X, mobile bindings, Olm/Megolm through vodozemac; requires Matrix-shaped event/device semantics and explicit Megolm rotation limits.
-3. **vodozemac 0.11.2** — Apache-2.0, audited Olm/Megolm ratchets; lower-level than matrix-sdk-crypto, official old bindings repository is unmaintained, and Megolm by itself lacks post-compromise security.
-4. **mls-rs 0.57.0** — Apache-2.0 OR MIT, RFC 9420 conformance claim, active; no full third-party security audit is claimed upstream, so assurance is lower than OpenMLS unless separately reviewed.
+The first remediation baseline proposed Signal-family DMs plus sender-chain groups (historical "Option B"). On 2026-11-08 the owner rejected the libsignal path because AGPL/distribution obligations and upstream's unsupported-external-use posture create unacceptable project risk. That is a project risk decision, not a legal opinion. With libsignal removed, no maintained, permissively licensed, mobile-ready Signal Protocol implementation was verified for this project, so the Signal-family baseline was abandoned rather than reimplemented from primitives.
 
-No alternative is selected by this amendment. P00-010 remains open until the owner records the exact candidate/version and accepts the protocol/architecture consequences.
-
-**Recommendation for P00-010:** approve **OpenMLS 0.9.2** as the primary feasibility candidate, not as an integrated dependency. It is MIT-licensed, implements RFC 9420, has an independent SRLabs audit, and its recent upstream advisories are patched by 0.9.2. The owner must explicitly accept the protocol pivot from Signal-family Option B to an MLS-based architecture, the project-owned mobile FFI/binding work, the Authentication Service/Delivery Service split, and manual Android/iOS feasibility evidence. If OpenMLS mobile feasibility fails, evaluate `matrix-sdk-crypto` 0.19.1 as the next candidate; do not fall back to libsignal, archived Signal libraries, Wire GPL core-crypto, or homemade primitive composition.
-
-## Problem
-
-MetoChat currently has application-layer content encryption, but the audited protocol does not provide professional direct-message forward secrecy (FS) or post-compromise security (PCS), does not isolate cryptographic devices, and uses a static group epoch key rather than a progressing sender chain. The team needs a protocol/library decision that is explicit enough to implement without guessing, while keeping Supabase as the backend and preserving legacy history read-only.
-
-The decision must separate:
-
-1. **Protocol goals:** asynchronous DM establishment, ratcheting, device authentication, group sender chains, recovery, and metadata limits.
-2. **Library choice:** maintained implementation, license, mobile bindings, audit history, and integration risk.
-3. **Assurance level:** owner manual validation is not an independent audit, and key history stored only by the operator is not independent key transparency.
-
-## Alternatives
+## Alternatives considered
 
 ### Option A — Harden the current custom protocol
 
-Keep the current P-256 static ECDH/HKDF/AES-GCM design and add local vault, device metadata, and safer Storage lifecycle.
-
-- **Technical:** Lowest short-term migration effort; no new protocol library.
-- **Security:** Does not create DM FS/PCS or a real group sender chain merely by adding vault/RLS. Custom protocol composition remains the dominant risk.
-- **Performance:** Good; current messages are small and stateless.
-- **KMP:** Fits existing `core:crypto` abstraction.
+- **Technical:** Lowest short-term effort; no new protocol library.
+- **Security:** Does not produce FS/PCS or a real group key schedule. Custom composition remains the dominant risk.
+- **Performance:** Good.
+- **KMP:** Fits the existing `core:crypto` abstraction.
 - **Supabase:** Minimal schema change.
-- **Cost:** Low immediate engineering cost, high long-term security assurance cost.
-- **Recommendation:** Reject as the professional-security target. It may remain only as a legacy decrypt/read-only path.
+- **Cost:** Low immediate, high long-term assurance cost.
+- **Verdict:** Rejected as a security target; retained only as a read-only legacy decoder.
 
-### Option B — Signal Protocol DMs + authenticated sender-chain groups
+### Option B — Signal Protocol DMs + authenticated sender-chain groups (historical)
 
-Use a maintained Signal Protocol implementation for DMs and a maintained sender-chain group design for the current small-group ceiling. Add per-device identity, protected local storage, authenticated key directory, generic push, explicit recovery, and registry-backed media lifecycle.
+- **Technical:** Mature asynchronous establishment and Double Ratchet semantics; per-sender group chains distributed over pairwise channels.
+- **Security:** Credible DM FS/PCS; group metadata still visible.
+- **Performance:** Per-device fan-out for every message and every group distribution.
+- **KMP:** Platform-specific bindings; adapter isolation required.
+- **Supabase:** Fits as an untrusted store/relay.
+- **Cost:** Medium/high, plus licensing risk.
+- **Verdict:** **Blocked and retired.** The only maintained implementation identified was `signalapp/libsignal` (AGPL-3.0, external use unsupported). Archived `libsignal-protocol-java` / `libsignal-protocol-c` are unmaintained. Writing X3DH/Double Ratchet/Sender Keys by hand over `cryptography-kotlin` is explicitly rejected: primitive access is not a protocol.
 
-- **Technical:** DMs use established asynchronous establishment and Double Ratchet semantics. Groups use per-sender progressing chains distributed over pairwise authenticated channels. Membership/epoch changes are authenticated and trigger rotation.
-- **Security:** Provides a credible path to DM FS/PCS and better group key isolation. It does not by itself hide membership/timing metadata, provide independent key transparency, or erase recipient copies.
-- **Performance:** More local state and per-device fan-out than the current static design. Group distribution cost grows with member devices and epoch changes.
-- **KMP:** Protocol state should be behind a narrow data/crypto adapter. Android/iOS bindings may be platform-specific; feature modules must not see library types.
-- **Supabase:** Remains Auth/Postgres/Realtime/Storage/Edge/RLS backend. It stores public directory material, ciphertext envelopes, delivery metadata, and opaque backup/relay objects; it must not receive plaintext content or private keys.
-- **Cost:** Medium/high engineering and manual validation cost. Licensing may be a blocker.
-- **Recommendation:** Blocked by the 2026-11-08 libsignal no-go. Retain only as a historical comparison unless the owner later approves a maintained, legally acceptable Signal-family implementation. Do not add libsignal or archived Signal protocol libraries.
+### Option C — Matrix Olm/Megolm (`matrix-sdk-crypto`, `vodozemac`)
 
-### Option C — MLS groups + stronger transparency/metadata architecture
+- **Technical:** `matrix-sdk-crypto` 0.19.1 is a no-network-IO encryption state machine; production-used by Element X iOS/Android; Kotlin/Swift binding paths exist.
+- **Security:** Olm gives pairwise FS/PCS. **Megolm by itself has no post-compromise security** and only partial forward secrecy; application-level session rotation and history-drop policy are mandatory.
+- **Performance:** Efficient group ratchet; rotation cost is application-driven.
+- **KMP:** Best-in-class existing mobile bindings among the candidates.
+- **Supabase:** Requires Matrix-shaped sync/to-device/device-list semantics to be reimplemented or adapted.
+- **Cost:** Medium; Apache-2.0.
+- **Verdict:** Strong runner-up, not selected. Rejected because it imports Matrix event/device semantics into a non-Matrix backend and because Megolm's PCS gap is weaker than MLS's standardized epoch PCS. `vodozemac` alone is lower level and its old official bindings repository is marked unmaintained.
 
-Use MLS (RFC 9420/9750) for groups, with explicit Authentication Service and Delivery Service separation, and consider independent key-transparency witnesses and stronger metadata protections.
+### Option M — MLS through OpenMLS 0.9.2 (**selected**)
 
-- **Technical:** Strong group epoch/TreeKEM model and large-group efficiency. Requires KeyPackage/Welcome/proposal/commit lifecycle and a clear AS/DS split.
-- **Security:** Better standardized group PCS/FS properties at scale. Does not automatically solve identity authentication, metadata privacy, or operator rollback unless paired with independent transparency/auditing.
-- **Performance:** Better for large groups; higher implementation and state-management complexity for the current product.
-- **KMP:** Rust-based candidates require mobile FFI/binding validation.
-- **Supabase:** Can act as Delivery Service, but not as the sole trust root for identity authenticity.
-- **Cost:** Highest engineering, audit, and migration cost.
-- **Recommendation:** Promoted to the primary alternative feasibility path after the libsignal no-go, through OpenMLS 0.9.2, but not selected until P00-010. If the owner approves MLS, DM/group scope, P03/P04 evidence, and P11 deferral boundaries must be explicitly revised rather than silently inherited from Option B.
+- **Technical:** One standardized protocol for DMs and groups. KeyPackage/Welcome/proposal/commit lifecycle, TreeKEM epoch key schedule, per-leaf device identity, exporter secrets, external commits for state-loss recovery.
+- **Security:** Standardized FS and PCS at epoch granularity, authenticated membership transitions, and explicit credential-validation obligations. Does not hide membership/timing metadata from the DS, and does not by itself provide independent key transparency.
+- **Performance:** One ciphertext per group message instead of per-recipient fan-out; commit cost grows with membership churn and tree size; local state and past-epoch storage are larger than the current design.
+- **KMP:** Rust core plus a project-owned FFI layer (UniFFI or hand-written C ABI). No official maintained Kotlin/Swift OpenMLS binding exists; this is a real, accepted cost.
+- **Supabase:** Acts as DS — KeyPackage directory, ordered commit/proposal log, Welcome delivery, application-message relay. Must not be the sole identity trust root.
+- **Cost:** Highest protocol-engineering cost of the permissive options, offset by a single protocol for both conversation types and a permissive license.
+- **Verdict:** **Selected by the owner on 2026-11-08.**
 
-## Historical technical sketch for Option B (blocked)
+### Option X — Other MLS implementations / Wire core-crypto
 
-This sketch is retained for comparison only. It is not an approved implementation path after the 2026-11-08 libsignal NO-GO.
+- `awslabs/mls-rs` 0.57.0 (Apache-2.0 OR MIT): active and RFC-conformance-oriented, but upstream claims no full third-party security audit. Kept as a fallback only if OpenMLS mobile feasibility fails.
+- `wireapp/core-crypto` v11.0.0: **GPL-3.0**, rejected under the owner's copyleft-avoidance direction.
+- Deprecated `libolm`: unmaintained, rejected.
 
-1. **DM protocol:** Signal Protocol family through a maintained implementation. No legally acceptable maintained candidate is currently approved.
-2. **Group protocol:** Authenticated sender chains for the approved small-group ceiling. If P00-010 selects MLS, this group scope must be explicitly replaced/revised rather than silently retained.
-3. **Identity:** Per-device cryptographic identity. Account authentication is not device approval. Shared account private-key linking is not the new-protocol model.
-4. **Key directory:** Supabase stores public keys/bundles and append-only change history. Clients verify proofs and checkpoint history. First-seen keys remain unverified until the user completes the approved verification ceremony.
-5. **Local storage:** Platform-protected key material and encrypted sensitive records. Protocol state and durable outbox/receive commits must be atomic.
-6. **Notifications:** Generic remote push for the first new-protocol release. No copied Double Ratchet state in an iOS Notification Service Extension.
-7. **Recovery:** Explicit recovery secret/device approval/history-transfer model. Identity recovery and history access are separate.
-8. **Legacy:** Existing ciphertext remains readable through an isolated legacy decoder. New writes cannot silently downgrade to legacy/plaintext.
+## Selected stack (exact versions to be pinned at integration time)
+
+| Crate | Version at tag `v0.9.2` | License | Role |
+| --- | --- | --- | --- |
+| `openmls` | `0.9.2` | MIT | MLS protocol implementation |
+| `openmls_traits` | `0.6.0` | MIT | Crypto/storage provider traits |
+| `openmls_rust_crypto` | `0.6.0` | MIT | RustCrypto provider (default choice) |
+| `openmls_basic_credential` | `0.6.0` | MIT | Basic credential type (subject to P00 credential decision) |
+| `openmls_memory_storage` | `0.6.0` | MIT | Reference/test storage; **not** a production persistence choice |
+| `openmls_sqlite_storage` | `0.3.0` | MIT | Candidate production storage provider (subject to P00 storage decision) |
+
+Binding/build tooling (`uniffi` MPL-2.0, JNA `Apache-2.0 OR LGPL-2.1-or-later`, `cargo-ndk`, Rust toolchain) is inventoried separately in `docs/security/dependency-license-inventory.md`. The OpenMLS workspace declares `rust-version = 1.91.0` at tag `v0.9.2`; the owner must pin and verify an exact toolchain rather than assume the README badge value.
+
+**Feature-flag hazards:** `crypto-debug`, `content-debug`, `test-utils`, `generate-kats`, and draft features (`extensions-draft`, `draft-ietf-mls-pq-ciphersuites`, `virtual-clients-draft`, `targeted-messages-draft`) must not be enabled in shipped builds. Debug features log key material or plaintext by design.
+
+**Advisory status observed 2026-11-08:** GHSA-rrmv-c79f-cf5r and GHSA-w62v-gv48-63rh are patched in 0.9.0; GHSA-gc79-23g3-8g52 in 0.9.1; GHSA-94v4-rg25-x625 and GHSA-p276-g3f3-wwgh in 0.9.2. 0.9.2 covers all five. Re-check the advisory list at the exact pinned version before integration and at each upgrade.
+
+**Audit scope:** an independent SRLabs audit of OpenMLS exists. It audits the library, not MetoChat's FFI boundary, storage provider, DS ordering, credential policy, or product claims.
+
+## Architecture consequences
+
+1. **Conversation model (proposed baseline, requires owner approval):** one MLS group per conversation; each approved device is a leaf. A "DM" is a group whose members are the approved devices of two accounts. Adding/removing a device is an Add/Remove proposal plus commit, not a silent fan-out change.
+2. **Identity and credentials:** per-device signature key pair and MLS credential. Credential validation is an application obligation, performed when joining from a Welcome/external commit and when processing Add/Update proposals in a staged commit. Account login is not credential validity.
+3. **Delivery Service ordering:** the DS must give a consistent, ordered view of commits per group. Without it, members merge different commits and the group forks. Supabase must therefore provide an authoritative per-group commit sequence, and Welcome messages must only be delivered after the corresponding commit is accepted.
+4. **Fork handling:** fork detection and a bounded recovery procedure (re-add or group reboot) must be designed explicitly. A fork is a correctness and availability event, not something to hide behind a generic retry.
+5. **Local state:** OpenMLS treats its `StorageProvider` as trusted and does not re-verify persisted group state on load. The provider must therefore be integrity-protected and encrypted at rest through the P01 vault design, and deletions must be irrevocable for FS to hold.
+6. **Epoch/key retention:** past-epoch deletion policy and out-of-order tolerance are explicit product decisions balancing FS against offline catch-up.
+7. **Notifications:** generic remote push first. No MLS group state, leaf private keys, or KeyPackage private keys may be copied into an iOS Notification Service Extension.
+8. **Recovery/linking:** a new device joins by Add + Welcome (or external commit where approved). Live group state is never cloned to a second device as a shortcut. History access remains a separate, explicit package.
+9. **Legacy:** existing ciphertext stays readable through an isolated legacy decoder. New writes cannot silently downgrade to legacy or plaintext.
 
 ## Security properties and limits
 
-- **FS and PCS are separate.** A protocol/library name is not evidence that MetoChat's integration preserves those properties under crash, retry, multi-device sync, backup, and notification paths.
-- **Post-quantum posture is pending.** If PQXDH is selected, it must be through the maintained library and described as post-quantum establishment, not automatically post-quantum authentication. SPQR is not assumed.
-- **Group metadata remains visible.** Sender Keys/sender chains do not implement Signal's private group system or MLS membership confidentiality.
-- **Key transparency level:** Option B initially targets client-checkpoint tamper-evident history. Independent witness/auditor transparency is Option C unless separately approved.
-- **Recipient copies:** Delete-for-everyone, expiration, account deletion, and device revocation cannot guarantee erasure of recipient plaintext exports, screenshots, or backups.
+- **FS and PCS are separate and epoch-scoped.** Deleting past-epoch secrets is what makes FS real; PCS after compromise requires a fresh update/commit that the attacker cannot influence. A happy-path chat is not evidence of either.
+- **Metadata is not hidden.** The DS sees group identifiers, membership leaves, commit/message timing, and sizes. MLS is not a metadata-hiding system.
+- **Post-quantum posture is undecided.** OpenMLS exposes draft PQ ciphersuite features; draft support is not a post-quantum guarantee and is not enabled by default. No PQ claim may be made until P00-051/P00-052 are decided and validated.
+- **Key transparency level:** client-checkpoint tamper-evident history only. Operator-controlled append-only tables are not independent transparency.
+- **Recipient copies:** delete-for-everyone, expiration, account deletion, and device revocation cannot erase recipient plaintext, exports, screenshots, or backups.
+- **FFI is a new attack surface.** Secret zeroization across the Rust/Kotlin/Swift boundary, panic containment, and untrusted-input deserialization limits are MetoChat's responsibility, not the library's.
 
-## Performance expectations
+## Performance expectations (owner-measured, no CI)
 
-The implementation must measure, through owner manual procedures:
-
-- DM send/decrypt latency under weak network and reconnect;
-- prekey claim/replenishment behavior;
-- group distribution at the approved maximum group size;
-- local unlock/startup cost after vault/schema changes;
-- media upload/download memory and scratch cleanup;
-- push/background behavior without copied ratchet state.
-
-No automated benchmark or CI gate is introduced by this ADR.
+- KeyPackage generation/upload/replenishment cost and stock behavior.
+- Commit latency and payload size at the approved group ceiling and device count.
+- Application-message send/decrypt latency under weak network and reconnect.
+- Local unlock/startup cost with an encrypted MLS storage provider.
+- Past-epoch storage growth and catch-up behavior after long offline periods.
+- Media upload/download memory and scratch cleanup.
+- Push/background behavior without copied group state.
 
 ## KMP/module impact
 
-- `core:crypto`: narrow protocol primitives/adapters; no feature-facing library types.
-- `core:data`: key directory, session store, outbox/receive orchestration, recovery, media registry integration.
-- `core:database`: encrypted local records and non-destructive schema evolution.
+- New Rust core crate owning OpenMLS; feature modules never see library types.
+- `core:crypto`: narrow MLS adapter contracts and typed failures.
+- `core:data`: group lifecycle, KeyPackage directory client, commit/proposal orchestration, outbox/receive atomicity, recovery.
+- `core:database`: encrypted MLS-adjacent records, non-destructive schema evolution, coordination with the MLS storage provider.
 - `core:domain`: use-case contracts and typed security outcomes.
-- `core:network`: Supabase DTOs/RPC/Realtime/Storage boundaries.
-- Platform source sets/app extensions: vault, push, widget/share/NSE boundaries.
-- Feature modules: security UX only through domain contracts.
+- `core:network`: Supabase DS DTOs/RPC/Realtime/Storage boundaries.
+- Platform source sets: vault, FFI loading, push, widget/share/NSE boundaries.
+- Build: owner-run Rust cross-compilation for Android ABIs and an iOS XCFramework; no CI pipeline is introduced.
 
 ## Supabase impact
 
-Supabase remains the backend. Expected additive surfaces include device/public-key directory, prekey claim state, per-device envelopes, signed membership/epoch events, attachment registry, push binding, and recovery/linking metadata. RLS/grants must enforce authorization, but RLS alone does not authenticate cryptographic identity or prove protocol correctness.
+Additive surfaces are expected for: device credential directory and key-change history; KeyPackage publication and single-use claim; per-group ordered commit/proposal log; Welcome delivery; application-message relay and dedupe; attachment registry; push binding; recovery/linking metadata. RLS/grants enforce authorization but do not authenticate cryptographic identity, order commits correctly by themselves, or prove protocol correctness.
 
 ## Cost
 
-- Engineering: protocol adapter, vault, directory, group state, media lifecycle, recovery, migration, and manual evidence.
-- Legal/licensing: candidate licenses and distribution obligations must be approved before dependency integration.
-- Assurance: owner manual validation is required; independent review is a separate owner decision.
-- Operational: more metadata rows and fan-out work; Storage cleanup must use registry + Storage API rather than direct SQL deletion.
+- **Engineering:** Rust core + FFI, MLS lifecycle, DS ordering, vault-backed storage provider, credential validation, fork recovery, migration, and manual evidence.
+- **Legal:** MIT library plus MPL-2.0/Apache-2.0 binding tooling; notices and the project `LICENSE` decision are still open (P00-011/P00-012).
+- **Assurance:** owner manual validation is required; an independent review of MetoChat's integration is a separate owner decision (P00-018).
+- **Operational:** more metadata rows, commit ordering work, and KeyPackage stock management.
 
-## Recommendation
+## Open sub-decisions that still gate implementation
 
-Do **not** proceed with libsignal. P00-009 records an owner **NO-GO** for the libsignal path on 2026-11-08. P00-010 must now record the owner's alternative protocol/library decision and exact candidate version.
+- Conversation-as-group / per-device-leaf model approval.
+- Ciphersuite, credential type, and wire-format policy.
+- AS/DS split and the Supabase commit-ordering guarantee.
+- Storage provider and encrypted-at-rest approach.
+- Rust/UniFFI toolchain and owner-run mobile build procedure.
+- KeyPackage lifetime, last-resort, and replenishment policy.
+- Past-epoch retention, out-of-order tolerance, and fork-resolution policy.
+- Attachment key derivation (per-message content key vs MLS exporter).
+- Post-quantum posture, group ceiling, desktop scope, recovery default, notification trade-off, metadata claims, and independent-review requirement.
 
-The recommended primary feasibility candidate is **OpenMLS 0.9.2**. This is a recommendation, not an approved dependency or an integrated protocol. If approved, it changes the architecture toward MLS and requires explicit revision of DM/group scope, AS/DS responsibilities, mobile FFI, and manual evidence. Do not integrate a protocol dependency or enable new-protocol writes until the owner approves:
-
-- P00-010: exact alternative library/version and protocol consequences;
-- P00-011/P00-012: project license;
-- P00-013: group ceiling and Option C trigger;
-- P00-014: generic notifications;
-- P00-015: desktop scope;
-- P00-016: recovery default;
-- P00-017: metadata/security claims;
-- P00-018: independent review requirement;
-- P00-051/P00-052: post-quantum posture;
-- P00-053: group sender-chain implementation/license.
-
-## Why not the alternatives?
-
-Option A cannot meet the professional FS/PCS target without becoming a custom secure-messaging protocol. Original Option B is blocked because the maintained Signal implementation carries AGPL/distribution and unsupported-external-use risk that the owner rejected. Option C/MLS is now the primary alternative feasibility path because OpenMLS is MIT-licensed, RFC 9420-based, independently audited, and actively maintained; it is not automatically approved, and its mobile binding/storage/AS/DS costs remain explicit gates. Matrix `matrix-sdk-crypto` is the secondary candidate because it is Apache-2.0 and production-used on mobile, but it brings Matrix-shaped semantics and Megolm rotation limits. `vodozemac` alone is lower-level and its old official bindings repository is unmaintained. `mls-rs` is permissively licensed but lacks a full third-party audit claim. Wire `core-crypto` is GPL-3.0 and does not satisfy the owner's current copyleft-avoidance direction.
+These are tracked as P00 tasks in `MetoChat_E2EE_Remediation_Roadmap.md`. None of them is implicitly approved by selecting OpenMLS.
 
 ## Migration and rollback consequences
 
 - Expand schema before enabling new writes.
-- Capability-gate conversation cutover.
-- Preserve legacy history read-only.
-- A rollback may stop new writes; it must not rewrite new history into legacy/plaintext or delete the migration ledger.
+- Capability-gate conversation cutover; a conversation moves to MLS only when all participating devices support it.
+- Preserve legacy history read-only; MLS group creation does not re-encrypt old messages.
+- Rollback may stop new writes; it must not rewrite MLS history into legacy/plaintext or delete the migration ledger.
 - Deployment is a separate owner action; a Git commit is not a live Supabase migration.
 
 ## Manual acceptance references
 
-Roadmap gates M00–M10, especially P00 feasibility/decision tasks, P03 DM protocol evidence, P04 group evidence, P07 notification boundary evidence, and P08 recovery evidence.
+Roadmap gates M00–M10, especially P00 MLS feasibility, P02 credential/directory evidence, P03 MLS conversation evidence, P04 membership/epoch/fork evidence, P07 notification-boundary evidence, and P08 recovery evidence.
