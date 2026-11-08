@@ -59,6 +59,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatHeaderCache
+import com.metoly.metochat.feature.chat.impl.ui.model.onlineMemberCount
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -639,6 +640,15 @@ internal class ChatViewModel(
         preview.relevantOnlineUserIds(onlineUsers)
     }.distinctUntilChanged()
 
+    val peerOnlineMemberCount: StateFlow<Int> = combine(
+        relevantOnlineUsers,
+        conversation,
+        messages.map { it.viewerId?.let(::UserId) }.distinctUntilChanged(),
+    ) { onlineUsers, state, viewerId ->
+        (state as? ConversationState.Loaded)?.preview?.onlineMemberCount(onlineUsers, viewerId) ?: 0
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
+
     // The group member list is expensive to derive (name map, avatar map, one row per member and a
     // sort). It only depends on the conversation preview and the viewer, not on typing, presence,
     // uploads or polls, so one instance survives those emissions (F02).
@@ -646,10 +656,11 @@ internal class ChatViewModel(
         preview?.toMentionCandidates(viewerId) ?: persistentListOf()
     }
 
-    // A group header counts online members with a hash lookup per participant. It depends only on
-    // the preview, the online-user set and the viewer, so unrelated combine emissions reuse it.
-    private val chatHeaderCache = ChatHeaderCache<ConversationPreview, Set<UserId>> { preview, online, viewerId ->
-        preview?.toChatHeaderUi(onlineUserIds = online, viewerId = viewerId)
+    // The aggregate header holds stable identity/profile fields; group presence is collected by
+    // ChatTopBar from peerOnlineMemberCount, so online changes never rebuild ChatUiState (F13).
+    private val noOnlineUsers = emptySet<UserId>()
+    private val chatHeaderCache = ChatHeaderCache<ConversationPreview, Set<UserId>> { preview, _, viewerId ->
+        preview?.toChatHeaderUi(onlineUserIds = noOnlineUsers, viewerId = viewerId)
     }
 
     val isPeerTyping: StateFlow<Boolean> = useCases.observeTypingUsers(conversationId)
@@ -662,16 +673,15 @@ internal class ChatViewModel(
     val state: StateFlow<ChatUiState> = combine(
         conversation,
         messages,
-        relevantOnlineUsers,
         screen,
-    ) { conversation, messages, onlineUsers, screen ->
+    ) { conversation, messages, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         val viewerUserId = messages.viewerId?.let(::UserId)
         val canCompressVideos = useCases.media.compressVideo.isSupported
         ChatUiState(
-            peer = chatHeaderCache.of(loaded?.preview, onlineUsers, viewerUserId),
+            peer = chatHeaderCache.of(loaded?.preview, noOnlineUsers, viewerUserId),
             isUnavailable = conversation is ConversationState.Unavailable && empty,
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,

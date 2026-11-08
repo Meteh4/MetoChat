@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.feature.chat.impl.ui.model.onlineMemberCount
 import com.metoly.metochat.feature.chat.impl.ui.model.relevantOnlineUserIds
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import kotlin.test.Test
@@ -52,10 +53,12 @@ class ChatHeaderPresenceStateTest {
         )
 
         // Alice and Bob are online -> onlineMemberCount is 2 -> "3 members · 2 online".
+        val onlineUserIds = setOf(me.id, alice.id, bob.id)
         val twoOnline = group.toChatHeaderUi(
-            onlineUserIds = setOf(me.id, alice.id, bob.id),
+            onlineUserIds = onlineUserIds,
             viewerId = me.id,
         )!!
+        assertEquals(2, group.onlineMemberCount(onlineUserIds, me.id))
         assertEquals(2, twoOnline.onlineMemberCount)
         assertEquals(
             GroupSubtitleState.MembersWithOnline(memberCount = 3, onlineCount = 2),

@@ -24,12 +24,14 @@ private fun ChatPreview(
     darkTheme: Boolean,
     isPeerTyping: Boolean = false,
     peerPresenceStatus: PresenceStatusLabel? = null,
+    peerOnlineMemberCount: Int = 0,
 ) {
     MetoChatTheme(darkTheme = darkTheme) {
         ChatScreen(
             state = state,
             isPeerTyping = remember(isPeerTyping) { MutableStateFlow(isPeerTyping) },
             peerPresenceStatus = remember(peerPresenceStatus) { MutableStateFlow(peerPresenceStatus) },
+            peerOnlineMemberCount = remember(peerOnlineMemberCount) { MutableStateFlow(peerOnlineMemberCount) },
             recording = { null },
             toastState = MetoToastState(),
             stickerToastState = MetoToastState(),

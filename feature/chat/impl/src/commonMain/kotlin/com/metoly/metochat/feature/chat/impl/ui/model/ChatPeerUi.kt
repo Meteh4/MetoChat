@@ -110,6 +110,17 @@ internal fun ConversationPreview.relevantOnlineUserIds(onlineUserIds: Set<UserId
     }
 }
 
+internal fun ConversationPreview.onlineMemberCount(
+    onlineUserIds: Set<UserId>,
+    viewerId: UserId?,
+): Int = if (kind == ConversationKind.Group) {
+    participants.count { participant ->
+        participant.profile.id != viewerId && participant.profile.id in onlineUserIds
+    }
+} else {
+    0
+}
+
 internal fun ConversationPreview.toChatHeaderUi(
     onlineUserIds: Set<UserId> = emptySet(),
     viewerId: UserId? = null,
@@ -121,9 +132,7 @@ internal fun ConversationPreview.toChatHeaderUi(
         avatarUrl = null,
         isGroup = true,
         memberCount = participants.size,
-        onlineMemberCount = participants.count { participant ->
-            participant.profile.id != viewerId && participant.profile.id in onlineUserIds
-        },
+        onlineMemberCount = onlineMemberCount(onlineUserIds, viewerId),
         groupPhotoPath = groupPhotoPath,
         groupId = id.value,
     )

@@ -2304,6 +2304,32 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun groupOnlineMemberCountUpdatesWithoutEmittingAggregateChatUiState() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val stateEmissions = mutableListOf<ChatUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect { stateEmissions += it }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.peerOnlineMemberCount.collect {}
+        }
+        val me = UserProfile(id = UserId("me"), username = "me")
+        val bob = UserProfile(id = UserId("bob"), username = "bob")
+        conversations.conversation.value = AppResult.Success(groupPreview(me, jane, bob))
+        messages.timeline.emit(timeline(message(1)))
+        presence.online.value = setOf(me.id, jane.id)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.peerOnlineMemberCount.value)
+        val emissionsBeforeAnotherMemberComesOnline = stateEmissions.size
+
+        presence.online.value = setOf(me.id, jane.id, bob.id)
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.peerOnlineMemberCount.value)
+        assertEquals(emissionsBeforeAnotherMemberComesOnline, stateEmissions.size)
+    }
+
+    @Test
     fun changedPeerKeyNeedsTheOtherPersonsNumberBeforeTheChatCanRepin() = runTest(dispatcher) {
         cryptoPlatform.ensureIdentity()
         val original = CryptoPlatform().ensureIdentity()

@@ -568,6 +568,7 @@ internal fun ChatDestination(
             state = state,
             isPeerTyping = viewModel.isPeerTyping,
             peerPresenceStatus = viewModel.peerPresenceStatus,
+            peerOnlineMemberCount = viewModel.peerOnlineMemberCount,
             recording = { recording.value },
             toastState = toastState,
             stickerToastState = stickerToastState,
@@ -597,11 +598,13 @@ private fun TypingStateContent(
 private fun ChatTopBarStateContent(
     isPeerTyping: StateFlow<Boolean>,
     peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
-    content: @Composable (isTyping: Boolean, presenceStatus: PresenceStatusLabel?) -> Unit,
+    peerOnlineMemberCount: StateFlow<Int>,
+    content: @Composable (isTyping: Boolean, presenceStatus: PresenceStatusLabel?, onlineMemberCount: Int) -> Unit,
 ) {
     val isTyping by isPeerTyping.collectAsStateWithLifecycle()
     val presenceStatus by peerPresenceStatus.collectAsStateWithLifecycle()
-    content(isTyping, presenceStatus)
+    val onlineMemberCount by peerOnlineMemberCount.collectAsStateWithLifecycle()
+    content(isTyping, presenceStatus, onlineMemberCount)
 }
 
 /**
@@ -616,6 +619,7 @@ internal fun ChatScreen(
     state: ChatUiState,
     isPeerTyping: StateFlow<Boolean>,
     peerPresenceStatus: StateFlow<PresenceStatusLabel?>,
+    peerOnlineMemberCount: StateFlow<Int>,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     stickerToastState: MetoToastState,
@@ -1017,9 +1021,13 @@ internal fun ChatScreen(
                             ChatTopBarStateContent(
                                 isPeerTyping = isPeerTyping,
                                 peerPresenceStatus = peerPresenceStatus,
-                            ) { isTyping, presenceStatus ->
+                                peerOnlineMemberCount = peerOnlineMemberCount,
+                            ) { isTyping, presenceStatus, onlineMemberCount ->
+                                val peer = remember(state.peer, onlineMemberCount) {
+                                    state.peer?.copy(onlineMemberCount = onlineMemberCount)
+                                }
                                 ChatTopBar(
-                                    peer = state.peer,
+                                    peer = peer,
                                     isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
                                     peerPresenceStatus = presenceStatus,
                                     isPeerTyping = isTyping,
