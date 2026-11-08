@@ -1131,9 +1131,15 @@ internal class OfflineFirstMessageRepository(
 
     private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> =
         channelFlow {
+            val timelineAssembler = MessageTimelineAssembler(store.userId)
+            // A return to an already-open chat starts with what this repository decoded last time.
+            // Room and the newest-page refresh keep running and replace it if anything changed.
+            store.stored.value?.let { cached ->
+                send(AppResult.Success(timelineAssembler.of(cached, store.outgoing.value)))
+            }
             launch {
                 combine(store.stored.filterNotNull(), store.outgoing) { list, outgoing ->
-                    timelineOf(store.userId, list, outgoing)
+                    timelineAssembler.of(list, outgoing)
                 }
                     .distinctUntilChanged()
                     .collect { timeline -> send(AppResult.Success(timeline)) }
@@ -1152,12 +1158,6 @@ internal class OfflineFirstMessageRepository(
                         is PagerEvent.RefreshFailed -> send(AppResult.Failure(event.error.toMessageError()))
                     }
                 }
-        }.onStart {
-            // A return to an already-open chat starts with what this repository decoded last time.
-            // Room and the newest-page refresh keep running and replace it if anything changed.
-            store.stored.value?.let { cached ->
-                emit(AppResult.Success(timelineOf(store.userId, cached, store.outgoing.value)))
-            }
         }.distinctUntilChanged()
 
     /**
@@ -1887,19 +1887,55 @@ internal class OfflineFirstMessageRepository(
     }
 }
 
-/** Joins the stored messages and the unconfirmed ones into what the user sees. */
-internal fun timelineOf(viewerId: String, stored: PagedList<Message>, outgoing: List<OutgoingMessage>): MessageTimeline {
-    val visibleOutgoing = if (outgoing.isEmpty()) {
-        outgoing
-    } else {
-        val confirmed = HashSet<ClientMessageId>()
-        for (message in stored.items) if (message.senderId.value == viewerId) confirmed += message.clientId
-        outgoing.filter { message ->
-            // A colliding row did not confirm this attempt. Preserve the failed bubble even when
-            // that older row is fetched, so the security warning survives a timeline refresh.
-            message.clientId !in confirmed ||
-                (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+/** Reuses the confirmed-id index while the stored message window keeps the same identity. */
+internal class MessageTimelineAssembler(private val viewerId: String) {
+    private var indexedMessages: List<Message>? = null
+    private var hasConfirmedIds = false
+    private var confirmedIds: Set<ClientMessageId> = emptySet()
+
+    /** Builds one renderable frame, scanning stored rows only when their list instance changes. */
+    fun of(stored: PagedList<Message>, outgoing: List<OutgoingMessage>): MessageTimeline {
+        if (stored.items !== indexedMessages) {
+            indexedMessages = stored.items
+            hasConfirmedIds = false
+            confirmedIds = emptySet()
         }
+        if (outgoing.isNotEmpty() && !hasConfirmedIds) {
+            confirmedIds = confirmedStoredClientIds(viewerId, stored.items)
+            hasConfirmedIds = true
+        }
+        return timelineOf(viewerId, stored, outgoing, confirmedIds)
+    }
+}
+
+/** Joins the stored messages and the unconfirmed ones into what the user sees. */
+internal fun timelineOf(
+    viewerId: String,
+    stored: PagedList<Message>,
+    outgoing: List<OutgoingMessage>,
+): MessageTimeline =
+    timelineOf(
+        viewerId = viewerId,
+        stored = stored,
+        outgoing = outgoing,
+        confirmedIds = if (outgoing.isEmpty()) emptySet() else confirmedStoredClientIds(viewerId, stored.items),
+    )
+
+private fun timelineOf(
+    viewerId: String,
+    stored: PagedList<Message>,
+    outgoing: List<OutgoingMessage>,
+    confirmedIds: Set<ClientMessageId>,
+): MessageTimeline {
+    val hasConfirmationCollision = outgoing.any { message ->
+        message.clientId in confirmedIds &&
+            (message.status as? OutgoingMessageStatus.Failed)?.error != MessageError.ConfirmationUnknown
+    }
+    val visibleOutgoing = if (!hasConfirmationCollision) outgoing else outgoing.filter { message ->
+        // A colliding row did not confirm this attempt. Preserve the failed bubble even when
+        // that older row is fetched, so the security warning survives a timeline refresh.
+        message.clientId !in confirmedIds ||
+            (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
     }
     return MessageTimeline(
         viewerId = UserId(viewerId),
@@ -1909,3 +1945,8 @@ internal fun timelineOf(viewerId: String, stored: PagedList<Message>, outgoing: 
         isLoaded = stored.isLoaded,
     )
 }
+
+private fun confirmedStoredClientIds(viewerId: String, messages: List<Message>): Set<ClientMessageId> =
+    HashSet<ClientMessageId>().also { confirmed ->
+        for (message in messages) if (message.senderId.value == viewerId) confirmed += message.clientId
+    }
