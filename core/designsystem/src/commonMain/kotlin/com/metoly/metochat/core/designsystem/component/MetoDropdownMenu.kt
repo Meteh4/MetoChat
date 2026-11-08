@@ -94,13 +94,16 @@ public fun MetoDropdownMenu(
     offset: DpOffset = DpOffset(0.dp, MetoSpacing.xs),
     content: MetoDropdownMenuScope.() -> Unit,
 ) {
+    // Kept true until the closing animation ends, so the popup outlives `expanded`.
+    var isShowing by remember { mutableStateOf(false) }
+    // Message rows each host this menu, but almost all calls are collapsed. Avoid building the
+    // item DSL, animation state and effect until it opens; an exiting popup remains composed.
+    if (!expanded && !isShowing) return
+
     val items = MetoDropdownMenuScope().apply(content).items
     val motion = MaterialTheme.motionScheme
     val enterSpec = motion.fastSpatialSpec<Float>()
     val exitSpec = motion.fastEffectsSpec<Float>()
-
-    // Kept true until the closing animation ends, so the popup outlives `expanded`.
-    var isShowing by remember { mutableStateOf(false) }
     val progresses = remember(items.size) { List(items.size) { Animatable(0f) } }
     // Written by the position provider (layout), read only while drawing.
     var transformOrigin by remember { mutableStateOf(TransformOrigin(0f, 0f)) }
@@ -123,8 +126,6 @@ public fun MetoDropdownMenu(
             isShowing = false
         }
     }
-
-    if (!expanded && !isShowing) return
 
     val density = LocalDensity.current
     val positionProvider = remember(offset, density) {
