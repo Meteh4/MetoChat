@@ -1,9 +1,9 @@
 # MetoChat — E2EE Remediation Roadmap
 
-> **Version:** 2.1 — completeness-reviewed atomic, manually validated implementation plan  
+> **Version:** 2.2 — MLS-aligned atomic, manually validated implementation plan  
 > **Baseline:** `b2596ec2716ebd08efb5904c74f24e06b09d41bf`  
 > **Prepared:** 2026-11-08  
-> **Status:** Planning document; completeness review applied on 2026-11-08; no security implementation or device validation is implied by this file  
+> **Status:** Planning document; completeness review and MLS realignment applied on 2026-11-08; no security implementation or device validation is implied by this file  
 > **Delivery policy:** No CI/CD. All validation is performed manually by the project owner.
 
 
@@ -14,23 +14,23 @@
 | P00 | Decisions, policy alignment, live backend inventory, containment, feasibility | M00 |
 | P01 | Vault, encrypted persistence, owner isolation, Room safety | M01 |
 | P02 | Per-device identity, authenticated directory, revocation, logout cleanup | M02 |
-| P03 | Signal DM, prekeys, atomic session/outbox, receive sync | M03 |
-| P04 | Sender-chain groups, signed membership, epoch recovery, history | M04 |
+| P03 | MLS conversation messaging, KeyPackages, atomic group state/outbox, Welcome/join | M03 |
+| P04 | MLS membership, commits/epochs, DS ordering, fork recovery, history | M04 |
 | P05 | Encrypted actions, typing, local search, link/location/kind privacy | M05 |
 | P06 | Attachment registry, encrypted media, Storage API lifecycle, account/DSAR cleanup | M06 |
 | P07 | Generic push, device-bound tokens, NSE/widget/share-extension boundary | M07 |
 | P08 | Recovery, backup validation, secure linking, history transfer | M08 |
 | P09 | Compatibility, privacy/security documentation, manual release candidate | M09 |
 | P10 | Owner-controlled release and observation | M10 |
-| P11 | Deferred Option C / advanced assurance | Separate owner decision |
+| P11 | Deferred advanced assurance: PQ suites, independent transparency, metadata protection, rich notifications | Separate owner decision |
 
-Task IDs are stable labels after the v2.1 completeness review. A lowercase suffix means an originally compound procedure was split into atomic checks; it does not indicate a subtask that can be skipped independently. Unchecked phase-review tasks were moved to the end of their phase and given final sequential IDs before owner tracking began.
+Task IDs are stable labels after the v2.1 completeness review and the v2.2 MLS realignment. A lowercase suffix means an originally compound procedure was split into atomic checks; it does not indicate a subtask that can be skipped independently. Unchecked phase-review tasks were moved to the end of their phase and given final sequential IDs before owner tracking began.
 
 ## 1. Purpose and execution contract
 
 This roadmap turns the read-only E2EE audit into separately implementable, individually checkable tasks. It covers the current cryptographic protocol, identity and devices, local persistence, Supabase authorization, groups, message actions, attachments, retention, notifications, recovery, migration, and release decisions.
 
-**Protocol baseline amended 2026-11-08:** the owner rejected the libsignal path (P00-009 NO-GO), so original Option B (Signal-family DMs + sender-chain groups) is blocked until P00-010 selects a maintained alternative. The current recommended feasibility candidate is OpenMLS 0.9.2 (MIT, RFC 9420 MLS), which would require an explicit MLS architecture revision; Matrix `matrix-sdk-crypto` 0.19.1 is the secondary candidate. Supabase remains the backend, per-device identities/protected local storage/generic push/explicit recovery/legacy read-only history remain goals, and no protocol dependency has been added.
+**Protocol baseline amended 2026-11-08:** the owner rejected the libsignal path (P00-009 NO-GO) and then **selected MLS (RFC 9420) implemented by OpenMLS 0.9.2 (MIT)** in P00-010. Original Option B (Signal-family DMs + sender-chain groups) is retired. A conversation — including a DM — is an MLS group, and every approved device is a leaf. Supabase remains the backend and acts as the **Delivery Service** (KeyPackage directory, ordered commit log, Welcome delivery, message relay), not as the sole Authentication Service. Per-device identities, protected local storage, generic push, explicit recovery, and legacy read-only history remain goals. **No protocol dependency has been added and no build, device test, or deployment has been performed.** MLS-specific parameters remain open owner decisions (P00-074…P00-082).
 
 ### 1.1. Binding changes requested by the project owner
 
@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 27 | 64 |
+| P00 | 91 | 28 | 63 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
 | P03 | 87 | 0 | 87 |
@@ -86,23 +86,23 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **729** | **27** | **702** |
+| **Total** | **729** | **28** | **701** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — P00 libsignal NO-GO / alternative shortlist`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — MLS realignment for the selected OpenMLS 0.9.2 baseline`.
 
 ### 1.4. Dependency and release discipline
 
 - P00 decisions and containment precede protocol implementation.
 - P01 local protection and schema safety precede storing new protocol secrets.
-- P02 identity/directory invariants precede new-protocol fan-out.
-- P03 direct messaging precedes group distribution built on pairwise sessions.
+- P02 identity/directory invariants (leaf credentials, validation policy) precede any MLS group creation.
+- P03 establishes the MLS conversation adapter, KeyPackage lifecycle, and atomic group state; P04 builds membership/epoch/fork handling on that same adapter, not on pairwise sessions.
 - P04 groups, P05 actions, and P06 media can overlap only after their stated interfaces are stable.
-- P07 generic push and P08 recovery depend on the new device model; neither may copy private identity keys or ratchet state as a shortcut.
+- P07 generic push and P08 recovery depend on the new device model; neither may copy private identity keys, leaf private keys, or MLS group state as a shortcut. A new device joins as a new leaf.
 - P09 cutover requires all applicable feature gates and owner evidence. P10 is the owner's release decision, not an automated deployment.
-- P11 MLS, independent key-transparency witnesses, and richer notification decryption are deferred options, not hidden requirements for the Option B release.
+- P11 post-quantum MLS ciphersuites, independent key-transparency witnesses, stronger metadata protection, and richer notification decryption are deferred options, not hidden requirements for the MLS baseline release.
 - Work in small changes on the current Arena session branch. Do not create a different branch for this session. A commit/push is not deployment and not validation.
 - **Owner instruction, 2026-11-08:** after every newly completed atomic implementation task, commit only that task's changes and immediately push the fixed Arena session branch before starting another task. Record the task ID, commit hash, branch, and push result in `docs/qa/e2ee-owner-handoff.md`. If push fails, stop new task work and report the blocker; never work around it by changing branches or force-pushing.
 - **Owner command handoff:** after every atomic task, provide all commands the owner should run locally, with working directory, platform/tool prerequisites, expected result, and feedback to report. Explicitly say when no runtime command is needed. The agent does not run owner builds/tests; OWNER checkboxes remain open until the owner reports actual results. The cumulative log and latest response must both identify outstanding commands.
@@ -123,18 +123,18 @@ Each decision record must contain: problem; alternatives; technical decision; se
 
 | Proposed ADR | Decision | Default recommendation |
 | --- | --- | --- |
-| 0064 | Protocol/library/licensing selection | libsignal NO-GO; alternative selection pending; OpenMLS 0.9.2 recommended feasibility candidate; no homemade Signal replacement |
-| 0065 | Account/device identity and authenticated key directory | Separate device keys; explicit verification; no shared account private key for new devices |
+| 0064 | Protocol/library/licensing selection | **Accepted 2026-11-08:** MLS (RFC 9420) via OpenMLS 0.9.2 (MIT); libsignal NO-GO; no homemade protocol; parameters still open |
+| 0065 | Account/device identity, MLS credentials, and authenticated key directory | One leaf credential/signature key per device; client-side credential validation; no shared account private key |
 | 0066 | Vault, encrypted local persistence, and Room safety | Platform-protected key material; encrypted sensitive records; non-destructive schema policy |
-| 0067 | DM envelope, atomic protocol store, and outbox | Serialize once; bind recipient/context; commit state and durable message atomically |
-| 0068 | Group sender chains and membership authenticity | Per-device distribution; authenticated roster/epoch; bounded stale-epoch recovery |
+| 0067 | MLS conversation adapter, atomic group-state store, and outbox | One ciphertext per group message; AAD context binding; commit group state and durable message atomically |
+| 0068 | MLS membership, epochs, DS ordering, and fork recovery | Authenticated commits with validated credentials; total per-group commit order; Welcome after commit; bounded fork recovery |
 | 0069 | Encrypted actions, search, and metadata | Append-only events; audience binding; local content search; explicit metadata policy |
 | 0070 | Attachment registry and Storage lifecycle | Durable references; authenticated streams; Storage API deletion; reconciled cleanup |
-| 0071 | Push and notification-extension boundary | Generic push first; no copied Double Ratchet state in an extension |
+| 0071 | Push and notification-extension boundary | Generic push first; no copied MLS group state or leaf private keys in an extension |
 | 0072 | Recovery, linking, and history transfer | Recovery secret plus device approval; private identity keys stay device-bound |
 | 0073 | Compatibility, cutover, and legacy retirement | Read-only legacy history; capability-gated new writes; no silent downgrade |
 | 0074 | Manual-only delivery and release assurance | Owner-run device/backend gates; no CI/CD or automated test requirement |
-| 0075 | Transparency level and deferred Option C | Tamper-evident history with client checkpoints in B; independent witnesses only in C |
+| 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -173,7 +173,7 @@ The MC identifiers below refer to the chat audit, not to identifiers in the olde
 | MC-023 — backup/import version, key-pair and activation validation | P08 | M08 |
 | MC-024 — stale group epoch collapsed to generic failure | P04 | M04 |
 | MC-025 — client-supplied typing sender | P05 | M05 |
-| MR-01 — stateful ratchet incompatible with copied/stateless NSE model | P00/P07 | M07 |
+| MR-01 — stateful protocol state (MLS group state) incompatible with a copied/stateless NSE model | P00/P07 | M07 |
 
 ### 3.1. Important audit corrections
 
@@ -301,7 +301,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 - [x] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
 - [x] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
 - [x] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
-- [ ] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
+- [x] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
 
 ### P00-G — MLS-specific sub-decisions and feasibility
 
@@ -1183,6 +1183,7 @@ Use synthetic identifiers. Add one row per executed procedure; do not overwrite 
 | 2026-11-08 | P00-001 | Roadmap v2.1 / process commit `9e268f6` | Delivery process; no device test | Local/Git repository | Owner approves no-CI/CD and owner-only manual validation for `MetoChat_E2EE_Remediation_Roadmap.md` v2.1 | Owner explicitly requested no CI/CD, manual device testing, per-task push, and command handoff; rules were persisted | Decision recorded; no device test claimed | Conversation 2026-11-08; `PROJECT_RULES.md` §§14/16; `docs/qa/e2ee-owner-handoff.md` | Implementation publication is not manual acceptance |
 | 2026-11-08 | P00-009 | ADR 0064 amendment / P00-009 decision publication | Decision record; no device test | Local/Git repository | Written go/no-go for libsignal AGPL/distribution and unsupported-external-use risk | Owner requested a different alternative due to legal risk; libsignal path recorded as NO-GO and fallback candidates documented | Decision recorded; no device test claimed | Conversation 2026-11-08; `docs/adr/0064-e2ee-protocol-and-library-selection.md`; `docs/security/dependency-license-inventory.md` | Not a legal opinion; P00-010 alternative selection remains open |
 | 2026-11-08 | P00-010 | ADR 0064 accepted for protocol/library selection | Decision record; no device test | Local/Git repository | Exact protocol/library/version recorded without claiming integration | Owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT); ADR 0064 records the decision, alternatives, and open sub-decisions | Decision recorded; no device test claimed | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi"; `docs/adr/0064-e2ee-protocol-and-library-selection.md` | No dependency added; P00 sub-decisions and feasibility gates still open |
+| 2026-11-08 | P00-066…P00-073 | MLS realignment of roadmap and security document set | Documentation artifacts only; no build, device test, or deployment | Local/Git repository | Every phase and security document describes the selected MLS stack without claiming implementation | P00 decisions, P02 credentials, P03 messaging, P04 membership/epochs, P05–P11 wording, gates M03/M04, SR-01…SR-41, threat model, trust-boundary and message-kind matrices, and the dependency inventory were rewritten for OpenMLS 0.9.2 | Documentation complete; no owner validation claimed | Commits on `arena/5c0fb8bf-metochat`; `docs/qa/e2ee-owner-handoff.md` | MLS parameters (P00-074…P00-082) and all owner feasibility/manual gates remain open |
 
 ## 6. Change and blocker log
 
@@ -1195,40 +1196,53 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-08 | P00 batch 1 | Implemented ADR 0064/0074 drafts, dependency/license inventory, threat model, frozen SR requirements, Supabase trust-boundary matrix, message-kind matrix, retention containment migration, fail-closed `RunRetentionJobUseCase`, and retention UI/repository wording. | Implementation artifacts created; migration not deployed; owner manual acceptance and decisions remain open. | Owner request: start tasks professionally |
 | 2026-11-08 | P00-009 / P00-010 | Owner rejected libsignal due to legal/distribution risk; ADR 0064 and inventory record NO-GO and alternative shortlist. | Original Option B blocked; OpenMLS 0.9.2 recommended for feasibility, Matrix `matrix-sdk-crypto` secondary; no protocol dependency added; P00-010 remains open. | Conversation 2026-11-08: request for a different alternative |
 | 2026-11-08 | P00-010 | Owner selected OpenMLS 0.9.2; ADR 0064 rewritten as an accepted MLS selection with Option A/B/C/M/X comparison. | Signal-family Option B retired; MLS becomes the single DM+group protocol target; roadmap realignment tracked as new P00-066…P00-073 tasks. | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi" |
+| 2026-11-08 | P00-066…P00-073 | Roadmap version 2.2: MLS realignment completed. | Task set grew from 690 to 729 (new P00-066…P00-084, P02-056…P02-062, P03-078…P03-085, P04-058…P04-062); P03/P04/P11 rewritten; SR-36…SR-41 added. No dependency added, no build/test/deployment performed. | Owner selection of OpenMLS 0.9.2 |
 
 ## 7. Primary references and verification boundaries
 
 These references support design constraints; they are not evidence that MetoChat implements or has passed them.
 
-1. Signal X3DH: https://signal.org/docs/specifications/x3dh/ — asynchronous establishment and authentication requirements.
-2. Signal Double Ratchet: https://signal.org/docs/specifications/doubleratchet/ — stateful decrypt, skipped-key consumption, FS/PCS boundaries.
-3. Signal PQXDH: https://signal.org/docs/specifications/pqxdh/ — post-quantum establishment is not automatically post-quantum authentication.
-4. Signal SPQR: https://signal.org/blog/spqr/ — sparse post-quantum ratchet direction; not assumed in Option B.
-5. Signal Sesame: https://signal.org/docs/specifications/sesame/ — multi-device session considerations.
-6. Signal private groups: https://signal.org/blog/signal-private-group-system/ — private group metadata design is broader than Sender Keys.
-7. libsignal source/license: https://github.com/signalapp/libsignal — owner NO-GO recorded 2026-11-08; AGPL and external-use/support warning are rejection rationale, not an approved path.
-8. MLS RFC 9420: https://www.rfc-editor.org/rfc/rfc9420.html — protocol mechanics and epoch/key schedule.
-9. MLS RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html — Architecture, Authentication Service, Delivery Service separation.
-10. Supabase RLS: https://supabase.com/docs/guides/database/postgres/row-level-security — authorization, grants, and policy boundaries.
-11. Supabase Storage deletion: https://supabase.com/docs/guides/storage/management/delete-objects — use the Storage API; direct SQL can orphan physical objects.
-12. Supabase Auth sign-out: https://supabase.com/docs/guides/auth/signout — local/current-session semantics and access-token expiry boundary.
-13. Supabase Realtime authorization: https://supabase.com/docs/guides/realtime/authorization — private-channel authorization and token/policy lifetime considerations.
-14. Apple PQ3: https://security.apple.com/blog/imessage-pq3/ — per-device/protocol context; not a claim of equivalence for MetoChat.
-15. Matrix client-server specification: https://spec.matrix.org/latest/client-server-api/ — Olm/Megolm, device verification, and key-forwarding context.
-16. Matrix libolm deprecation: https://matrix.org/blog/2024/08/libolm-deprecation/ — maintenance risk and migration toward vodozemac.
-17. OWASP Password Storage: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html — password KDF guidance; HKDF is not a password KDF.
-18. RFC 9106: https://www.rfc-editor.org/rfc/rfc9106.html — Argon2id parameter/security considerations.
-19. Apple Notification Service Extension: https://developer.apple.com/documentation/usernotifications/unnotificationserviceextension — extension execution constraints, not permission to copy ratchet state.
-20. Firebase Cloud Messaging encryption: https://firebase.google.com/docs/cloud-messaging/encryption — provider transport boundaries; not application E2EE.
-21. OpenMLS source/license: https://github.com/openmls/openmls — MIT, RFC 9420 implementation; upstream mobile targets are built but not tested, so mobile acceptance remains owner/manual.
-22. OpenMLS security advisories: https://github.com/openmls/openmls/security/advisories — exact patched-version mapping must be rechecked before dependency approval.
-23. Matrix Rust SDK: https://github.com/matrix-org/matrix-rust-sdk — Apache-2.0; `matrix-sdk-crypto` is a no-network-IO encryption state machine with Matrix-shaped semantics.
-24. vodozemac: https://github.com/matrix-org/vodozemac — Apache-2.0 Olm/Megolm ratchets; Megolm post-compromise limits require explicit application rotation/session policy.
-25. mls-rs: https://github.com/awslabs/mls-rs — Apache-2.0 OR MIT; upstream does not claim a full third-party security audit.
+### 7.1. Selected protocol (MLS / OpenMLS)
+
+1. MLS RFC 9420: https://www.rfc-editor.org/rfc/rfc9420.html — protocol mechanics, credential/KeyPackage lifecycle, and epoch key schedule.
+2. MLS RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html — architecture; Authentication Service and Delivery Service responsibilities.
+3. OpenMLS source/license: https://github.com/openmls/openmls — MIT, RFC 9420 implementation; upstream mobile targets are built but not tested, so mobile acceptance remains owner/manual.
+4. OpenMLS `v0.9.2` tree: https://github.com/openmls/openmls/tree/v0.9.2 — exact selected version; crate manifests and workspace MSRV were read here.
+5. OpenMLS user manual (`v0.9.2`): https://github.com/openmls/openmls/tree/v0.9.2/book/src/user_manual — persistence/trusted storage provider, group config, message processing, credential validation, KeyPackage creation, Welcome join, external commit, past-epoch deletion, fork resolution, AAD.
+6. OpenMLS security advisories: https://github.com/openmls/openmls/security/advisories — exact patched-version mapping must be rechecked at the pinned version.
+7. UniFFI: https://github.com/mozilla/uniffi-rs — MPL-2.0 binding generator; a project-owned boundary, not an official OpenMLS mobile binding.
+8. JNA license: https://github.com/java-native-access/jna/blob/master/LICENSE — `Apache-2.0 OR LGPL-2.1-or-later`; record the chosen license at the pinned version.
+
+### 7.2. Rejected or deferred alternatives (historical context only)
+
+9. libsignal source/license: https://github.com/signalapp/libsignal — owner NO-GO recorded 2026-11-08; AGPL and external-use/support warning are rejection rationale, not an approved path.
+10. Signal X3DH: https://signal.org/docs/specifications/x3dh/ — historical Option B context; not implemented or planned.
+11. Signal Double Ratchet: https://signal.org/docs/specifications/doubleratchet/ — historical context; MLS epoch/ratchet semantics are not Double Ratchet semantics.
+12. Signal PQXDH: https://signal.org/docs/specifications/pqxdh/ — historical context; no PQXDH claim applies to the MLS baseline.
+13. Signal SPQR: https://signal.org/blog/spqr/ — historical context; not assumed.
+14. Signal Sesame: https://signal.org/docs/specifications/sesame/ — historical multi-device context; MLS uses leaves instead.
+15. Signal private groups: https://signal.org/blog/signal-private-group-system/ — historical context; not the selected group design.
+16. Matrix Rust SDK: https://github.com/matrix-org/matrix-rust-sdk — Apache-2.0 fallback; `matrix-sdk-crypto` has Matrix-shaped semantics.
+17. vodozemac: https://github.com/matrix-org/vodozemac — Apache-2.0 Olm/Megolm; Megolm lacks post-compromise security by itself.
+18. mls-rs: https://github.com/awslabs/mls-rs — Apache-2.0 OR MIT fallback; upstream does not claim a full third-party security audit.
+19. Matrix libolm deprecation: https://matrix.org/blog/2024/08/libolm-deprecation/ — maintenance-risk example.
+
+### 7.3. Backend, platform, and assurance boundaries
+
+20. Supabase RLS: https://supabase.com/docs/guides/database/postgres/row-level-security — authorization, grants, and policy boundaries.
+21. Supabase Storage deletion: https://supabase.com/docs/guides/storage/management/delete-objects — use the Storage API; direct SQL can orphan physical objects.
+22. Supabase Auth sign-out: https://supabase.com/docs/guides/auth/signout — local/current-session semantics and access-token expiry boundary.
+23. Supabase Realtime authorization: https://supabase.com/docs/guides/realtime/authorization — private-channel authorization and token/policy lifetime considerations.
+24. Apple PQ3: https://security.apple.com/blog/imessage-pq3/ — per-device/protocol context; not a claim of equivalence for MetoChat.
+25. Matrix client-server specification: https://spec.matrix.org/latest/client-server-api/ — Olm/Megolm, device verification, and key-forwarding context.
+26. OWASP Password Storage: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html — password KDF guidance; HKDF is not a password KDF.
+27. RFC 9106: https://www.rfc-editor.org/rfc/rfc9106.html — Argon2id parameter/security considerations.
+28. Apple Notification Service Extension: https://developer.apple.com/documentation/usernotifications/unnotificationserviceextension — extension execution constraints, not permission to copy MLS group state.
+29. Firebase Cloud Messaging encryption: https://firebase.google.com/docs/cloud-messaging/encryption — provider transport boundaries; not application E2EE.
 
 Library maintenance/audit/license facts must be rechecked at the exact selected version before dependency approval. A library audit does not certify MetoChat's integration, backend policies, local storage, or product claims. The owner's manual checks provide declared-scope evidence; they are not a substitute for an independent audit where the owner has required one.
 
 ## 8. Final completion rule
 
-This roadmap is complete for the chosen release only when all applicable implementation tasks are checked, every required OWNER procedure has a recorded manual result, all M00–M10 gates are approved, deferred Option C items are explicitly excluded, and every original finding is closed or honestly outside the approved scope. No CI/CD result, automated test count, commit, or source-only inspection may replace those conditions.
+This roadmap is complete for the chosen release only when all applicable implementation tasks are checked, every required OWNER procedure has a recorded manual result, all M00–M10 gates are approved, deferred P11 advanced-assurance items are explicitly excluded, and every original finding is closed or honestly outside the approved scope. No CI/CD result, automated test count, commit, or source-only inspection may replace those conditions.
 
