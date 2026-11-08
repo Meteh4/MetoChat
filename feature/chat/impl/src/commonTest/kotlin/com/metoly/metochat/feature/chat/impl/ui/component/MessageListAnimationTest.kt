@@ -2,10 +2,25 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class MessageListAnimationTest {
+
+    @Test
+    fun arrivalUsesTheBubbleSideInBothLayoutDirections() {
+        val cases = listOf(
+            Triple(ArrivalSide.Start, LayoutDirection.Ltr, false),
+            Triple(ArrivalSide.End, LayoutDirection.Ltr, true),
+            Triple(ArrivalSide.Start, LayoutDirection.Rtl, true),
+            Triple(ArrivalSide.End, LayoutDirection.Rtl, false),
+        )
+
+        cases.forEach { (side, direction, expected) ->
+            assertEquals(expected, arrivalStartsFromRight(side, direction))
+        }
+    }
 
     @Test
     fun fadeOutIsSuppressedOnlyWhenTheBurstLayerOwnsTheRemoval() {

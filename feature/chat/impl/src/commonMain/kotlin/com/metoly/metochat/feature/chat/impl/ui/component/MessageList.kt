@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -243,6 +244,10 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
     MessageBodyUi.Encrypted -> 13
 }
 
+/** Physical edge an arriving row starts from for its logical side and current layout direction. */
+internal fun arrivalStartsFromRight(arrivalSide: ArrivalSide, layoutDirection: LayoutDirection): Boolean =
+    (arrivalSide == ArrivalSide.End) == (layoutDirection == LayoutDirection.Ltr)
+
 /** How far below its resting place an arriving row starts before it rises into place. */
 private val ArrivalRise = 12.dp
 
@@ -273,6 +278,9 @@ internal fun shouldFadeOutMessageRow(canPop: Boolean, deletionPending: Boolean, 
  */
 @Composable
 private fun LazyItemScope.rowAnimation(
+    motion: MotionScheme,
+    reduceMotion: Boolean,
+    layoutDirection: LayoutDirection,
     isArrival: Boolean = false,
     arrivalSide: ArrivalSide = ArrivalSide.Start,
     fadeOutOnRemoval: Boolean = true,
@@ -289,14 +297,9 @@ private fun LazyItemScope.rowAnimation(
         }
     }
     if (!isArrival) return animated
-    val motion = MaterialTheme.motionScheme
-    // Reduce motion keeps the fade and drops the travel: the row still has to appear, it just
-    // appears where it belongs instead of flying in (R-MOT-8).
-    val reduceMotion = rememberMetoReduceMotion()
     // The offset and the transform origin are physical, the side is logical: a sent bubble grows
     // from whichever edge its own side is on in this layout direction.
-    val fromRight = (arrivalSide == ArrivalSide.End) ==
-        (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    val fromRight = arrivalStartsFromRight(arrivalSide, layoutDirection)
     val origin = TransformOrigin(if (fromRight) 1f else 0f, 1f)
     val alpha = remember { Animatable(0f) }
     val settle = remember { Animatable(0f) }
@@ -396,6 +399,11 @@ internal fun MessageList(
 ) {
     val deletionAnimations by messageDeletionAnimations.collectAsStateWithLifecycle()
     val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
+    // Resolve animation locals once for the list rather than once per composed lazy row (F08).
+    val rowMotion = MaterialTheme.motionScheme
+    // Reduced motion retains the arrival fade but suppresses its spatial settle.
+    val reduceMotion = rememberMetoReduceMotion()
+    val layoutDirection = LocalLayoutDirection.current
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
     LoadMoreNearEnd(
@@ -461,7 +469,14 @@ internal fun MessageList(
             if (isPeerTyping) {
                 item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
                     val isArrival = remember { arrivals.isArriving(KEY_TYPING) }
-                    TypingIndicator(modifier = rowAnimation(isArrival))
+                    TypingIndicator(
+                        modifier = rowAnimation(
+                            motion = rowMotion,
+                            reduceMotion = reduceMotion,
+                            layoutDirection = layoutDirection,
+                            isArrival = isArrival,
+                        ),
+                    )
                 }
             }
             // One LazyColumn interval instead of one item() descriptor per row (F01). The unread
@@ -485,7 +500,14 @@ internal fun MessageList(
                 if (isDivider(index)) {
                     // The line the reader looks for when they come back up: it sits where the rows
                     // they had already seen end, so it moves with the anchor rather than with scroll.
-                    NewMessagesDivider(visible = showUnreadDivider, modifier = rowAnimation())
+                    NewMessagesDivider(
+                        visible = showUnreadDivider,
+                        modifier = rowAnimation(
+                            motion = rowMotion,
+                            reduceMotion = reduceMotion,
+                            layoutDirection = layoutDirection,
+                        ),
+                    )
                 } else {
                     val row = items[itemIndex(index)]
                     val isArrival = remember(row.key) { arrivals.isArriving(row.key) }
@@ -502,6 +524,9 @@ internal fun MessageList(
                             downloads = downloads,
                             listState = listState,
                             modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
                                 isArrival = isArrival,
                                 arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,
                                 fadeOutOnRemoval = shouldFadeOutMessageRow(
@@ -537,8 +562,24 @@ internal fun MessageList(
                             },
                             shouldTrackBubbleBounds = shouldTrackBubbleBounds,
                         )
-                        is GroupEventItemUi -> GroupEventRow(event = row, modifier = rowAnimation(isArrival))
-                        is DaySeparatorUi -> DaySeparator(separator = row, modifier = rowAnimation(isArrival))
+                        is GroupEventItemUi -> GroupEventRow(
+                            event = row,
+                            modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
+                                isArrival = isArrival,
+                            ),
+                        )
+                        is DaySeparatorUi -> DaySeparator(
+                            separator = row,
+                            modifier = rowAnimation(
+                                motion = rowMotion,
+                                reduceMotion = reduceMotion,
+                                layoutDirection = layoutDirection,
+                                isArrival = isArrival,
+                            ),
+                        )
                     }
                 }
             }
