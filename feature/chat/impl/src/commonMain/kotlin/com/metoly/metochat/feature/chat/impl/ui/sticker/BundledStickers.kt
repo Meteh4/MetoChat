@@ -38,6 +38,8 @@ internal object BundledStickers {
         BundledSticker("bolt", Res.drawable.sticker_bolt, Res.string.chat_sticker_bolt),
     )
 
+    private val byId: Map<String, BundledSticker> = all.associateBy(BundledSticker::id)
+
     /** The sticker with [id], `null` for an id this version does not ship (sent by a newer app). */
-    fun find(id: String): BundledSticker? = all.firstOrNull { it.id == id }
+    fun find(id: String): BundledSticker? = byId[id]
 }
