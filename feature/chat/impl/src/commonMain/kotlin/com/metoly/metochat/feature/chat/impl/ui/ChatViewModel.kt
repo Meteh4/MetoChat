@@ -58,6 +58,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatHeaderCache
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -662,6 +663,12 @@ internal class ChatViewModel(
         preview?.toMentionCandidates(viewerId) ?: persistentListOf()
     }
 
+    // A group header counts online members with a hash lookup per participant. It depends only on
+    // the preview, the online-user set and the viewer, so unrelated combine emissions reuse it.
+    private val chatHeaderCache = ChatHeaderCache<ConversationPreview, Set<UserId>> { preview, online, viewerId ->
+        preview?.toChatHeaderUi(onlineUserIds = online, viewerId = viewerId)
+    }
+
     private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }
         .distinctUntilChanged()
@@ -680,10 +687,7 @@ internal class ChatViewModel(
         val viewerUserId = messages.viewerId?.let(::UserId)
         val canCompressVideos = useCases.media.compressVideo.isSupported
         ChatUiState(
-            peer = loaded?.preview?.toChatHeaderUi(
-                onlineUserIds = onlineUsers,
-                viewerId = viewerUserId,
-            ),
+            peer = chatHeaderCache.of(loaded?.preview, onlineUsers, viewerUserId),
             isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
             peerPresenceStatus = presenceStatus,
             isPeerTyping = typing,

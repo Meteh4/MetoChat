@@ -74,3 +74,42 @@ internal fun ConversationPreview.toChatHeaderUi(
         groupId = id.value,
     )
 }
+
+/**
+ * Memoises [toChatHeaderUi] for one preview, one online-user set and one viewer (F02/F09/F13).
+ *
+ * The wide `ChatUiState` combine rebuilds the header on every emission — a typing tick, upload
+ * percentage, poll vote or message action — even when `conversation`, `relevantOnlineUsers` and
+ * the viewer are all still the exact same immutable instances. For a group, [toChatHeaderUi] walks
+ * every participant and performs a hash lookup per member to count who is online, then allocates a
+ * fresh [ChatPeerUi]; that new instance also invalidates the top bar's strong skipping.
+ *
+ * Both collections are `StateFlow` values and are immutable, so identity is a sound key. `viewerId`
+ * is a value class compared by equality, so an account switch still rebuilds the header. `compute`
+ * is injected to keep the cache pure and testable without a real [ConversationPreview].
+ */
+internal class ChatHeaderCache<P : Any, S : Any>(
+    private val compute: (P?, S, UserId?) -> ChatPeerUi?,
+) {
+    private var preview: P? = null
+    private var onlineUserIds: S? = null
+    private var viewerId: UserId? = null
+    private var header: ChatPeerUi? = null
+    private var initialized = false
+
+    /** The same header instance until the preview, online set or viewer actually changes. */
+    fun of(preview: P?, onlineUserIds: S, viewerId: UserId?): ChatPeerUi? {
+        if (initialized &&
+            preview === this.preview &&
+            onlineUserIds === this.onlineUserIds &&
+            viewerId == this.viewerId
+        ) return header
+        val next = compute(preview, onlineUserIds, viewerId)
+        this.preview = preview
+        this.onlineUserIds = onlineUserIds
+        this.viewerId = viewerId
+        header = next
+        initialized = true
+        return next
+    }
+}
