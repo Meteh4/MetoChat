@@ -361,6 +361,38 @@ internal fun itemsHaveSameSelectableKeys(items: List<ChatItemUi>, keys: Immutabl
 }
 
 /**
+ * The selected rows in timeline order, without the throw-away collections of a
+ * `mapNotNull {}.sorted().mapNotNull {}` chain (F09/F10).
+ *
+ * Nothing is selected in almost every frame, but the timeline is rebuilt for each reaction, read
+ * cursor and upload tick; the chain still allocated three empty lists for a selection that cannot
+ * exist. Worse, its fresh empty `ArrayList` invalidated every `remember(selectedMessages)` derived
+ * value on those frames. `emptyList()` is a shared singleton, so the deletable keys, star candidates
+ * and copy text all skip when there is nothing selected. With a real selection, one presized
+ * position list and one presized result list replace the chain, preserving the index order and
+ * the rule that non-message rows are silently dropped.
+ */
+internal fun selectedMessagesOf(
+    items: List<ChatItemUi>,
+    selectedKeys: Set<String>,
+    index: ChatItemIndex,
+): List<MessageItemUi> {
+    if (selectedKeys.isEmpty()) return emptyList()
+    val positions = ArrayList<Int>(selectedKeys.size)
+    for (key in selectedKeys) {
+        val position = index.indexOfKey(key)
+        if (position != null) positions.add(position)
+    }
+    positions.sort()
+    val selected = ArrayList<MessageItemUi>(positions.size)
+    for (position in positions) {
+        val row = items[position] as? MessageItemUi
+        if (row != null) selected.add(row)
+    }
+    return selected
+}
+
+/**
  * Memoises the "N new messages" badge without a deep equality pass over the timeline (F09/F11).
  * [unseenMessageCount] is pure and reads only three inputs: the row list, the scroll flag and the
  * anchor key. `remember(state.items, isScrolledUp, seenNewestKey)` used `equals` on those items, so
@@ -606,10 +638,7 @@ internal fun ChatScreen(
     }
     val selectedMessages = remember(state.items, selectedMessageKeys, itemIndex) {
         // Sorted by list index so copying a multi-selection keeps the conversation's order.
-        selectedMessageKeys
-            .mapNotNull { key -> itemIndex.indexOfKey(key) }
-            .sorted()
-            .mapNotNull { index -> state.items[index] as? MessageItemUi }
+        selectedMessagesOf(state.items, selectedMessageKeys, itemIndex)
     }
     val isSelectionMode = selectedMessageKeys.isNotEmpty()
     var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
