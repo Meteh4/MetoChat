@@ -24,9 +24,13 @@ import kotlinx.coroutines.delay
 
 /**
  * Plays voice messages and audio files, one at a time, for one screen (the chat, or one page of
- * the media viewer). The bubble of the playing message ([activeKey]) reads [progress],
- * [positionMillis] and [activeDurationMillis]; other bubbles do not recompose while it plays.
+ * the media viewer). The active bubble reads smooth [progress] for its waveform and
+ * [displayPositionMillis] for its once-per-second label; [positionMillis] retains full resolution.
+ * Other bubbles do not recompose while playback advances.
  */
+internal fun audioDisplayPositionMillis(positionMillis: Long): Long =
+    positionMillis.coerceAtLeast(0L) / 1_000L * 1_000L
+
 @Stable
 internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
 
@@ -80,6 +84,10 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     var positionMillis: Long by mutableLongStateOf(0L)
         private set
 
+    /** Whole-second position for text labels; the waveform continues to use [positionMillis]. */
+    var displayPositionMillis: Long by mutableLongStateOf(0L)
+        private set
+
     /**
      * Length of the active message: the player's once it knows it, before that the one given to
      * [toggle] (0 when unknown, e.g. an audio file whose length could not be read when sent).
@@ -130,7 +138,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         hasStarted = false
         waitingTicks = 0
         clock.reset(positionMillis = (knownDurationMillis * initialFraction).toLong(), nowMillis = nowMillis())
-        positionMillis = clock.positionMillis
+        updatePosition(clock.positionMillis)
         isPlaying = true
         player.play(playableUri(uri))
     }
@@ -150,7 +158,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
             pendingSeekFraction = clamped
             progress = clamped
             clock.reset(positionMillis = (knownDurationMillis * clamped).toLong(), nowMillis = nowMillis())
-            positionMillis = clock.positionMillis
+            updatePosition(clock.positionMillis)
             return
         }
         if (key != activeKey) return
@@ -159,13 +167,13 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
             pendingSeekFraction = clamped
             progress = clamped
             clock.reset(positionMillis = (knownDurationMillis * clamped).toLong(), nowMillis = nowMillis())
-            positionMillis = clock.positionMillis
+            updatePosition(clock.positionMillis)
             return
         }
         val target = (duration * clamped).toLong()
         player.seekTo(target)
         clock.seekTo(targetMillis = target, nowMillis = nowMillis())
-        positionMillis = clock.positionMillis
+        updatePosition(clock.positionMillis)
         progress = clamped
     }
 
@@ -204,13 +212,19 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         activeDurationMillis = 0L
         pendingSeekFraction = null
         clock.reset(positionMillis = 0L, nowMillis = nowMillis())
-        positionMillis = clock.positionMillis
+        updatePosition(clock.positionMillis)
     }
 
     private fun resume() {
         clock.hold(nowMillis())
         player.play()
         isPlaying = true
+    }
+
+    private fun updatePosition(positionMillis: Long) {
+        this.positionMillis = positionMillis
+        val displayPosition = audioDisplayPositionMillis(positionMillis)
+        if (displayPositionMillis != displayPosition) displayPositionMillis = displayPosition
     }
 
     private fun currentDuration(): Long = player.currentDuration()?.takeIf { it > 0 } ?: knownDurationMillis
@@ -245,7 +259,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
                         durationMillis = duration,
                     )
                 }
-                positionMillis = clock.positionMillis
+                updatePosition(clock.positionMillis)
                 progress = if (duration > 0) (positionMillis.toFloat() / duration).coerceIn(0f, 1f) else 0f
             } else if (hasStarted) {
                 stop()

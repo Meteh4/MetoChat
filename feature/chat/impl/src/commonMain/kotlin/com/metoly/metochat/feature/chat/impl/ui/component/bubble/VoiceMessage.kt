@@ -267,9 +267,9 @@ private fun formatVoiceTime(
             "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis > 0L -> {
-            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
+            "${MediaFormatter.duration(playback.displayPositionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.duration(playback.positionMillis)
+        isActive -> MediaFormatter.duration(playback.displayPositionMillis)
         else -> MediaFormatter.duration(totalMillis)
     }
 }

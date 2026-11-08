@@ -267,9 +267,9 @@ private fun formatAudioFileTime(
             "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis != null -> {
-            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
+            "${MediaFormatter.duration(playback.displayPositionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.duration(playback.positionMillis)
+        isActive -> MediaFormatter.duration(playback.displayPositionMillis)
         totalMillis != null -> MediaFormatter.duration(totalMillis)
         else -> null
     }
