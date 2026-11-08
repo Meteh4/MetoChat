@@ -44,7 +44,7 @@ internal interface PagedLocalSource<T, K> {
     /** The first [limit] stored items, in list order; re-emits on every change. */
     fun observeFirst(limit: Int): Flow<List<T>>
 
-    /** Every stored item of the list, reduced to its key. */
+    /** Every stored item reduced to its key, in the same order as [observeFirst]. */
     suspend fun storedKeys(): List<StoredKey<K>>
 
     suspend fun upsert(items: List<T>)
@@ -125,8 +125,6 @@ internal class KeysetPager<T, K>(
     /** One remote read at a time per list: pages are applied in a consistent order. */
     private val fetchMutex = Mutex()
     private val loadMoreMutex = Mutex()
-
-    private val storedKeyOrder: Comparator<StoredKey<K>> = Comparator { a, b -> order.compare(a.key, b.key) }
 
     /**
      * The list while collected: stored items at once, refreshed whenever [isOnline] and on every
@@ -314,7 +312,7 @@ internal class KeysetPager<T, K>(
             transactions.write {
                 val stored = local.storedKeys()
                 if (stored.size <= config.maxStoredItems) return@write
-                val dropped = stored.sortedWith(storedKeyOrder).drop(config.maxStoredItems)
+                val dropped = stored.drop(config.maxStoredItems)
                 deleteInChunks(dropped.map { it.id })
                 pagingStates.get(listKey)?.let { state ->
                     if (state.endReached) pagingStates.upsert(state.copy(endReached = false))

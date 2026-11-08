@@ -45,7 +45,7 @@ public interface MessageDao {
         limit: Int,
     ): Flow<List<MessageEntity>>
 
-    @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId")
+    @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId ORDER BY sent_at_micros DESC, id DESC")
     public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
 
     @Upsert

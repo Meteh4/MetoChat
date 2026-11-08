@@ -133,6 +133,10 @@ private const val HIGHLIGHT_ALPHA = 0.18f
 /** How long a jumped-to message pulses its tint before the chat lets it go (P8). */
 private const val JUMP_PULSE_MILLIS = 640
 
+/** A reduced-motion jump keeps one soft pulse; standard motion uses the full two-beat highlight. */
+internal fun jumpPulseDurationMillis(reduceMotion: Boolean): Int =
+    if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
+
 /** A long-pressed bubble dips to this scale and springs back. */
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
@@ -286,26 +290,29 @@ internal fun MessageBubble(
     // A jump moves the whole screen first: a tint that faded in at the same moment would be lost in
     // the scroll, so it pulses twice and rests on the second beat (P8). Under reduce motion it
     // pulses once — the information stays, the repetition does not.
-    val reduceMotion = rememberMetoReduceMotion()
-    val pulse = remember { Animatable(0f) }
-    LaunchedEffect(isJumpedTo) {
-        if (!isJumpedTo) return@LaunchedEffect
-        pulse.snapTo(0f)
-        pulse.animateTo(
-            targetValue = 0f,
-            animationSpec = keyframes {
-                durationMillis = if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
-                if (reduceMotion) {
-                    1f at JUMP_PULSE_MILLIS / 6
-                    0f at JUMP_PULSE_MILLIS / 3
-                } else {
-                    1f at JUMP_PULSE_MILLIS / 6
-                    0f at JUMP_PULSE_MILLIS / 3
-                    1f at JUMP_PULSE_MILLIS / 2
-                    0f at JUMP_PULSE_MILLIS * 4 / 5
-                }
-            },
-        )
+    // Only the row currently jumped to owns a pulse animation/effect; ordinary visible messages
+    // do not need a dormant Animatable or LaunchedEffect (F08).
+    val pulse = remember(isJumpedTo) { if (isJumpedTo) Animatable(0f) else null }
+    if (pulse != null) {
+        val reduceMotion = rememberMetoReduceMotion()
+        LaunchedEffect(pulse) {
+            pulse.snapTo(0f)
+            pulse.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = jumpPulseDurationMillis(reduceMotion)
+                    if (reduceMotion) {
+                        1f at JUMP_PULSE_MILLIS / 6
+                        0f at JUMP_PULSE_MILLIS / 3
+                    } else {
+                        1f at JUMP_PULSE_MILLIS / 6
+                        0f at JUMP_PULSE_MILLIS / 3
+                        1f at JUMP_PULSE_MILLIS / 2
+                        0f at JUMP_PULSE_MILLIS * 4 / 5
+                    }
+                },
+            )
+        }
     }
 
     Row(
@@ -314,7 +321,7 @@ internal fun MessageBubble(
             .fillMaxWidth()
             .drawBehind {
                 if (isJumpedTo) {
-                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * pulse.value))
+                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * (pulse?.value ?: 0f)))
                 } else {
                     drawRect(restingHighlight.value)
                 }

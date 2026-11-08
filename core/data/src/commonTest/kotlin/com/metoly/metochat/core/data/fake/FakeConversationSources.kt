@@ -91,16 +91,29 @@ internal class FakeConversationDao : ConversationDao {
     override fun observe(id: String): Flow<ConversationEntity?> = rows.map { it[id] }
 
     override suspend fun sortKeys(kind: String): List<TimeKeyRow> =
-        rows.value.values.filter { it.kind == kind }.map { TimeKeyRow(id = it.id, micros = it.lastActivityMicros) }
+        rows.value.values
+            .filter { it.kind == kind }
+            .sortedWith(compareByDescending<ConversationEntity> { it.lastActivityMicros }.thenByDescending { it.id })
+            .map { TimeKeyRow(id = it.id, micros = it.lastActivityMicros) }
 
     override suspend fun pinnedKeys(kind: String): List<ConversationKeyRow> =
         rows.value.values
             .filter { it.kind == kind && it.archivedAtMicros == null }
+            .sortedWith(
+                compareByDescending<ConversationEntity> { it.pinnedAtMicros != null }
+                    .thenByDescending { it.lastActivityMicros }
+                    .thenByDescending { it.id },
+            )
             .map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
 
     override suspend fun archivedKeys(kind: String): List<ConversationKeyRow> =
         rows.value.values
             .filter { it.kind == kind && it.archivedAtMicros != null }
+            .sortedWith(
+                compareByDescending<ConversationEntity> { it.pinnedAtMicros != null }
+                    .thenByDescending { it.lastActivityMicros }
+                    .thenByDescending { it.id },
+            )
             .map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
 
     override fun observeArchivedUnreadCounts(kind: String): Flow<List<UnreadCountRow>> = rows.map { all ->

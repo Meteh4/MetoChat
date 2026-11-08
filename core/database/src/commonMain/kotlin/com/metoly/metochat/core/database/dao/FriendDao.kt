@@ -16,7 +16,7 @@ public interface FriendDao {
     @Query("SELECT * FROM friends ORDER BY sort_key ASC, user_id ASC LIMIT :limit")
     public fun observeFirst(limit: Int): Flow<List<FriendEntity>>
 
-    @Query("SELECT user_id AS id, sort_key FROM friends")
+    @Query("SELECT user_id AS id, sort_key FROM friends ORDER BY sort_key ASC, user_id ASC")
     public suspend fun sortKeys(): List<NameKeyRow>
 
     @Upsert

@@ -40,7 +40,8 @@ class KeysetPagerTest {
         override fun observeFirst(limit: Int): Flow<List<Item>> =
             rows.map { all -> all.values.sortedWith(compareBy(NewestFirst) { it.key }).take(limit) }
 
-        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = rows.value.values.map { StoredKey(it.id, it.key) }
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> =
+            rows.value.values.sortedWith(compareBy(NewestFirst) { it.key }).map { StoredKey(it.id, it.key) }
 
         override suspend fun upsert(items: List<Item>) = rows.update { current -> current + items.associateBy { it.id } }
 

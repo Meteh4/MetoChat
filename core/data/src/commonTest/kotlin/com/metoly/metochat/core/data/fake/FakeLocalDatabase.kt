@@ -58,7 +58,10 @@ internal class FakeMessageDao : MessageDao {
         }
 
     override suspend fun sortKeys(conversationId: String): List<TimeKeyRow> =
-        rows.value.values.filter { it.conversationId == conversationId }.map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
+        rows.value.values
+            .filter { it.conversationId == conversationId }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
 
     override suspend fun upsert(messages: List<MessageEntity>) {
         rows.update { current -> current + messages.associateBy { it.id } }

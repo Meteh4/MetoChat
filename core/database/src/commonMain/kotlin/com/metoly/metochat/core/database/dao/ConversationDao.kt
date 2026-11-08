@@ -61,20 +61,22 @@ public interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id")
     public suspend fun get(id: String): ConversationEntity?
 
-    @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
+    @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind ORDER BY last_activity_micros DESC, id DESC")
     public suspend fun sortKeys(kind: String): List<TimeKeyRow>
 
     /** Every stored chat-list conversation of [kind], reduced to its key (ADR 0032, ADR 0033). */
     @Query(
         "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
-            "WHERE kind = :kind AND archived_at_micros IS NULL",
+            "WHERE kind = :kind AND archived_at_micros IS NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
     )
     public suspend fun pinnedKeys(kind: String): List<ConversationKeyRow>
 
     /** Every stored archived conversation of [kind], reduced to its key (ADR 0033). */
     @Query(
         "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
-            "WHERE kind = :kind AND archived_at_micros IS NOT NULL",
+            "WHERE kind = :kind AND archived_at_micros IS NOT NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
     )
     public suspend fun archivedKeys(kind: String): List<ConversationKeyRow>
 

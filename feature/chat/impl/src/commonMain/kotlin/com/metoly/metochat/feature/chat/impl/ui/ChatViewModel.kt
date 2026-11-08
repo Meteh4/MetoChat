@@ -263,7 +263,28 @@ internal data class MessagesState(
     val viewerId: String? = null,
     /** Decrypted stored messages, kept in memory only for the encrypted chat's device search. */
     val searchableMessages: ImmutableList<Message> = persistentListOf(),
-)
+) {
+    /**
+     * Both immutable lists are canonicalized by their producers when their contents are unchanged.
+     * Identity checks therefore make StateFlow's comparison independent of the loaded history size;
+     * a newly produced list is a new frame even when its rows happen to be value-equal.
+     */
+    override fun equals(other: Any?): Boolean =
+        other is MessagesState &&
+            isLoaded == other.isLoaded &&
+            items === other.items &&
+            canLoadOlder == other.canLoadOlder &&
+            viewerId == other.viewerId &&
+            searchableMessages === other.searchableMessages
+
+    /** List hashes are intentionally omitted; hashing the timeline would walk the full window. */
+    override fun hashCode(): Int {
+        var result = isLoaded.hashCode()
+        result = 31 * result + canLoadOlder.hashCode()
+        result = 31 * result + (viewerId?.hashCode() ?: 0)
+        return result
+    }
+}
 
 /**
  * Everything except the timeline that [buildChatItems] needs. Kept separate so the cheap inputs

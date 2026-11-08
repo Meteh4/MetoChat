@@ -139,7 +139,19 @@ internal fun ChatSecurityUi.attention(): ChatSecurityAttention? = when {
 internal data class ChatUiState(
     val peer: ChatPeerUi? = null,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
-)
+) {
+    /**
+     * The mapper's `ChatItemIdentityCache` reuses the same list instance when every row is
+     * unchanged. Comparing that reference avoids StateFlow's otherwise O(N) list equality on the
+     * main thread; a new list is a meaningful timeline frame, even if its rows happen to compare
+     * equal. [peer] remains value-compared because it is a small header projection.
+     */
+    override fun equals(other: Any?): Boolean =
+        other is ChatUiState && peer == other.peer && items === other.items
+
+    /** Equal values have equal peer hashes; omitting the timeline avoids an O(N) hash traversal. */
+    override fun hashCode(): Int = peer?.hashCode() ?: 0
+}
 
 /** Encryption and safety-number presentation; security changes do not rebuild the timeline state. */
 @Immutable
