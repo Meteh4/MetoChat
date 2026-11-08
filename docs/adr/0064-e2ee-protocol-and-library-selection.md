@@ -1,10 +1,33 @@
 # ADR 0064: E2EE protocol and library selection
 
-- **Status:** Proposed; owner decision pending (roadmap P00-009/P00-010/P00-051/P00-053)
+- **Status:** Proposed; libsignal path rejected by owner on 2026-11-08; alternative candidate pending (roadmap P00-010/P00-051/P00-053)
 - **Date:** 2026-11-08
 - **Owners:** security-architect, protocol-engineer, mobile-lead, backend-lead
 - **Supersedes:** No accepted ADR yet. If approved, this ADR supersedes the shared-account-key direction in ADR 0052 for new-protocol devices and revises the protocol assumptions in ADRs 0048/0057/0059/0060.
 - **Validation:** No build, device test, live deployment, or independent audit is claimed by this document.
+
+## 2026-11-08 owner amendment: libsignal no-go
+
+The owner stopped the libsignal path because AGPL/distribution obligations and upstream's unsupported-external-use posture create unacceptable project risk. This is a project risk decision, not a legal opinion.
+
+Consequences:
+
+- Do not add `signalapp/libsignal`, archived `libsignal-protocol-java`, or archived `libsignal-protocol-c` dependencies.
+- Do not describe MetoChat as Signal-compatible or Signal-equivalent.
+- Option B as originally written is blocked because no maintained permissive Signal Protocol implementation has been verified for this project.
+- The next protocol decision must choose a maintained alternative with acceptable license, mobile binding path, audit/security history, and Supabase delivery-service fit.
+- Rejecting libsignal does not reject the Double Ratchet design goal. It rejects this implementation path and any claim that primitive libraries alone are a complete protocol.
+
+Primary alternative candidates recorded for P00-010:
+
+1. **OpenMLS 0.9.2** — MIT, RFC 9420 MLS, independent SRLabs audit, active maintenance; Android/iOS targets are built upstream but not tested, and a project-owned mobile FFI/binding path is required. This would move DMs and groups toward MLS rather than Signal DM + Sender Keys.
+2. **Matrix Rust SDK / matrix-sdk-crypto 0.19.1** — Apache-2.0, production-used in Element X, mobile bindings, Olm/Megolm through vodozemac; requires Matrix-shaped event/device semantics and explicit Megolm rotation limits.
+3. **vodozemac 0.11.2** — Apache-2.0, audited Olm/Megolm ratchets; lower-level than matrix-sdk-crypto, official old bindings repository is unmaintained, and Megolm by itself lacks post-compromise security.
+4. **mls-rs 0.57.0** — Apache-2.0 OR MIT, RFC 9420 conformance claim, active; no full third-party security audit is claimed upstream, so assurance is lower than OpenMLS unless separately reviewed.
+
+No alternative is selected by this amendment. P00-010 remains open until the owner records the exact candidate/version and accepts the protocol/architecture consequences.
+
+**Recommendation for P00-010:** approve **OpenMLS 0.9.2** as the primary feasibility candidate, not as an integrated dependency. It is MIT-licensed, implements RFC 9420, has an independent SRLabs audit, and its recent upstream advisories are patched by 0.9.2. The owner must explicitly accept the protocol pivot from Signal-family Option B to an MLS-based architecture, the project-owned mobile FFI/binding work, the Authentication Service/Delivery Service split, and manual Android/iOS feasibility evidence. If OpenMLS mobile feasibility fails, evaluate `matrix-sdk-crypto` 0.19.1 as the next candidate; do not fall back to libsignal, archived Signal libraries, Wire GPL core-crypto, or homemade primitive composition.
 
 ## Problem
 
@@ -40,7 +63,7 @@ Use a maintained Signal Protocol implementation for DMs and a maintained sender-
 - **KMP:** Protocol state should be behind a narrow data/crypto adapter. Android/iOS bindings may be platform-specific; feature modules must not see library types.
 - **Supabase:** Remains Auth/Postgres/Realtime/Storage/Edge/RLS backend. It stores public directory material, ciphertext envelopes, delivery metadata, and opaque backup/relay objects; it must not receive plaintext content or private keys.
 - **Cost:** Medium/high engineering and manual validation cost. Licensing may be a blocker.
-- **Recommendation:** Preferred target, subject to owner approval of license, group library, group ceiling, notification trade-off, recovery model, and manual feasibility results.
+- **Recommendation:** Blocked by the 2026-11-08 libsignal no-go. Retain only as a historical comparison unless the owner later approves a maintained, legally acceptable Signal-family implementation. Do not add libsignal or archived Signal protocol libraries.
 
 ### Option C — MLS groups + stronger transparency/metadata architecture
 
@@ -52,12 +75,14 @@ Use MLS (RFC 9420/9750) for groups, with explicit Authentication Service and Del
 - **KMP:** Rust-based candidates require mobile FFI/binding validation.
 - **Supabase:** Can act as Delivery Service, but not as the sole trust root for identity authenticity.
 - **Cost:** Highest engineering, audit, and migration cost.
-- **Recommendation:** Defer unless group scale, assurance requirements, or product metadata goals justify it. Do not silently include MLS in the Option B release.
+- **Recommendation:** Promoted to the primary alternative feasibility path after the libsignal no-go, through OpenMLS 0.9.2, but not selected until P00-010. If the owner approves MLS, DM/group scope, P03/P04 evidence, and P11 deferral boundaries must be explicitly revised rather than silently inherited from Option B.
 
-## Technical decision proposed for Option B
+## Historical technical sketch for Option B (blocked)
 
-1. **DM protocol:** Signal Protocol family through a maintained implementation. The exact library/version is not selected by this ADR until P00-009/P00-010 are approved.
-2. **Group protocol:** Authenticated sender chains for the approved small-group ceiling. The exact group implementation/version is not selected until P00-053 is approved.
+This sketch is retained for comparison only. It is not an approved implementation path after the 2026-11-08 libsignal NO-GO.
+
+1. **DM protocol:** Signal Protocol family through a maintained implementation. No legally acceptable maintained candidate is currently approved.
+2. **Group protocol:** Authenticated sender chains for the approved small-group ceiling. If P00-010 selects MLS, this group scope must be explicitly replaced/revised rather than silently retained.
 3. **Identity:** Per-device cryptographic identity. Account authentication is not device approval. Shared account private-key linking is not the new-protocol model.
 4. **Key directory:** Supabase stores public keys/bundles and append-only change history. Clients verify proofs and checkpoint history. First-seen keys remain unverified until the user completes the approved verification ceremony.
 5. **Local storage:** Platform-protected key material and encrypted sensitive records. Protocol state and durable outbox/receive commits must be atomic.
@@ -109,10 +134,11 @@ Supabase remains the backend. Expected additive surfaces include device/public-k
 
 ## Recommendation
 
-Proceed with **Option B as the proposed target**, but do not integrate a protocol dependency or enable new-protocol writes until the owner approves:
+Do **not** proceed with libsignal. P00-009 records an owner **NO-GO** for the libsignal path on 2026-11-08. P00-010 must now record the owner's alternative protocol/library decision and exact candidate version.
 
-- P00-009: libsignal/AGPL or alternative candidate go/no-go;
-- P00-010: exact DM library/version;
+The recommended primary feasibility candidate is **OpenMLS 0.9.2**. This is a recommendation, not an approved dependency or an integrated protocol. If approved, it changes the architecture toward MLS and requires explicit revision of DM/group scope, AS/DS responsibilities, mobile FFI, and manual evidence. Do not integrate a protocol dependency or enable new-protocol writes until the owner approves:
+
+- P00-010: exact alternative library/version and protocol consequences;
 - P00-011/P00-012: project license;
 - P00-013: group ceiling and Option C trigger;
 - P00-014: generic notifications;
@@ -125,7 +151,7 @@ Proceed with **Option B as the proposed target**, but do not integrate a protoco
 
 ## Why not the alternatives?
 
-Option A cannot meet the professional FS/PCS target without becoming a custom secure-messaging protocol. Option C is stronger for large groups and advanced assurance but is too broad for the current release unless the owner explicitly changes scope. Option B gives the clearest dependency-aware path while preserving Supabase and legacy history.
+Option A cannot meet the professional FS/PCS target without becoming a custom secure-messaging protocol. Original Option B is blocked because the maintained Signal implementation carries AGPL/distribution and unsupported-external-use risk that the owner rejected. Option C/MLS is now the primary alternative feasibility path because OpenMLS is MIT-licensed, RFC 9420-based, independently audited, and actively maintained; it is not automatically approved, and its mobile binding/storage/AS/DS costs remain explicit gates. Matrix `matrix-sdk-crypto` is the secondary candidate because it is Apache-2.0 and production-used on mobile, but it brings Matrix-shaped semantics and Megolm rotation limits. `vodozemac` alone is lower-level and its old official bindings repository is unmaintained. `mls-rs` is permissively licensed but lacks a full third-party audit claim. Wire `core-crypto` is GPL-3.0 and does not satisfy the owner's current copyleft-avoidance direction.
 
 ## Migration and rollback consequences
 

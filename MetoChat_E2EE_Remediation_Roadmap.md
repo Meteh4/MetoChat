@@ -30,7 +30,7 @@ Task IDs are stable labels after the v2.1 completeness review. A lowercase suffi
 
 This roadmap turns the read-only E2EE audit into separately implementable, individually checkable tasks. It covers the current cryptographic protocol, identity and devices, local persistence, Supabase authorization, groups, message actions, attachments, retention, notifications, recovery, migration, and release decisions.
 
-**The proposed technical baseline remains Option B:** a maintained Signal Protocol implementation for direct messages; authenticated sender-chain groups at the current small-group scale; per-device identities; protected local key storage; Supabase as an untrusted content/key-plaintext backend; generic push for the first new-protocol release; explicit recovery; and legacy history preserved read-only. Option B is a proposal to approve in P00, not an already accepted architecture decision.
+**Protocol baseline amended 2026-11-08:** the owner rejected the libsignal path (P00-009 NO-GO), so original Option B (Signal-family DMs + sender-chain groups) is blocked until P00-010 selects a maintained alternative. The current recommended feasibility candidate is OpenMLS 0.9.2 (MIT, RFC 9420 MLS), which would require an explicit MLS architecture revision; Matrix `matrix-sdk-crypto` 0.19.1 is the secondary candidate. Supabase remains the backend, per-device identities/protected local storage/generic push/explicit recovery/legacy read-only history remain goals, and no protocol dependency has been added.
 
 ### 1.1. Binding changes requested by the project owner
 
@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 72 | 17 | 55 |
+| P00 | 72 | 18 | 54 |
 | P01 | 55 | 0 | 55 |
 | P02 | 54 | 0 | 54 |
 | P03 | 79 | 0 | 79 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **690** | **17** | **673** |
+| **Total** | **690** | **18** | **672** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — P00 implementation batch 1`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — P00 libsignal NO-GO / alternative shortlist`.
 
 ### 1.4. Dependency and release discipline
 
@@ -123,7 +123,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 
 | Proposed ADR | Decision | Default recommendation |
 | --- | --- | --- |
-| 0064 | Protocol/library/licensing selection | Option B, subject to the AGPL/distribution decision; no homemade replacement for Signal |
+| 0064 | Protocol/library/licensing selection | libsignal NO-GO; alternative selection pending; OpenMLS 0.9.2 recommended feasibility candidate; no homemade Signal replacement |
 | 0065 | Account/device identity and authenticated key directory | Separate device keys; explicit verification; no shared account private key for new devices |
 | 0066 | Vault, encrypted local persistence, and Room safety | Platform-protected key material; encrypted sensitive records; non-destructive schema policy |
 | 0067 | DM envelope, atomic protocol store, and outbox | Serialize once; bind recipient/context; commit state and durable message atomically |
@@ -213,8 +213,8 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-006 [IMPL]** Clarify in `PROJECT_RULES.md` §14 that this roadmap requires manual owner procedures rather than new automated regression suites or coverage gates. **Acceptance:** existing tools are distinguished from required delivery work.
 - [x] **P00-007 [IMPL]** Align the quality checklist in `PROJECT_RULES.md` §18 with owner-run manual checks and remove green automated-suite/coverage claims as completion requirements. **Acceptance:** no checkbox can be satisfied by a pipeline that will not exist.
 - [x] **P00-008 [IMPL]** Create ADR 0064 with the Option A/B/C comparison and the Option B recommendation. **Acceptance:** the ADR is marked Proposed until the owner decides and separates protocol goals from library choice.
-- [ ] **P00-009 [OWNER][DECISION]** Decide whether the intended distribution satisfies libsignal's AGPL obligations and unsupported-external-use risk. **Acceptance:** a written go/no-go records obligations, counsel input where needed, and the fallback if rejected.
-- [ ] **P00-010 [IMPL]** Record the owner's protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started.
+- [x] **P00-009 [OWNER][DECISION]** Decide whether the intended distribution satisfies libsignal's AGPL obligations and unsupported-external-use risk. **Acceptance:** a written go/no-go records obligations, counsel input where needed, and the fallback if rejected. **Result:** owner NO-GO for libsignal on 2026-11-08; fallback alternatives recorded in ADR 0064 and the dependency/license inventory.
+- [ ] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. BLOCKED: owner selection pending; recommended primary feasibility candidate is OpenMLS 0.9.2.
 - [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
 - [ ] **P00-013 [OWNER][DECISION]** Approve the current group-size ceiling and the explicit Option C trigger for larger groups. **Acceptance:** the baseline ceiling is recorded, with MLS deferred rather than silently included.
@@ -263,21 +263,21 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 These are owner-run feasibility checks, not agent-run builds or automated tests. Their purpose is to expose licensing/platform blockers before a large implementation investment.
 
-- [ ] **P00-040 [OWNER]** Manually build a minimal owner-approved libsignal Android candidate outside the production app. **Acceptance:** the exact candidate/version and build result are recorded; no production dependency is changed by this roadmap task.
-- [ ] **P00-041 [OWNER]** Manually build the same candidate for iOS using the owner's Mac/signing setup. **Acceptance:** target architecture, toolchain, and result are recorded.
+- [ ] **P00-040 [OWNER]** Manually build a minimal owner-approved alternative protocol Android candidate outside the production app. **Acceptance:** the exact candidate/version and build result are recorded; no production dependency is changed by this roadmap task. BLOCKED: P00-010 candidate selection pending.
+- [ ] **P00-041 [OWNER]** Manually build the same P00-010-selected candidate for iOS using the owner's Mac/signing setup. **Acceptance:** target architecture, toolchain, and result are recorded. BLOCKED: P00-010 candidate selection pending.
 - [ ] **P00-042 [OWNER]** Manually exchange one candidate-protocol message from Android to iOS using synthetic keys. **Acceptance:** the receiver opens the expected text and the artifact/version is recorded.
 - [ ] **P00-043 [OWNER]** Manually exchange one candidate-protocol message from iOS to Android using synthetic keys. **Acceptance:** the reverse direction is independently recorded.
 - [ ] **P00-044 [OWNER]** Manually verify Android protected-key storage survives an app restart. **Acceptance:** the synthetic secret is available only through the intended protected path.
 - [ ] **P00-045 [OWNER]** Manually verify iOS protected-key storage after lock and first unlock. **Acceptance:** before-first-unlock and after-unlock behavior are separately recorded.
 - [ ] **P00-046 [OWNER]** Manually inspect the candidate's behavior when protected storage is unavailable. **Acceptance:** failure does not fall back to a plaintext key file.
-- [ ] **P00-047 [OWNER][DECISION]** Record whether the protocol/vault feasibility results permit proceeding with Option B. **Acceptance:** failures return work to P00 rather than being hidden in later phases.
+- [ ] **P00-047 [OWNER][DECISION]** Record whether the protocol/vault feasibility results permit proceeding with the P00-010-selected protocol option. **Acceptance:** failures return work to P00 rather than being hidden in later phases.
 - [x] **P00-048 [IMPL]** Freeze the security requirement IDs and map each MC finding to the final task IDs in this roadmap. **Acceptance:** ambiguous MC-017/MC-019 titles are resolved from the original review or explicitly replaced by verified subject rows.
 - [x] **P00-049 [IMPL]** Add a manual evidence-register template with redaction rules and platform/environment fields. **Acceptance:** the template contains no real credentials or message content.
 ### P00-E — Completeness additions from review
 
-- [ ] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture: classical X3DH, library-supported PQXDH, or explicit deferral. **Acceptance:** the decision records exact library support and does not claim post-quantum authentication or SPQR unless implemented.
+- [ ] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture for the P00-010-selected protocol. **Acceptance:** the decision records exact library support and does not claim post-quantum authentication, SPQR, or MLS PQ readiness unless implemented/verified. BLOCKED: protocol selection pending.
 - [ ] **P00-052 [IMPL]** Record the post-quantum decision in ADR 0064. **Acceptance:** establishment, authentication, and ratchet PQ properties are separated.
-- [ ] **P00-053 [OWNER][DECISION]** Approve the group sender-chain implementation/library and license for the current group ceiling. **Acceptance:** an exact maintained candidate/version is selected; primitive-only AES code is not labeled Sender Keys.
+- [ ] **P00-053 [OWNER][DECISION]** Approve the group protocol implementation/library and license for the current group ceiling. **Acceptance:** an exact maintained candidate/version is selected; primitive-only AES code is not labeled Sender Keys; if MLS is selected, Option B sender-chain scope is explicitly revised. BLOCKED: P00-010 protocol selection pending.
 - [ ] **P00-054 [OWNER]** Create synthetic account/device aliases for the manual evidence register. **Acceptance:** the declared device matrix has non-sensitive aliases and no real user content is required.
 - [ ] **P00-055 [OWNER]** Prepare an isolated Supabase test environment with synthetic data. **Acceptance:** manual backend procedures can run without production credentials or real user objects.
 - [ ] **P00-056 [OWNER]** Prepare the Android local signing/build toolchain for manual candidate builds. **Acceptance:** the owner can build/install a synthetic candidate and record the exact artifact.
@@ -1126,6 +1126,7 @@ Use synthetic identifiers. Add one row per executed procedure; do not overwrite 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | — | — | — | — | — | — | — | Not run | — | — |
 | 2026-11-08 | P00-001 | Roadmap v2.1 / process commit `9e268f6` | Delivery process; no device test | Local/Git repository | Owner approves no-CI/CD and owner-only manual validation for `MetoChat_E2EE_Remediation_Roadmap.md` v2.1 | Owner explicitly requested no CI/CD, manual device testing, per-task push, and command handoff; rules were persisted | Decision recorded; no device test claimed | Conversation 2026-11-08; `PROJECT_RULES.md` §§14/16; `docs/qa/e2ee-owner-handoff.md` | Implementation publication is not manual acceptance |
+| 2026-11-08 | P00-009 | ADR 0064 amendment / P00-009 decision publication | Decision record; no device test | Local/Git repository | Written go/no-go for libsignal AGPL/distribution and unsupported-external-use risk | Owner requested a different alternative due to legal risk; libsignal path recorded as NO-GO and fallback candidates documented | Decision recorded; no device test claimed | Conversation 2026-11-08; `docs/adr/0064-e2ee-protocol-and-library-selection.md`; `docs/security/dependency-license-inventory.md` | Not a legal opinion; P00-010 alternative selection remains open |
 
 ## 6. Change and blocker log
 
@@ -1136,6 +1137,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-08 | Roadmap v2.0 | Owner requested Markdown, atomic checkboxes, no CI/CD, and owner-only manual testing. | Baseline plan created; no security implementation or device validation claimed. | Conversation instruction |
 | 2026-11-08 | Roadmap v2.1 | Completeness review split compound manual procedures, normalized unchecked phase-review IDs to phase end, added navigation, PQ/group-library decisions, ADR 0074/0075 tasks, backend trust matrix, message-kind/location coverage, sticker/link-preview lifecycle, extension regressions, recovery parameters, SECURITY/CHANGELOG/SBOM tasks, and manual non-functional checks. | Planning gaps closed; no security implementation or device validation claimed. | Owner request: check the file and complete missing parts |
 | 2026-11-08 | P00 batch 1 | Implemented ADR 0064/0074 drafts, dependency/license inventory, threat model, frozen SR requirements, Supabase trust-boundary matrix, message-kind matrix, retention containment migration, fail-closed `RunRetentionJobUseCase`, and retention UI/repository wording. | Implementation artifacts created; migration not deployed; owner manual acceptance and decisions remain open. | Owner request: start tasks professionally |
+| 2026-11-08 | P00-009 / P00-010 | Owner rejected libsignal due to legal/distribution risk; ADR 0064 and inventory record NO-GO and alternative shortlist. | Original Option B blocked; OpenMLS 0.9.2 recommended for feasibility, Matrix `matrix-sdk-crypto` secondary; no protocol dependency added; P00-010 remains open. | Conversation 2026-11-08: request for a different alternative |
 
 ## 7. Primary references and verification boundaries
 
@@ -1147,7 +1149,7 @@ These references support design constraints; they are not evidence that MetoChat
 4. Signal SPQR: https://signal.org/blog/spqr/ — sparse post-quantum ratchet direction; not assumed in Option B.
 5. Signal Sesame: https://signal.org/docs/specifications/sesame/ — multi-device session considerations.
 6. Signal private groups: https://signal.org/blog/signal-private-group-system/ — private group metadata design is broader than Sender Keys.
-7. libsignal source/license: https://github.com/signalapp/libsignal — AGPL and external-use/support warning require an explicit decision.
+7. libsignal source/license: https://github.com/signalapp/libsignal — owner NO-GO recorded 2026-11-08; AGPL and external-use/support warning are rejection rationale, not an approved path.
 8. MLS RFC 9420: https://www.rfc-editor.org/rfc/rfc9420.html — protocol mechanics and epoch/key schedule.
 9. MLS RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html — Architecture, Authentication Service, Delivery Service separation.
 10. Supabase RLS: https://supabase.com/docs/guides/database/postgres/row-level-security — authorization, grants, and policy boundaries.
@@ -1161,6 +1163,11 @@ These references support design constraints; they are not evidence that MetoChat
 18. RFC 9106: https://www.rfc-editor.org/rfc/rfc9106.html — Argon2id parameter/security considerations.
 19. Apple Notification Service Extension: https://developer.apple.com/documentation/usernotifications/unnotificationserviceextension — extension execution constraints, not permission to copy ratchet state.
 20. Firebase Cloud Messaging encryption: https://firebase.google.com/docs/cloud-messaging/encryption — provider transport boundaries; not application E2EE.
+21. OpenMLS source/license: https://github.com/openmls/openmls — MIT, RFC 9420 implementation; upstream mobile targets are built but not tested, so mobile acceptance remains owner/manual.
+22. OpenMLS security advisories: https://github.com/openmls/openmls/security/advisories — exact patched-version mapping must be rechecked before dependency approval.
+23. Matrix Rust SDK: https://github.com/matrix-org/matrix-rust-sdk — Apache-2.0; `matrix-sdk-crypto` is a no-network-IO encryption state machine with Matrix-shaped semantics.
+24. vodozemac: https://github.com/matrix-org/vodozemac — Apache-2.0 Olm/Megolm ratchets; Megolm post-compromise limits require explicit application rotation/session policy.
+25. mls-rs: https://github.com/awslabs/mls-rs — Apache-2.0 OR MIT; upstream does not claim a full third-party security audit.
 
 Library maintenance/audit/license facts must be rechecked at the exact selected version before dependency approval. A library audit does not certify MetoChat's integration, backend policies, local storage, or product claims. The owner's manual checks provide declared-scope evidence; they are not a substitute for an independent audit where the owner has required one.
 
