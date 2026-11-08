@@ -73,11 +73,11 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 24 | 67 |
+| P00 | 91 | 25 | 66 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
 | P03 | 87 | 0 | 87 |
-| P04 | 56 | 0 | 56 |
+| P04 | 61 | 0 | 61 |
 | P05 | 49 | 0 | 49 |
 | P06 | 63 | 0 | 63 |
 | P07 | 44 | 0 | 44 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **724** | **24** | **700** |
+| **Total** | **729** | **25** | **704** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -298,7 +298,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 - [x] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
 - [x] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
 - [x] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
-- [ ] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
+- [x] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
 - [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
 - [ ] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
 - [ ] **P00-073 [IMPL]** Realign the roadmap baseline, phase index, ADR table, references, and progress snapshot to MLS. **Acceptance:** navigation and counts match the realigned task list.
@@ -598,83 +598,88 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-084 [OWNER]** Manually deliver a Welcome before its commit is accepted in a controlled environment. **Acceptance:** the client refuses or defers the join rather than creating a divergent group.
 - [ ] **P03-085 [OWNER]** Manually rejoin a conversation through the approved external-commit path after deleting local group state. **Acceptance:** the device rejoins at the correct epoch and past messages remain unavailable unless history was explicitly transferred.
 
-## P04 — Authenticated sender-chain groups and membership changes
+## P04 — MLS group membership, epochs, and fork safety
 
-**Prerequisites:** M03; stable pairwise distribution; group-size decision. **Exit:** M04. A server-generated epoch number alone is not sender authentication or forward secrecy.
+**Prerequisites:** M03; stable MLS conversation adapter; P00-074/P00-077/P00-081 recorded; group ceiling decided. **Exit:** M04. A server-generated epoch number alone is neither sender authentication nor forward secrecy; the MLS commit and the client's credential/membership validation are what authenticate a transition.
 
-### P04-A — Group protocol and authenticated roster
+### P04-A — Group lifecycle and authenticated membership
 
-- [ ] **P04-001 [IMPL]** Draft ADR 0068 for sender chains, distribution messages, epoch semantics, and the boundary between Sender Keys and private-group metadata hiding. **Acceptance:** the ADR does not claim Sender Keys alone implements Signal's private group system or MLS.
-- [ ] **P04-002 [IMPL]** Define the group protocol suite/version separately from legacy static-epoch ciphertext. **Acceptance:** clients cannot confuse the two formats.
-- [ ] **P04-003 [IMPL]** Implement sender-chain initialization through the selected maintained group implementation/approved adapter. **Acceptance:** chain state is protected and advances according to the chosen protocol rather than reusing one static AES key.
-- [ ] **P04-004 [IMPL]** Define a signed membership event containing group ID, epoch, actor device, roster digest, and action. **Acceptance:** authorization is checked against the previous trusted state and server role data.
-- [ ] **P04-005 [IMPL]** Bind each sender distribution to the exact group epoch and recipient-device set. **Acceptance:** a distribution cannot be replayed into a different epoch/group/device context.
-- [ ] **P04-006 [IMPL]** Distribute sender-chain material separately to each eligible recipient device over the P03 pairwise protocol. **Acceptance:** revoked/pending devices receive no new distribution.
-- [ ] **P04-007 [IMPL]** Persist group sender/receiver chain state through the encrypted local protocol store. **Acceptance:** state and consumed distribution markers commit atomically.
-- [ ] **P04-008 [IMPL]** Authenticate group message sender device, epoch, chain position, group, and client ID. **Acceptance:** a valid ciphertext from the wrong sender/context is rejected.
-- [ ] **P04-009 [IMPL]** Deduplicate group distributions and messages before a second chain-state mutation. **Acceptance:** duplicate delivery does not skip or reuse chain positions.
-- [ ] **P04-010 [IMPL]** Define chain rotation on membership removal, device revocation, and suspected compromise. **Acceptance:** future distributions exclude the removed identity and old state is not reused for new messages.
+- [ ] **P04-001 [IMPL]** Draft ADR 0068 for MLS group lifecycle, proposal/commit semantics, epoch management, admin authority, and the boundary between MLS membership authenticity and metadata hiding. **Acceptance:** the ADR does not claim MLS hides membership or timing from the Delivery Service.
+- [ ] **P04-002 [IMPL]** Define the MLS group identity/suite mapping separately from legacy static-epoch ciphertext. **Acceptance:** clients cannot confuse the two formats and a legacy conversation cannot be relabeled as an MLS group.
+- [ ] **P04-003 [IMPL]** Implement group creation through OpenMLS with the approved create config, extensions, and capabilities. **Acceptance:** group state is protected and the creator's leaf/credential matches the registered device identity.
+- [ ] **P04-004 [IMPL]** Define the application-level membership policy carried in group context extensions (conversation ID, admin policy version, roster digest). **Acceptance:** policy data is authenticated by the MLS group state and cannot be rewritten by the server.
+- [ ] **P04-005 [IMPL]** Bind every commit to the exact group ID, prior epoch, and resulting roster. **Acceptance:** a commit cannot be replayed into another group or epoch context.
+- [ ] **P04-006 [IMPL]** Implement Add proposals that consume claimed KeyPackages for the exact eligible device set. **Acceptance:** revoked/pending devices are never added and every added leaf's credential is validated.
+- [ ] **P04-007 [IMPL]** Persist group state, pending proposals, and staged commits through the encrypted MLS storage provider. **Acceptance:** state and consumed-proposal markers commit atomically.
+- [ ] **P04-008 [IMPL]** Authenticate the sender leaf, epoch, group, and client ID of every processed message. **Acceptance:** a valid ciphertext from a non-member leaf or wrong context is rejected.
+- [ ] **P04-009 [IMPL]** Deduplicate commits, proposals, and application messages before a second state mutation. **Acceptance:** duplicate delivery does not double-merge a commit or skip an epoch.
+- [ ] **P04-010 [IMPL]** Define update/commit rotation on membership removal, device revocation, and suspected compromise. **Acceptance:** the removed leaf is excluded from the new epoch's key schedule and old secrets are not reused for new messages.
 
-### P04-B — Membership writes and epoch transitions
+### P04-B — Delivery Service ordering and epoch transitions
 
-- [ ] **P04-011 [IMPL]** Add additive server fields/tables for signed membership events and roster digests. **Acceptance:** legacy membership remains readable during expansion.
-- [ ] **P04-012 [IMPL]** Validate admin authority server-side for membership/role changes. **Acceptance:** RLS/RPC prevents an ordinary member from forging an admin mutation.
-- [ ] **P04-013 [IMPL]** Verify the actor device's membership signature client-side before trusting a roster transition. **Acceptance:** server membership alone cannot silently rewrite the cryptographic roster.
-- [ ] **P04-014 [IMPL]** Make epoch increment and membership-event persistence atomic on the server. **Acceptance:** clients never observe a new epoch without its authoritative membership record.
-- [ ] **P04-015 [IMPL]** Implement member-add transition with pending distribution state. **Acceptance:** new messages wait until the approved recipient set and required distributions are ready.
-- [ ] **P04-016 [IMPL]** Implement member-remove transition with sender rotation. **Acceptance:** the removed account/device is excluded before the next new-epoch message.
-- [ ] **P04-017 [IMPL]** Implement voluntary-leave transition with local sender-state retirement. **Acceptance:** the leaving device cannot publish new messages into the later epoch.
-- [ ] **P04-018 [IMPL]** Implement admin-role changes as signed roster events. **Acceptance:** a stale admin device cannot authorize a later membership change after demotion under the recorded policy.
-- [ ] **P04-019 [IMPL]** Invalidate cached recipient sets on membership/device/key changes. **Acceptance:** subsequent distribution resolves the new epoch rather than reusing a stale snapshot.
-- [ ] **P04-020 [IMPL]** Document Realtime authorization-cache limits during removal. **Acceptance:** access to hints/old ciphertext is distinguished from access to future plaintext keys.
+- [ ] **P04-011 [IMPL]** Add additive server tables for the per-group ordered commit/proposal log and Welcome delivery. **Acceptance:** legacy membership remains readable during expansion.
+- [ ] **P04-012 [IMPL]** Validate admin authority server-side for who may submit commits/proposals on behalf of the conversation. **Acceptance:** RLS/RPC prevents an ordinary member from forging an admin mutation, while clients still verify the MLS-level transition.
+- [ ] **P04-013 [IMPL]** Verify the committer's leaf credential and the resulting member set client-side before merging a staged commit. **Acceptance:** server acceptance alone cannot silently rewrite the cryptographic roster.
+- [ ] **P04-014 [IMPL]** Implement a single authoritative per-group commit sequence with atomic epoch assignment. **Acceptance:** two conflicting commits cannot both be accepted for the same prior epoch, and clients never observe an epoch without its commit.
+- [ ] **P04-015 [IMPL]** Implement member-add transition with Welcome delivery only after commit acceptance. **Acceptance:** the new leaf joins the same epoch the group merged and cannot be left with an invalid group instance.
+- [ ] **P04-016 [IMPL]** Implement member-remove transition with the resulting epoch rotation. **Acceptance:** the removed account/device cannot derive the next epoch's secrets.
+- [ ] **P04-017 [IMPL]** Implement voluntary-leave transition with local state retirement. **Acceptance:** the leaving device cannot publish into later epochs and its local secrets are deleted per policy.
+- [ ] **P04-018 [IMPL]** Implement admin-role changes as authenticated group-context/policy updates. **Acceptance:** a demoted device cannot authorize a later membership change under the recorded policy.
+- [ ] **P04-019 [IMPL]** Invalidate cached leaf sets on membership/credential changes. **Acceptance:** subsequent sends use the newly committed epoch rather than a stale snapshot.
+- [ ] **P04-020 [IMPL]** Document Realtime authorization-cache limits during removal. **Acceptance:** access to hints/old ciphertext is distinguished from access to future epoch secrets.
 
-### P04-C — Typed stale-epoch recovery and durable sends
+### P04-C — Typed refusals, commit races, and durable sends
 
-- [ ] **P04-021 [IMPL]** Preserve StaleEpoch, MemberKeyChanged, NotMember, AlreadyPublished, and permanent-invalid results through `GroupSenderKeyDistributor`. **Acceptance:** no typed refusal is collapsed to null at the cipher-session boundary.
-- [ ] **P04-022 [IMPL]** Map group refusal classes to distinct domain/UI outcomes. **Acceptance:** a temporary epoch race is not shown as an irreversible encryption defect.
-- [ ] **P04-023 [IMPL]** Implement bounded epoch refresh only before a message has been durably serialized. **Acceptance:** refresh has a retry limit and revalidates membership/key pins.
+- [ ] **P04-021 [IMPL]** Preserve WrongEpoch, NotMember, CredentialUntrusted, CommitConflict, ForkSuspected, AlreadyCommitted, and permanent-invalid results through the group adapter. **Acceptance:** no typed refusal is collapsed to null at the message boundary.
+- [ ] **P04-022 [IMPL]** Map refusal classes to distinct domain/UI outcomes. **Acceptance:** a temporary epoch race is not shown as an irreversible encryption defect.
+- [ ] **P04-023 [IMPL]** Implement bounded epoch refresh and commit retry only before a message has been durably serialized. **Acceptance:** refresh has a retry limit and revalidates membership/credentials.
 - [ ] **P04-024 [IMPL]** Prevent re-encryption under a new epoch after the exact ciphertext enters the durable outbox. **Acceptance:** unknown delivery uses confirmation/retry of the same bytes.
-- [ ] **P04-025 [IMPL]** Handle AlreadyPublished as confirmation/reconciliation rather than a new chain distribution. **Acceptance:** duplicate publication does not advance state or create a second key record.
+- [ ] **P04-025 [IMPL]** Handle AlreadyCommitted as confirmation/reconciliation rather than a second commit. **Acceptance:** duplicate publication does not advance the epoch twice or create a second membership record.
 - [ ] **P04-026 [IMPL]** Block sending after NotMember or revoked-device refusal. **Acceptance:** repeated retry cannot bypass membership removal.
-- [ ] **P04-027 [IMPL]** Require key-change review before distributing to a changed member identity. **Acceptance:** the group does not silently trust a replacement key.
-- [ ] **P04-028 [IMPL]** Add per-epoch distribution completion tracking by recipient device. **Acceptance:** partial distribution is visible and can resume without duplicating committed deliveries.
-- [ ] **P04-029 [IMPL]** Add server-side uniqueness for group/epoch/sender/recipient distribution identity. **Acceptance:** conflicting distribution bytes cannot overwrite an existing delivery.
-- [ ] **P04-030 [IMPL]** Add bounded group fan-out/distribution quotas for the approved group ceiling. **Acceptance:** oversized membership or payload cannot cause unbounded work.
+- [ ] **P04-027 [IMPL]** Require credential-change review before committing an Add/Update for a changed member identity. **Acceptance:** the group does not silently trust a replacement credential.
+- [ ] **P04-028 [IMPL]** Track per-epoch Welcome delivery and join completion by leaf. **Acceptance:** a partially joined member set is visible and can resume without duplicating committed Adds.
+- [ ] **P04-029 [IMPL]** Add server-side uniqueness for group/epoch/commit identity. **Acceptance:** conflicting commit bytes cannot overwrite an accepted commit.
+- [ ] **P04-030 [IMPL]** Add bounded commit/proposal size and rate quotas for the approved group ceiling. **Acceptance:** oversized membership churn or payload cannot cause unbounded work.
 
-### P04-D — Offline catch-up, pins, and history
+### P04-D — Offline catch-up, forks, and history
 
-- [ ] **P04-031 [IMPL]** Implement ordered membership-event catch-up from the last trusted epoch. **Acceptance:** gaps produce a blocked state rather than trusting an arbitrary latest roster.
+- [ ] **P04-031 [IMPL]** Implement ordered commit catch-up from the last locally merged epoch. **Acceptance:** gaps produce a blocked state rather than trusting an arbitrary latest roster.
 - [ ] **P04-032 [IMPL]** Define a bounded offline catch-up limit and explicit resync requirement. **Acceptance:** exceeding the limit does not silently discard membership authenticity.
-- [ ] **P04-033 [IMPL]** Fetch eligible historical distributions for periods of continuous membership. **Acceptance:** cache eviction alone does not make authorized history unreadable.
-- [ ] **P04-034 [IMPL]** Persist sender identity pins with the exact group/sender/key generation. **Acceptance:** a pin from another group or replaced device is not accepted.
-- [ ] **P04-035 [IMPL]** Bootstrap required sender pins from authenticated membership/distribution history. **Acceptance:** a current-roster-only shortcut cannot authenticate a departed historical sender.
-- [ ] **P04-036 [IMPL]** Define group-history behavior for a newly linked device. **Acceptance:** the client distinguishes future messages, transferred history, and unavailable old keys.
-- [ ] **P04-037 [IMPL]** Preserve legacy group history read-only through its own decoder/pins. **Acceptance:** new sender-chain state does not rewrite legacy epoch ciphertext.
-- [ ] **P04-038 [IMPL]** Add a clear unavailable-history state for missing authorized keys. **Acceptance:** the UI does not display a fabricated plaintext or silently accept a forwarded unauthenticated key.
-- [ ] **P04-039 [IMPL]** Update group security documentation with FS/PCS limits of the selected sender-chain design. **Acceptance:** past recipient copies and compromised-device limits are explicit.
+- [ ] **P04-033 [IMPL]** Apply the approved past-epoch retention policy to historical message decryption. **Acceptance:** cache/secret eviction alone is not described as permanent history loss when ciphertext and retained secrets still permit decryption.
+- [ ] **P04-034 [IMPL]** Persist leaf credential pins with the exact group/leaf/credential fingerprint. **Acceptance:** a pin from another group or a replaced device is not accepted.
+- [ ] **P04-035 [IMPL]** Bootstrap historical sender authenticity from the authenticated commit history. **Acceptance:** a current-roster-only shortcut cannot authenticate a departed historical sender.
+- [ ] **P04-036 [IMPL]** Define group-history behavior for a newly linked device. **Acceptance:** the client distinguishes future epochs, explicitly transferred history, and unavailable old epochs.
+- [ ] **P04-037 [IMPL]** Preserve legacy group history read-only through its own decoder/pins. **Acceptance:** new MLS state does not rewrite legacy epoch ciphertext.
+- [ ] **P04-038 [IMPL]** Add a clear unavailable-history state for deleted past-epoch secrets. **Acceptance:** the UI does not fabricate plaintext or accept an unauthenticated forwarded key.
+- [ ] **P04-039 [IMPL]** Update group security documentation with the FS/PCS limits of the MLS epoch design. **Acceptance:** past recipient copies, compromised-leaf windows, and update-round-trip requirements are explicit.
 
 ### P04-M — Owner-only manual acceptance
 
-- [ ] **P04-040 [OWNER]** Manually create a new-suite synthetic group with at least two accounts and multiple devices. **Acceptance:** every eligible device receives the expected distribution.
-- [ ] **P04-041 [OWNER]** Manually send a sequence of group messages from one device. **Acceptance:** recipients open the sequence and server ciphertext does not reuse a static epoch payload key pattern defined as forbidden by ADR 0068.
-- [ ] **P04-042 [OWNER]** Manually deliver supported out-of-order group messages and duplicate distributions. **Acceptance:** each message/key effect commits once.
-- [ ] **P04-043 [OWNER]** Manually add a member while another device prepares a message. **Acceptance:** stale-epoch handling refreshes safely before serialization or preserves already serialized bytes.
-- [ ] **P04-044 [OWNER]** Manually remove a member/device and send a later group message. **Acceptance:** the removed identity cannot open the new message.
-- [ ] **P04-045 [OWNER]** Manually revoke a member's device while its other device remains in the group. **Acceptance:** only the revoked device loses future distribution.
-- [ ] **P04-046 [OWNER]** Manually forge a membership event or roster digest from a non-admin device in a controlled environment. **Acceptance:** server authorization and client authenticity checks reject the transition.
-- [ ] **P04-047 [OWNER]** Manually replay a distribution into another group/epoch/recipient context. **Acceptance:** authenticated context validation rejects it.
-- [ ] **P04-048 [OWNER]** Manually take a receiving device offline across several epochs and reconnect within the supported catch-up window. **Acceptance:** authorized messages become readable without trusting a roster gap.
-- [ ] **P04-049 [OWNER]** Manually exceed the local epoch-cache limit while historical deliveries remain available. **Acceptance:** eligible keys can be fetched again without claiming the cache limit itself destroyed history.
+- [ ] **P04-040 [OWNER]** Manually create a synthetic MLS group with at least two accounts and multiple devices. **Acceptance:** every eligible leaf joins the same epoch and the member set matches the intended device list.
+- [ ] **P04-041 [OWNER]** Manually send a sequence of group messages from one device. **Acceptance:** recipients open the sequence and server ciphertext does not reuse a static epoch-wide content key.
+- [ ] **P04-042 [OWNER]** Manually deliver supported out-of-order messages and duplicate commits/proposals. **Acceptance:** each message/epoch effect commits once.
+- [ ] **P04-043 [OWNER]** Manually add a member while another device prepares a message. **Acceptance:** the racing device refreshes safely before serialization or preserves already serialized bytes.
+- [ ] **P04-044 [OWNER]** Manually remove a member/device and send a later group message. **Acceptance:** the removed leaf cannot open the new message.
+- [ ] **P04-045 [OWNER]** Manually revoke a member's device while its other device remains in the group. **Acceptance:** only the revoked leaf loses future epochs.
+- [ ] **P04-046 [OWNER]** Manually submit a commit from a non-admin or non-member device in a controlled environment. **Acceptance:** server authorization and client credential/membership validation reject the transition.
+- [ ] **P04-047 [OWNER]** Manually replay a commit or Welcome into another group/epoch context. **Acceptance:** authenticated context validation rejects it.
+- [ ] **P04-048 [OWNER]** Manually take a receiving device offline across several epochs and reconnect within the supported catch-up window. **Acceptance:** authorized messages become readable without trusting a commit gap.
+- [ ] **P04-049 [OWNER]** Manually exceed the past-epoch retention limit while historical ciphertext remains available. **Acceptance:** the result matches the documented FS/history trade-off rather than an unexplained failure.
 - [ ] **P04-050 [OWNER]** Manually open historical messages from a sender who later left. **Acceptance:** the result matches the documented pin/membership-history policy.
-- [ ] **P04-051 [OWNER]** Manually link a new device and inspect old/new group history. **Acceptance:** unavailable old keys are labeled accurately and future messages work.
-- [ ] **P04-052 [OWNER]** Manually exercise the approved maximum group size on available devices/accounts, recording any simulation limits. **Acceptance:** distribution/message latency and partial failures are observed without claiming untested devices passed.
-### P04-N — Group completeness checks
+- [ ] **P04-051 [OWNER]** Manually link a new device and inspect old/new group history. **Acceptance:** unavailable old epochs are labeled accurately and future epochs work.
+- [ ] **P04-052 [OWNER]** Manually exercise the approved maximum member-device count on available devices/accounts, recording any simulation limits. **Acceptance:** commit size/latency and partial failures are observed without claiming untested devices passed.
 
-- [ ] **P04-054 [OWNER]** Manually verify removed-member Realtime hint/cache behavior after the documented token/policy lifetime. **Acceptance:** future plaintext keys are unavailable and any residual metadata/hint exposure is recorded as a limit.
-- [ ] **P04-055 [IMPL]** Document the exact group sender-chain implementation version, license, maintenance, and audit status. **Acceptance:** the selected group protocol is traceable to a reviewed artifact rather than an unnamed adapter.
-- [ ] **P04-056 [OWNER]** Manually verify that missing group distribution cannot fall back to legacy static-epoch ciphertext. **Acceptance:** the message remains blocked/pending with a typed reason.
+### P04-N — Fork detection and recovery
 
+- [ ] **P04-054 [OWNER]** Manually verify removed-member Realtime hint/cache behavior after the documented token/policy lifetime. **Acceptance:** future epoch secrets are unavailable and residual metadata/hint exposure is recorded as a limit.
+- [ ] **P04-055 [IMPL]** Document the exact OpenMLS version, license, maintenance, advisory, and audit status used for groups. **Acceptance:** the group protocol is traceable to a reviewed artifact rather than an unnamed adapter.
+- [ ] **P04-056 [OWNER]** Manually verify that a failed commit or missing Welcome cannot fall back to legacy static-epoch ciphertext. **Acceptance:** the message remains blocked/pending with a typed reason.
 - [ ] **P04-057 [OWNER]** Manually review M04 for MC-003, MC-007, MC-018, and MC-024. **Acceptance:** the owner records the exact protocol properties and remaining group-history limits.
+- [ ] **P04-058 [IMPL]** Implement fork detection by comparing local epoch/confirmation state with the DS commit log. **Acceptance:** divergence is detected and surfaced rather than producing silent undecryptable messages.
+- [ ] **P04-059 [IMPL]** Implement the approved bounded fork-recovery procedure (re-add affected leaves or group reboot). **Acceptance:** recovery preserves history read-only, requires authorized action, and cannot loop indefinitely.
+- [ ] **P04-060 [IMPL]** Define behavior for messages received while a fork is unresolved. **Acceptance:** the client blocks or labels them explicitly instead of dropping them silently.
+- [ ] **P04-061 [OWNER]** Manually force two devices to merge conflicting commits in a controlled environment. **Acceptance:** the fork is detected, reported, and recovered through the documented procedure with recorded evidence.
+- [ ] **P04-062 [OWNER]** Manually verify that a DS attempting to show different commit histories to different leaves is detected. **Acceptance:** the split view is surfaced as a security event rather than accepted as normal operation.
 
 ## P05 — Encrypted actions, search, typing, and auxiliary privacy
 
