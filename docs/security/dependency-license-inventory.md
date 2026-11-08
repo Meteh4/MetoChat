@@ -2,8 +2,8 @@
 
 - **Roadmap task:** P00-019
 - **Date:** 2026-11-08
-- **Status:** Candidate inventory for owner decision; libsignal path recorded as owner NO-GO on 2026-11-08; no dependency has been added or upgraded by this document.
-- **Decision gates:** P00-009 (NO-GO recorded), P00-010, P00-011, P00-051, P00-053
+- **Status:** Selection recorded — the owner selected MLS via **OpenMLS 0.9.2** on 2026-11-08 (P00-010). libsignal remains owner NO-GO. No dependency has been added or upgraded by this document.
+- **Decision gates:** P00-009 (NO-GO recorded), P00-010 (decided), P00-011/P00-012 (project license, open), P00-051 (PQ posture, open), P00-053 (decided), P00-075/P00-078/P00-079 (parameters, storage, FFI, open)
 
 This inventory records exact candidate versions observed from upstream GitHub metadata on 2026-11-08. It is not a legal opinion, not a build result, and not evidence that a candidate works on MetoChat's Android/iOS targets. The owner must approve license/distribution posture before any protocol dependency is integrated.
 
@@ -18,18 +18,42 @@ This inventory records exact candidate versions observed from upstream GitHub me
 | AndroidX SQLite bundled driver | `2.7.1` | `gradle/libs.versions.toml` | Apache-2.0 (AndroidX); SQLite itself public domain | Version catalog current entry | KMP bundled SQLite | Local database encryption requires a separate explicit design. |
 | supabase-kt | `3.8.0` | `gradle/libs.versions.toml`; https://github.com/supabase-community/supabase-kt | Apache-2.0 (verify at exact release before distribution) | Version catalog current entry | Android/iOS/JVM clients | Backend client only; does not provide E2EE protocol security. |
 
-## 2. Direct-message / group protocol candidates
+## 2. Selected protocol stack and rejected alternatives
 
 | Candidate | Exact version observed | Source | License | Maintenance observation | Supported targets claimed by upstream | Unresolved restrictions / decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | `signalapp/libsignal` | `v0.106.2` | https://github.com/signalapp/libsignal/releases/tag/v0.106.2 | AGPL-3.0 | Release 2026-11-05; repository pushed 2026-11-05 | Rust core with Java, Swift, TypeScript bindings; Android/iOS used by Signal clients | **OWNER NO-GO 2026-11-08.** Do not add. AGPL/distribution obligations and upstream unsupported-external-use posture were rejected as project risk. This is not a legal opinion. |
-| `openmls/openmls` | crate/tag `0.9.2` (`v0.9.2`; GitHub latest-release object still showed `openmls-v0.9.0`) | https://github.com/openmls/openmls/tree/v0.9.2 | MIT | Repository pushed 2026-11-05; tag `v0.9.2` observed; recent advisories patched by 0.9.2 | Rust MLS implementation; upstream README says Android/iOS targets are built on CI but not tested; project-owned FFI/binding validation required | **Primary recommended feasibility candidate for P00-010.** RFC 9420; independent SRLabs audit; AS/DS split, mobile binding, storage, and protocol pivot need owner approval. |
+| `openmls/openmls` | crate/tag `0.9.2` (`v0.9.2`; GitHub latest-release object still showed `openmls-v0.9.0`) | https://github.com/openmls/openmls/tree/v0.9.2 | MIT | Repository pushed 2026-11-05; tag `v0.9.2` observed; known advisories patched by 0.9.2 | Rust MLS implementation; upstream README says Android/iOS targets are built on CI but not tested; project-owned FFI/binding validation required | **SELECTED by the owner on 2026-11-08 (P00-010).** RFC 9420; independent SRLabs audit of the library only. Still open: ciphersuite/credential (P00-075), storage provider (P00-078), FFI toolchain (P00-079), owner mobile feasibility (P00-040/P00-041/P00-083). Not integrated. |
 | `awslabs/mls-rs` | tag `0.57.0` (no GitHub latest-release object returned) | https://github.com/awslabs/mls-rs/tags | Apache-2.0 OR MIT | Repository pushed 2026-11-08 | Rust MLS implementation; mobile FFI/binding path requires validation | Alternative MLS candidate. Upstream does not claim a full third-party security audit; assurance is lower unless separately reviewed. Do not treat absence of a latest-release object as absence of tags. |
 | `wireapp/core-crypto` | `v11.0.0` | https://github.com/wireapp/core-crypto/releases/tag/v11.0.0 | GPL-3.0 | Release 2026-10-30; repository pushed 2026-11-06 | Rust core with mobile-oriented bindings used by Wire | Not recommended under the owner's current copyleft-avoidance direction. GPL/distribution decision would be required; not a drop-in Signal DM replacement. |
 | `matrix-org/matrix-rust-sdk` / `matrix-sdk-crypto` | `matrix-sdk-0.19.1`; `matrix-sdk-crypto` crate version `0.19.1` observed | https://github.com/matrix-org/matrix-rust-sdk/releases/tag/matrix-sdk-0.19.1 | Apache-2.0 | Release 2026-09-18; repository pushed 2026-11-06 | Rust SDK with Kotlin/Swift binding paths; upstream says production-ready and used by Element X iOS/Android | **Secondary candidate.** `matrix-sdk-crypto` is a no-network-IO encryption state machine, but Matrix-shaped event/device semantics, Olm/Megolm limits, and recent advisories require explicit review. |
 | `matrix-org/vodozemac` | `0.11.2` | https://github.com/matrix-org/vodozemac/releases/tag/0.11.2 | Apache-2.0 | Release 2026-11-05; repository pushed 2026-11-05 | Rust Olm/Megolm ratchets used by Matrix; old official `vodozemac-bindings` repository is marked unmaintained | Lower-level candidate, not a complete messaging product. Least Authority audit exists, but Megolm by itself lacks post-compromise security and requires application-level rotation/session limits. |
 
-### Assurance and mobile-binding notes for the alternative shortlist
+### 2.1. Exact OpenMLS crate set observed at tag `v0.9.2`
+
+Versions below were read from the crate manifests in the `v0.9.2` tag on 2026-11-08. They are the intended pin set, not a resolved lockfile; the owner must record the actual resolved graph after P00-083.
+
+| Crate | Version | License | Role in MetoChat | Status |
+| --- | --- | --- | --- | --- |
+| `openmls` | `0.9.2` | MIT | MLS protocol core | Selected; pin exactly (`=0.9.2`) |
+| `openmls_traits` | `0.6.0` | MIT | Crypto/storage provider traits | Required |
+| `openmls_rust_crypto` | `0.6.0` | MIT | Default RustCrypto provider | Candidate provider; P00-075 |
+| `openmls_basic_credential` | `0.6.0` | MIT | Basic credential type | Candidate credential; P00-075 |
+| `openmls_memory_storage` | `0.6.0` | MIT | Reference storage | **Not** production persistence; volatile |
+| `openmls_sqlite_storage` | `0.3.0` | MIT | SQLite storage provider | Candidate only; plaintext-at-rest and bundled SQLite conflict with the vault decision unless wrapped (P00-078) |
+| `openmls_libcrux_crypto` | `0.4.0` | MIT (verify at pin) | Alternative provider | Not selected by default |
+
+Workspace metadata at that tag declares `rust-version = "1.91.0"`. Notable transitive dependencies of the RustCrypto provider include `hpke-rs`, `sha2`, `aes-gcm`, `chacha20poly1305`, `hmac`, `hkdf`, `ed25519-dalek`, `p256`/`p384`, `rand_core`/`rand_chacha`, and `ml-dsa`; `openmls_sqlite_storage` adds `rusqlite` (bundled SQLite) and `refinery`. Each transitive license must be verified at the pinned lockfile, not assumed from this list.
+
+### 2.2. Binding and build tooling (not yet added)
+
+| Tool | License observed | Source | Notes |
+| --- | --- | --- | --- |
+| `mozilla/uniffi-rs` | MPL-2.0 | https://github.com/mozilla/uniffi-rs | File-level copyleft; notice obligations must be reviewed with the project license decision (P00-011/P00-012/P00-079). |
+| `java-native-access/jna` | `Apache-2.0 OR LGPL-2.1-or-later` (LICENSE header; GitHub license API reports NOASSERTION for the dual license) | https://github.com/java-native-access/jna/blob/master/LICENSE | UniFFI's Kotlin path uses JNA. The owner may choose Apache-2.0; record the choice at the pinned version. |
+| Rust toolchain / `cargo-ndk` / Apple targets | Per-component; verify at pin | Upstream project pages | Owner-run cross-compilation only; no CI is introduced (P00-056/P00-057/P00-079). |
+
+### Assurance and mobile-binding notes
 
 - **OpenMLS 0.9.2:** upstream crate metadata declares MIT. GitHub security advisories observed on 2026-11-08 include GHSA-gc79-23g3-8g52 (patched 0.9.1 for the 0.9 line), GHSA-94v4-rg25-x625 and GHSA-p276-g3f3-wwgh (patched 0.9.2 for the 0.9 line), plus earlier 0.9.0 fixes. Upstream README lists Android/iOS targets as built on CI but not tested; this is not mobile acceptance. A project-owned UniFFI/FFI layer, panic policy, zeroization review, and storage provider choice are required. Sources: https://github.com/openmls/openmls, https://github.com/openmls/openmls/security/advisories, https://github.com/openmls/openmls/blob/v0.9.2/openmls/Cargo.toml.
 - **Matrix `matrix-sdk-crypto` 0.19.1:** Apache-2.0; upstream describes it as a standalone no-network-IO encryption state machine and the SDK as production-ready/used by Element X mobile. It still expects Matrix-shaped sync/to-device/key-request semantics. Recent upstream advisories include sender-binding and custom to-device issues; exact patched-version mapping must be rechecked before selection. Sources: https://github.com/matrix-org/matrix-rust-sdk, https://github.com/matrix-org/matrix-rust-sdk/security/advisories.
@@ -39,23 +63,27 @@ This inventory records exact candidate versions observed from upstream GitHub me
 
 ## 3. Vault / local-protection candidate boundaries
 
-The recommended Option B vault direction is platform-protected wrapping keys plus encrypted local records, not a new third-party database dependency by default.
+The owner selected platform-vault protection: platform-protected wrapping keys plus encrypted local records. This now also constrains the MLS storage provider, because OpenMLS treats its `StorageProvider` as trusted and does not re-authenticate loaded state (P00-078, SR-38).
 
 | Candidate | Exact version | Source | License | Maintenance | Targets | Restrictions |
 | --- | --- | --- | --- | --- | --- | --- |
 | Android Keystore wrapping key | Platform API, minSdk 24 | Android platform | Platform SDK terms | Platform-maintained | Android | Must fail closed when unavailable; no plaintext fallback. Device-specific hardware behavior is a manual gate. |
-| iOS Keychain protected secret | Platform API, iOS 18.2 target | Apple Security framework | Apple SDK terms | Platform-maintained | iOS app; extension access only if explicitly designed | `ThisDeviceOnly` and accessibility must match background/first-unlock requirements. NSE must not receive copied ratchet state. |
+| iOS Keychain protected secret | Platform API, iOS 18.2 target | Apple Security framework | Apple SDK terms | Platform-maintained | iOS app; extension access only if explicitly designed | `ThisDeviceOnly` and accessibility must match background/first-unlock requirements. NSE must not receive copied MLS group state or leaf/KeyPackage private keys. |
 | Encrypted record envelope using existing cryptography provider | `cryptography-kotlin 0.6.0` | Current version catalog | Apache-2.0 | See above | KMP | AEAD context binding and nonce management must be designed; primitive availability is not protocol security. |
 | SQLCipher or other encrypted SQLite engine | Not selected | Not selected | Not selected | Not selected | Not selected | Do not add silently. If proposed later, create a new owner decision and inventory entry. |
 
 ## 4. Owner decisions still required
 
 - P00-009: **NO-GO recorded** for libsignal on 2026-11-08; do not integrate it or archived Signal protocol libraries.
-- P00-010: exact alternative protocol library/version. Recommended primary feasibility candidate: OpenMLS 0.9.2; secondary: Matrix `matrix-sdk-crypto` 0.19.1. No candidate is approved by this inventory.
+- P00-010: **decided 2026-11-08** — MLS (RFC 9420) via OpenMLS 0.9.2. Recorded in ADR 0064. Fallback if mobile feasibility fails: `mls-rs` 0.57.0, then Matrix `matrix-sdk-crypto` 0.19.1; either would require a new recorded decision.
 - P00-011/P00-012: project license and root `LICENSE`. The owner previously selected AGPL-3.0 as project direction, but the copyright holder is still unnamed, so no `LICENSE` file has been invented.
-- P00-051/P00-052: post-quantum posture must follow the selected protocol. Signal-family X3DH/PQXDH/SPQR assumptions do not automatically transfer to MLS; MLS PQ ciphersuites remain draft/experimental unless explicitly verified.
-- P00-053: exact group protocol implementation/library and license. If MLS is selected, sender-chain Option B scope must be explicitly revised rather than silently retained.
-- P00-040…P00-047: owner manual mobile/vault feasibility before large-scale integration; candidate builds are blocked until P00-010 selects the alternative.
+- P00-051/P00-052: post-quantum posture. OpenMLS exposes PQ ciphersuites only behind `draft-ietf-mls-pq-ciphersuites`; draft support is not a PQ guarantee. No PQ claim until decided and validated.
+- P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
+- P00-075: ciphersuite, credential type, wire-format policy, and feature-flag allowlist. Debug features (`crypto-debug`, `content-debug`) log key material/plaintext and must stay off.
+- P00-078: MLS storage provider. `openmls_sqlite_storage` 0.3.0 pulls `rusqlite` with the `bundled` feature and writes a separate SQLite file, which does not inherit the Room/vault protection by default.
+- P00-079: Rust/FFI toolchain and its licenses (`uniffi` MPL-2.0; JNA `Apache-2.0 OR LGPL-2.1-or-later`).
+- P00-011/P00-012 remain open, so distribution/notice obligations for the whole stack are not yet finalized.
+- P00-040…P00-047 and P00-083/P00-084: owner manual mobile/vault/FFI feasibility before integration. The candidate is now known (OpenMLS 0.9.2), but no build has been performed by the agent.
 
 ## 5. Rules for future dependency changes
 

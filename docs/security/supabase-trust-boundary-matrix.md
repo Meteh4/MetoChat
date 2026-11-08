@@ -4,6 +4,7 @@
 - **Date:** 2026-11-08
 - **Status:** Repository-defined baseline. Live deployed drift, grants, cron state, and function versions require owner manual evidence under P00-B; this document does not check those owner tasks.
 - **Backend decision:** Supabase remains the backend. The target is zero-knowledge content/private-key storage where feasible, with explicit residual metadata leakage.
+- **Protocol role (2026-11-08):** with MLS selected (OpenMLS 0.9.2, P00-010), Supabase is the **Delivery Service**: KeyPackage directory, ordered commit/proposal log, Welcome delivery, and message relay. It is **not** the Authentication Service; clients validate leaf credentials themselves.
 
 ## 1. Roles
 
@@ -14,7 +15,7 @@
 | `service_role` / backend admin | Operator-only | Backend secrets, provider credentials, Vault secrets | Never embedded in client source/build config. Bypasses RLS; all use must be server-side and audited. |
 | Edge Function runtime | Server-side | Function secrets and provider credentials | Must validate caller/shared secret where applicable and avoid logging content/keys/tokens. |
 | pg_cron / database owner | Operator-only | Owner privileges | Maintenance jobs must be fail-closed and must not use direct SQL Storage deletion. |
-| APNs/FCM provider | External processor | Push token and payload metadata | New-suite payload must be generic; provider acceptance is not message delivery/read proof. |
+| APNs/FCM provider | External processor | Push token and payload metadata | MLS payload must be generic; provider acceptance is not message delivery/read proof and cannot advance group state. |
 
 ## 2. Table and RPC surfaces
 
@@ -22,11 +23,15 @@
 | --- | --- | --- | --- | --- | --- |
 | Auth sessions | `authenticated`, Supabase Auth | GoTrue session lifecycle; local scope revokes current session | Refresh/access tokens on client; no private E2EE keys | Account ID, session/device timing, IP/provider metadata | P02-029…P02-035 cleanup assurance; Auth logout is not crypto-device revocation. |
 | `profiles`, friendships, blocks, reports | `authenticated` | Own-profile/social-graph policies; blocked relationship refusal must not leak private reason | No message keys | Display name, username, avatar path, social graph, block/report existence | P09 metadata inventory; keep generic refusal copy. |
-| `conversations`, `conversation_participants` | `authenticated` | Participant-scoped reads; group admin RPCs for membership/role changes | No group plaintext keys | Conversation ID, kind, title, membership, role, group photo path | P04 signed membership/epoch; server roster alone is not cryptographic authenticity. |
+| `conversations`, `conversation_participants` | `authenticated` | Participant-scoped reads; group admin RPCs for membership/role changes | No group plaintext keys | Conversation ID, kind, title, membership, role, group photo path | P04 authenticated commits plus client credential validation; the server roster alone is not the cryptographic member set. |
 | `messages`, tombstones, hidden markers, reactions, stars, mentions | `authenticated` | Participant-scoped RPC reads/writes; message security write guard | Ciphertext only for sealed rows; no plaintext body for protected writes | Sender, conversation, client ID, kind, timestamps, size, tombstone/reaction metadata | P03/P05 encrypted envelopes/events; P09-064 write-guard regression. |
 | `message_attachments`, `sticker_packs`, `sticker_pack_items` | `authenticated` | Owner/participant Storage-path verification and table policies | File keys must travel inside sealed message content, not Storage metadata | Object path, size, MIME, reference existence | P06 registry must cover sealed media, group photos, sticker backups, and exports. |
-| `device_keys`, `key_backups`, `device_link_requests` | `authenticated` | Owner-scoped E2EE RPCs; public directory material only | Private keys never server-side; backup ciphertext opaque | Account/device ID, public key, fingerprint, backup generation, linking request timing | P02 per-device directory/PoP; P08 backup/linking validation. |
-| `group_sender_keys`, `group_key_deliveries` | `authenticated` | Member/epoch-scoped distribution RPCs | Epoch/sender key material encrypted to recipients; server should not learn plaintext group content | Group ID, epoch, sender, recipient device, delivery timing | P04 sender chains, typed stale epoch, per-device distribution. |
+| `device_keys`, `key_backups`, `device_link_requests` | `authenticated` | Owner-scoped E2EE RPCs; public directory material only | Private keys never server-side; backup ciphertext opaque | Account/device ID, credential/public key, fingerprint, backup generation, linking request timing | P02 per-device leaf credential directory/PoP; P08 backup/linking validation without group-state cloning. |
+| `group_sender_keys`, `group_key_deliveries` (legacy) | `authenticated` | Member/epoch-scoped distribution RPCs | Legacy epoch/sender key material encrypted to recipients | Group ID, epoch, sender, recipient device, delivery timing | Legacy read-only path; replaced for new writes by the MLS commit/Welcome surfaces below. |
+| MLS KeyPackage directory (new) | `authenticated` | Owner-scoped publish; atomic single-use claim RPC with quota | Public KeyPackage only; private init keys stay on device | Account/device, ciphersuite, lifetime, stock level, claim timing | P03-012a…P03-023; single-use claim and last-resort policy are not RLS properties. |
+| MLS commit/proposal log (new) | `authenticated` members | Per-group ordered append with unique group/epoch constraint; admin policy check | Commit/proposal bytes; no plaintext content | Group ID, epoch, committer leaf, roster delta, timing | P04-011…P04-014, P04-029, P04-058…P04-062; ordering does not authenticate identity. |
+| MLS Welcome delivery (new) | `authenticated` target leaf | Target-leaf-scoped read; released only after commit acceptance | Welcome ciphertext decryptable only by the joining leaf | Group ID, target leaf, epoch, delivery timing | P03-078…P03-080, P04-015, P04-028. |
+| MLS GroupInfo / ratchet-tree fetch (new) | `authenticated` members or authorized joiner | Group-scoped read for external commit/join | Public tree/GroupInfo only | Group ID, epoch, tree size, fetch timing | P03-080…P03-081; must match the accepted commit epoch. |
 | `encrypted_poll_ballots`, poll tables | `authenticated` | Poll participant/author rules; encrypted ballot payload | Ballot content inside encrypted payload | Poll ID, voter, option IDs/timestamps depending current schema | P05 authenticated event contract and metadata minimization. |
 | `device_tokens`, `notification_preferences`, conversation mutes | `authenticated` | Own-device registration/preferences | Push token is sensitive routing metadata; no message content in new-suite payload | Token, platform, user ID, preference/mute state | P07 device-bound registration and generic push. |
 | `device_sessions`, `user_presence`, presence leases | `authenticated` | Own session management; privacy-scoped presence | Session tokens handled by Auth; no E2EE private keys | Device/session ID, last seen, presence visibility, lease timing | P02 distinguish Auth session vs crypto device; P09 metadata disclosure. |
@@ -43,7 +48,7 @@
 | `sticker-library` | `authenticated` owner | Owner backup/read policies | Sticker art may be user content; backup reference required | Pack/item path, size, account association | P06-060 sticker lifecycle. |
 | `link-previews` | Backend/Edge; limited client read if designed | Service-side fetch/cache; rate limit | Fetched remote content; no message key | URL/cache path, fetch time | P05 link policy; P06-061 cleanup. |
 | `dsar-exports` | Backend writes; owner download | Own job + expiry/signed access | Export plaintext/ciphertext depending export design | Job ID, object path, expiry | P06-038/P06-054 safe cleanup and manual evidence. |
-| Legacy `mls-media` | Migration cleanup only | Guarded migration checks existence before removal | Legacy ciphertext if present | Bucket/object existence | Do not infer live state; owner migration evidence required. |
+| Legacy `mls-media` | Migration cleanup only | Guarded migration checks existence before removal | Legacy ciphertext if present | Bucket/object existence | Pre-existing bucket name; unrelated to the MLS protocol despite the name. Do not infer live state; owner migration evidence required. |
 
 ## 4. Realtime surfaces
 
@@ -64,16 +69,19 @@
 
 ## 6. Invariants that RLS alone does not provide
 
-1. Public key belongs to the approved device/account.
-2. One-time prekey is claimed once.
-3. Ciphertext is bound to the correct conversation/message/recipient/epoch.
-4. Protocol state and local message commit atomically.
-5. Group membership transition is cryptographically authenticated.
-6. Backup generation is not silently rolled back.
-7. Storage physical deletion actually succeeded.
-8. Push token moves only with proper device/session authority.
-9. Operator-controlled key history is independently transparent (Option B does not claim this).
-10. Recipient plaintext copies are erased (never claimed).
+1. A leaf credential/public key belongs to the approved device/account.
+2. A non-last-resort KeyPackage is claimed once.
+3. Ciphertext is bound to the correct group/message/sender leaf/epoch and application context.
+4. MLS group state and the local message commit atomically across two stores.
+5. Group membership transition is cryptographically authenticated and credential-validated by the client.
+6. Commits for one group are totally ordered, and a Welcome is delivered only after its commit is accepted.
+7. Divergent commit histories (forks/split views) are detected by clients rather than silently accepted.
+8. Backup generation is not silently rolled back.
+9. Storage physical deletion actually succeeded.
+10. Push token moves only with proper device/session authority.
+11. Operator-controlled key history is independently transparent (MLS does not provide this by itself; not claimed).
+12. Recipient plaintext copies are erased (never claimed).
+13. Group membership, leaf identity, and message timing are hidden from the Delivery Service (never claimed).
 
 ## 7. Owner verification boundary
 
