@@ -140,6 +140,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import com.metoly.metochat.feature.chat.impl.ui.model.sameChatItemIndexFacts
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
@@ -280,28 +281,47 @@ internal class ChatItemIndex(private val items: List<ChatItemUi>) {
  * jump, a selection or the seen-by sheet. The next lookup then walked the whole loaded history again.
  *
  * Only three facts can change those maps: each row's key, whether it is a [MessageItemUi], and its
- * server `messageId`. The last one is why `messageId` is compared explicitly — an optimistic outbox
- * row gaining its server id must invalidate the index or quote jumps would still point at `-1`.
- * Comparing them costs N cheap reads, allocates nothing, and lets every unrelated frame keep both
- * maps and skip the deep equality entirely.
+ * server `messageId`. Production state carries an owner and revision from `ChatItemIdentityCache`,
+ * so content-only rebuilt timelines reuse the maps in O(1). The structural comparison remains a
+ * fallback for unversioned callers and tests; `messageId` is included because an optimistic outbox
+ * row gaining its server id must invalidate quote-jump lookup.
  */
 internal class ChatItemIndexCache {
     private var items: List<ChatItemUi>? = null
     private var index: ChatItemIndex? = null
+    private var owner: String? = null
+    private var itemIndexRevision: Long? = null
 
-    /** The same index instance while its key and server-id maps would still be identical. */
-    fun of(items: List<ChatItemUi>): ChatItemIndex {
+    /** Reuses maps in O(1) when a content-only frame carries the same index revision. */
+    fun of(
+        items: List<ChatItemUi>,
+        owner: String = "",
+        itemIndexRevision: Long? = null,
+    ): ChatItemIndex {
         val previous = this.items
         val cached = index
         if (cached != null) {
-            if (items === previous) return cached
-            if (previous != null && itemsHaveSameIndexFacts(items, previous)) {
+            if (items === previous ||
+                (itemIndexRevision != null && owner == this.owner && itemIndexRevision == this.itemIndexRevision)
+            ) {
                 this.items = items
+                this.owner = owner
+                this.itemIndexRevision = itemIndexRevision
+                return cached
+            }
+            // Keep the structural fallback for callers without a revision token (notably tools/tests).
+            if (itemIndexRevision == null && this.itemIndexRevision == null &&
+                previous != null && itemsHaveSameIndexFacts(items, previous)
+            ) {
+                this.items = items
+                this.owner = owner
                 return cached
             }
         }
         val next = ChatItemIndex(items)
         this.items = items
+        this.owner = owner
+        this.itemIndexRevision = itemIndexRevision
         index = next
         return next
     }
@@ -316,10 +336,7 @@ internal fun itemsHaveSameIndexFacts(
     for (index in items.indices) {
         val item = items[index]
         val old = previous[index]
-        if (item.key != old.key) return false
-        if ((item is MessageItemUi) != (old is MessageItemUi)) return false
-        val messageId = (item as? MessageItemUi)?.messageId
-        if (messageId != (old as? MessageItemUi)?.messageId) return false
+        if (!sameChatItemIndexFacts(item, old)) return false
     }
     return true
 }
@@ -953,7 +970,11 @@ internal fun ChatScreen(
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
     val itemIndexCache = remember { ChatItemIndexCache() }
-    val itemIndex = itemIndexCache.of(state.items)
+    val itemIndex = itemIndexCache.of(
+        items = state.items,
+        owner = state.itemIndexOwner,
+        itemIndexRevision = state.itemIndexRevision,
+    )
     val currentItemIndex by rememberUpdatedState(itemIndex)
     val peerName = state.peer?.title.orEmpty()
     val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }

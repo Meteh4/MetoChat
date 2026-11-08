@@ -75,6 +75,47 @@ class ChatItemIndexCacheTest {
     }
 
     @Test
+    fun anUnchangedRevisionReusesIndexesWithoutReadingARebuiltTimeline() {
+        val cache = ChatItemIndexCache()
+        val original: List<ChatItemUi> = listOf(separator("day"), message("a", "id-a"))
+        val first = cache.of(original, owner = "conversation-a", itemIndexRevision = 4L)
+        assertEquals(1, first.indexOfKey("a"))
+        assertEquals(1, first.indexOfMessageId("id-a"))
+
+        val rebuilt = CountingItems(original.map { item ->
+            (item as? MessageItemUi)?.copy(time = "12:59") ?: item
+        })
+        assertSame(first, cache.of(rebuilt, owner = "conversation-a", itemIndexRevision = 4L))
+        assertEquals(0, rebuilt.reads)
+    }
+
+    @Test
+    fun anOwnerOrRevisionChangeBuildsFreshIndexes() {
+        val cache = ChatItemIndexCache()
+        val first = cache.of(
+            listOf<ChatItemUi>(message("a", "id-a")),
+            owner = "conversation-a",
+            itemIndexRevision = 1L,
+        )
+        val changedRevision = cache.of(
+            listOf<ChatItemUi>(message("a", "id-b")),
+            owner = "conversation-a",
+            itemIndexRevision = 2L,
+        )
+        assertNotSame(first, changedRevision)
+        assertEquals(0, changedRevision.indexOfMessageId("id-b"))
+
+        val changedOwner = cache.of(
+            listOf<ChatItemUi>(message("b", "id-b")),
+            owner = "conversation-b",
+            itemIndexRevision = 2L,
+        )
+        assertNotSame(changedRevision, changedOwner)
+        assertEquals(0, changedOwner.indexOfKey("b"))
+        assertEquals(null, changedOwner.indexOfKey("a"))
+    }
+
+    @Test
     fun aStoredMessageIdInvalidatesTheIndex() {
         val cache = ChatItemIndexCache()
         val optimistic: List<ChatItemUi> = listOf(message("local-1"))

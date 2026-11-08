@@ -100,6 +100,7 @@ import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -261,6 +262,9 @@ internal data class MessagesState(
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
     val viewerId: String? = null,
+    /** Timeline identity for index reuse; version changes only when a key/type/server ID changes. */
+    val itemIndexOwner: String = "",
+    val itemIndexRevision: Long = 0L,
     /** Decrypted stored messages, kept in memory only for the encrypted chat's device search. */
     val searchableMessages: ImmutableList<Message> = persistentListOf(),
 ) {
@@ -275,6 +279,8 @@ internal data class MessagesState(
             items === other.items &&
             canLoadOlder == other.canLoadOlder &&
             viewerId == other.viewerId &&
+            itemIndexOwner == other.itemIndexOwner &&
+            itemIndexRevision == other.itemIndexRevision &&
             searchableMessages === other.searchableMessages
 
     /** List hashes are intentionally omitted; hashing the timeline would walk the full window. */
@@ -282,6 +288,8 @@ internal data class MessagesState(
         var result = isLoaded.hashCode()
         result = 31 * result + canLoadOlder.hashCode()
         result = 31 * result + (viewerId?.hashCode() ?: 0)
+        result = 31 * result + itemIndexOwner.hashCode()
+        result = 31 * result + itemIndexRevision.hashCode()
         return result
     }
 }
@@ -648,8 +656,13 @@ internal class ChatViewModel(
     private val refreshTicks = MutableStateFlow(0)
 
     /** A warm snapshot for a returning chat, or the empty state before a cold chat's first read. */
-    private val initialMessages = openingCache.initialMessages(conversationId) ?: MessagesState()
-    private val rowIdentityCache = ChatItemIdentityCache(initialMessages.items)
+    private val itemIndexOwner = "${conversationId.value}:${Uuid.random()}"
+    private val initialMessages = (openingCache.initialMessages(conversationId) ?: MessagesState())
+        .copy(itemIndexOwner = itemIndexOwner)
+    private val rowIdentityCache = ChatItemIdentityCache(
+        initialItems = initialMessages.items,
+        initialIndexRevision = initialMessages.itemIndexRevision,
+    )
 
     /** The last render, so an unchanged pass can reuse its state (F03/F07). */
     private var lastRender: RenderSnapshot? = null
@@ -803,6 +816,8 @@ internal class ChatViewModel(
             ),
             canLoadOlder = timeline.hasOlderMessages,
             viewerId = timeline.viewerId.value,
+            itemIndexOwner = itemIndexOwner,
+            itemIndexRevision = rowIdentityCache.itemIndexRevision(),
             searchableMessages = if (previous?.openedMessages === decrypted.messages) {
                 previous.state.searchableMessages
             } else {
@@ -918,11 +933,17 @@ internal class ChatViewModel(
         ChatUiState(
             peer = chatHeaderCache.of(loaded?.preview, noOnlineUsers, viewerUserId),
             items = messages.items,
+            itemIndexOwner = messages.itemIndexOwner,
+            itemIndexRevision = messages.itemIndexRevision,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        ChatUiState(items = initialMessages.items),
+        ChatUiState(
+            items = initialMessages.items,
+            itemIndexOwner = initialMessages.itemIndexOwner,
+            itemIndexRevision = initialMessages.itemIndexRevision,
+        ),
     )
 
     init {

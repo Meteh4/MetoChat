@@ -27,6 +27,15 @@ class ChatUiStateEqualityTest {
     }
 
     @Test
+    fun indexOwnerAndRevisionParticipateInStateEquality() {
+        val items = persistentListOf<ChatItemUi>(row)
+        val first = ChatUiState(items = items, itemIndexOwner = "conversation-a", itemIndexRevision = 3L)
+
+        assertNotEquals(first, first.copy(itemIndexRevision = 4L))
+        assertNotEquals(first, first.copy(itemIndexOwner = "conversation-b"))
+    }
+
+    @Test
     fun distinctEqualTimelineListsAreNotComparedStructurally() {
         val firstItems = persistentListOf<ChatItemUi>(row)
         val secondItems = persistentListOf<ChatItemUi>().add(row.copy())

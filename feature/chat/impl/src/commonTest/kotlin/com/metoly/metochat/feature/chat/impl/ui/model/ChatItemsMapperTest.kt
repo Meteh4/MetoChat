@@ -109,6 +109,38 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun indexRevisionIgnoresContentChangesButTracksAStoredIdTransition() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-revision"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        val optimisticRevision = cache.itemIndexRevision()
+
+        build(
+            messages = emptyList(),
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.7f))),
+            rowIdentityCache = cache,
+        )
+        assertEquals(optimisticRevision, cache.itemIndexRevision())
+
+        val stored = Message(
+            id = MessageId("server-revision"),
+            clientId = outgoing.clientId,
+            conversationId = conversation,
+            senderId = UserId("me"),
+            content = outgoing.content,
+            sentAt = outgoing.createdAt,
+        )
+        build(messages = listOf(stored), rowIdentityCache = cache)
+        assertTrue(cache.itemIndexRevision() > optimisticRevision)
+    }
+
+    @Test
     fun outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended() {
         val cache = ChatItemIdentityCache()
         val outgoing = OutgoingMessage(

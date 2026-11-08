@@ -114,13 +114,19 @@ private data class UploadProgressChange(val previous: Float, val next: Float)
  * ViewModel's single mapping flow; generation-tagged entries let it update in place and discard
  * rows that left the current paging window without allocating a second N-entry key map.
  */
-internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = null) {
+internal class ChatItemIdentityCache(
+    initialItems: ImmutableList<ChatItemUi>? = null,
+    initialIndexRevision: Long = 0L,
+) {
     private data class CachedRow(var generation: Long, var item: ChatItemUi)
 
     private val rows = HashMap<String, CachedRow>(initialItems?.size ?: 16)
     private val outgoingIndices = HashMap<String, Int>()
     private var generation = 0L
     private var items = initialItems
+    private var indexRevision = initialIndexRevision
+
+    fun itemIndexRevision(): Long = indexRevision
 
     init {
         initialItems?.forEachIndexed { index, item ->
@@ -138,6 +144,7 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
         val previousItems = items
         val nextOutgoingIndices = HashMap<String, Int>(outgoingIndices.size)
         var unchanged = previousItems?.size == next.size
+        var indexFactsChanged = previousItems?.size != next.size
         for (index in next.indices) {
             val candidate = next[index]
             val cached = rows[candidate.key]
@@ -146,7 +153,9 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
                 ?.item ?: candidate
             next[index] = row
             if (row is MessageItemUi && row.messageId == null) nextOutgoingIndices[row.clientId] = index
-            if (previousItems?.getOrNull(index) !== row) unchanged = false
+            val previousRow = previousItems?.getOrNull(index)
+            if (previousRow !== row) unchanged = false
+            if (previousRow == null || !sameChatItemIndexFacts(row, previousRow)) indexFactsChanged = true
             if (cached == null) {
                 rows[candidate.key] = CachedRow(nextGeneration, row)
             } else {
@@ -159,6 +168,7 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
             if (iterator.next().value.generation != nextGeneration) iterator.remove()
         }
         generation = nextGeneration
+        if (indexFactsChanged) indexRevision++
         outgoingIndices.clear()
         outgoingIndices.putAll(nextOutgoingIndices)
         val result = if (unchanged) previousItems!! else next.toImmutableList()
@@ -166,6 +176,12 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
         return result
     }
 }
+
+/** Indexes depend only on stable key, row kind, and the server-assigned message id. */
+internal fun sameChatItemIndexFacts(item: ChatItemUi, previous: ChatItemUi): Boolean =
+    item.key == previous.key &&
+        (item is MessageItemUi) == (previous is MessageItemUi) &&
+        (item as? MessageItemUi)?.messageId == (previous as? MessageItemUi)?.messageId
 
 /**
  * Stored client ids of the viewer, indexed once per timeline. The per-outbox `messages.any { }`
