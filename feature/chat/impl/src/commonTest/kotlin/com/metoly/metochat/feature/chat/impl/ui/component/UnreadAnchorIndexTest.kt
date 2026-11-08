@@ -77,6 +77,44 @@ class UnreadAnchorIndexTest {
     }
 
     @Test
+    fun aCacheHitDoesNotWalkTheTimelineAgain() {
+        val items = CountingItems(rows("c", "b", "a"))
+        val cache = UnreadAnchorIndexCache()
+
+        assertEquals(1, cache.of(items, "b"))
+        val firstReads = items.reads
+        assertTrue(firstReads > 0)
+        assertEquals(1, cache.of(items, "b"))
+        assertEquals(firstReads, items.reads)
+    }
+
+    @Test
+    fun aNullAnchorIsCachedWithoutReadingRows() {
+        val items = CountingItems(rows("c", "b", "a"))
+        val cache = UnreadAnchorIndexCache()
+
+        assertEquals(-1, cache.of(items, null))
+        assertEquals(-1, cache.of(items, null))
+        assertEquals(0, items.reads)
+    }
+
+    @Test
+    fun aNewTimelineInstanceRecomputesTheAnchorPosition() {
+        val cache = UnreadAnchorIndexCache()
+        assertEquals(1, cache.of(rows("c", "b", "a"), "b"))
+        assertEquals(2, cache.of(rows("x", "c", "b", "a"), "b"))
+    }
+
+    @Test
+    fun aDifferentAnchorRecomputesWithinTheSameTimeline() {
+        val cache = UnreadAnchorIndexCache()
+        val items = rows("c", "b", "a")
+
+        assertEquals(2, cache.of(items, "a"))
+        assertEquals(1, cache.of(items, "b"))
+    }
+
+    @Test
     fun anAnchorWalksTheListAtMostOnceAndStopsWhenFound() {
         val items = CountingItems(rows("c", "b", "a"))
         assertEquals(1, unreadAnchorIndex(items, "b"))

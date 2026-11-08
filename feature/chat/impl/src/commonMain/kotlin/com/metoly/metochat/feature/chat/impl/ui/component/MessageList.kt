@@ -117,6 +117,25 @@ internal fun unreadAnchorIndex(items: List<ChatItemUi>, anchorKey: String?): Int
     return if (anchor > 0) anchor else -1
 }
 
+/** Caches the unread divider lookup without asking Compose to deeply compare every row. */
+internal class UnreadAnchorIndexCache {
+    private var items: List<ChatItemUi>? = null
+    private var anchorKey: String? = null
+    private var index = -1
+    private var initialized = false
+
+    /** Reuses the result for the exact same timeline instance and anchor key. */
+    fun of(items: List<ChatItemUi>, anchorKey: String?): Int {
+        if (initialized && items === this.items && anchorKey == this.anchorKey) return index
+        val next = unreadAnchorIndex(items, anchorKey)
+        this.items = items
+        this.anchorKey = anchorKey
+        index = next
+        initialized = true
+        return next
+    }
+}
+
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 internal fun ChatItemUi.contentType(): Int = when (this) {
     is MessageItemUi -> CONTENT_TYPE_MESSAGE_BASE +
@@ -424,7 +443,8 @@ internal fun MessageList(
     // time they had the bottom, so everything above it in the list arrived while they were reading
     // further up — the same rows the jump-to-latest button counts. Most frames have no anchor at
     // all, so the single lookup is now done only when it is actually needed (F09/F10).
-    val unreadIndex = remember(items, unreadAnchorKey) { unreadAnchorIndex(items, unreadAnchorKey) }
+    val unreadAnchorIndexCache = remember { UnreadAnchorIndexCache() }
+    val unreadIndex = unreadAnchorIndexCache.of(items, unreadAnchorKey)
 
     // A confirmed deletion pops at the bubble's last bounds (R-MOT-7). Missing keys by themselves
     // say nothing about why a row left (paging, refresh and list resets also remove keys), so only
