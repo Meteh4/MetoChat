@@ -69,7 +69,7 @@ internal fun AudioPageContent(
     isPreparing: Boolean,
     isPlayerFailed: Boolean = false,
     progress: () -> Float,
-    positionMillis: () -> Long,
+    displayPositionMillis: () -> Long,
     durationMillis: () -> Long?,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
@@ -99,8 +99,10 @@ internal fun AudioPageContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight, Modifier.weight(1f))
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek, onRetry, Modifier.weight(1.4f))
+                    AudioTransport(
+                        pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, displayPositionMillis,
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry, Modifier.weight(1.4f),
+                    )
                 }
             } else {
                 Column(
@@ -109,8 +111,10 @@ internal fun AudioPageContent(
                     verticalArrangement = Arrangement.spacedBy(if (compact) MetoSpacing.lg else MetoSpacing.xxl),
                 ) {
                     AudioIdentity(audio, accent, artworkSize, artworkLight)
-                    AudioTransport(pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, positionMillis,
-                        durationMillis, accent, onTogglePlay, onSeek, onRetry)
+                    AudioTransport(
+                        pageKey, audio, isPlaying, isPreparing, isPlayerFailed, progress, displayPositionMillis,
+                        durationMillis, accent, onTogglePlay, onSeek, onRetry,
+                    )
                 }
             }
         }
@@ -169,7 +173,7 @@ private fun AudioTransport(
     isPreparing: Boolean,
     isPlayerFailed: Boolean,
     progress: () -> Float,
-    positionMillis: () -> Long,
+    displayPositionMillis: () -> Long,
     durationMillis: () -> Long?,
     accent: Color,
     onTogglePlay: () -> Unit,
@@ -184,7 +188,7 @@ private fun AudioTransport(
             enabled = !audio.isUnavailable && !isPlayerFailed && !isPreparing, isPlaying = isPlaying,
             onScrub = { scrubFraction = it }, onSeek = onSeek,
         )
-        PlaybackTimes(positionMillis, durationMillis, scrubFraction)
+        PlaybackTimes(displayPositionMillis, durationMillis, scrubFraction)
         Spacer(Modifier.height(MetoSpacing.lg))
         if (audio.isUnavailable || isPlayerFailed) {
             Text(
@@ -264,14 +268,14 @@ private fun rememberPageBreath(active: Boolean): () -> Float {
 /** Position and length; only this row recomposes while playing or scrubbing. */
 @Composable
 private fun PlaybackTimes(
-    positionMillis: () -> Long,
+    displayPositionMillis: () -> Long,
     durationMillis: () -> Long?,
     scrubFraction: Float?,
 ) {
     val duration = durationMillis()
     val position = when {
         scrubFraction != null && duration != null && duration > 0L -> (duration * scrubFraction.coerceIn(0f, 1f)).toLong()
-        else -> positionMillis()
+        else -> displayPositionMillis()
     }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(

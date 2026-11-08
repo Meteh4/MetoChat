@@ -104,7 +104,7 @@ internal fun AudioPage(
             isPreparing = playback.preparingKey == pageKey || retryRevision != null,
             isPlayerFailed = playback.failedKey == pageKey,
             progress = { if (playback.activeKey == pageKey) playback.progress else 0f },
-            positionMillis = { if (playback.activeKey == pageKey) playback.positionMillis else 0L },
+            displayPositionMillis = { if (playback.activeKey == pageKey) playback.displayPositionMillis else 0L },
             durationMillis = {
                 playback.activeDurationMillis.takeIf { playback.activeKey == pageKey && it > 0L } ?: audio.durationMillis
             },
