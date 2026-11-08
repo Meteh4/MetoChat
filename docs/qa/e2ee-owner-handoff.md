@@ -108,6 +108,53 @@ git status --short --branch
 
 Expected: the remote branch contains `2b79768`; the working tree is clean unless the owner has local work. Do not add a protocol dependency until P00-010 records the owner's exact alternative selection.
 
+### 2026-11-08 — MLS realignment series (`fdf490f` … `03208ab`)
+
+The owner selected **OpenMLS 0.9.2** in chat. The following atomic tasks were each committed and pushed separately to `arena/5c0fb8bf-metochat` before the next task started. This log entry backfills all nine hashes in one documentation commit because a commit cannot contain its own hash.
+
+| Task | Commit | Scope | Push |
+| --- | --- | --- | --- |
+| P00-010 | `fdf490f` | ADR 0064 accepted for MLS/OpenMLS 0.9.2 selection; alternatives, exact crate set, advisory and feature-flag hazards, open sub-decisions | succeeded |
+| P00-066 | `607b0b3` | Added the MLS realignment task block P00-066…P00-073 and refreshed the progress snapshot | succeeded |
+| P00-067 | `6befc5f` | Realigned P00 decisions/feasibility to OpenMLS; recorded P00-053 approval; added MLS sub-decisions P00-074…P00-084 | succeeded |
+| P00-068 | `f540a30` | Realigned P02 to MLS leaf credentials; added credential-validation tasks P02-056…P02-062 | succeeded |
+| P00-069 | `de2f17e` | Rewrote P03 for MLS messaging, KeyPackage claim, group-state atomicity, Welcome/external commit (P03-078…P03-085) | succeeded |
+| P00-070 | `7bb1e4c` | Rewrote P04 for MLS membership/epochs, DS commit ordering, fork detection/recovery (P04-058…P04-062) | succeeded |
+| P00-071 | `d85dfdb` | Realigned P05–P10 wording and gates M03/M04; rewrote P11 so MLS is baseline, not deferred | succeeded |
+| P00-072 | `81014f0` | Realigned SR-01…SR-35, added SR-36…SR-41, threat model, Supabase trust matrix, message-kind matrix, dependency inventory | succeeded |
+| P00-073 | `03208ab` | Roadmap v2.2 baseline, phase index, dependency discipline, ADR table, evidence/change log, reference sections | succeeded |
+
+- **Not performed in any of these tasks:** builds, automated tests, device acceptance, backend validation, Supabase deployment, dependency integration. No `openmls` crate, Rust crate, UniFFI binding, or Gradle/Maven dependency was added. No source file under `core/`, `androidApp/`, `iosApp/`, `desktopApp/`, or `supabase/` was changed.
+- **Checked owner items:** P00-053 only, and only because the owner explicitly named OpenMLS 0.9.2 as the protocol/library. Every other OWNER decision and manual-acceptance checkbox remains open.
+- **Resulting census:** 729 tasks, 28 checked, 701 open (414 IMPL, 265 OWNER manual, 39 OWNER decision, 11 gates). No owner device/backend validation is claimed.
+- **Runtime command needed:** none for these documentation tasks.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 2cba0b7..origin/arena/5c0fb8bf-metochat
+git status --short --branch
+```
+
+Expected: nine MLS realignment commits on the remote branch and a clean working tree unless the owner has local work.
+
+### Decisions the owner still needs to make before any MLS code is written
+
+These are open roadmap checkboxes, not agent assumptions:
+
+- **P00-074** conversation-as-MLS-group with one leaf per device.
+- **P00-075** ciphersuite, credential type, wire-format policy, feature-flag allowlist.
+- **P00-077** Authentication Service / Delivery Service split and the Supabase commit-ordering guarantee.
+- **P00-078** MLS storage provider and encrypted-at-rest approach.
+- **P00-079** Rust core / FFI mechanism and its license posture.
+- **P00-080** KeyPackage lifetime, last-resort, replenishment.
+- **P00-081** past-epoch retention, out-of-order tolerance, fork-resolution policy.
+- **P00-082** attachment key derivation.
+- **P00-051** post-quantum posture; **P00-011/P00-012** project license and copyright holder.
+
+Owner feasibility checks that gate integration: **P00-083** (host build of OpenMLS 0.9.2), **P00-040** (Android), **P00-041** (iOS XCFramework), **P00-084** (FFI secret/panic inspection). The agent does not run these.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
