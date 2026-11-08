@@ -64,6 +64,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidatesCache
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionAnimationUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
@@ -654,6 +655,13 @@ internal class ChatViewModel(
         directStatus to onlineUsers
     }
 
+    // The group member list is expensive to derive (name map, avatar map, one row per member and a
+    // sort). It only depends on the conversation preview and the viewer, not on typing, presence,
+    // uploads or polls, so one instance survives those emissions (F02).
+    private val mentionCandidatesCache = MentionCandidatesCache<ConversationPreview> { preview, viewerId ->
+        preview?.toMentionCandidates(viewerId) ?: persistentListOf()
+    }
+
     private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }
         .distinctUntilChanged()
@@ -685,7 +693,7 @@ internal class ChatViewModel(
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
-            mentionCandidates = loaded?.preview?.toMentionCandidates(viewerUserId) ?: persistentListOf(),
+            mentionCandidates = mentionCandidatesCache.of(loaded?.preview, viewerUserId),
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             canCompressVideos = canCompressVideos,
