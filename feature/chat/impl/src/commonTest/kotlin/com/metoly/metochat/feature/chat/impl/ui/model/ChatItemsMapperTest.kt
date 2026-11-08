@@ -109,6 +109,31 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended() {
+        val cache = ChatItemIdentityCache()
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-progress"),
+            conversationId = conversation,
+            content = MessageContent.Text("uploading"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+        val first = build(messages = emptyList(), outgoing = listOf(outgoing), rowIdentityCache = cache)
+        assertEquals(0, cache.outgoingItemIndices()["client-progress"])
+
+        val prepended = build(
+            messages = listOf(message(2, "me", "2026-10-08T10:10:00Z")),
+            outgoing = listOf(outgoing),
+            rowIdentityCache = cache,
+        )
+        val outgoingIndex = assertNotNull(cache.outgoingItemIndices()["client-progress"])
+
+        assertEquals(1, outgoingIndex)
+        assertEquals("client-progress", (prepended[outgoingIndex] as MessageItemUi).clientId)
+        assertEquals("client-progress", (first[0] as MessageItemUi).clientId)
+    }
+
+    @Test
     fun groupReplyQuoteUsesTheSenderName() {
         val preview = ReplyPreview(
             messageId = MessageId("quoted-message"),
@@ -333,7 +358,14 @@ class ChatItemsMapperTest {
         )
         val previousItems = build(messages, listOf(outgoing)).toImmutableList()
 
-        val updated = assertNotNull(updateOutgoingProgressRows(previousTimeline, nextTimeline, previousItems))
+        val updated = assertNotNull(
+            updateOutgoingProgressRows(
+                previousTimeline = previousTimeline,
+                nextTimeline = nextTimeline,
+                items = previousItems,
+                outgoingItemIndices = mapOf("client-progress" to 0),
+            ),
+        )
 
         assertEquals(0.65f, (updated[0] as MessageItemUi).uploadProgress)
         assertTrue(updated[1] === previousItems[1])
@@ -361,8 +393,13 @@ class ChatItemsMapperTest {
             outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Preparing(0.5f))),
         )
 
-        assertNull(updateOutgoingProgressRows(timeline, contentChanged, items))
-        assertNull(updateOutgoingProgressRows(timeline, phaseChanged, items))
+        val outgoingIndices = mapOf("client-progress" to 0)
+        assertNull(updateOutgoingProgressRows(timeline, contentChanged, items, outgoingIndices))
+        assertNull(updateOutgoingProgressRows(timeline, phaseChanged, items, outgoingIndices))
+        val progressChanged = timeline.copy(
+            outgoing = listOf(outgoing.copy(status = OutgoingMessageStatus.Uploading(0.5f))),
+        )
+        assertNull(updateOutgoingProgressRows(timeline, progressChanged, items, emptyMap()))
     }
 
     @Test

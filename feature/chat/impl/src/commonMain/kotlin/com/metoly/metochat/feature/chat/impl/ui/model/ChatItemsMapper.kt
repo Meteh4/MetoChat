@@ -49,12 +49,15 @@ internal fun MessageTimeline.outgoingItemKey(message: OutgoingMessage): String =
 /**
  * Reuses the mapped timeline when only an in-flight preparation/upload fraction changed. The
  * stored window and every other outgoing field must be the same; only active progress phases are
- * eligible, so status transitions and content rewrites take the full mapper path.
+ * eligible, so status transitions and content rewrites take the full mapper path. [outgoingItemIndices]
+ * comes from the identity cache's latest full pass, letting this hot path visit changed uploads
+ * rather than scanning the entire loaded message window.
  */
 internal fun updateOutgoingProgressRows(
     previousTimeline: MessageTimeline,
     nextTimeline: MessageTimeline,
     items: ImmutableList<ChatItemUi>,
+    outgoingItemIndices: Map<String, Int>,
 ): ImmutableList<ChatItemUi>? {
     if (previousTimeline.viewerId != nextTimeline.viewerId ||
         previousTimeline.messages !== nextTimeline.messages ||
@@ -87,16 +90,15 @@ internal fun updateOutgoingProgressRows(
     if (changes.isEmpty()) return null
 
     var updated: PersistentList<ChatItemUi> = items.toPersistentList()
-    for (index in items.indices) {
-        val row = items[index] as? MessageItemUi ?: continue
-        if (row.messageId != null) continue
-        val change = changes[row.clientId] ?: continue
-        if (row.status != MessageStatusUi.Sending || row.uploadProgress != change.previous) return null
+    for ((clientId, change) in changes) {
+        val index = outgoingItemIndices[clientId] ?: return null
+        val row = items.getOrNull(index) as? MessageItemUi ?: return null
+        if (row.clientId != clientId || row.messageId != null ||
+            row.status != MessageStatusUi.Sending || row.uploadProgress != change.previous
+        ) return null
         updated = updated.set(index, row.copy(uploadProgress = change.next))
-        changes.remove(row.clientId)
-        if (changes.isEmpty()) return updated
     }
-    return null
+    return updated
 }
 
 private fun OutgoingMessageStatus.activeProgressWith(other: OutgoingMessageStatus): Float? = when {
@@ -116,17 +118,25 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
     private data class CachedRow(var generation: Long, var item: ChatItemUi)
 
     private val rows = HashMap<String, CachedRow>()
+    private val outgoingIndices = HashMap<String, Int>()
     private var generation = 0L
     private var items = initialItems
 
     init {
-        initialItems?.forEach { item -> rows[item.key] = CachedRow(generation, item) }
+        initialItems?.forEachIndexed { index, item ->
+            rows[item.key] = CachedRow(generation, item)
+            if (item is MessageItemUi && item.messageId == null) outgoingIndices[item.clientId] = index
+        }
     }
+
+    /** Current indices of local outgoing rows; rebuilt alongside row identity on full mapping passes. */
+    fun outgoingItemIndices(): Map<String, Int> = outgoingIndices
 
     /** Reuses equal rows by stable key, including rows that shifted after a prepend or deletion. */
     fun reuse(next: ArrayList<ChatItemUi>): ImmutableList<ChatItemUi> {
         val nextGeneration = generation + 1
         val previousItems = items
+        val nextOutgoingIndices = HashMap<String, Int>()
         var unchanged = previousItems?.size == next.size
         for (index in next.indices) {
             val candidate = next[index]
@@ -135,6 +145,7 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
                 ?.takeIf { it.generation == generation && it.item == candidate }
                 ?.item ?: candidate
             next[index] = row
+            if (row is MessageItemUi && row.messageId == null) nextOutgoingIndices[row.clientId] = index
             if (previousItems?.getOrNull(index) !== row) unchanged = false
             if (cached == null) {
                 rows[candidate.key] = CachedRow(nextGeneration, row)
@@ -148,6 +159,8 @@ internal class ChatItemIdentityCache(initialItems: ImmutableList<ChatItemUi>? = 
             if (iterator.next().value.generation != nextGeneration) iterator.remove()
         }
         generation = nextGeneration
+        outgoingIndices.clear()
+        outgoingIndices.putAll(nextOutgoingIndices)
         val result = if (unchanged) previousItems!! else next.toImmutableList()
         items = result
         return result

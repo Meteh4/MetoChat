@@ -739,7 +739,12 @@ internal class ChatViewModel(
             // A progress tick changes only the outbox row, not the stored message window or any
             // trust/render input. Patch those few immutable row entries directly instead of
             // reopening every sealed message and rebuilding the whole timeline (F03/F10).
-            val progressItems = updateOutgoingProgressRows(previous.timeline, timeline, previous.state.items)
+            val progressItems = updateOutgoingProgressRows(
+                previousTimeline = previous.timeline,
+                nextTimeline = timeline,
+                items = previous.state.items,
+                outgoingItemIndices = rowIdentityCache.outgoingItemIndices(),
+            )
             if (progressItems != null) {
                 val updated = previous.state.copy(items = progressItems)
                 openingCache.put(conversationId, updated)
