@@ -73,10 +73,10 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 23 | 68 |
+| P00 | 91 | 24 | 67 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
-| P03 | 79 | 0 | 79 |
+| P03 | 87 | 0 | 87 |
 | P04 | 56 | 0 | 56 |
 | P05 | 49 | 0 | 49 |
 | P06 | 63 | 0 | 63 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **716** | **23** | **693** |
+| **Total** | **724** | **24** | **700** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -297,7 +297,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 - [x] **P00-066 [IMPL]** Add this MLS realignment task block to the roadmap. **Acceptance:** the realignment work is separately checkable and no owner validation is implied.
 - [x] **P00-067 [IMPL]** Realign existing P00 decisions/feasibility tasks to OpenMLS 0.9.2 and add the MLS-specific sub-decisions. **Acceptance:** no P00 task still assumes libsignal, X3DH/PQXDH, or a Signal-only candidate build.
 - [x] **P00-068 [IMPL]** Realign P02 identity/directory tasks to MLS credentials, leaf identity, and KeyPackage publication. **Acceptance:** device identity tasks name MLS credential/signature keys and credential-validation obligations.
-- [ ] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
+- [x] **P00-069 [IMPL]** Rewrite P03 for MLS conversation messaging. **Acceptance:** prekey/X3DH/Double Ratchet tasks are replaced by KeyPackage/Welcome/commit/application-message tasks with equivalent atomicity and manual gates.
 - [ ] **P00-070 [IMPL]** Rewrite P04 for MLS group membership and epoch management. **Acceptance:** sender-chain tasks are replaced by proposal/commit/epoch/fork tasks, including DS ordering and Welcome-after-commit rules.
 - [ ] **P00-071 [IMPL]** Realign P05–P10 wording, phase gates, and P11 deferred scope to MLS. **Acceptance:** ratchet/prekey/sender-chain wording is replaced or explicitly marked legacy, and P11 no longer defers MLS itself.
 - [ ] **P00-072 [IMPL]** Realign the security document set to MLS. **Acceptance:** threat model, security requirements, trust-boundary matrix, message-kind matrix, and dependency inventory describe the selected MLS stack without claiming implementation.
@@ -483,109 +483,120 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P02-055 [OWNER]** Manually review M02 for MC-004/MC-005 and corrected MC-021. **Acceptance:** device verification, revocation, and logout evidence is recorded per environment/platform.
 
-## P03 — Signal direct messaging and durable delivery
+## P03 — MLS conversation messaging and durable delivery
 
-**Prerequisites:** M02; selected library/version approved; device-directory interface stable. **Exit:** M03. The implementing agent writes code only when asked; the owner performs every build/test/validation. No custom X3DH/Double Ratchet composition is an acceptable substitute for the selected maintained protocol.
+**Prerequisites:** M02; P00-074…P00-082 recorded; OpenMLS version pinned; device-credential directory interface stable. **Exit:** M03. The implementing agent writes code only when asked; the owner performs every build/test/validation. A conversation is an MLS group and every approved device is a leaf, so "DM" tasks below mean a two-account group. No hand-written X3DH/Double Ratchet/Sender Keys composition is an acceptable substitute for OpenMLS.
 
-### P03-A — Protocol adapter and versioned envelope
+### P03-A — MLS adapter and versioned envelope
 
-- [ ] **P03-001 [IMPL]** Draft ADR 0067 for the selected DM protocol, suite identifier, session lifetime, and legacy separation. **Acceptance:** the design identifies the exact library API boundary and does not label primitives alone as Signal Protocol.
-- [ ] **P03-002 [IMPL]** Add the approved protocol dependency through the version catalog with an exact reviewed version. **Acceptance:** the dependency matches P00's license/feasibility decision and is not added to an incompatible common target.
-- [ ] **P03-003 [IMPL]** Define a narrow DM protocol adapter interface in `core:data`/`core:crypto` without exposing library types to feature UI. **Acceptance:** initialization, encryption, decryption, session deletion, and typed failures are represented explicitly.
-- [ ] **P03-004 [IMPL]** Implement Android binding initialization for the selected protocol adapter. **Acceptance:** initialization errors are typed and do not silently select the legacy cipher.
-- [ ] **P03-005 [IMPL]** Implement iOS binding initialization for the same protocol/version. **Acceptance:** the Swift/KMP boundary preserves byte arrays and error classes without text encoding changes.
-- [ ] **P03-006 [IMPL]** Implement the owner-approved desktop adapter or explicit unsupported-suite result. **Acceptance:** desktop behavior matches P00-015 and cannot send legacy ciphertext under a new suite label.
-- [ ] **P03-007 [IMPL]** Define a versioned DM envelope with suite, sender device, recipient device, conversation, and client-message identifiers. **Acceptance:** routing fields needed for authentication are included in the protocol/additional authenticated context as appropriate.
-- [ ] **P03-008 [IMPL]** Implement strict envelope parsing with bounded sizes and no unknown-suite fallback. **Acceptance:** malformed/truncated/oversized input returns a typed failure before protocol mutation or plaintext exposure.
-- [ ] **P03-009 [IMPL]** Bind envelope additional authenticated data to account/conversation/client/sender/recipient context. **Acceptance:** ciphertext moved to another recipient or conversation cannot be accepted as the same message.
-- [ ] **P03-010 [IMPL]** Separate legacy envelope decoding from the new protocol parser. **Acceptance:** suite selection is explicit and a legacy blob cannot be interpreted as a ratchet message.
-- [ ] **P03-011 [IMPL]** Define typed DM failures for missing prekeys, changed identity, invalid message, unavailable vault, unsupported suite, and unknown delivery. **Acceptance:** callers can distinguish retryable transport uncertainty from permanent authentication failure.
+- [ ] **P03-001 [IMPL]** Draft ADR 0067 for the MLS conversation adapter, ciphersuite, group lifetime, storage-provider contract, and legacy separation. **Acceptance:** the design identifies the exact OpenMLS API boundary and does not label primitives alone as MLS.
+- [ ] **P03-002 [IMPL]** Add the pinned OpenMLS stack to the Rust core with exact reviewed versions and an approved feature-flag allowlist. **Acceptance:** versions match P00-010/P00-075, debug/draft features are off, and no crate is added to an incompatible KMP target.
+- [ ] **P03-003 [IMPL]** Define a narrow MLS adapter interface in `core:data`/`core:crypto` without exposing OpenMLS or FFI types to feature UI. **Acceptance:** group create/join, propose, commit, merge, encrypt, process, export, and typed failures are represented explicitly.
+- [ ] **P03-004 [IMPL]** Implement Android FFI loading and initialization for the MLS core. **Acceptance:** initialization errors are typed, library-load failure is fail-closed, and the legacy cipher is never selected silently.
+- [ ] **P03-005 [IMPL]** Implement iOS XCFramework linking and initialization for the same core/version. **Acceptance:** the Swift/KMP boundary preserves byte arrays and error classes without text encoding changes.
+- [ ] **P03-006 [IMPL]** Implement the owner-approved desktop adapter or an explicit unsupported-suite result. **Acceptance:** desktop behavior matches P00-015 and cannot send legacy ciphertext under an MLS suite label.
+- [ ] **P03-007 [IMPL]** Define a versioned transport envelope carrying the MLS message bytes plus routing metadata (conversation, group ID, sender device, client-message ID). **Acceptance:** routing fields that must be authenticated are placed in MLS AAD rather than trusted from the server row.
+- [ ] **P03-008 [IMPL]** Implement strict envelope parsing with bounded sizes and no unknown-suite fallback before calling the MLS deserializer. **Acceptance:** malformed/truncated/oversized input returns a typed failure before protocol mutation or plaintext exposure.
+- [ ] **P03-009 [IMPL]** Bind MLS AAD to account/conversation/client/sender context. **Acceptance:** a ciphertext moved to another conversation or client-message identity cannot be accepted as the same message.
+- [ ] **P03-010 [IMPL]** Separate legacy envelope decoding from the MLS parser. **Acceptance:** suite selection is explicit and a legacy blob cannot be interpreted as an MLS message.
+- [ ] **P03-011 [IMPL]** Define typed MLS failures for missing/expired KeyPackage, untrusted credential, wrong epoch, fork suspected, storage unavailable, vault unavailable, unsupported suite, and unknown delivery. **Acceptance:** callers distinguish retryable transport uncertainty from permanent authentication failure.
 
-### P03-B — Prekey publication and single-use claiming
+### P03-B — KeyPackage publication, single-use claim, and replenishment
 
-- [ ] **P03-012a [IMPL]** Generate signed prekeys through the selected library and protected vault boundary. **Acceptance:** private signed-prekey material stays protected and the public upload payload contains no private bytes.
-- [ ] **P03-012b [IMPL]** Generate one-time prekeys through the selected library and protected vault boundary. **Acceptance:** private one-time-prekey material stays protected and IDs are unique within the device.
-- [ ] **P03-013 [IMPL]** Define prekey IDs, generations, expiry/rotation policy, and low-stock thresholds. **Acceptance:** IDs are unique within the device and rotation does not reuse a private identifier.
-- [ ] **P03-014 [IMPL]** Add an additive prekey-directory migration with public-only fields. **Acceptance:** legacy key exchange remains readable during expansion.
-- [ ] **P03-015 [IMPL]** Implement authenticated prekey-bundle upload for the current active device. **Acceptance:** the server rejects bundles for another account/device or a revoked identity.
-- [ ] **P03-016 [IMPL]** Implement a server-side atomic one-time-prekey claim lease. **Acceptance:** concurrent claims cannot return the same unused key to two successful initiators.
-- [ ] **P03-017 [IMPL]** Define lease expiry and consumption semantics for failed session establishment. **Acceptance:** a crashed claimant does not permanently strand stock and a consumed key is not issued again.
-- [ ] **P03-018 [IMPL]** Consume the claimed one-time prekey only when the protocol's establishment rules permit it. **Acceptance:** retry behavior follows the selected library's initial-message/replay handling rather than deleting keys blindly.
-- [ ] **P03-019 [IMPL]** Add low-stock replenishment from the owning device. **Acceptance:** replenishment is idempotent, authenticated, and bounded by quota.
-- [ ] **P03-020 [IMPL]** Rotate signed prekeys on the approved schedule while retaining the required overlap. **Acceptance:** rotation does not invalidate in-flight establishment under the documented policy.
-- [ ] **P03-021a [IMPL]** Fetch the complete eligible recipient-device set in one bounded directory operation. **Acceptance:** partial directory results cannot silently omit an active device.
-- [ ] **P03-021b [IMPL]** Fetch prekey bundles for the resolved eligible device set. **Acceptance:** missing/exhausted bundles produce typed outcomes rather than silent device omission.
-- [ ] **P03-022 [IMPL]** Handle exhausted one-time-prekey stock according to the selected protocol's documented fallback. **Acceptance:** the fallback is explicit and does not invent a static-key protocol.
-- [ ] **P03-023 [IMPL]** Add server-side prekey upload/claim quotas. **Acceptance:** a participant cannot drain another device's stock through unlimited claims.
+- [ ] **P03-012a [IMPL]** Generate MLS KeyPackages through OpenMLS and the protected vault boundary. **Acceptance:** private init/encryption keys stay protected and the published payload contains only the public KeyPackage.
+- [ ] **P03-012b [IMPL]** Persist KeyPackage private bundles in the MLS storage provider keyed by KeyPackage reference. **Acceptance:** a claimed KeyPackage can be matched to its private material and cannot be read across accounts/devices.
+- [ ] **P03-013 [IMPL]** Define KeyPackage references, lifetime, expiry/rotation policy, and low-stock thresholds per P00-080. **Acceptance:** references are unique and rotation never reuses private key material.
+- [ ] **P03-014 [IMPL]** Add an additive KeyPackage-directory migration with public-only fields. **Acceptance:** legacy key exchange remains readable during expansion.
+- [ ] **P03-015 [IMPL]** Implement authenticated KeyPackage upload for the current active device. **Acceptance:** the server rejects KeyPackages for another account/device or a revoked credential.
+- [ ] **P03-016 [IMPL]** Implement a server-side atomic single-use KeyPackage claim. **Acceptance:** concurrent claims cannot return the same non-last-resort KeyPackage to two committers.
+- [ ] **P03-017 [IMPL]** Define claim-lease expiry and consumption semantics for a committer that never delivers a Welcome. **Acceptance:** a crashed committer does not permanently strand stock and a consumed KeyPackage is not reissued.
+- [ ] **P03-018 [IMPL]** Delete consumed KeyPackage private material only when the Welcome has been processed, preserving last-resort packages per policy. **Acceptance:** retry behavior follows OpenMLS Welcome/last-resort semantics rather than deleting keys blindly.
+- [ ] **P03-019 [IMPL]** Add low-stock KeyPackage replenishment from the owning device. **Acceptance:** replenishment is idempotent, authenticated, and quota-bounded.
+- [ ] **P03-020 [IMPL]** Rotate/republish KeyPackages before lifetime expiry and prune expired entries. **Acceptance:** rotation does not invalidate an in-flight Add and expired packages are not claimed.
+- [ ] **P03-021a [IMPL]** Fetch the complete eligible recipient-device set in one bounded directory operation. **Acceptance:** partial directory results cannot silently omit an active device from an Add commit.
+- [ ] **P03-021b [IMPL]** Claim KeyPackages for the resolved eligible device set. **Acceptance:** missing/exhausted stock produces a typed outcome rather than silently adding fewer devices than intended.
+- [ ] **P03-022 [IMPL]** Implement the approved last-resort KeyPackage fallback. **Acceptance:** the fallback is explicit, recorded as a weakened reuse guarantee, and never invents a static-key protocol.
+- [ ] **P03-023 [IMPL]** Add server-side KeyPackage upload/claim quotas. **Acceptance:** a participant cannot drain another device's stock through unlimited claims.
 
-### P03-C — Atomic protocol state and receive deduplication
+### P03-C — Atomic group state and receive deduplication
 
-- [ ] **P03-024 [IMPL]** Define an encrypted protocol-session record keyed by account, local device, peer device, and session generation. **Acceptance:** one account/device cannot open another's session record.
-- [ ] **P03-025 [IMPL]** Implement protocol-store reads/writes through the P01 protected persistence boundary. **Acceptance:** session/skipped-key bytes are not persisted in plaintext.
-- [ ] **P03-026 [IMPL]** Serialize protocol operations for the same local session across app workers. **Acceptance:** concurrent encrypt/decrypt calls cannot race on one mutable state snapshot.
-- [ ] **P03-027 [IMPL]** Define the atomic commit containing protocol state, canonical message/event record, and dedupe marker. **Acceptance:** either all required local effects commit or none are reported complete.
-- [ ] **P03-028 [IMPL]** Implement canonical incoming-message dedupe before a second state mutation. **Acceptance:** replay of an already committed event returns the existing result without advancing/consuming state again.
-- [ ] **P03-029 [IMPL]** Implement incoming decryption with the selected library's out-of-order/skipped-key behavior. **Acceptance:** state changes are committed only with the accepted message according to ADR 0067.
-- [ ] **P03-030 [IMPL]** Persist a recoverable commit journal or equivalent transaction mechanism for protocol state plus local message. **Acceptance:** process death between steps has a defined recovery path.
-- [ ] **P03-031 [IMPL]** Implement recovery of an incomplete receive commit on app restart. **Acceptance:** the event becomes committed once or remains safely unprocessed; it is not silently lost.
-- [ ] **P03-032 [IMPL]** Bound skipped-key/session storage according to the selected library and product policy. **Acceptance:** excessive out-of-order input cannot grow local secret storage without limit.
-- [ ] **P03-033 [IMPL]** Delete sessions for revoked/replaced devices through the protocol adapter. **Acceptance:** deleted state cannot be resurrected by a stale directory snapshot.
-- [ ] **P03-034 [IMPL]** Ensure protocol failure logs contain only typed error codes and non-sensitive identifiers. **Acceptance:** no plaintext, session bytes, private keys, or recovery secrets are logged.
+- [ ] **P03-024 [IMPL]** Define the encrypted MLS group-state record keyed by account, local device, and group ID. **Acceptance:** one account/device cannot open another's group state.
+- [ ] **P03-025 [IMPL]** Implement the OpenMLS storage provider through the P01 protected persistence boundary with authenticated encryption. **Acceptance:** group state, epoch secrets, and KeyPackage private keys are never persisted in plaintext, and stored-state tampering is detected before load.
+- [ ] **P03-026 [IMPL]** Serialize all MLS operations for the same group across app workers. **Acceptance:** concurrent encrypt/process/merge calls cannot race on one mutable group snapshot.
+- [ ] **P03-027 [IMPL]** Define the atomic commit containing MLS group state, the canonical message/event record, and the dedupe marker. **Acceptance:** either all required local effects commit or none are reported complete.
+- [ ] **P03-028 [IMPL]** Implement canonical incoming-message dedupe before a second state mutation. **Acceptance:** replay of an already processed message returns the existing result without advancing/consuming state again.
+- [ ] **P03-029 [IMPL]** Implement incoming processing with the approved out-of-order tolerance and past-epoch retention policy. **Acceptance:** state changes commit only with the accepted message according to ADR 0067 and P00-081.
+- [ ] **P03-030 [IMPL]** Persist a recoverable commit journal or equivalent transaction mechanism spanning the MLS storage provider and the app database. **Acceptance:** process death between the two stores has a defined recovery path.
+- [ ] **P03-031 [IMPL]** Implement recovery of an incomplete receive commit on app restart. **Acceptance:** the message becomes committed once or remains safely unprocessed; group state and message rows cannot diverge permanently.
+- [ ] **P03-032 [IMPL]** Bound past-epoch secret and out-of-order key storage per P00-081. **Acceptance:** excessive out-of-order or stale-epoch input cannot grow local secret storage without limit.
+- [ ] **P03-033 [IMPL]** Delete local group state for left/removed conversations and revoked local devices through the adapter. **Acceptance:** deleted state cannot be resurrected by a stale directory or Realtime snapshot.
+- [ ] **P03-034 [IMPL]** Ensure MLS failure logs contain only typed error codes and non-sensitive identifiers. **Acceptance:** no plaintext, group-state bytes, epoch secrets, private keys, or recovery secrets are logged, and OpenMLS debug features stay disabled.
 
-### P03-D — Per-device fan-out and send confirmation
+### P03-D — Group fan-out, durable outbox, and send confirmation
 
-- [ ] **P03-035 [IMPL]** Resolve and checkpoint the exact eligible recipient-device set before serializing a new DM. **Acceptance:** the set excludes pending/revoked devices and flags unapproved key changes.
-- [ ] **P03-036 [IMPL]** Encrypt a separate protocol envelope for each recipient device, including the sender's other approved devices. **Acceptance:** no shared account-private-key self-copy is used by the new suite.
-- [ ] **P03-037 [IMPL]** Bind all recipient envelopes to one canonical client-message ID and recipient-set digest. **Acceptance:** server/client confirmation can identify the exact fan-out attempt.
-- [ ] **P03-038 [IMPL]** Persist the complete serialized fan-out in the durable encrypted outbox before network submission. **Acceptance:** process restart retries the same ciphertext bytes and protocol generation.
-- [ ] **P03-039 [IMPL]** Make protocol-state advance and outbox persistence one atomic local transaction. **Acceptance:** a crash cannot leave advanced state with no durable message or durable ciphertext with uncommitted state.
-- [ ] **P03-040 [IMPL]** Add an additive server envelope table/contract with per-recipient delivery identity. **Acceptance:** unique constraints prevent duplicate canonical recipient rows.
-- [ ] **P03-041 [IMPL]** Implement the server message-commit RPC with membership, suite, client-ID, and recipient-set validation. **Acceptance:** a caller cannot submit ciphertext for a non-member recipient or unsupported conversation suite.
-- [ ] **P03-042 [IMPL]** Make duplicate submission of the same canonical envelope idempotent. **Acceptance:** an identical retry returns the original confirmation and does not create another message/event.
+- [ ] **P03-035 [IMPL]** Resolve and checkpoint the committed leaf set before encrypting an application message. **Acceptance:** the sender encrypts to the current committed epoch, excludes pending/revoked leaves, and flags unapproved credential changes.
+- [ ] **P03-036 [IMPL]** Encrypt one MLS application message per conversation message instead of per-recipient copies. **Acceptance:** every current leaf of the sender's own account and of the peer account can decrypt from the same ciphertext, with no shared account private key.
+- [ ] **P03-037 [IMPL]** Bind the message to one canonical client-message ID, group ID, and epoch. **Acceptance:** server/client confirmation identifies the exact send attempt and epoch.
+- [ ] **P03-038 [IMPL]** Persist the complete serialized MLS message in the durable encrypted outbox before network submission. **Acceptance:** process restart retries the same ciphertext bytes at the same epoch.
+- [ ] **P03-039 [IMPL]** Make the MLS state advance and outbox persistence one atomic local transaction. **Acceptance:** a crash cannot leave advanced state with no durable message or durable ciphertext with uncommitted state.
+- [ ] **P03-040 [IMPL]** Add an additive server message table/contract keyed by conversation, group, epoch, and canonical client ID. **Acceptance:** unique constraints prevent duplicate canonical rows.
+- [ ] **P03-041 [IMPL]** Implement the server message-commit RPC with membership, suite, epoch, and client-ID validation. **Acceptance:** a caller cannot submit ciphertext for a conversation it is not a member of or an unsupported suite.
+- [ ] **P03-042 [IMPL]** Make duplicate submission of the same canonical message idempotent. **Acceptance:** an identical retry returns the original confirmation without creating another message/event.
 - [ ] **P03-043 [IMPL]** Reject conflicting ciphertext under an already used canonical client ID. **Acceptance:** the server does not accept re-encryption of unknown delivery as a new payload for the same identity.
-- [ ] **P03-044 [IMPL]** Implement confirmation matching on canonical ID, envelope digest, and recipient result. **Acceptance:** a server row for different bytes cannot falsely confirm the pending attempt.
-- [ ] **P03-045 [IMPL]** Add an explicit DeliveryUnknown state after timeout/lost response. **Acceptance:** the client queries confirmation before any resend and never blindly re-encrypts the same client ID.
-- [ ] **P03-046 [IMPL]** Implement partial fan-out reporting per recipient device. **Acceptance:** UI/server state does not claim every device received the message when only some envelopes committed.
-- [ ] **P03-047 [IMPL]** Define retry policy for a device added after the original recipient snapshot. **Acceptance:** new-device history access is a separate recovery/distribution decision, not silent mutation of an already committed envelope.
-- [ ] **P03-048 [IMPL]** Prevent plaintext or legacy fallback when any new-suite recipient cannot be resolved safely. **Acceptance:** the message remains pending/blocked with a typed reason.
+- [ ] **P03-044 [IMPL]** Implement confirmation matching on canonical ID, message digest, group, and epoch. **Acceptance:** a server row for different bytes cannot falsely confirm the pending attempt.
+- [ ] **P03-045 [IMPL]** Add an explicit DeliveryUnknown state after timeout/lost response. **Acceptance:** the client queries confirmation before any resend and never blindly re-encrypts the same client ID at a new epoch.
+- [ ] **P03-046 [IMPL]** Report per-leaf processing status where the product requires it, without claiming transport-level per-device delivery guarantees the DS cannot provide. **Acceptance:** UI/server state does not claim every device read a message when only the group ciphertext was accepted.
+- [ ] **P03-047 [IMPL]** Define behavior for a device added after a message was sent. **Acceptance:** the new leaf receives future epochs only; historical access is an explicit P08 recovery/history decision, not silent re-encryption.
+- [ ] **P03-048 [IMPL]** Prevent plaintext or legacy fallback when the group cannot be resolved safely. **Acceptance:** the message remains pending/blocked with a typed reason.
 
 ### P03-E — Fetch, Realtime, offline, and legacy behavior
 
-- [ ] **P03-049 [IMPL]** Fetch only the authenticated device's new-protocol envelopes through RLS-protected queries. **Acceptance:** another device/account cannot read the envelope through direct table access.
-- [ ] **P03-050 [IMPL]** Treat Realtime notifications as fetch hints rather than trusted plaintext or protocol authority. **Acceptance:** missing/duplicate hints do not replace authenticated fetch/dedupe.
-- [ ] **P03-051 [IMPL]** Add resumable per-device sync cursors that advance only after local commit. **Acceptance:** a crash before commit causes safe refetch rather than permanent skipping.
-- [ ] **P03-052 [IMPL]** Preserve offline legacy-history reading through the isolated legacy decoder. **Acceptance:** enabling the new suite does not rewrite or delete existing history.
-- [ ] **P03-053 [IMPL]** Gate new-suite writes on conversation cutover state and all active recipient capabilities. **Acceptance:** an old/unsupported device cannot cause a silent downgrade.
-- [ ] **P03-054 [IMPL]** Expose pending, confirmed, partially delivered, blocked-key-change, and unknown-delivery states to the chat UI. **Acceptance:** the user can distinguish transport retry from security refusal without seeing secret details.
-- [ ] **P03-055 [IMPL]** Add bounded message/envelope size and fan-out quotas to the commit path. **Acceptance:** oversized payloads are rejected before unbounded database/Realtime work.
-- [ ] **P03-056 [IMPL]** Update the send/receive architecture documentation with the exact atomicity and retry invariants. **Acceptance:** future changes cannot treat an unknown RPC result as permission to serialize new ciphertext.
+- [ ] **P03-049 [IMPL]** Fetch only the authenticated device's conversation messages and Welcome/commit stream through RLS-protected queries. **Acceptance:** another device/account cannot read another leaf's Welcome through direct table access.
+- [ ] **P03-050 [IMPL]** Treat Realtime notifications as fetch hints rather than trusted plaintext or protocol authority. **Acceptance:** missing/duplicate hints do not replace authenticated fetch/dedupe or commit ordering.
+- [ ] **P03-051 [IMPL]** Add resumable per-device sync cursors that advance only after local commit. **Acceptance:** a crash before commit causes safe refetch rather than permanent skipping of a commit.
+- [ ] **P03-052 [IMPL]** Preserve offline legacy-history reading through the isolated legacy decoder. **Acceptance:** enabling MLS does not rewrite or delete existing history.
+- [ ] **P03-053 [IMPL]** Gate MLS writes on conversation cutover state and all participating device capabilities. **Acceptance:** an old/unsupported device cannot cause a silent downgrade.
+- [ ] **P03-054 [IMPL]** Expose pending, confirmed, blocked-credential-change, wrong-epoch, fork-suspected, and unknown-delivery states to the chat UI. **Acceptance:** the user distinguishes transport retry from security refusal without seeing secret details.
+- [ ] **P03-055 [IMPL]** Add bounded message/envelope size and per-conversation write quotas. **Acceptance:** oversized payloads are rejected before unbounded database/Realtime work.
+- [ ] **P03-056 [IMPL]** Update the send/receive architecture documentation with the exact atomicity, epoch, and retry invariants. **Acceptance:** future changes cannot treat an unknown RPC result as permission to serialize new ciphertext.
 
 ### P03-M — Owner-only manual acceptance
 
-- [ ] **P03-057 [OWNER]** Manually build/install the P03 candidate on Android using synthetic accounts. **Acceptance:** build identifier and installation result are recorded by the owner.
+- [ ] **P03-057 [OWNER]** Manually build/install the P03 candidate on Android using synthetic accounts. **Acceptance:** build identifier, crate/toolchain versions, and installation result are recorded by the owner.
 - [ ] **P03-058 [OWNER]** Manually build/install the P03 candidate on iOS using synthetic accounts. **Acceptance:** the iOS result is recorded independently.
-- [ ] **P03-059 [OWNER]** Manually send Android→iOS in a new-suite DM. **Acceptance:** the intended recipient device opens the exact text and the server row contains ciphertext only.
-- [ ] **P03-060 [OWNER]** Manually send iOS→Android in the same DM. **Acceptance:** bidirectional ratchet replies open without resetting to a static-key cipher.
-- [ ] **P03-061 [OWNER]** Manually send to an account with two approved devices. **Acceptance:** both devices receive distinct envelopes and can open the message.
-- [ ] **P03-062 [OWNER]** Manually deliver messages out of order within the supported window. **Acceptance:** all expected messages open once and duplicates do not create extra rows.
-- [ ] **P03-063 [OWNER]** Manually replay an already delivered ciphertext. **Acceptance:** no second message appears and protocol state is not consumed twice.
+- [ ] **P03-059 [OWNER]** Manually send Android→iOS in a new MLS conversation. **Acceptance:** the intended leaf opens the exact text and the server row contains ciphertext only.
+- [ ] **P03-060 [OWNER]** Manually send iOS→Android in the same MLS conversation. **Acceptance:** bidirectional replies open at the agreed epoch without resetting to a static-key cipher.
+- [ ] **P03-061 [OWNER]** Manually send to an account with two approved devices. **Acceptance:** both leaves decrypt the same group ciphertext and appear as separate leaves.
+- [ ] **P03-062 [OWNER]** Manually deliver application messages out of order within the approved tolerance. **Acceptance:** all expected messages open once and duplicates do not create extra rows.
+- [ ] **P03-063 [OWNER]** Manually replay an already delivered ciphertext. **Acceptance:** no second message appears and group state is not consumed twice.
 - [ ] **P03-064 [OWNER]** Manually interrupt sending immediately after local persistence but before/around the RPC response. **Acceptance:** restart confirms or resends the exact same envelope without duplicate plaintext messages.
-- [ ] **P03-065 [OWNER]** Manually interrupt receiving around the protocol/local-message commit boundary. **Acceptance:** restart yields one committed message or a safe retry, not state divergence.
-- [ ] **P03-066 [OWNER]** Manually claim the final synthetic one-time prekey from two initiating devices concurrently. **Acceptance:** only one claim succeeds for that key and the fallback/replenishment behavior is recorded.
-- [ ] **P03-067 [OWNER]** Manually exhaust synthetic prekey stock and replenish from the owning device. **Acceptance:** new sessions resume under the documented fallback without private-key upload.
-- [ ] **P03-068 [OWNER]** Manually revoke a recipient device before a new send. **Acceptance:** no new envelope is produced for the revoked device.
-- [ ] **P03-069 [OWNER]** Manually change a peer identity without approval and attempt a send. **Acceptance:** the send is blocked for review and does not fall back to legacy/plaintext.
-- [ ] **P03-070a [OWNER]** Manually perform the selected library's documented forward-secrecy experiment on disposable devices/keys, preserving ciphertext before compromise. **Acceptance:** the owner records which past messages remain protected under the exact scenario; no blanket claim is made from a happy-path chat.
-- [ ] **P03-070b [OWNER]** Manually perform the selected library's documented post-compromise-security experiment on disposable devices/keys. **Acceptance:** the owner records the exact recovery round-trip and which future messages remain protected; PCS is not inferred from FS alone.
-- [ ] **P03-071 [OWNER]** Manually submit malformed, wrong-context, and conflicting-duplicate envelopes in a controlled backend environment. **Acceptance:** authentication/context/idempotency checks reject them without exposing another device's plaintext.
-- [ ] **P03-072 [OWNER]** Manually open a legacy conversation after enabling the new suite. **Acceptance:** old history remains readable and new writes follow the recorded cutover policy.
-- [ ] **P03-073 [OWNER]** Manually inspect app logs and server payloads during the DM procedures. **Acceptance:** no message plaintext, private key, session bytes, or token appears in captured logs/evidence.
-### P03-N — Establishment-suite completeness
+- [ ] **P03-065 [OWNER]** Manually interrupt receiving around the MLS-state/local-message commit boundary. **Acceptance:** restart yields one committed message or a safe retry, not state divergence.
+- [ ] **P03-066 [OWNER]** Manually claim the final synthetic KeyPackage from two committing devices concurrently. **Acceptance:** only one claim succeeds for that package and fallback/replenishment behavior is recorded.
+- [ ] **P03-067 [OWNER]** Manually exhaust synthetic KeyPackage stock and replenish from the owning device. **Acceptance:** new Adds resume under the documented last-resort/replenishment policy without private-key upload.
+- [ ] **P03-068 [OWNER]** Manually revoke a recipient device before a new send. **Acceptance:** the Remove commit lands before the next message and the revoked leaf cannot decrypt it.
+- [ ] **P03-069 [OWNER]** Manually change a peer credential without approval and attempt a send. **Acceptance:** the send is blocked for review and does not fall back to legacy/plaintext.
+- [ ] **P03-070a [OWNER]** Manually perform a forward-secrecy experiment on disposable devices: preserve ciphertext, compromise current state after past-epoch secrets were deleted. **Acceptance:** the owner records exactly which past messages remain protected; no blanket claim is made from a happy-path chat.
+- [ ] **P03-070b [OWNER]** Manually perform a post-compromise-security experiment on disposable devices: compromise a leaf, then complete a clean update/commit round-trip. **Acceptance:** the owner records which future messages regain protection and how many epochs it took; PCS is not inferred from FS.
+- [ ] **P03-071 [OWNER]** Manually submit malformed, wrong-AAD, wrong-epoch, and conflicting-duplicate envelopes in a controlled backend environment. **Acceptance:** authentication/context/idempotency checks reject them without exposing another leaf's plaintext.
+- [ ] **P03-072 [OWNER]** Manually open a legacy conversation after MLS cutover. **Acceptance:** old history remains readable and new writes follow the recorded cutover policy.
+- [ ] **P03-073 [OWNER]** Manually inspect app logs and server payloads during the MLS procedures. **Acceptance:** no message plaintext, private key, epoch secret, group-state bytes, or token appears in captured logs/evidence.
 
-- [ ] **P03-075 [IMPL]** Configure the owner-selected establishment suite (X3DH/PQXDH) through the maintained library. **Acceptance:** no custom post-quantum primitive composition is introduced and the exact security properties are recorded.
-- [ ] **P03-076 [OWNER]** Manually verify establishment-suite negotiation and unsupported-suite refusal. **Acceptance:** a client cannot silently downgrade the agreed suite or accept an unknown suite.
+### P03-N — Ciphersuite and credential completeness
 
+- [ ] **P03-075 [IMPL]** Configure the owner-selected ciphersuite, credential type, and wire-format policy through OpenMLS. **Acceptance:** no custom or draft primitive composition is introduced and the exact security properties are recorded.
+- [ ] **P03-076 [OWNER]** Manually verify ciphersuite/capability negotiation and unsupported-suite refusal. **Acceptance:** a client cannot silently downgrade the group's ciphersuite or accept an unknown one.
 - [ ] **P03-077 [OWNER]** Manually review M03 and record MC-002 closure only for the validated protocol/properties. **Acceptance:** unsupported platforms and blocked race/compromise experiments remain explicit limitations.
+
+### P03-P — MLS join, Welcome, and external commit
+
+- [ ] **P03-078 [IMPL]** Implement two-stage Welcome processing so the user/policy can inspect the inviter and member set before joining. **Acceptance:** a declined Welcome is discarded and leaves no partial group state.
+- [ ] **P03-079 [IMPL]** Enforce that a Welcome is only delivered/processed after its commit is accepted by the Delivery Service. **Acceptance:** an out-of-order Welcome cannot create an invalid local group instance.
+- [ ] **P03-080 [IMPL]** Provide the ratchet tree to joining leaves via the approved mechanism (extension or DS fetch). **Acceptance:** a join without the required tree fails typed rather than producing a divergent group.
+- [ ] **P03-081 [IMPL]** Implement the approved external-commit rejoin path for a device that lost group state. **Acceptance:** rejoin is authorized, epoch-correct, and cannot be used by a non-member to insert itself.
+- [ ] **P03-082 [IMPL]** Persist pending proposals and staged commits durably with the group state. **Acceptance:** a crash between staging and merging does not lose or double-apply a proposal.
+- [ ] **P03-083 [OWNER]** Manually decline a synthetic Welcome and inspect local state. **Acceptance:** no group is created and no KeyPackage private material is stranded without a recorded policy outcome.
+- [ ] **P03-084 [OWNER]** Manually deliver a Welcome before its commit is accepted in a controlled environment. **Acceptance:** the client refuses or defers the join rather than creating a divergent group.
+- [ ] **P03-085 [OWNER]** Manually rejoin a conversation through the approved external-commit path after deleting local group state. **Acceptance:** the device rejoins at the correct epoch and past messages remain unavailable unless history was explicitly transferred.
 
 ## P04 — Authenticated sender-chain groups and membership changes
 
