@@ -1577,6 +1577,45 @@ dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 passin
 **Still waiting on you:** the Stage A apply block from the previous handoff —
 `bash tools/apply-dev-stage-a.sh`. That is the next concrete step, and it targets dev only.
 
+### 2026-11-09 — `47ff850` — dev environment built; a hash mismatch that was not drift
+
+Stage A applied cleanly: **77 migrations to MetoChat-Dev only**. Verified afterwards:
+
+- head `20270118120300`, `retention_run` md5 **`9e8fee28…` / 2351 — identical to production**
+- journal **absent** (Stage B not run), 34 tables all RLS-enabled, 5 buckets, **0 auth users**
+- `pg_cron` absent, so retention is **unscheduled** — what a test project wants
+- **production untouched:** same ledger, same hash, no journal, still 16 retention runs
+
+**Then something did not match, and it is worth telling you how it resolved.** I compared all 150 public
+functions between the two projects. The fingerprints differed. Identical migration history, different
+schema — that is exactly what real drift looks like, so I did not wave it away. I peeled it apart:
+
+| Comparison | Result |
+| --- | --- |
+| Raw definition hashes | **15 differ** |
+| Excluding Supabase's own `rls_auto_enable` | 14 differ |
+| Ignoring all whitespace | 2 resolve, **13 still differ** |
+| Ignoring comments **and** whitespace | **all 13 match exactly** |
+
+So the truth is: **134 functions byte-identical, 2 whitespace-only, 13 comment/formatting-only, and zero
+differences in executable logic.** Production stores those bodies minified — `new.kind<>'system'` where
+the migration file says `new.kind <> 'system'`. Replaying the files reproduces the commented form. The
+one remaining difference is Supabase's own function at a different platform patch level, not our code.
+
+**Why I am flagging it rather than filing it quietly:** the inventory runbook §7a stores production's
+**raw** hashes. If anyone later compares those against a rebuilt environment, they will see **15 apparent
+drifts, every one false**. I wrote that trap into §7b so P00-022a…e provenance matching normalises comments
+and whitespace, or compares against production only. A cheap check that cries wolf is worse than no check.
+
+The *cause* of the comment stripping stays **Unknown** — I stopped investigating once the logic was proven
+identical, because that is what the test environment needs.
+
+**P00-055 is still open, for one reason:** the environment has **0 users**. The synthetic accounts and
+synthetic media (§4) are still owed before P00-034 can run. That is browser-only work, about 5 minutes:
+two or three invented accounts, a conversation, a few generated files. **Not** a production backup.
+
+Census **796 / 77 / 719**, dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 passing.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
