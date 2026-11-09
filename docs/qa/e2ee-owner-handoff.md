@@ -2532,3 +2532,11 @@ predates a post-containment cron execution; it is not proof of the current live 
   The separately built Rust spike and Kotlin vault APK do not together prove a
   single signed Rust/NDK candidate. P00-056 remains open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-049: M00 decision remains open
+
+- **Owner decision:** leave M00/P00-065 undecided and continue applicable
+  evidence gathering instead of recording NO-GO now.
+- **Boundary:** no gate change, phase GO, early P06 implementation exception,
+  deployment or destructive action authorized. Deferred work remains open.
+- **Publication:** commit and push recorded in Git history.

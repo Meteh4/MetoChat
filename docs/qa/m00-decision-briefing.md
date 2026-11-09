@@ -49,6 +49,11 @@ review M00 first. This is a sequencing decision, **not** an M00 GO or NO-GO and 
 deployment or destructive action. Continue gathering applicable evidence and present the outstanding
 gate items for owner review; do not start P06 implementation under an inferred exception.
 
+**Owner sequencing update (2026-11-09):** Owner chose to leave M00/P00-065
+undecided and continue gathering applicable evidence, rather than record NO-GO now.
+Existing prerequisites remain unchanged; deferred checks stay open. This does not
+authorize implementation exceptions, deployment, destructive actions or a gate GO.
+
 **P00-092 method correction (2026-11-09):** the previously proposed project S3-endpoint diff
 is not established as independent of the catalog. Upstream Storage source routes S3 listing to a
 database listing; the deployed version is not established by this observation. Stop the historical
