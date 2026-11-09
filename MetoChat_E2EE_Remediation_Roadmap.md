@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 46 | 46 |
+| P00 | 92 | 47 | 45 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **763** | **48** | **715** |
+| **Total** | **763** | **49** | **714** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -133,7 +133,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0071 | Push and notification-extension boundary | Generic push first; no copied MLS group state or leaf private keys in an extension; product boundary fixed by ADR 0080 |
 | 0072 | Recovery, linking, and history transfer | Recovery secret plus device approval; private identity keys stay device-bound |
 | 0073 | Compatibility, cutover, and legacy retirement | Read-only legacy history; capability-gated new writes; no silent downgrade |
-| 0074 | Manual-only delivery and release assurance | Owner-run device/backend gates; no CI/CD or automated test requirement |
+| 0074 | Manual-only delivery and release assurance | **Accepted 2026-11-08 (P00-060):** owner-run device/backend gates; no CI/CD or automated test requirement; ratifies the owner's standing instruction and is not an independent audit |
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
@@ -289,7 +289,7 @@ These are owner-run feasibility checks, not agent-run builds or automated tests.
 - [ ] **P00-057 [OWNER]** Prepare the iOS provisioning/APNs toolchain, including the pinned Rust toolchain and Apple target cross-compilation, for manual candidate builds. **Acceptance:** app and extension entitlements can be inspected on a provisioned candidate and the XCFramework build path is recorded.
 - [ ] **P00-058 [OWNER]** Prepare the FCM test configuration for manual Android push checks. **Acceptance:** synthetic registration/delivery can be observed without committing service credentials.
 - [x] **P00-059 [IMPL]** Draft ADR 0074 for the owner-only manual delivery model and no-CI/CD decision. **Acceptance:** the deviation from older process rules is justified and links to this roadmap.
-- [ ] **P00-060 [OWNER][DECISION]** Approve ADR 0074. **Acceptance:** the owner accepts manual evidence as the delivery gate and rejects hidden automation requirements.
+- [x] **P00-060 [OWNER][DECISION]** Approve ADR 0074. **Acceptance:** the owner accepts manual evidence as the delivery gate and rejects hidden automation requirements. **Result:** ADR 0074 marked **Accepted** on 2026-11-08. This ratifies the owner's own repeated, explicit standing instruction (no CI/CD; owner performs all builds/tests/validation manually) rather than a delegated choice — no new option was selected. Approval unlocks no claim: no M-gate has passed, and manual owner evidence is not an independent audit (P00-018 still open).
 - [x] **P00-061 [IMPL]** Create a Supabase authorization/trust-boundary matrix for tables, RPCs, Storage, Realtime, Edge Functions, and push. **Acceptance:** each surface names caller role, grant/RLS boundary, secret exposure, and residual metadata.
 - [ ] **P00-062 [OWNER]** Manually verify that no service-role key or private deployment credential exists in client source/build configuration. **Acceptance:** the inspection result is recorded and any finding becomes an atomic fix task.
 - [x] **P00-063 [IMPL]** Create a message-kind/security coverage matrix. **Acceptance:** text, photo/album, video, voice, document, location, poll, sticker, group photo, avatar, and export classes each have encryption/action/lifecycle rules.

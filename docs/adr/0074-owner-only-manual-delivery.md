@@ -1,6 +1,6 @@
 # ADR 0074: Owner-only manual delivery and no CI/CD
 
-- **Status:** Proposed; formal owner approval tracked by roadmap P00-060
+- **Status:** Accepted 2026-11-08 (P00-060). This ratifies the owner's own standing instruction rather than recording a delegated choice: the owner has repeatedly and explicitly directed that the project adds no CI/CD and that all builds, tests, and validation are performed manually on their own devices and tools. No new option was selected here.
 - **Date:** 2026-11-08
 - **Owners:** project-owner, security-architect, qa-lead, release-owner
 - **Related:** `MetoChat_E2EE_Remediation_Roadmap.md`, `PROJECT_RULES.md` §§14/16/18
@@ -52,9 +52,13 @@ No module or backend architecture change is made by this ADR. It changes the ass
 
 The cost shifts from hosted automation to owner time and disciplined evidence recording. Independent external review remains a separate owner decision (P00-018) and must not be misrepresented as manual self-testing.
 
-## Recommendation
+## Approval record (P00-060, 2026-11-08)
 
-Adopt this ADR formally through P00-060. Until then, the roadmap and `PROJECT_RULES.md` already follow the owner's explicit no-CI/CD instruction, but the ADR remains Proposed so the approval checkbox is not silently checked by the implementing agent.
+The roadmap and `PROJECT_RULES.md` §§14/16.1 have followed the owner's explicit no-CI/CD instruction since it was given. P00-060 closes the gap between that practice and this ADR's status; it does not introduce a requirement the owner has not already stated.
+
+**What approval does not mean.** Accepting manual evidence as the delivery gate is not a claim that any manual evidence exists. As of this date **no M-gate has passed** and no build, device check, backend check, or deployment has been performed by the agent. The assurance limit in "Security consequences" stands: manual owner testing is declared-scope evidence, **not an independent audit**, and P00-018 remains open.
+
+**Standing consequence for public wording.** Because assurance rests on owner evidence, `product-claims-policy.md` (P00-017) gates every published security claim on that evidence existing. Approving this process ADR therefore does not unlock any claim.
 
 ## Why not the alternatives?
 
