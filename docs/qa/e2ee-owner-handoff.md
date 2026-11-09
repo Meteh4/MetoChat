@@ -2710,3 +2710,18 @@ predates a post-containment cron execution; it is not proof of the current live 
   was exposed; the owner stated their configured key is publishable. P00-062
   remains open and M00 is undecided.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-062: client key guard implementation pending validation
+
+- **Scope:** P00-117 changes `core/network/build.gradle.kts`: non-empty values
+  must have the publishable prefix or a tightly constrained flat, unescaped
+  legacy JWT payload with one `anon` role. Malformed/unknown, duplicate and
+  unsupported formats fail closed. Empty configuration retains the existing
+  warning behavior. `local.properties.example` documents the compatibility
+  restriction. An owner-run synthetic Gradle task covers cases without real keys.
+- **Boundary:** prefix/payload checks do not authenticate JWTs, verify actual
+  Supabase authorization, inspect all credential injection paths, or guarantee
+  protection from secret exposure. Valid nested or escaped legacy tokens are
+  intentionally rejected; use a publishable key. No build or test was run by
+  the agent. P00-117 and P00-062 remain open pending owner validation.
+- **Publication:** commit and push recorded in Git history.
