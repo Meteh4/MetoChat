@@ -2233,3 +2233,20 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** fetch the branch and run the synthetic procedure as directed;
   report the output or exact failure. No backend write or deployment is needed.
 - **Not performed by agent:** builds, execution, tests, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-029: owner synthetic KeyPackage publication and claim
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner ran two-peer spike `f410bc0` with the synthetic
+  in-memory mailbox `a115370`. Mailbox reported KeyPackage published and
+  claimed once; physical Android Alice committed epoch 1 and sent; iOS
+  simulator Bob joined epoch 1 and opened it, then sent a reply Alice opened.
+  P00-042 is recorded complete only at this synthetic feasibility scope;
+  simulator evidence is provisional per owner decision.
+- **Boundary:** mailbox is localhost-only, unauthenticated, nonpersistent and
+  single-session; no production delivery service, product FFI, physical iPhone
+  or security/retry/concurrency assurance tested. Physical iOS checks remain due.
+  This supersedes AUDIT-027's pending synthetic publication/claim note only.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record this observation.
+- **Not performed by agent:** builds, device execution, deployment or backend writes.
