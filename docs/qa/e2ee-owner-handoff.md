@@ -2493,3 +2493,18 @@ predates a post-containment cron execution; it is not proof of the current live 
   installed app; P00-062 remains open. This inspection did not build or modify
   any artifact, expose archive contents, or establish artifact provenance.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-046: owner debug app APK candidate scan
+
+- **Operator:** owner on Mac; `./gradlew :androidApp:assembleDebug` reported
+  BUILD SUCCESSFUL, with Compose resource-generator messages and Kotlin/Gradle
+  warnings. No runtime, installation or release verification is implied.
+- **Result:** owner scanned `androidApp-debug.apk` locally: 25 dex files, no
+  nested archives, 1,813 entries read, none skipped, no read errors, and zero
+  candidates for `sb_secret_` or JWT payload role `service_role`. No key
+  values or artifact contents were provided to the agent.
+- **Boundary:** pattern scan does not detect every credential or encoding;
+  no full source/config review, artifact hash or exact checkout revision was
+  supplied. Debug build is not evidence for installed or release artifacts.
+  P00-062 remains open.
+- **Publication:** commit and push recorded in Git history.
