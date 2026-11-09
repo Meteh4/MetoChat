@@ -1,0 +1,74 @@
+MetoChat
+Copyright (C) 2026 Meteh4
+
+This project is licensed under the GNU Affero General Public License,
+version 3 or (at your option) any later version.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+The complete license text is in the LICENSE file at the repository root and
+is reproduced verbatim, without modification.
+
+--------------------------------------------------------------------------
+Scope and version choice
+--------------------------------------------------------------------------
+
+The project owner selected "AGPL-3.0" on 2026-11-08 (roadmap P00-011). The
+"-or-later" variant is recorded here because it matches the Free Software
+Foundation's own recommended notice in the appendix of the license text.
+Restricting the project to version 3 only is a one-line change to this file
+and to the SPDX identifier; it has not been assumed silently.
+
+--------------------------------------------------------------------------
+What the AGPL network clause means for this project
+--------------------------------------------------------------------------
+
+Section 13 of the AGPL requires that users who interact with the program
+remotely through a computer network be offered the corresponding source.
+MetoChat ships client applications and server-side Supabase Edge Functions
+in this repository, so this obligation is relevant to the deployed service,
+not only to distributed binaries. Planning for how corresponding source is
+offered is part of the release work (P09/P10), not something this file
+satisfies by itself.
+
+--------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------
+
+This file is not a complete third-party notice or SBOM, and must not be
+treated as one. The verified component inventory, with exact versions,
+licenses, sources, and unresolved restrictions, is maintained in:
+
+    docs/security/dependency-license-inventory.md
+
+A complete distribution notice and SBOM for the shipped artifacts is still
+owed under roadmap tasks P09-025, P09-046, and P09-054. Producing that
+requires the resolved dependency graph of an actual build, which has not
+been generated here.
+
+Compatibility notes for the selected E2EE stack (recorded, not yet integrated
+-- no cryptographic protocol dependency has been added to this repository):
+
+  - OpenMLS and its companion crates: MIT. Permissive; compatible with
+    AGPL-3.0, with attribution retained.
+  - UniFFI: MPL-2.0. File-level copyleft. MPL-2.0 covered files remain under
+    MPL-2.0 and may be combined into a larger AGPL work under the Secondary
+    License mechanism, provided they are not marked "Incompatible With
+    Secondary Licenses". Modified MPL files must be made available under
+    MPL-2.0.
+  - JNA: dual licensed Apache-2.0 OR LGPL-2.1-or-later. Apache-2.0 is elected
+    for this project (ADR 0076). Apache-2.0 is compatible with AGPL-3.0.
+  - cargo-ndk: Apache-2.0. Build tooling.
+
+These are engineering compatibility notes, not legal advice.
+
+--------------------------------------------------------------------------
+Rights and contributions
+--------------------------------------------------------------------------
+
+The copyright holder above was named by the project owner. The working
+checkout available when this file was created was a shallow clone, so the
+full contribution history could not be audited. Before distributing under
+these terms, the owner should confirm that they hold the necessary rights
+in the entire codebase, or that contributor agreement covers it. This file
+records the owner's stated decision; it does not verify chain of title.

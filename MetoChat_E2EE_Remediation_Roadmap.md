@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 41 | 51 |
+| P00 | 92 | 43 | 49 |
 | P01 | 56 | 1 | 55 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **747** | **42** | **705** |
+| **Total** | **747** | **44** | **703** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -218,8 +218,8 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-008 [IMPL]** Create ADR 0064 with the Option A/B/C comparison and the Option B recommendation. **Acceptance:** the ADR is marked Proposed until the owner decides and separates protocol goals from library choice.
 - [x] **P00-009 [OWNER][DECISION]** Decide whether the intended distribution satisfies libsignal's AGPL obligations and unsupported-external-use risk. **Acceptance:** a written go/no-go records obligations, counsel input where needed, and the fallback if rejected. **Result:** owner NO-GO for libsignal on 2026-11-08; fallback alternatives recorded in ADR 0064 and the dependency/license inventory.
 - [x] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. **Result:** owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT) on 2026-11-08; ADR 0064 accepted for protocol/library selection; no dependency added.
-- [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
-- [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
+- [x] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent. **Result:** owner selected **AGPL-3.0 with copyright holder `Meteh4`** on 2026-11-08. Recorded as `AGPL-3.0-or-later` (the FSF standard notice variant) in `NOTICE`, with the version choice stated rather than assumed. Chain of title could not be audited from a shallow clone; the owner must confirm rights before distribution.
+- [x] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented. **Result:** `LICENSE` contains the verbatim AGPL-3.0 text (34,523 bytes, retrieved from the GitHub licenses API, unmodified). `NOTICE` records the holder, SPDX id, the §13 network obligation, and compatibility notes; the complete SBOM/distribution notice remains owed under P09-025/P09-046/P09-054.
 - [x] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Result:** owner selected **150 leaves** on 2026-11-08. Enforced client-side before claim, server-side on commit, and client-side on merge; the revisit threshold is set by the P04-052 measurement rather than an invented number. Recorded in ADR 0078 §4.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
 - [x] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible. **Result:** owner selected **full MLS participation** on 2026-11-08. A JVM native build is in scope (P00-085/P03-089) and desktop is a leaf. This opened a desktop L1 vault gap, tracked as P01-056; desktop writes stay disabled until that is decided. Recorded in ADR 0076.

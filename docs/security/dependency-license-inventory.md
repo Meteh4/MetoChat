@@ -77,14 +77,28 @@ The owner selected platform-vault protection: platform-protected wrapping keys p
 
 - P00-009: **NO-GO recorded** for libsignal on 2026-11-08; do not integrate it or archived Signal protocol libraries.
 - P00-010: **decided 2026-11-08** — MLS (RFC 9420) via OpenMLS 0.9.2. Recorded in ADR 0064. Fallback if mobile feasibility fails: `mls-rs` 0.57.0, then Matrix `matrix-sdk-crypto` 0.19.1; either would require a new recorded decision.
-- P00-011/P00-012: project license and root `LICENSE`. The owner previously selected AGPL-3.0 as project direction, but the copyright holder is still unnamed, so no `LICENSE` file has been invented.
+- P00-011/P00-012: **decided and applied 2026-11-08** — AGPL-3.0, copyright holder `Meteh4`, recorded as `AGPL-3.0-or-later`. Root `LICENSE` holds the verbatim license; `NOTICE` holds the holder, SPDX id, network-clause note, and compatibility analysis. A complete distribution notice/SBOM is still owed (P09-025/P09-046/P09-054).
 - P00-051/P00-052: **decided 2026-11-08** — classical-only first release; `draft-ietf-mls-pq-ciphersuites` disabled and no PQ claim. ADR 0064 records the separated establishment/authentication/key-schedule analysis and the P11-003 re-evaluation trigger.
 - P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
 - P00-075: **decided 2026-11-08** under owner delegation — MTI ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`), `BasicCredential` + Ed25519, `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY`, 256-byte padding buckets. Only `fork-resolution` is enabled; `crypto-debug`, `content-debug`, `unchecked-conversions`, `test-utils`, and all draft features are excluded. Because Cargo features are additive across the graph, the allowlist must be re-asserted against the resolved lockfile at P00-083.
 - P00-078: **decided 2026-11-08** under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store, sharing the Room transaction domain. `openmls_sqlite_storage` 0.3.0 is **not** a production dependency (plaintext values, `rusqlite` `bundled`, second transaction domain); its custom-`Codec` path was also rejected because the codec is static/global and is applied to SQL key columns. It may be used only in the owner's disposable feasibility spike.
 - P00-079: **decided 2026-11-08** under owner delegation — UniFFI `v0.32.2` (MPL-2.0), JNA with **Apache-2.0 elected**, `cargo-ndk` `v4.1.2` (Apache-2.0), Rust `1.91.0` pinned. Boundary rules and rejected alternatives are in ADR 0076. Nothing is added to the build yet.
-- P00-011/P00-012 remain open, so distribution/notice obligations for the whole stack are not yet finalized.
+- P00-011/P00-012 are decided (AGPL-3.0-or-later, holder `Meteh4`), but the complete distribution notice/SBOM for shipped artifacts is still outstanding.
 - P00-040…P00-047 and P00-083/P00-084: owner manual mobile/vault/FFI feasibility before integration. The candidate is now known (OpenMLS 0.9.2), but no build has been performed by the agent.
+
+### 4.1. Effect of the AGPL-3.0 project license on candidate compatibility
+
+The project is now AGPL-3.0-or-later, which changes the compatibility landscape recorded earlier in this inventory:
+
+| Dependency license | Position under an AGPL-3.0 project |
+| --- | --- |
+| MIT (OpenMLS and companions) | Compatible; attribution retained. |
+| Apache-2.0 (JNA election, cargo-ndk, AndroidX, supabase-kt, cryptography-kotlin) | Compatible one-way into an AGPL work. |
+| MPL-2.0 (UniFFI) | Compatible via the Secondary License mechanism; covered files stay MPL-2.0 and modifications to them must be published under MPL-2.0. |
+| GPL-3.0 (Wire `core-crypto`) | **No longer automatically disqualifying on license grounds.** GPL-3.0 and AGPL-3.0 are designed to interoperate. |
+| AGPL-3.0 with an unsupported-external-use posture (`signalapp/libsignal`) | **Still NO-GO.** The owner's rejection was about that upstream's distribution/support posture and project risk, not about copyleft as such. |
+
+**Correction to an earlier rationale:** the Wire `core-crypto` entry above says it is "not recommended under the owner's current copyleft-avoidance direction". That wording is now outdated, because the owner has chosen a copyleft license for the project itself. The rejection can still stand on engineering grounds — it is a full Wire stack rather than a drop-in MLS core, and OpenMLS is already selected and validated by the owner's host build — but it must not continue to be justified by a license posture the project no longer holds. No selection is reopened by this note.
 
 ## 5. Rules for future dependency changes
 
