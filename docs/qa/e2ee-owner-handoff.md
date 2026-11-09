@@ -2263,3 +2263,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record this partial result.
 - **Not performed by agent:** builds, tests, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-031: Android Keystore manual feasibility candidate
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** prepared a standalone manual Android application under
+  `docs/qa/manual-spikes/android-vault/`, with a distinct application ID,
+  synthetic fixed sample, Keystore AES-GCM, encrypted preferences, no backup,
+  no network, an explicit process-restart check and no plaintext fallback.
+- **Boundary:** not built, installed or executed; not the product vault or MLS
+  secret storage. Failure can leave the synthetic key behind, and the spike will
+  refuse to overwrite existing state. P00-044 remains open until owner execution.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** copy the candidate outside the repo and manually build; no
+  changes to the installed production application or backend are authorized.
+- **Not performed by agent:** builds, tests, device execution, deployment or backend writes.
