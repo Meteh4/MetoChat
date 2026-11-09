@@ -112,6 +112,26 @@ The actual feature graph remains the owner-held P00-083 evidence.
 | `thiserror` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/Cargo.toml) |
 | `log` 0.4.35 | MIT OR Apache-2.0 | [v0.4.35](https://github.com/rust-lang/log/blob/v0.4.35/Cargo.toml) |
 
+#### Build-host support crates in the reported lockfile
+
+The following exact-version manifest declarations were additionally read from upstream tags.
+`serde_derive` and `thiserror-impl` declare `proc-macro = true`; `syn`, `quote` and `proc-macro2`
+are support libraries, not themselves asserted to be proc-macro crates. The lockfile extract does
+not show which feature graph actually activates each package or which `syn` version belongs to
+which macro; that attribution must come from the owner-held feature graph.
+
+| Package and reported version | Declared license | Exact source inspected |
+| --- | --- | --- |
+| `serde_derive` 1.0.229 | MIT OR Apache-2.0 | [v1.0.229](https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/Cargo.toml) |
+| `thiserror-impl` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/impl/Cargo.toml) |
+| `syn` 2.0.119 and 3.0.10 | MIT OR Apache-2.0 | [2.0.119](https://github.com/dtolnay/syn/blob/2.0.119/Cargo.toml), [3.0.10](https://github.com/dtolnay/syn/blob/3.0.10/Cargo.toml) |
+| `quote` 1.0.47 | MIT OR Apache-2.0 | [1.0.47](https://github.com/dtolnay/quote/blob/1.0.47/Cargo.toml) |
+| `proc-macro2` 1.0.107 | MIT OR Apache-2.0 | [1.0.107](https://github.com/dtolnay/proc-macro2/blob/1.0.107/Cargo.toml) |
+
+These are manifest declarations, not independently verified package checksums, distribution
+notices, legal compatibility findings or proof of actual linkage. The full transitive dependency
+review and P00-116 owner review remain open.
+
 `openmls_sqlite_storage` and `openmls_libcrux_crypto` are **not listed** in the supplied name/version
 extract; their exact candidate manifests at the [OpenMLS v0.9.2 tag](https://github.com/openmls/openmls/tree/v0.9.2)
 declare MIT, but that does not establish their use in the spike or the product. The extract contains

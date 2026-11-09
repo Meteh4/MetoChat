@@ -1919,3 +1919,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no new runtime command needed for this documentation task.
   Owner review of P00-116 remains outstanding.
 - **Not performed:** builds, tests, device validation or backend changes.
+
+## 2026-11-09 — AUDIT-007: exact-version build-host license declarations
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added exact upstream tagged manifest licenses for the owner-reported
+  `serde_derive`, `thiserror-impl`, two `syn` versions, `quote` and `proc-macro2`
+  in dependency inventory §2.1b. Proc-macro crates and support libraries are
+  distinguished; active feature graph and transitive review are not inferred.
+- **Boundary:** P00-116 and distribution-notice obligations remain open; no
+  package checksum, build, compatibility or legal conclusion is claimed.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this documentation task.
+- **Not performed:** production writes, deployments, builds, tests or device validation.
