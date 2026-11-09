@@ -103,6 +103,39 @@ What this decision does **not** change:
 - manual owner testing is still not an audit (ADR 0074);
 - a future decision to commission a review requires a new task and does not retroactively validate earlier releases.
 
+## 6b. Enforcement (P09-080, added 2026-11-09)
+
+This policy was previously advisory: P09-022 and P09-079 corrected specific wording by hand, and
+nothing prevented it from drifting back. `tools/verify-product-claims.py` now checks it:
+
+```bash
+python3 tools/verify-product-claims.py            # all strings.xml locales + README
+python3 tools/verify-product-claims.py --list-rules
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+Coverage: 15 rules across the §5 families, over every `strings.xml` locale (including `values-tr`)
+plus `README.md`. It also **requires** the §6a not-audited disclosure in the README
+`## Security status` section — a positive "independently audited" claim does not satisfy it.
+
+Three behaviours are deliberate, each regression-tested:
+
+- **XML comments are not claims.** The P09-079 guard-rail comment in the profile strings literally
+  contains *"permanently deleted"*. Only element text is scanned, so the comment that exists to
+  prevent the violation is not reported as one.
+- **Mandated negations are not violations.** "has **not** been independently audited" and "does
+  **not** erase uploaded files" are required disclosures. English negation is checked before the
+  phrase; Turkish copular negation follows it ("kuantum güvenli **değildir**"), and morphological
+  negation is a distinct word ("denetlenmemiştir"). Both directions were found by probe.
+- **Account deletion is not file erasure.** Deleting the account row really is permanent, so
+  "permanently delete your account" passes; the file-erasure rules require a file noun in the same
+  sentence. INC-002 falsified the *file* claim, not the account one.
+
+**Limits, stated plainly.** This matches known phrasings in English and Turkish. A paraphrased or
+new-language overclaim will pass. A green run means *no known prohibited phrasing was found* — never
+*the claims are accurate*. Human review under P09-047 and the M09 gate (P09-076) is still required,
+and §3's evidence gates are untouched. No CI job and no build dependency were added.
+
 ## 7. Change control
 
 - A new claim requires a new row with an evidence gate; it may not be added by editing marketing copy alone.

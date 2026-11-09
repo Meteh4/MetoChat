@@ -68,7 +68,7 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 441 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 442 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
@@ -82,16 +82,16 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P06 | 64 | 0 | 64 |
 | P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
-| P09 | 104 | 2 | 102 |
+| P09 | 105 | 3 | 102 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **783** | **63** | **720** |
+| **Total** | **784** | **64** | **720** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — P00-097 journal design accepted; all migrations static-parsed; P00-103/P00-104 erasure ratchet covers SQL and client/Edge; journal still unapplied`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — P00-097 accepted; migrations static-parsed; P00-103/104 erasure ratchet; P09-080 claims lint (en+tr); journal still unapplied`.
 
 ### 1.4. Dependency and release discipline
 
@@ -1178,6 +1178,8 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 
 - [x] **P09-079 [IMPL]** Correct the account-deletion erasure wording that INC-002 falsified, in user-facing strings and repository interfaces. **Acceptance:** no surface states that uploaded files are permanently deleted while `delete_account` only removes catalog rows; the constraint is documented at the edit site so it is not silently reverted; the historical ADR is annotated rather than rewritten. **Result:** `profile_delete_account_confirm_body` and `profile_delete_account_row_subtitle` no longer claim permanent deletion of photos/voice notes/stickers and now disclose that uploaded files may remain in server storage; `ProfileRepository.deleteAccount` and `UserRemoteDataSource.deleteAccount` KDoc scoped to relational data; ADR 0036 carries a correction notice invalidating its "Full compliance … and Storage objects" premise. XML verified well-formed. **Not built or device-verified** — owner review remains P09-047.
 
+- [x] **P09-080 [IMPL]** Make the product-claims policy executable so the P09-022/P09-079 wording corrections cannot silently regress. **Acceptance:** every prohibited-claim family in `product-claims-policy.md` §5 has a check across all `strings.xml` locales and the README; the §6a not-audited disclosure is required on the README security surface; XML comments and mandated *negated* disclosures are not reported as violations; account-only deletion wording is distinguished from file erasure; and the tool states that it is a phrasing lint rather than a review of claim accuracy. **Result:** `tools/verify-product-claims.py` + `tools/test_verify_product_claims.py` (21 new tests; **51 across `tools/`**, all passing). 15 rules over 12 string files plus README; repository passes. Two false-negative/false-positive classes were found by deliberate probe rather than inspection and are now regression-tested: (a) an **English-only rule set let a Turkish overclaim pass in the same file as a failing English one** — `values-tr` ships and the owner is Turkish-speaking, so `*-tr` rules were added; (b) Turkish copular negation **follows** the phrase ("kuantum güvenli **değildir**") while the English cue precedes it, so a trailing-negation check was added alongside explicit handling of morphological negation ("denetlenmemiştir"). Verified end-to-end: a Turkish-only violation exits 1 while the guard-rail comment and the required disclosure stay clean. Comment exclusion matters concretely — the P09-079 comment in `feature/profile/.../strings.xml` literally contains *"permanently deleted"*, which a naive scan would report as the violation it exists to prevent.
+
 - [ ] **P09-076 [OWNER]** Manually review M09 and sign the release-candidate evidence index. **Acceptance:** all applicable gates pass and unsupported platforms/properties remain excluded from claims.
 
 ## P10 — Owner-controlled release and post-release observation
@@ -1284,6 +1286,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | Claim corrections / P09-079, P09-022; P00-091 reconciled | Scanned for wording falsified by INC-002 and for the §6/§6a defects the accepted claims policy already required. | Account-deletion UI no longer promises permanent media erasure; README bullet scoped to legacy with the log claim withdrawn, and a Security status section added carrying the not-audited and metadata disclosures plus both incidents. P00-091's checkbox was corrected to match its already-recorded Result. Docs/strings only; nothing built or deployed. | Continuation |
 | 2026-11-09 | P00-103 | Building a repeatable ratchet against the direct-SQL Storage deletion anti-pattern independently reproduced the INC-002 catalog inventory (3 unsafe functions) from the migration history alone, and showed why 6 anchor files yield 3 live offenders: later migrations supersede the rest. | `tools/verify-storage-erasure.py` + 19 tests added; fails on new offenders, baseline growth, and stale entries, proven end-to-end with exit 1. No CI, no build dependency, no deployment; erasure still unfixed (P06). | Continuation |
 | 2026-11-09 | P00-104 | Audit of every client/Edge deletion call site showed the non-SQL surface is clean (Storage API only; the sole PostgREST delete targets `device_tokens`), but nothing prevented a future `postgrest.from("objects")` from orphaning objects. | Ratchet extended to prohibit catalog access outright with a zero baseline; 6 tests added. A generator-induced backspace character that had disabled a regex branch was found and is now regression-tested. Nothing deployed. | Continuation |
+| 2026-11-09 | P09-080 | The claims policy had prohibited-claim and mandatory-disclosure rules but no enforcement, so the hand-corrected P09-022/P09-079 wording could regress unnoticed. | `tools/verify-product-claims.py` added: 15 rules, 12 locale files + README, §6a disclosure required. Probes exposed an English-only blind spot for the shipping `values-tr` locale and Turkish trailing negation; both fixed and regression-tested. 21 new tests. Phrasing lint only — not a claim-accuracy review. | Continuation |
 
 ## 7. Primary references and verification boundaries
 
