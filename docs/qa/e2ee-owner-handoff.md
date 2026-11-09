@@ -826,6 +826,62 @@ error slips through it. Running only the obvious check would have produced a mis
 - **Runtime command needed:** none new. P00-099 can now skip syntax and go straight to its three
   runtime/privilege checks.
 
+### 2026-11-09 — `7dd8fcf` — P00-103: a ratchet so a fourth unsafe erasure path cannot slip in
+
+INC-001 and INC-002 have the same root cause, and nothing in the repository stopped the next migration
+from repeating it. `tools/verify-storage-erasure.py` now does, following the existing
+`tools/verify-*.py` + unittest convention.
+
+**It independently reproduced the INC-002 inventory** from migration history alone — no database — and
+matched the `pg_proc` reading exactly:
+
+| Function | DELETE | Bypass | Retiring task |
+| --- | --- | --- | --- |
+| `delete_account` | 2 | 1 | P06-036 |
+| `reconcile_user_data_export_jobs` | 1 | 1 | P06-038 |
+| `purge_expired_link_previews` | 1 | 1 | P06-061 |
+| `retention_run` | **0** | **0** | contained (`20270118120300`) |
+
+**Two things a naive grep gets wrong**, both handled and tested:
+
+- *Latest-definition-wins.* Migrations are immutable and replay in order, so the six anchor files in
+  INC-002 §4 yield only three live offenders. Flagging history would make the gate permanently red,
+  and a gate that is always red gets ignored.
+- *Comment stripping.* `20261011120000_message_actions.sql` says *"SQL must not delete from
+  storage.objects directly"* — the repository's own correct guidance. A substring gate reports that as
+  a violation.
+
+**Proven end-to-end, not just asserted.** Unit tests alone would not show the CLI actually blocks
+anything, so I injected a new unsafe function and separately grew a baselined one into a scratch copy
+of the migration tree. Both produced **exit 1** with the offending function named. 19 new tests; the
+5 pre-existing `tools/` tests still pass (24 total).
+
+**Two self-corrections worth flagging**, since both would have shipped as false statements:
+
+- I first mapped the baseline to P06-037/P06-038 from memory. Checking the roadmap showed **P06-037 is
+  the recipient-copy policy**, not DSAR cleanup; the correct tasks are P06-038 and **P06-061**. Fixed
+  and each ID verified to exist.
+- I initially wrote that the gate "corrected" the file count from 4 to 6. INC-002 §4 **already listed
+  six**. The honest claim is narrower: the gate confirms that list and explains why six files yield
+  three live functions.
+
+**Boundary:** no database, no third-party dependency, no CI job, no Gradle integration, nothing
+deployed. **A green run is not evidence that erasure works** — it only means the known-broken surface
+did not grow. INC-002 stays open until P06 replaces these paths.
+
+**Census:** 782 / 62 / 720 (P00-103 added and completed). Dangling refs: none.
+
+**Run it yourself:**
+
+```bash
+python3 tools/verify-storage-erasure.py --list
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096** (production-first
+attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
+was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
