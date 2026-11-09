@@ -2657,3 +2657,18 @@ predates a post-containment cron execution; it is not proof of the current live 
   linkage to the P00-041 XCFramework are unknown. P00-057 stays open; no
   physical-iOS-device test or APNs runtime test was performed.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-058: owner local iOS entitlement comparison
+
+- **Operator:** owner on the same archived app as AUDIT-057. Local script
+  reported app and Notification extension share at least one keychain group
+  ending `.com.metoly.metochat.notifications`; Share and Widget report none
+  with that suffix, and no wildcard in their scanned keychain groups. App,
+  Share and Widget each contain the expected shared App Group. No group values
+  or provisioning details were shared.
+- **Boundary:** comparisons are limited to that suffix and App Group; they do
+  not rule out other shared groups or establish OS enforcement, provisioning
+  validity, APNs delivery, artifact revision or linkage to the P00-041 spike.
+  The XCFramework build path still needs documenting; P00-057 remains open.
+  No physical iOS device test was performed.
+- **Publication:** commit and push recorded in Git history.
