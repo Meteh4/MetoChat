@@ -656,6 +656,33 @@ decision), and **INC-002 is untouched** — `delete_account`, `reconcile_user_da
 - **Next owner action:** P00-096 ratification, then P00-092 orphan inventory (read-only). After the
   next scheduled run, confirm the newest `retention_run_log` row shows `storage_orphans_deleted = 0`.
 
+### 2026-11-09 — `4207f96` — INC-002 interim journal (unvalidated, not deployed)
+
+INC-002 does two kinds of damage, and only one of them was previously written down. Besides orphaning
+bytes, deleting the catalog row **destroys the authoritative record of which paths existed**.
+`delete_account` removes the referencing rows too, so after an account deletion nothing in SQL can
+enumerate the orphaned objects or attribute them to an owner. That loss compounds with every deletion
+between now and the P06 cutover, and P06 cannot repair it retroactively.
+
+Added `supabase/migrations/20270118120400_storage_deletion_journal.sql`: an operator-only, RLS-enabled
+journal plus an AFTER DELETE row trigger on `storage.objects` capturing path/owner/size/version and
+`session_user`. It deletes nothing, restores nothing, and touches none of the unsafe functions.
+`physical_state` stays `unknown` until the P06 worker confirms a real Storage API result.
+
+- **UNVALIDATED.** No local PostgreSQL exists in this environment, so the file has never been parsed
+  or executed. It is an artifact, not a tested change. P00-099 (test environment) is a hard
+  prerequisite; the header names the three specific things to verify.
+- **Two trade-offs need your decision (P00-097):** fail-closed means a journal outage *blocks account
+  deletion*; and the trigger sits on a platform-owned table that a Supabase Storage upgrade may
+  silently drop (P00-101 makes the re-check mandatory). Rejecting both keeps today's silent,
+  irreversible index loss — the decision should say which risk you prefer.
+- **Not an erasure fix.** Account deletion still does not erase bytes. SR-21 stays unmet until P06.
+- **Procedure:** `docs/qa/storage-deletion-journal-runbook.md`.
+- **Census:** 779 tasks, 56 checked, 723 open. Migration tree now 78 files; live head is still
+  `20270118120300`, so this new file is **not** applied.
+- **Still awaiting you:** P00-096 ratification (needs an explicit statement that production was the
+  first and only target), P00-092 orphan inventory, and now P00-097.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
