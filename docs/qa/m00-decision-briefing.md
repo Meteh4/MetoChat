@@ -34,7 +34,7 @@ Assessed against those four evidence families:
 | **Policy alignment** | Done | Claims policy + §6a disclosure; license resolved (AGPL-3.0 + `NOTICE`, P00-011) |
 | **Live backend inventory** | **Not ratified** | P00-021…P00-027 open; agent connector reads are not owner acceptance |
 | **Containment** | INC-001 contained; **INC-002 open** | §4 |
-| **Feasibility** | **Not established** | P00-040…046, P00-084, P00-085 open; P00-083 built only on an unpinned toolchain (§5) |
+| **Feasibility** | **Not established** | P00-040…046, P00-084, P00-085 open. **P00-083 now closed** on the pinned 1.91.0 (`EV-2026-11-09-P00-083-macos`); host only, not the P00-047 GO (§5) |
 
 **Assessment: M00 is not currently passable on the recorded evidence.** Three of the five families
 have open blockers, and the gate explicitly forbids substituting implementation count. This is an
@@ -110,7 +110,7 @@ P00-057 (iOS provisioning + Rust cross-compile)
                                     ├─ P00-045 (iOS lock/first-unlock)
                                     ├─ P00-046 (storage-unavailable behaviour)
                                     └─ P00-084 (FFI secrets/panic boundary)
-P00-083 (host build) — OPEN: built once on an unpinned 1.99.1; pinned-toolchain build + advisory still missing
+P00-083 (host build) — DONE 2026-11-09: pinned 1.91.0, allowlist + advisory captured (EV-2026-11-09-P00-083-macos)
 P00-085 (desktop native lib) — required only if desktop participates in MLS writes
 ```
 
@@ -128,8 +128,10 @@ Both parts were wrong, and the owner's attempt proved it:
   unrecorded, and environment setup precedes any capture. Homebrew's `rust` formula is not a rustup
   proxy and ignores `rust-toolchain.toml`, so adding a pin file alone would silently change nothing.
 
-The corrected, verified procedure is `docs/qa/openmls-host-spike-runbook.md`. P00-083 stays open. The
-cheapest unblock is now **P00-092**, the read-only S3 orphan inventory, which needs no build toolchain and unblocks three decisions.
+The corrected, verified procedure is `docs/qa/openmls-host-spike-runbook.md`, and **the owner has now run it
+successfully** — P00-083 closed 2026-11-09 with `EV-2026-11-09-P00-083-macos` on the pinned 1.91.0. The correction
+above is retained because it explains the earlier failure. The cheapest unblock is now **P00-092**, the read-only
+S3 orphan inventory, which needs no build toolchain and unblocks four decisions.
 
 Note: the owner's reported `:androidApp:assembleDebug` success does **not** advance this chain.
 `androidApp/build.gradle.kts` has no cargo/NDK/Rust integration, so that build exercises no Rust and no
@@ -143,7 +145,7 @@ Ordered by how much each unblocks, not by ID.
 
 | Action | Unblocks |
 | --- | --- |
-| **P00-083** host spike per `docs/qa/openmls-host-spike-runbook.md` | Needs rustup + `cargo-audit` setup first; feeds P00-047 |
+| ~~**P00-083** host spike~~ **DONE** 2026-11-09 (`EV-2026-11-09-P00-083-macos`) | Unblocked **P00-116** (license re-verification); still feeds P00-047 |
 | **P00-055** isolated Supabase test environment | **P00-033, P00-034, P00-099** |
 | **P00-092** read-only S3 orphan inventory | **P00-089, P00-090, P00-093, P00-094** — now the highest-fan-out owner action |
 | **P00-107** recover `15.json` | Full-history Room check; 2 blocked migration comparisons |

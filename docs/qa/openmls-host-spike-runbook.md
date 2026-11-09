@@ -4,7 +4,7 @@
 *pinned toolchain*, the *enabled feature graph*, and the *advisory status* — in a disposable directory
 outside this repository.
 
-**Status:** P00-083 **executed and evidence recorded** (2026-11-09). Evidence set: `EV-2026-11-09-P00-083-macos`. Build succeeded on pinned Rust 1.91.0, feature allowlist assertion passed, and advisory check captured. See §6.
+**Status:** P00-083 **executed and evidence recorded** (2026-11-09). Evidence set: `EV-2026-11-09-P00-083-macos`. Build succeeded on pinned Rust 1.91.0, feature allowlist assertion passed, and advisory check captured. See §6. Roadmap **P00-083 is closed** with this identifier; the resolved lockfile it produced unblocks **P00-116** (license re-verification at resolved versions). Artefacts remain owner-held under `~/MetoChatEvidence/` and were not read by the agent.
 
 ## 0. Safety and scope
 

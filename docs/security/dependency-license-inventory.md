@@ -69,7 +69,7 @@ inventory. The other eight are recorded here.
 and is exact. The license column was read from each upstream project's **default branch**, not from the
 version Cargo will resolve — the observed versions were `zeroize` 1.9.1, `thiserror` 2.0.21, `serde`
 1.0.229, `log` 0.4.35, `rayon` 1.12.0, `tls_codec` 0.5.0. Per §5 rule 3 and the closing note of §2.1,
-**every license must be re-verified at the resolved lockfile** once P00-083 produces one. This table
+**every license must be re-verified at the resolved lockfile**. **That lockfile now exists:** P00-083 closed 2026-11-09 with `EV-2026-11-09-P00-083-macos` (owner-held), so this verification is unblocked and tracked as **P00-116**. This table
 establishes which crates are in scope and that none observed so far is copyleft; it is not a
 substitute for that verification, and no compatibility conclusion is drawn from a license name alone.
 
