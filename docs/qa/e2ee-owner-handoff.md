@@ -2295,3 +2295,24 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** build a fresh external copy, report build output; any
   installation update will be requested separately with its scope.
 - **Not performed by agent:** builds, tests, installs, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-033: Android synthetic Keystore restart observation
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** on a physical Android device the manual vault spike
+  displayed `PASS: synthetic record opened after process restart; Keystore key
+  not exportable`. Create first reported an existing key or record and did not
+  overwrite it; the original creation time and exact installed spike version
+  were not established. The `bc1f77c` candidate and `9902d29` layout update
+  use the same crypto path; owner built both, initial install reported Success,
+  later update was approved but its console result was not supplied.
+- **Process correction:** preliminary `pm list packages` emitted a user-150
+  SecurityException yet the shell continued to installation. The agent's
+  check was inadequate; no pre-existing-package conclusion is drawn.
+- **Boundary:** synthetic sample and standalone candidate only; no production
+  vault, hardware-backing attestation, reboot/lock or unavailable-key test.
+  `getEncoded() == null` is a JCA observation, not an extraction-proof claim.
+  P00-046 and product implementation remain open. No keys or records removed.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record this observation.
+- **Not performed by agent:** builds, installs, device tests or backend writes.
