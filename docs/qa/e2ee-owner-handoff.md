@@ -2639,3 +2639,21 @@ predates a post-containment cron execution; it is not proof of the current live 
   inspected. No product MLS, vault, production FFI, security or release
   qualification is implied, and no phase gate is decided.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-057: partial iOS archived entitlement inspection
+
+- **Operator:** owner locally inspected an archived iOS app, not a device.
+  An embedded provisioning file was present; `codesign --verify` succeeded
+  individually and signed entitlements parsed for the app and three embedded
+  extensions. App: APNs, keychain groups and App Group present. Notification
+  extension: keychain group present, APNs/App Group absent. Share: App Group
+  present, APNs/keychain groups absent. Widget: keychain group and App Group
+  present, APNs absent. No entitlement values, team identity, provisioning
+  contents, private credentials or artifact hashes were supplied.
+- **Boundary:** codesign verification and profile presence do not establish
+  provisioning authorization or delivery. Widget keychain-group presence is
+  not evidence that it has the notification shared keychain group. Exact group
+  equality and intended scope remain unchecked; archive identity/revision and
+  linkage to the P00-041 XCFramework are unknown. P00-057 stays open; no
+  physical-iOS-device test or APNs runtime test was performed.
+- **Publication:** commit and push recorded in Git history.
