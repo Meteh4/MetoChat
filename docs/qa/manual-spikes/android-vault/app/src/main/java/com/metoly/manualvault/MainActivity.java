@@ -3,6 +3,8 @@ package com.metoly.manualvault;
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Build;
+import android.view.WindowInsets;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -35,6 +37,21 @@ public final class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (20 * getResources().getDisplayMetrics().density);
         layout.setPadding(pad, pad, pad, pad);
+        // Modern Android may enforce edge-to-edge; keep controls below system bars.
+        layout.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(pad, pad + top, pad, pad + bottom);
+            return insets;
+        });
         status = new TextView(this);
         status.setText("Manual synthetic spike. Create, stop the app, reopen, then verify.");
         Button create = new Button(this);
@@ -47,6 +64,7 @@ public final class MainActivity extends Activity {
         layout.addView(create);
         layout.addView(verify);
         setContentView(layout);
+        layout.requestApplyInsets();
     }
 
     private interface Action { void run() throws Exception; }

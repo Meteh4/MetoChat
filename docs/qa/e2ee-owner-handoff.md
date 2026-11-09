@@ -2278,3 +2278,20 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** copy the candidate outside the repo and manually build; no
   changes to the installed production application or backend are authorized.
 - **Not performed by agent:** builds, tests, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-032: Android vault spike system-bar layout fix
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner report:** standalone spike built and installed, but the create button
+  was hidden beneath the top system bar. The preliminary package query emitted
+  a user-150 SecurityException yet the shell continued to install; the agent's
+  guard was therefore insufficient and prior package presence was not proven.
+- **Change:** add system-bar insets to the manual spike layout and bump the spike
+  version to 1.1/versionCode 2. No production app files changed.
+- **Boundary:** not built, installed or device-verified; P00-044 remains open.
+  Updating the already-installed synthetic spike requires an owner-run action;
+  do not clear data, uninstall, change profiles or assume this fixes permissions.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** build a fresh external copy, report build output; any
+  installation update will be requested separately with its scope.
+- **Not performed by agent:** builds, tests, installs, deployment or backend writes.
