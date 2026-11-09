@@ -224,6 +224,46 @@ git status --short --branch
 
 ADR 0066 contains one trade-off the owner should decide rather than inherit: iOS Keychain accessibility. The draft proposes `AfterFirstUnlockThisDeviceOnly` so background receive works, and discloses that this leaves keys accessible while the device is subsequently locked. The stricter `WhenUnlockedThisDeviceOnly` costs background decryption. This is recorded as a proposal, not a silent choice.
 
+### 2026-11-08 — MLS operational policy (`24f81f0`, `6fba659`, `12f14d4`)
+
+Continuing under "devam edelim". Three operational decisions, each committed and pushed separately, recorded as sections of the new ADR 0078.
+
+| Task | Commit | Decision | Push |
+| --- | --- | --- | --- |
+| P00-080 | `24f81f0` | KeyPackage lifecycle: 28-day standard lifetime, stock 25 / refill 10, one 84-day last-resort rotated after use, claims are irrevocable consumption | succeeded |
+| P00-081 | `6fba659` | `MaxEpochs(5)` plus a 7-day deletion pass, sender ratchet `new(32, 1000)`, 7-day self-update cadence, bounded `readd`/`reboot` fork recovery | succeeded |
+| P00-082 | `12f14d4` | Random per-object attachment content key wrapped in the MLS application message; exporter derivation rejected | succeeded |
+
+**Three findings that changed the design rather than just filling in numbers:**
+
+1. **A claim lease would have broken single use.** Returning an unclaimed KeyPackage to stock lets a second committer add the same leaf under the same `init_key`. Claims are now irrevocable consumption; a crashed committer burns a package and the owner replenishes. P03-017 was reworded because its original "claim-lease expiry" phrasing invited exactly that bug.
+2. **`KeepAll` retention is unsafe here.** The upstream manual suggests it for time-based schedules, but if the cleanup job never runs (crash, force-stop, long suspension) retention becomes unbounded and forward secrecy silently disappears. `MaxEpochs(5)` is a ceiling the library enforces on every merged commit. Also forbidden: `MaxEpochs(usize::MAX)`, which deserializes back as `KeepAll`.
+3. **Exporter-derived attachment keys would have made media rot.** Exporter secrets belong to an epoch, so the §2 retention policy would have made every stored photo undecryptable after roughly 5 epochs / 7 days while the object still sat in Storage. Per-object content keys avoid that, at the cost of a disclosed asymmetry: deleting epoch secrets does **not** forward-secure media.
+
+Also verified: `LastResortExtension` is **not** gated behind `extensions-draft`, so last-resort KeyPackages are compatible with the ADR 0064 feature allowlist. Had it been draft-gated, P00-075 and P00-080 would have conflicted.
+
+- **Not performed:** builds, tests, device acceptance, backend validation, deployment, dependency integration. No source, schema, or build file changed.
+- **Census:** 744 tasks, 37 checked, 707 open. New task: P06-065 (media-FS asymmetry).
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 3ece73c..origin/arena/5c0fb8bf-metochat
+git status --short --branch
+```
+
+### Values the owner should expect to tune after measurement
+
+The retention numbers (5 epochs, 7 days, 32 skipped generations) and the stock targets (25/10) are **starting values, not measured optima**. ADR 0078 §2 states they should be tuned **downward** after the P04-048/P04-049 catch-up procedures. Until the owner runs those, no claim about real-world offline behavior is supported.
+
+### Remaining P00 owner decisions
+
+P00-011 (license/copyright holder), P00-013 (member-device ceiling), P00-014 (generic notifications), P00-015 (desktop scope), P00-016 (recovery default), P00-017 (metadata claims), P00-018 (independent review), P00-029/P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-051 (post-quantum posture), P00-060 (ADR 0074 approval), P00-064 (evidence storage), P00-074 (conversation-as-group model).
+
+The MLS **technical** parameter set is now complete; what remains is product/legal scope plus the owner's own feasibility runs.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
