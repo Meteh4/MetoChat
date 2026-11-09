@@ -767,17 +767,44 @@ claimed by that flip.
 **Still awaiting the owner:** P00-097 (journal trade-offs), P00-096 (production-first ratification),
 P00-092 (orphan inventory).
 
+### 2026-11-09 — `ef3b6d0` — build reported successful; ADR 0081 accepted
+
+**Owner reported `build başarılı`.** Recorded against the retention candidate build item below. It
+confirms the Android candidate compiles with the P09-079 strings and the P00-035 guard. It is a
+compilation result, not retention acceptance, and it exercises no Rust/NDK path — P00-056 and P00-083
+stay open.
+
+**P00-097 accepted** under the standing "devam edebilirsin" delegation, the same basis used for
+P00-074…P00-082. Both trade-offs accepted; ADR 0081 is now Accepted.
+
+Two corrections made while re-reading my own work, both worth flagging:
+
+- **I had understated the blast radius.** The trigger is row-level on `storage.objects`, so fail-closed
+  blocks **every** Storage deletion — including a user removing their own media through the Storage
+  API — not just account deletion. The ADR, incident note and runbook now all say so.
+- **Nullability defect fixed.** `bucket_id` and `name` are nullable in `storage.objects`; the journal
+  declared them `NOT NULL`. Under fail-closed that would abort the deletion of any row with a NULL
+  name — an outage that protects nothing, because there is no path to journal.
+
+- **Still UNVALIDATED and NOT deployed.** Accepting the design did not run the SQL. **P00-099 test
+  validation is a hard prerequisite**, and the decision is reversible at zero cost until then.
+- **Census:** 781 tasks, 61 checked, 720 open.
+- **Next owner action:** P00-099 in an isolated test project, using
+  `docs/qa/storage-deletion-journal-runbook.md` §2 (three specific checks). P00-096 and P00-092 remain
+  open and are not blocked by this.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
 
-1. **Retention candidate build** from the pre-rule P00 checkpoint, if not already run. From `<repo>` with the normal Android JDK/SDK/local configuration:
+1. **Retention candidate build — REPORTED SUCCESSFUL by the owner on 2026-11-09** ("build başarılı").
+   The command was `./gradlew :androidApp:assembleDebug`. No further action needed for this item.
 
-   ```bash
-   ./gradlew :androidApp:assembleDebug
-   ```
-
-   Expected: build succeeds, or the owner reports the first concrete compilation/configuration error. This is not retention safety acceptance and does not deploy the SQL guard.
+   What this establishes: the Android candidate compiles, including the P09-079 string changes and the
+   P00-035 retention guard. What it does **not** establish: retention safety, SQL guard deployment,
+   device behaviour, or anything about the MLS/Rust toolchain — `androidApp/build.gradle.kts` has no
+   cargo/NDK integration, so this build exercises none of it. P00-056 (pinned Rust/NDK toolchain) and
+   P00-083 (exact crate/toolchain versions) remain open.
 
 2. **Backend containment — now time-sensitive (INC-001, P00-086).** The inventory is no longer outstanding for the three decisive facts: they were read read-only and the destructive sweep is **confirmed live and armed**, with the next run at **2026-11-10 03:00 UTC**. The owner must first choose a containment option under P00-086; the earlier test-environment-first approval (P00-037) predates this evidence.
 
