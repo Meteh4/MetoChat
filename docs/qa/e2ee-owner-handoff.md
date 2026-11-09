@@ -2376,3 +2376,19 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no additional command required to record this result.
 - **Not performed by agent:** builds, tests, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-038: Storage delete protection catalog inspection
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Agent read-only observation:** production catalog at 21:06:57 UTC exposes
+  `protect_objects_delete`, `tgenabled=O`, statement-level BEFORE DELETE on
+  `storage.objects`, invoking `storage.protect_delete()`. Live function definition
+  raises SQLSTATE `42501` unless `storage.allow_delete_query` is `true`. This is
+  agent execution under the owner's read-only delegation, not an owner-run test.
+- **Boundary:** inspection only; no trigger execution, object deletion, Storage
+  API validation or physical-blob conclusion. INC-002 bypass paths remain.
+  Production-only supersedes the old environment premise; P00-024 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required for this observation. Separate explicit
+  approval is required for each destructive production operation.
+- **Not performed:** backend writes, object deletion, deployment or tests.
