@@ -2199,3 +2199,22 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** manual build/run instructions will be provided after fetch;
   report any failure rather than changing dependencies or enabling features.
 - **Not performed:** build, tests, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-027: owner Android–iOS simulator MLS exchange
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** physical Android Alice and iOS simulator Bob ran spike
+  `f410bc0` through the local relay. Alice committed epoch 1 and sent a synthetic
+  message; Bob joined epoch 1 and opened it; Bob sent a reply and Alice opened it.
+  P00-043 records the reverse direction with provisional simulator scope.
+- **P00-042 boundary:** KeyPackage was sent directly via relay and validated, not
+  published/claimed through a delivery service; the task remains open pending
+  its applicable acceptance. No production client, FFI or Supabase exercised.
+- **Operational note:** `adb reverse --no-rebind` reported an existing socket and
+  did not create a new mapping; its origin is unknown. The following exchange
+  succeeded. No mapping or temporary device file was removed.
+- **Device scope:** physical iPhone tests remain due at the end; simulator result
+  is provisional, not a claim of physical-device execution.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no additional command required to record this observation.
+- **Not performed by agent:** build, device execution, deployment or backend writes.
