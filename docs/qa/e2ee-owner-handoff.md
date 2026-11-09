@@ -1191,6 +1191,52 @@ production write.
 Unchanged and still yours: **P00-107** (`15.json`), **P00-108**, **P00-099**, **P00-096**, **P00-092**,
 and **P00-088** after the **2026-11-10 03:00 UTC** cron — now the next occurrence.
 
+### 2026-11-09 — `acc2a5e` — P00-111: the inventory you owe is now pre-filled, not pre-approved
+
+Last turn established that **53 of 54 open P00 tasks are owner actions**. Rather than add another tool,
+I reduced the cost of one of them. The P00-B inventory values had been read in earlier turns but never
+written into any document — so P00-022b…e and P00-026a…d would have meant starting from scratch.
+
+They are now filed in **`docs/qa/p00b-backend-inventory-runbook.md` §7a**, and I **re-read every value
+live through the connector this turn** instead of copying remembered numbers.
+
+**What is there for you to verify:**
+
+| Task | Filed |
+| --- | --- |
+| P00-022a…e | 10 function `definition_md5` + `body_len`; all 10 rows returned |
+| P00-026a…d | `send-push` **v28**, `unfurl-link` **v14**, `export-user-data` **v13**, all ACTIVE, UTC timestamps |
+| P00-021 | **77 applied, head `20270118120300`**; the journal is the only unapplied local file |
+
+**Four things I resolved so you don't have to:**
+
+- `retention_run`'s hash independently matches the INC-001 contained definition — the guard is still
+  live and unmodified.
+- `unfurl-link` and `export-user-data` expose **no hash field**, so their content hash stays
+  **Unknown**. I did not substitute the local file's hash.
+- **`verify_jwt=false` on all three is by design, not a finding.** Each validates its caller in source:
+  `send-push:76` (shared secret), `unfurl-link:1679–1691` and `export-user-data:72–83` (shared secret
+  **or** bearer JWT, else 401). Matches ADR 0013 and the trust-boundary matrix.
+- **P00-026c** is answered *"no custom account function deployed"* rather than left Unknown — Auth is
+  Supabase-managed.
+
+**What I did not do:** every OWNER box stays unchecked (verified: 8 still open for 022b…e and 026a…d).
+**A hash proves identity, not provenance.** Matching each definition to a repository revision — or
+declaring drift — is still your step, and the verbatim ledger export belongs in your **private**
+evidence register, never this repo (ADR 0074 / P00-064).
+
+**To ratify:** re-run the §2 and §4 queries, compare against §7a, and record
+`EV-<date>-<task>-<platform>` with PASS/FAIL/BLOCKED. A changed hash means the definition moved since
+this observation. Ratifying P00-021…027 is what unblocks **P00-028**, the only non-owner P00 task left.
+
+**Census:** 791 / 70 / 721. Dangling refs: none. Read-only throughout — no production write, DDL, or
+deployment.
+
+Unchanged and still yours: **P00-083** (cheapest unblock — version/advisory capture),
+**P00-055** and **P00-092** (highest fan-out), **P00-090** and **P00-108** (decidable now),
+**P00-107** (`15.json`), **P00-099**, **P00-096**, and **P00-088** after the
+**2026-11-10 03:00 UTC** cron.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
