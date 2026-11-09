@@ -2141,3 +2141,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** copy this example into a separate disposable host spike,
   build/run with the existing pinned lockfile; report success or exact error.
 - **Not performed:** builds, tests, device validation, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-023: owner synthetic host MLS flow
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** ran the locked host spike from `677aec2` on Mac with
+  Rust 1.91.0. The program finished with `Synthetic host MLS flow completed
+  in both directions`; its checks cover a Welcome, matching epoch authenticators
+  and the two synthetic messages within one process.
+- **Boundary:** no Android–iOS execution, FFI, devices, network or delivery
+  service. This is preliminary only; P00-042/043 remain open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no additional command needed to record this observation.
+- **Not performed by agent:** builds, tests, device validation, deployment or backend writes.
