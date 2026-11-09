@@ -154,11 +154,12 @@ The three highest-value facts, if time is short:
 
 Those three determine whether the containment approved under P00-037 is urgent or merely prudent.
 
-**Answered 2026-11-09 (observation clock, read-only connector):** all three were read directly and the answer is **urgent**. The guard is unapplied (head `20270118120200`), the live body does contain `storage.objects`, and the run log shows **72 deletions across 16 completed runs**. Full evidence, mechanism, and unknowns: `docs/security/incident-retention-storage-loss.md`. The remaining queries in this runbook are still worth running for P00-022b…e, P00-026a…d, and P00-027, which were not covered. **The OWNER boxes stay unchecked**: agent-observed connector reads are not owner manual acceptance.
+**Answered 2026-11-09 (observation clock, read-only connector):** all three were read directly and the answer is **urgent**. The guard is unapplied (head `20270118120200`), the live body does contain `storage.objects`, and the run log shows **72 deletions across 16 completed runs**. Full evidence, mechanism, and unknowns: `docs/security/incident-retention-storage-loss.md`. The remaining queries in this runbook are still worth running for P00-022b…e, P00-026a…d, and P00-027, which were not covered by that incident investigation. **Superseded in part by §7a (P00-111):** P00-022b…e, P00-026a…d and P00-021 have since been read and filed for ratification; P00-027 still requires client builds. The head cited above (`20270118120200`) is the pre-guard state as observed then — the guard is now applied, head `20270118120300`; see INC-001 §6. **The OWNER boxes stay unchecked**: agent-observed connector reads are not owner manual acceptance.
 
 ## 7a. Agent-observed values, ready for owner ratification (P00-111, 2026-11-09)
 
-Read through the owner-connected Supabase connector against `wflcfgmqwymgqnuuxwqc`
+**Observed 2026-11-09 13:42 UTC** (sandbox observation clock; the connector returns no server
+timestamp of its own). Read through the owner-connected Supabase connector against `wflcfgmqwymgqnuuxwqc`
 (PostgreSQL 17.11), **read-only**. These were previously observed but never filed in any document,
 which meant P00-022b…e and P00-026a…d had to be started from scratch. They are recorded here so the
 owner can **verify and ratify** rather than re-derive.
