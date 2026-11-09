@@ -1958,3 +1958,19 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no command required for recording this decision; the owner
   retains the eventual M00 gate decision.
 - **Not performed:** backend changes, builds, tests or device validation.
+
+## 2026-11-09 — AUDIT-010: invalidate unproven P00-092 S3 diff
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Investigation:** upstream Storage commit `dd568db94935a66d343189658074814c05b30a54`
+  routes S3-compatible listing to a database listing. It is not proof of the deployed
+  service version, but invalidates the assumption that project S3 listing is an
+  independently authoritative physical blob inventory. Historical pipelines also
+  fail to protect against failure/name parsing and changing-snapshot errors.
+- **Correction:** STOP notice in P00-092 runbook, roadmap and M00 briefing. Request a
+  documented independent physical inventory method from Supabase Support; until
+  then physical state Unknown, P00-092 and dependent decisions remain open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command should be run from the invalidated procedure. Support
+  contact is a suggested read-only inquiry; do not share secrets or object paths in chat.
+- **Not performed:** project S3 listing, backend changes, deployment, tests or deletion.

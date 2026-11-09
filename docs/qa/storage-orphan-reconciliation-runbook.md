@@ -7,6 +7,39 @@
 
 ---
 
+## STOP — physical reconciliation method not established (2026-11-09)
+
+**Do not use the commands or conclusions in the historical sections below to execute P00-092.**
+The Supabase project S3-compatible endpoint is not demonstrated to be an independent listing of
+underlying blob storage. In the upstream Storage source at commit
+[`dd568db94935a66d343189658074814c05b30a54`](https://github.com/supabase/storage/tree/dd568db94935a66d343189658074814c05b30a54),
+[S3 `listObjectsV2`](https://github.com/supabase/storage/blob/dd568db94935a66d343189658074814c05b30a54/src/storage/protocols/s3/s3-handler.ts)
+delegates to the bucket listing, which [calls `this.db.listObjectsV2`](https://github.com/supabase/storage/blob/dd568db94935a66d343189658074814c05b30a54/src/storage/object.ts).
+This is upstream source inspection, **not** a determination of the deployed service version. It is
+sufficient to invalidate this runbook's assumption that the project's S3 endpoint necessarily lists
+blobs independently of the catalog. Its listings cannot establish that catalog-less blobs are absent,
+nor does listing an object establish that its bytes are downloadable.
+
+Additionally, the historical shell pipelines below can mask listing failures, parse object names
+incorrectly, and compare changing snapshots. The previous empty-diff and broken-reference verdicts
+are therefore **not valid**. No project S3 listing was performed by this investigation.
+
+**Next step:** ask Supabase Support for a documented, independent physical-backend inventory or
+reconciliation method for this managed project, its scope/limitations, and whether they can supply
+per-bucket counts and correlate affected objects. Do not send credentials or object paths in chat.
+Preserve outputs privately outside Git. An unavailable method or denied access is **Unknown**, not
+zero or evidence of erasure. P00-092 remains open; P00-089/090/093/094 cannot be resolved from the
+historical diff. Any recovery, deletion, deployment or support-directed destructive action still
+requires separate explicit owner approval.
+
+---
+
+## Historical procedure — invalidated, do not execute
+
+The sections below are retained only to explain the prior proposal; claims that it is authoritative,
+that an empty diff proves bytes are gone, and that catalog-vs-S3 listings prove physical state are
+superseded by the STOP notice above.
+
 ## 0. Safety and scope
 
 Every command here is a listing or an export to a local file. There is no `DELETE`, no `INSERT`, no

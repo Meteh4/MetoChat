@@ -48,6 +48,12 @@ review M00 first. This is a sequencing decision, **not** an M00 GO or NO-GO and 
 deployment or destructive action. Continue gathering applicable evidence and present the outstanding
 gate items for owner review; do not start P06 implementation under an inferred exception.
 
+**P00-092 method correction (2026-11-09):** the previously proposed project S3-endpoint diff
+is not established as independent of the catalog. Upstream Storage source routes S3 listing to a
+database listing; the deployed version is not established by this observation. Stop the historical
+procedure and seek a documented independent method as described in the P00-092 runbook. A matching
+or empty listing is not proof that orphaned bytes are absent, and P00-092 remains open.
+
 For the current production-focused preservation procedure, see
 `docs/qa/production-retention-preservation-procedure.md`; it is not authorization to execute it.
 
