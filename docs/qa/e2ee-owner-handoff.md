@@ -977,6 +977,65 @@ Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096*
 attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron — which is now the
 next occurrence. No production write was performed.
 
+### 2026-11-09 — `65b69a2` — P00-105: a security gate was red for the wrong reason
+
+The repository has **nine** toolchain-free verifiers, no aggregate runner, and no record of which ones
+actually pass. I ran all of them. Two findings, handled in opposite directions on purpose.
+
+**1. The chat-encryption gate was failing on stale assertions, not on a regression.**
+`scripts/verify-chat-encryption-ui.sh` failed 2 of 4 tests. Cause: a holder refactor.
+
+| Test expected | Source now |
+| --- | --- |
+| `isEncrypted = state.isEncrypted` | `isEncrypted = securityUi.isEncrypted` |
+| `else if (!state.isUnavailable)` | `else if (!availabilityUi.isUnavailable)` |
+
+Before touching the test I verified the security intent was still intact: the lock is gated on
+`isEncrypted` (`ChatTopBar.kt:412`), the forbidden `isVerified` wiring is absent,
+`directSecurity?.attention()` is present, and `chat_e2ee_unverified` does not appear. The assertions now
+accept any holder name while still forbidding verification-record-driven wiring.
+
+**Proven by mutation, not asserted.** On a scratch copy: driving the lock from `isVerified` → **exit 1**;
+removing the key-change interrupt → **exit 1**; unmutated control → **exit 0**. Both regressions the
+tests exist to catch are still caught.
+
+*Why this was worth doing:* a security gate that is permanently red trains reviewers to ignore it, and
+then hides the next real failure. That is worse than having no gate.
+
+**2. The Room schema check is red CORRECTLY — I did not "fix" it.**
+`tools/verify-room-schemas.py` exits 1 because `core/database/schemas/` contains only `README.md`, which
+states that no schema JSON is committed and that exports are **compiler-produced**. This needs your
+toolchain:
+
+```bash
+./gradlew :core:database:kspKotlinJvm
+git add core/database/schemas
+python3 tools/verify-room-schemas.py --current-only
+```
+
+A current-source build exports **21.json only**, not 1–20. Hand-writing JSON, editing `identityHash`,
+or relaxing the check to get green are explicitly forbidden — they would produce invalid migration
+references while appearing to pass. **This remains an open owner action.**
+
+**Also cleaned:** `tools/__pycache__/design-system-reuse-check.cpython-311.pyc` was tracked in Git even
+though `__pycache__/` is in `.gitignore` — ignore rules do not apply to already-tracked paths. Untracked
+with `git rm --cached`. `gradle-wrapper.jar` stays tracked deliberately.
+
+**A measurement trap I hit and recorded.** My first sweep printed `exit=0` for the failing Room check,
+because `$?` was read **after piping to `tail`** — it captured `tail`'s status. If a future audit claims
+"all checks pass", check how the exit code was captured first.
+
+**Baseline:** 9 verifiers plus **51** `tools/` tests and **15** `scripts/tests` tests, all green except
+the intentional Room gate. Full table and reproduction commands:
+`docs/qa/static-verification-baseline.md`.
+
+**Census:** 785 / 65 / 720. Dangling refs: none. Build files untouched. No CI, no build dependency,
+nothing deployed.
+
+Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096** (production-first
+attestation), **P00-092**, the Room export above, and **P00-088** after the **2026-11-10 03:00 UTC** cron.
+No production write was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
