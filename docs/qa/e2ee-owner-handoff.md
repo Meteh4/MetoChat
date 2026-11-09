@@ -1866,3 +1866,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this evidence note.
 - **Not performed:** production writes, deployments, builds, tests or device validation.
+
+## 2026-11-09 — P00-021: production migration ledger evidence
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Evidence:** `docs/qa/evidence/EV-2026-11-09-P00-021-prod.txt` contains
+  migration versions and names only, exported by agent read-only connector.
+  77 entries; head `20270118120300`; observed 18:42:09 UTC.
+- **Evidence-location exception:** the owner explicitly requested temporary
+  repository storage after download issues. This does not permit committing
+  secrets or personal data; removing a file later does not erase Git history.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this inventory record.
+  If desired, the owner can copy the evidence from the repository and request
+  removal of the working-tree copy later.
+- **Not performed:** production writes, deployments, builds, tests or device validation.
