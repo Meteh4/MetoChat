@@ -1036,6 +1036,59 @@ Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096*
 attestation), **P00-092**, the Room export above, and **P00-088** after the **2026-11-10 03:00 UTC** cron.
 No production write was performed.
 
+### 2026-11-09 — `ca06250` — your Room export verified; two discrepancies need you
+
+You reported `BUILD SUCCESSFUL in 31s` &rarr; `Room schema exports verified for version(s) 21..21.` and
+pushed the schemas (`2b6411e`). I fast-forwarded and checked the files instead of recording the report
+on faith.
+
+**What is confirmed:**
+
+- `--current-only` exits **0** here and reproduces your reported line word for word.
+- `21.json`'s 14 tables match the source `@Entity` set **exactly** — no MLS columns leaked in.
+- Integrity sweep over all 21 files: version matches filename, `identityHash` appears in its own
+  `room_master_table` INSERT, no duplicate hashes. **Clean.**
+- **P01-035 closed** for export/documentation only. It writes no protocol secrets, **M00 is untouched**,
+  and P01 implementation stays gated.
+
+**Two things are still wrong, and I did not paper over either:**
+
+| Issue | Why it matters | Task |
+| --- | --- | --- |
+| **`15.json` missing** | Version 15 is a real step: `MIGRATION_14_15` adds `messages.mentions_json`, then `MIGRATION_15_16` adds `conversations.last_message_mentions_me`. Not a numbering gap. | **P00-107** |
+| **`23.json` out of range** | `VERSION` is 21; no migration targets 22/23. It adds `peer_mls_join_delivery_order` and `peer_mls_read_delivery_order` — columns that exist **nowhere** in this commit. So it came from a different source state. | **P00-108** |
+
+`23.json` is **not** a copy of `21.json` with an edited number — I diffed them. I neither deleted nor
+renumbered it; provenance is your call. **Renumbering it to silence the check is forbidden**, as is
+hand-writing `15.json` or deriving it by running today's entities under version 15.
+
+**The verifier had a blind spot (P00-106, fixed).** It walked only `1..VERSION`, so `23.json` passed
+silently. Out-of-range and non-numeric exports are now reported: an error in the full run, a **warning**
+under `--current-only` — so your green result stays green while the anomaly is visible. 6 new tests,
+**57 across `tools/`**.
+
+Current state: `--current-only` **exit 0** (with warning); full history **exit 1** with exactly those two
+issues. Both other gates still green.
+
+**Two of my own probe bugs, recorded so they are not mistaken for defects in your files:** a universal
+"hash not in setupQueries" result was my harness assuming one `room_master_table` query when Room emits
+two (CREATE + INSERT); and a `NameError` from a wrong loop variable. Your exports passed once measured
+correctly.
+
+**What I need from you:**
+
+```bash
+# P00-107 — recover the ORIGINAL compiler output for version 15, then:
+python3 tools/verify-room-schemas.py          # must stop reporting 15.json missing
+
+# P00-108 — tell me which source state produced 23.json, or remove it deliberately.
+```
+
+**Census:** 788 / 67 / 721. Dangling refs: none. No schema JSON was modified by me — only the README.
+
+Also still open, unchanged: **P00-099** (journal test env), **P00-096** (production-first attestation),
+**P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
