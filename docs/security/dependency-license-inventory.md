@@ -92,6 +92,36 @@ line inside a multi-line table value. `tomllib` gives the correct answer. Depend
 here must be parsed, not grepped — the same class of error that made a bare-word feature check
 false-positive in the host-spike runbook.
 
+### 2.1b. Owner-reported host lockfile: exact-version manifest review (2026-11-09)
+
+The owner supplied an `awk` extract of package names and versions from the P00-083 host-spike
+`Cargo.lock`. The agent compared the following against the upstream **tagged Cargo manifests**;
+this is not verification of downloaded crate bytes, lockfile checksums, source fields, build features,
+or a license-compatibility opinion. The lockfile can list optional, target-specific or otherwise
+inactive packages: presence alone does **not** prove a crate was compiled, shipped, or enabled.
+The actual feature graph remains the owner-held P00-083 evidence.
+
+| Crates / resolved versions reported | Manifest license | Exact tagged source inspected |
+| --- | --- | --- |
+| `openmls` 0.9.2; `openmls_traits`, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage` 0.6.0; `openmls_serialization_helpers` 0.1.0 | MIT | [OpenMLS v0.9.2](https://github.com/openmls/openmls/tree/v0.9.2) — each crate manifest |
+| `tls_codec` 0.5.0 | Apache-2.0 OR MIT | [tls_codec/v0.5.0](https://github.com/RustCrypto/formats/blob/tls_codec/v0.5.0/tls_codec/Cargo.toml) |
+| `zeroize` 1.9.1 | Apache-2.0 OR MIT | [zeroize-v1.9.1](https://github.com/RustCrypto/utils/blob/zeroize-v1.9.1/zeroize/Cargo.toml) |
+| `rayon` 1.12.0 | MIT OR Apache-2.0 | [v1.12.0 workspace](https://github.com/rayon-rs/rayon/blob/v1.12.0/Cargo.toml) (`license.workspace = true`) |
+| `serde` 1.0.229 | MIT OR Apache-2.0 | [v1.0.229](https://github.com/serde-rs/serde/blob/v1.0.229/serde/Cargo.toml) |
+| `serde_bytes` 0.11.19 | MIT OR Apache-2.0 | [0.11.19](https://github.com/serde-rs/bytes/blob/0.11.19/Cargo.toml) |
+| `thiserror` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/Cargo.toml) |
+| `log` 0.4.35 | MIT OR Apache-2.0 | [v0.4.35](https://github.com/rust-lang/log/blob/v0.4.35/Cargo.toml) |
+
+`openmls_sqlite_storage` and `openmls_libcrux_crypto` are **not listed** in the supplied name/version
+extract; their exact candidate manifests at the [OpenMLS v0.9.2 tag](https://github.com/openmls/openmls/tree/v0.9.2)
+declare MIT, but that does not establish their use in the spike or the product. The extract contains
+other `libcrux-*`, ML-KEM and ML-DSA package names; because a lockfile is not an active-feature graph,
+this is **not** evidence of a selected provider, enabled post-quantum suite, or shipped dependency.
+Likewise `syn` appears at both 2.0.119 and 3.0.10; the extract alone cannot identify which version is
+used by each proc macro. Build-host versus runtime attribution and all transitive licenses remain
+separate work for the actual selected build and distribution notice. The owner-held evidence and
+owner review remain required for P00-116; do not mark it complete from this agent review alone.
+
 ### 2.2. Binding and build tooling (not yet added)
 
 | Tool | License observed | Source | Notes |

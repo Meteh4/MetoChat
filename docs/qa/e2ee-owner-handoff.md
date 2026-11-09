@@ -1904,3 +1904,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this record.
 - **Not performed:** new production writes, deployment, builds, tests or device validation.
+
+## 2026-11-09 — AUDIT-006: host lockfile version/license triage
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** compared the owner-supplied host Cargo.lock name/version extract
+  with exact upstream tagged manifests for the direct core dependencies and
+  OpenMLS crates, and documented results/limits in the dependency inventory §2.1b.
+  Optional candidates absent from the extract are not described as selected.
+- **Boundary:** names and versions do not prove source checksums or active
+  features; no license compatibility conclusion. P00-116 stays open for owner
+  review and applicable full verification.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no new runtime command needed for this documentation task.
+  Owner review of P00-116 remains outstanding.
+- **Not performed:** builds, tests, device validation or backend changes.
