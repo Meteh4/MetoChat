@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 109 | 55 | 54 |
+| P00 | 109 | 56 | 53 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -82,16 +82,16 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P06 | 64 | 0 | 64 |
 | P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
-| P09 | 104 | 1 | 103 |
+| P09 | 104 | 2 | 102 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **781** | **58** | **723** |
+| **Total** | **781** | **60** | **721** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-002 erasure wording corrected (P09-079); interim journal still proposed; P00-086…P00-102 added`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — claim corrections P09-079/P09-022; P00-091 checkbox reconciled; interim journal still proposed`.
 
 ### 1.4. Dependency and release discipline
 
@@ -337,7 +337,7 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 - [ ] **P00-088 [OWNER]** Manually verify containment held by observing the next scheduled run after P00-087. **Acceptance:** the new `retention_run_log` row shows `storage_orphans_deleted = 0` while tombstone cleanup still functions, and the three INC-001 media objects remain present and downloadable. **Observed 2026-11-09 11:40 UTC (agent read-only, not owner acceptance):** the guard migration `20270118120300_retention_storage_safety_guard` is in the live ledger; `retention_run` has no executable `DELETE FROM storage.objects`, no `allow_delete_query` bypass, and carries the `storage_cleanup_contained` marker; both retention flags read `false`; the three INC-001 media objects survive with one live message reference each. Owner ratification outstanding.
 - [ ] **P00-089 [OWNER]** Manually determine whether the 72 already-deleted objects are recoverable, including whether direct SQL deletion removed physical blobs or only catalog rows, and whether backup/PITR coverage spans 2026-10-25 onward. **Acceptance:** the owner records a recoverability verdict with its source; Unknown stays Unknown and no recovery is assumed. **Superseded method:** INC-002 establishes from Supabase's own documentation that SQL deletion orphans rather than removes bytes, so PITR is the wrong instrument; the authoritative check is the S3-protocol diff in P00-092.
 - [ ] **P00-090 [OWNER][DECISION]** Decide whether affected users must be notified of the media loss, and whether any public claim must be corrected meanwhile. **Acceptance:** the decision is recorded against `docs/security/product-claims-policy.md`; if notification is declined the rationale is explicit.
-- [ ] **P00-091 [IMPL]** Record the confirmed incident, mechanism, and containment options in a remediation note. **Acceptance:** observed live facts, repository-derived mechanism, and unknowns are separated, and no production change or recovery is implied. **Result:** `docs/security/incident-retention-storage-loss.md` records the read-only connector observations, the two structural reference gaps (`send_encrypted_message` never writes `message_attachments`; group photos live in `conversations.group_photo_path`), and three containment options. Recovery explicitly Unknown. No write, DDL, deploy, or scheduler change performed.
+- [x] **P00-091 [IMPL]** Record the confirmed incident, mechanism, and containment options in a remediation note. **Acceptance:** observed live facts, repository-derived mechanism, and unknowns are separated, and no production change or recovery is implied. **Result:** `docs/security/incident-retention-storage-loss.md` records the read-only connector observations, the two structural reference gaps (`send_encrypted_message` never writes `message_attachments`; group photos live in `conversations.group_photo_path`), and three containment options. Recovery explicitly Unknown. No write, DDL, deploy, or scheduler change performed.
 
 - [ ] **P00-092 [OWNER]** Manually inventory Storage orphaned bytes versus catalog rows for every bucket touched by the four live functions in INC-002, using the read-only S3-protocol diff. **Acceptance:** per-bucket catalog/backend/orphan/broken-ref counts are recorded with the establishing output; an unobtainable listing is reported Unknown with its exact error. Procedure: `docs/qa/storage-orphan-reconciliation-runbook.md`. This supplies the evidence P00-089 needs.
 - [ ] **P00-093 [OWNER][DECISION]** Decide whether to restore catalog rows for INC-001 objects whose bytes P00-092 proves survived. **Acceptance:** the decision weighs restoring user access against re-introducing rows the retention policy meant to remove, and states that any restore is a reviewed, evidence-backed change rather than a bulk re-insert.
@@ -1082,7 +1082,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P09-019 [IMPL]** Align deletion/expiration copy with recipient-copy limits. **Acceptance:** no screen promises forensic erasure from other devices.
 - [ ] **P09-020 [IMPL]** Align recovery copy with identity-versus-history behavior. **Acceptance:** password reset and recovery secret are not described as interchangeable, a recovery secret is not presented as a backup, and no claim asserts WhatsApp parity, an HSM, an attempt limit, or operator recovery (ADR 0079 §6).
 - [ ] **P09-021 [IMPL]** Align notification copy with the generic-push decision. **Acceptance:** users understand why background previews may be generic.
-- [ ] **P09-022 [IMPL]** Update README security claims to the exact validated scope. **Acceptance:** planned features and unverified platform behavior are labeled as such, and the specific wording defects listed in `product-claims-policy.md` §6 are corrected — the Android rich-preview bullet is scoped to legacy, and "never logged" is not asserted before the log review is performed, and the §6a "not independently audited" disclosure is present.
+- [x] **P09-022 [IMPL]** Update README security claims to the exact validated scope. **Acceptance:** planned features and unverified platform behavior are labeled as such, and the specific wording defects listed in `product-claims-policy.md` §6 are corrected — the Android rich-preview bullet is scoped to legacy, and "never logged" is not asserted before the log review is performed, and the §6a "not independently audited" disclosure is present. **Result:** the Android rich-preview bullet is scoped to **legacy** conversations and points at ADR 0080 for the new suite, including the OS-retention exposure; the unqualified "is never logged" assertion is replaced with an explicit statement that the log review has not been performed. A new **Security status** section carries the §6a "not independently audited" disclosure, the §4 residual-metadata disclosure, labels the MLS migration as planned and not implemented, and links both open Storage incidents. All 32 relative links verified to resolve. Documentation only — no build or device validation; owner wording review remains P09-047.
 - [ ] **P09-023 [IMPL]** Update ADR statuses/relationships from owner decisions and evidence. **Acceptance:** historical ADRs remain traceable and new claims do not exceed M-gate results.
 - [ ] **P09-024 [IMPL]** Update Supabase README with final grants/RLS/function lifecycle and residual metadata. **Acceptance:** backend operators can see the zero-knowledge content boundary and its limits.
 - [ ] **P09-025 [IMPL]** Prepare a dependency/license notice for the actual distributed artifacts. **Acceptance:** only selected versions are listed and unresolved license restrictions remain release blockers.
@@ -1277,6 +1277,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | INC-002 / P00-092…P00-095 | Vendor documentation plus live `pg_proc` inspection showed the direct-SQL deletion anti-pattern also drives the erasure paths: four live functions bypass `storage.protect_delete`, and SQL deletion orphans rather than removes bytes. | Erasure gap recorded as distinct from INC-001 data loss; read-only S3 reconciliation runbook added; P00-089 method corrected. Nothing restored, deleted, or deployed. | Continuation of the INC-001 recoverability question |
 | 2026-11-09 | INC-001 containment verified / P00-096 | Owner deployed the retention guard; agent re-read confirmed no executable Storage delete, no guard bypass, the containment marker, ledger head `20270118120300`, and all three live media objects intact. | Runbook's headline substring test corrected to a statement regex plus marker (it false-positived on the guard's own comment) and an invalid `regproc` cast fixed. Production-first gate deviation recorded for ratification. INC-002's three erasure paths remain unsafe. | Continuation |
 | 2026-11-09 | INC-002 interim containment / P00-097…P00-101 | The three remaining erasure paths destroy the authoritative path index as well as orphaning bytes, so future reconciliation loses owner attribution. | Added an unvalidated, undeployed deletion-journal migration plus an owner design decision, test-env validation, production deploy, and post-upgrade re-check. Erasure itself is still unfixed (P06). | Continuation |
+| 2026-11-09 | Claim corrections / P09-079, P09-022; P00-091 reconciled | Scanned for wording falsified by INC-002 and for the §6/§6a defects the accepted claims policy already required. | Account-deletion UI no longer promises permanent media erasure; README bullet scoped to legacy with the log claim withdrawn, and a Security status section added carrying the not-audited and metadata disclosures plus both incidents. P00-091's checkbox was corrected to match its already-recorded Result. Docs/strings only; nothing built or deployed. | Continuation |
 
 ## 7. Primary references and verification boundaries
 

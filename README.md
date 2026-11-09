@@ -64,13 +64,18 @@ Navigation 3, Koin and Supabase.
     in the chat list is still the record
   - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
-  - **E2EE messages still show their text on Android** ([ADR 0050](./docs/adr/0050-locally-decrypted-rich-notifications.md)):
-    the server can only send a generic "New message" line, so the app opens the ciphertext from its
-    own offline cache before posting the notification. Plaintext never reaches the server, is never
-    written back to the database and is never logged. Previews off, a missing key, an offline
+  - **Legacy E2EE conversations only: message text is shown in Android notifications**
+    ([ADR 0050](./docs/adr/0050-locally-decrypted-rich-notifications.md)). The server sends a generic
+    "New message" line and the app opens the ciphertext from its own offline cache before posting the
+    notification. Plaintext is not sent to the server and is not written back to the database;
+    whether it reaches logs has **not** been reviewed yet. Previews off, a missing key, an offline
     device or any other failure keeps the generic wording; sealed photos still have no picture.
-    iOS needs a separate Notification Service Extension phase, and Desktop already opens previews
-    locally
+    This is the behaviour of the **current legacy suite**, not a promise about the planned MLS suite:
+    under [ADR 0080](./docs/adr/0080-generic-push-and-preview-boundary.md) new-suite payloads stay
+    generic and content appears only after an authenticated in-app receive. Because the legacy path
+    renders text into the OS notification, the OS may retain it — Android's notification history and
+    iOS's notification store are outside the app's control. iOS rich previews need a separate
+    Notification Service Extension phase; Desktop already opens previews locally
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
     behind it
   - On Android, notifications are conversations ([ADR 0023](./docs/adr/0023-conversation-notifications.md)):
@@ -78,6 +83,33 @@ Navigation 3, Koin and Supabase.
     caption, **Reply** and **Mark as read** in the panel, **Accept** / **Decline** on friend
     requests, separate channels for chats, groups and friend requests, and a panel that follows the
     app — a chat opened here or read on another device drops its notification
+
+## Security status
+
+MetoChat is under an in-progress end-to-end-encryption remediation. Read this before relying on it.
+
+> **MetoChat's encryption has not been independently audited.** It is tested manually by the project
+> owner against a documented scope. Do not rely on it for situations where a design flaw could put
+> you at risk.
+
+- **What exists today** is a legacy X25519/AES-GCM suite. A migration to **MLS (RFC 9420) via OpenMLS**
+  is planned and tracked in [the roadmap](./MetoChat_E2EE_Remediation_Roadmap.md); it is **not
+  implemented yet**. No milestone gate has passed, so no stronger claim is made here.
+- **E2EE does not hide metadata.** The service can still see that an account exists, its profile and
+  social graph, which accounts and devices are in a conversation, when messages are sent and their
+  approximate size, that an attachment exists, and device/push registrations. Push providers see that
+  a notification happened. Group membership and message timing are **not** hidden from the delivery
+  service — that is a property of MLS itself, not a gap scheduled for later.
+- **Known open issues.** Two Storage incidents are documented and unresolved: a retention sweep
+  deleted catalog rows for live media (contained 2026-11-09), and account deletion removes catalog
+  rows without erasing the underlying files. See
+  [INC-001](./docs/security/incident-retention-storage-loss.md) and
+  [INC-002](./docs/security/incident-storage-erasure-failure.md).
+- **Deleting your account does not erase uploaded files** from server storage today, and no deletion
+  can erase copies already on a recipient's device.
+
+The binding claim register is [product-claims-policy.md](./docs/security/product-claims-policy.md);
+the threat model and requirements live alongside it in `docs/security/`.
 
 ## Getting started
 
