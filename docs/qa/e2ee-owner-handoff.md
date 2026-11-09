@@ -564,6 +564,21 @@ repaired by adding another table, which is why the reviewed guard removes the sw
 - **`supabase migration list --linked`**: a **terminal command**, not SQL. Run it from the repository
   root after `supabase link --project-ref wflcfgmqwymgqnuuxwqc`.
 
+### 2026-11-09 — `2bda416` — P00-086 decided: config brake
+
+Owner selected **Option A**. Set `retention_storage_orphan_cleanup_enabled = 'false'` before the
+**2026-11-10 03:00 UTC** run. **P00-033/P00-034 retained, not waived.**
+
+- **Why this is enough for tonight:** the live function re-reads the key on every invocation and skips
+  the entire `storage.objects` block unless it is `'true'`. Tombstone TTL cleanup is unaffected.
+- **Why it is not the fix:** the destructive statement is still in the deployed body. Anything that
+  sets the key back to `'true'` re-arms the sweep. The guard (P00-032) and P06 are still owed.
+- **Not performed:** the agent issued no production write. Consistent with P00-029/P00-037, the owner
+  applies and verifies. **P00-087/P00-088 remain open.**
+- **Census:** 769 tasks, 54 checked, 715 open.
+- **Runtime command needed:** yes — the two statements under "Outstanding owner commands" item 2,
+  then the verification query after the next scheduled run.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
