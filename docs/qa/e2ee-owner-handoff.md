@@ -2519,3 +2519,16 @@ predates a post-containment cron execution; it is not proof of the current live 
   re-verified. Other clients and backend invocation behavior were not tested.
   P00-036 remains open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-048: owner Android vault artifact metadata
+
+- **Operator:** owner on Mac and connected Android device. Owner reported SHA-256
+  `dbbb02f3421df235aa50a78064bebd3ccfb831ff39f01f70e21287c1a0991800`
+  for the independently built `android-vault-1.2` debug APK; package manager
+  metadata for `com.metoly.manualvault` reports versionCode 3, versionName
+  `1.2-spike`, minSdk 24 and targetSdk 37.
+- **Boundary:** matching version metadata does not establish byte identity with
+  the APK on the device; no installation was performed for this observation.
+  The separately built Rust spike and Kotlin vault APK do not together prove a
+  single signed Rust/NDK candidate. P00-056 remains open.
+- **Publication:** commit and push recorded in Git history.
