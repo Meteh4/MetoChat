@@ -1772,3 +1772,15 @@ predates a post-containment cron execution; it is not proof of the current live 
   P06 owner decisions and manual checks remain open; no deletion is authorized.
 - **Not performed:** backend access or writes, deployment, builds, tests, deletion,
   or owner acceptance.
+
+## 2026-11-09 — P00-107: historical Room schema outside approved scope
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Decision:** owner reports migrations have been applied and the current
+  pre-release application works, and excludes a return to old installations.
+  Historical `15.json` recovery is N/A by owner decision, not a test pass.
+- **Boundary:** the full-history verifier still reports a missing schema; old
+  installation migration coverage is not asserted. Revisit if support scope changes.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command needed for recording this decision.
+- **Not performed:** schema fabrication, builds, tests, database changes or deployment.
