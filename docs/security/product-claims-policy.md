@@ -85,6 +85,7 @@ Recorded here so P09-022 has a concrete target rather than a general instruction
 1. **`README.md`, notification feature bullet** — currently states *"E2EE messages still show their text on Android"* and describes local decryption as the E2EE behaviour. Under ADR 0080 this is **legacy-only**. It must be scoped explicitly, or it becomes a claim about the new suite that the new suite deliberately does not satisfy.
 2. **The same bullet** asserts *"Plaintext never reaches the server, is never written back to the database and is never logged."* The first two are design properties; **"never logged"** is an evidence-gated claim (P09-015…P09-017, P09-043) and may not be stated as established before that review is performed.
 3. **Store listings and onboarding**, when written, inherit this policy by P09-028 and may not exceed §3.
+4. **Account-deletion UI and `deleteAccount` KDoc** — asserted that photos, voice notes, and stickers are "permanently deleted". INC-002 falsified this: `delete_account` removes catalog rows, which orphans the physical files. **Corrected under P09-079** (2026-11-09); the strings now disclose that uploaded files may remain in server storage. ADR 0036's "Full compliance … and Storage objects" premise carries a correction notice. Do not restore the stronger wording until P06 lands and the owner validates it under P09-047.
 
 ## 6a. Mandatory assurance disclosure (P00-018, decided 2026-11-08)
 

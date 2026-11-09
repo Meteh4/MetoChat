@@ -35,11 +35,16 @@
     <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
     <string name="profile_action_save">Save</string>
 
-    <!-- Account deletion / right to be forgotten (ADR 0036). -->
+    <!-- Account deletion / right to be forgotten (ADR 0036).
+         Wording constrained by docs/security/product-claims-policy.md §5 and INC-002:
+         delete_account removes storage.objects catalog rows by SQL, which Supabase documents
+         as orphaning the physical file rather than deleting it. Do not restore "permanently
+         deleted" for uploaded files until P06 delivers the Storage API lifecycle and the
+         owner validates it (SR-21, P09-047). -->
     <string name="profile_action_delete_account">Delete account</string>
-    <string name="profile_delete_account_row_subtitle">Permanently erase your account and data</string>
+    <string name="profile_delete_account_row_subtitle">Delete your account and remove your data</string>
     <string name="profile_delete_account_confirm_title">Delete account?</string>
-    <string name="profile_delete_account_confirm_body">Your profile, messages, photos, voice notes, stickers, and friend connections will be permanently deleted. This action cannot be undone. We will send a verification code to your email to confirm.</string>
+    <string name="profile_delete_account_confirm_body">Your profile, messages, and friend connections will be deleted, and your uploaded photos, voice notes, and stickers will be removed from your account. Uploaded files may remain in server storage after deletion. This action cannot be undone. We will send a verification code to your email to confirm.</string>
     <string name="profile_delete_account_confirm_send_code">Send code</string>
     <string name="profile_delete_account_sheet_title">Confirm account deletion</string>
     <string name="profile_delete_account_sheet_subtitle">Enter your account email (%1$s) and the verification code we sent to permanently delete your account.</string>

@@ -68,7 +68,7 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 438 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 439 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
@@ -82,16 +82,16 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P06 | 64 | 0 | 64 |
 | P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
-| P09 | 103 | 0 | 103 |
+| P09 | 104 | 1 | 103 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **780** | **57** | **723** |
+| **Total** | **781** | **58** | **723** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 contained; INC-002 interim journal proposed (unvalidated); P00-086…P00-101 added`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-002 erasure wording corrected (P09-079); interim journal still proposed; P00-086…P00-102 added`.
 
 ### 1.4. Dependency and release discipline
 
@@ -1171,6 +1171,8 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 
 - [ ] **P09-077 [IMPL]** Maintain the mapping from each published security claim to its recorded evidence identifier. **Acceptance:** every claim in README/store/onboarding/security UI resolves to a `product-claims-policy.md` §3 row and a passed gate, and an unsupported claim is removed rather than reworded more vaguely.
 - [ ] **P09-078 [OWNER][DECISION]** Decide which consumer-protection and privacy regimes apply to the markets where the app is offered, and whether legal review of security wording is required. **Acceptance:** the owner records the applicable regimes (for example KVKK/GDPR/FTC depending on distribution) and who reviews claims; the engineering policy is not treated as legal advice.
+
+- [x] **P09-079 [IMPL]** Correct the account-deletion erasure wording that INC-002 falsified, in user-facing strings and repository interfaces. **Acceptance:** no surface states that uploaded files are permanently deleted while `delete_account` only removes catalog rows; the constraint is documented at the edit site so it is not silently reverted; the historical ADR is annotated rather than rewritten. **Result:** `profile_delete_account_confirm_body` and `profile_delete_account_row_subtitle` no longer claim permanent deletion of photos/voice notes/stickers and now disclose that uploaded files may remain in server storage; `ProfileRepository.deleteAccount` and `UserRemoteDataSource.deleteAccount` KDoc scoped to relational data; ADR 0036 carries a correction notice invalidating its "Full compliance … and Storage objects" premise. XML verified well-formed. **Not built or device-verified** — owner review remains P09-047.
 
 - [ ] **P09-076 [OWNER]** Manually review M09 and sign the release-candidate evidence index. **Acceptance:** all applicable gates pass and unsupported platforms/properties remain excluded from claims.
 

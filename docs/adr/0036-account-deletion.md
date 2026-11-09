@@ -1,8 +1,26 @@
 <!--suppress SpellCheckingInspection -->
 # ADR 0036: Account deletion (right to be forgotten) — `delete_account` RPC orchestrator, PII-free sync tombstones, and email/OTP verification
 
-- **Status:** Accepted
+- **Status:** Accepted — **partially invalidated by INC-002 (2026-11-09); see the correction notice below**
 - **Date:** 2026-10-21
+
+> **Correction notice — 2026-11-09 (INC-002).** This ADR's Context §2 correctly identifies that
+> `storage.protect_delete()` blocks direct SQL deletion and that cascades alone would orphan objects.
+> Its Decision then bypasses that guard with `set_config('storage.allow_delete_query', 'true', true)`
+> and treats the resulting `DELETE FROM storage.objects` as erasure. **That premise is wrong.**
+> Supabase documents that deleting catalog rows by SQL does *not* remove the object from the bucket;
+> it orphans it (<https://supabase.com/docs/guides/storage/management/delete-objects>). The guard was
+> protecting against exactly this outcome.
+>
+> Consequently the Option C comparison row claiming **"Full compliance: … and Storage objects"** under
+> GDPR Art. 17 / KVKK is **not substantiated**: relational rows are erased, physical media is not.
+> The account-deletion flow still satisfies the store-policy requirement to delete the account record
+> rather than deactivate it, and the relational erasure is real. Only the Storage erasure claim fails.
+>
+> This notice does not silently rewrite the historical acceptance above. SR-21 remains unmet; the
+> durable fix is P06-036…P06-042, interim containment is proposed in ADR 0081 (P00-097, undecided),
+> and user-facing wording was corrected under P09-079. Evidence:
+> `docs/security/incident-storage-erasure-failure.md`.
 
 ## Context
 

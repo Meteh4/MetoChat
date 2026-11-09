@@ -43,8 +43,11 @@ public interface UserRemoteDataSource {
     public suspend fun deleteAvatars(paths: List<String>)
 
     /**
-     * Permanently deletes the signed-in user's account and all associated data via `delete_account`
-     * after verifying [email] and the reauthentication OTP [code] (ADR 0036).
+     * Deletes the signed-in user's account and its relational data via `delete_account` after
+     * verifying [email] and the reauthentication OTP [code] (ADR 0036).
+     *
+     * The RPC also deletes `storage.objects` catalog rows directly, which orphans the physical
+     * files instead of removing them (INC-002). Media erasure is not achieved by this call.
      */
     public suspend fun deleteAccount(email: String, code: String)
 
