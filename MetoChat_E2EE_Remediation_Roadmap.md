@@ -74,7 +74,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
 | P00 | 91 | 33 | 58 |
-| P01 | 55 | 0 | 55 |
+| P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
 | P04 | 66 | 0 | 66 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **743** | **33** | **710** |
+| **Total** | **743** | **34** | **709** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -125,7 +125,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | --- | --- | --- |
 | 0064 | Protocol/library/licensing selection | **Accepted 2026-11-08:** MLS (RFC 9420) via OpenMLS 0.9.2 (MIT); libsignal NO-GO; no homemade protocol; parameters still open |
 | 0065 | Account/device identity, MLS credentials, and authenticated key directory | One leaf credential/signature key per device; client-side credential validation; no shared account private key |
-| 0066 | Vault, encrypted local persistence, and Room safety | Platform-protected key material; encrypted sensitive records; non-destructive schema policy |
+| 0066 | Vault, encrypted local persistence, and Room safety | **Drafted 2026-11-08 (P01-001), Proposed:** platform root → owner RMK → per-record keys; encrypted sensitive records rather than whole-database encryption; destructive downgrade removed before protocol state exists |
 | 0067 | MLS conversation adapter, atomic group-state store, and outbox | One ciphertext per group message; AAD context binding; commit group state and durable message atomically |
 | 0068 | MLS membership, epochs, DS ordering, and fork recovery | Authenticated commits with validated credentials; total per-group commit order; Welcome after commit; bounded fork recovery |
 | 0069 | Encrypted actions, search, and metadata | Append-only events; audience binding; local content search; explicit metadata policy |
@@ -325,11 +325,11 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 
 ## P01 — Local vault, persistence, owner isolation, and Room safety
 
-**Prerequisites:** M00; approved vault approach. **Exit:** M01. New protocol secrets must not be written into the current plaintext identity storage.
+**Prerequisites:** M00; approved vault approach. **Exit:** M01. New protocol secrets must not be written into the current plaintext identity storage. Verified starting point: `MetadataCryptoKeyStore` writes secrets as plaintext strings into the Room `metadata` table, and `createMetoDatabase()` drops all tables on a schema downgrade. ADR 0066 is drafted but **Proposed**; P01-001 being checked means the draft exists, not that P01 implementation may begin.
 
 ### P01-A — Define protected storage boundaries
 
-- [ ] **P01-001 [IMPL]** Draft ADR 0066 for vault keys, encrypted records, scratch files, backups, and locked-device behavior. **Acceptance:** it distinguishes wrapping keys from protocol state and does not claim a Keystore encrypts Room automatically.
+- [x] **P01-001 [IMPL]** Draft ADR 0066 for vault keys, encrypted records, scratch files, backups, and locked-device behavior. **Acceptance:** it distinguishes wrapping keys from protocol state and does not claim a Keystore encrypts Room automatically. **Result:** draft written with a three-layer hierarchy (platform root → owner RMK → per-record HKDF keys), a fail-closed typed failure model, the iOS accessibility trade-off, and a non-destructive migration of the existing plaintext `crypto:` rows. Status **Proposed**; owner approval and M00 still gate P01 implementation.
 - [ ] **P01-002 [IMPL]** Define a platform-neutral protected-secret interface in the data-layer architecture without exposing it to feature modules. **Acceptance:** the interface supports unavailable/locked/error outcomes and no plaintext fallback.
 - [ ] **P01-003 [IMPL]** Implement Android wrapping-key creation/retrieval using the approved platform mechanism. **Acceptance:** key material is non-exportable where supported and errors remain typed.
 - [ ] **P01-004 [IMPL]** Implement iOS Keychain protection appropriate to the approved foreground/background requirements. **Acceptance:** accessibility and ThisDeviceOnly semantics are explicit; biometric-only access is not imposed on required background work.
