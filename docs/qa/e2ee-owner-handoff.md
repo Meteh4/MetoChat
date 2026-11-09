@@ -339,7 +339,7 @@ cat NOTICE
 
 ### Remaining owner decisions
 
-P00-014 (generic notifications), P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), and P00-064 (evidence storage). P00-016 and P01-056 were decided later on 2026-11-08; see the entries below.
+P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), and P00-064 (evidence storage). P00-014, P00-016, and P01-056 were decided later on 2026-11-08; see the entries below.
 
 P01-056 is now on the critical path for the desktop scope the owner just approved.
 
@@ -398,6 +398,35 @@ Local inspection from `<repo>`:
 ```bash
 git fetch origin arena/5c0fb8bf-metochat
 git log --oneline b2032e1..origin/arena/5c0fb8bf-metochat
+```
+
+### 2026-11-08 — Generic push approved for the first MLS release (`07aea12`)
+
+P00-014 was decided under the owner's delegation to continue. ADR 0080 records the decision and the evidence.
+
+**Decision:** three surfaces, three rules. Remote APNs/FCM payloads carry routing/version only. Background rendering (iOS NSE, cold/force-stopped Android) is generic and holds no MLS state. Content may be shown on **in-app and widget** surfaces, but only after the main app's authenticated receive commit and under the user's preview preference. The app is not generic everywhere — the boundary is specifically the OS notification layer.
+
+**Decisive evidence, verified at the source.** Apple's advisory for iOS/iPadOS 26.4.2 (released 2026-04-22) states: *"Notifications marked for deletion could be unexpectedly retained on the device"* — **CVE-2026-28950**, also fixed in 18.7.8. It followed 404 Media's reporting that the FBI forensically recovered **incoming Signal message content** from an iPhone **after Signal was deleted**, with disappearing messages enabled. Signal's encryption was not broken; the text came from the iOS notification database. Signal publicly confirmed the link and the retroactive purge.
+
+**Stated carefully:** the retention bug is patched. This is not a claim that iOS retains everything today. What it establishes is the durable fact that **decrypted preview text leaves the app boundary and enters OS-managed storage** whose retention is the vendor's decision and was wrong for years unnoticed. Android's Notification History (AOSP, 24-hour default retention) is the equivalent surface.
+
+**Two concrete code paths that must not carry over:**
+- `supabase/functions/send-push/index.ts` builds `sealed_message` with `ciphertext`, `nonce`, `sender_key_id`, `signature`, `group_epoch`; `_shared/apns.ts` ships it to Apple with `mutable-content: 1`. Under MLS those are protocol identifiers and do not belong in a provider payload.
+- `iosApp/NotificationShared/NotificationSnapshotStore.swift` shares `userId`, an **`accessToken`**, `projectUrl`, `publishableKey`, and a `secrets` map with the NSE. Beyond payload privacy, an extension decrypting MLS would advance a **second ratchet copy** outside the main app's serialization boundary, breaking SR-07/SR-08.
+
+**Deferred, not impossible:** a read-only locked shared store inside the NSE's ~24 MB / ~30 s budget is a real design used elsewhere. It was rejected on scope for this release and would still cross the OS-storage boundary. Recorded under P07-029.
+
+- **New tasks:** P07-045 (OS notification storage inspection), P07-046 (legacy/new wording asymmetry). **New requirement:** SR-43.
+- **Tightened:** P07-011, P07-022, P07-029. **Scoped:** ADR 0050 now carries a top-of-file notice limiting it to the legacy suite; its historical acceptance is unchanged.
+- **Not performed:** builds, tests, device acceptance, deployment. The `send-push` code was read, not changed or deployed.
+- **Census:** 761 tasks, 47 checked, 714 open.
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline ace7d56..origin/arena/5c0fb8bf-metochat
 ```
 
 ## Outstanding owner commands
