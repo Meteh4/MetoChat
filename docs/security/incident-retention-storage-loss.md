@@ -112,6 +112,13 @@ scheduled run will delete.
 
 **Next scheduled run: `2026-11-10 03:00 UTC`** — roughly 15h40m after the observation clock.
 
+**Addendum — re-read 2026-11-09 15:20 UTC (P00-115).** The table above is a dated observation, not a
+standing expectation. `chat-media` now holds **10** objects. Partitioning on the containment timestamp
+shows the original **3** pre-brake objects still present at **895,720 bytes**, byte-identical to this
+baseline, plus **7** uploaded after containment. All 10 map to a live, undeleted message. The increase
+is ordinary usage, not a regression. `docs/qa/storage-orphan-reconciliation-runbook.md` §5 was corrected
+from a fixed three-row expectation to this predicate so later uploads cannot produce a false failure.
+
 ## 3. Mechanism (read from this repository)
 
 Two independent gaps make the predicate structurally wrong, not merely stale.
@@ -198,6 +205,14 @@ The owner applied containment between the two observations. The agent only re-re
 
 The guard is live, the ledger matches the local tree at 77 migrations, and the media that was queued
 for deletion survived. Tombstone TTL cleanup is preserved.
+
+**Containment is verified by definition, not yet by execution (P00-115, re-read 15:20 UTC).** The
+newest `retention_run_log` row is still `2026-11-09 03:00:00 UTC` — it ran *before* containment at
+11:40, and no scheduled run has happened since. Totals are unchanged at **16 runs / 72 orphans
+deleted**, and `retention_run` still hashes to `9e8fee2800075a171e38d80ace4bed1c` (2351 chars). So the
+surviving media is evidence the guard removed the DELETE, **not** evidence that a scheduled run has
+been observed to skip it. The first real test is the `2026-11-10 03:00 UTC` run, which is exactly
+**P00-088**; it stays open until that row exists and reads `storage_orphans_deleted = 0`.
 
 **A false positive worth recording.** The naive test `definition ilike '%storage.objects%'` still
 returns `true` on the contained function, because the guard carries the comment *"No storage.objects

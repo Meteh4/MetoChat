@@ -109,10 +109,12 @@ Interpretation:
 | `orphaned_bytes.txt` empty | Bytes are gone — either the scanner removed them or the premise does not hold here. Record as such. |
 | `broken_refs.txt` non-empty | Live rows point at missing bytes. INC-001 §2.6 predicted at least one. |
 
-## 5. Cross-check the three live media objects
+## 5. Cross-check the live media objects
 
-INC-001 §2.7 identified three objects belonging to live, undeleted, encrypted messages. Confirm they
-are still catalogued **and** still present in the backend:
+**Do not expect a fixed object count.** This project is in active use: `chat-media` held 3 objects at
+the INC-001 observation and **10** when re-read on 2026-11-09 15:20 UTC. A hardcoded "expect three
+rows" assertion would report a false failure on every subsequent upload. Assert the *predicate*
+instead — every catalogued `chat-media` object still maps to a live, undeleted message:
 
 ```sql
 select o.name, o.created_at,
@@ -124,8 +126,26 @@ where o.bucket_id = 'chat-media'
 order by o.created_at;
 ```
 
-Expected while the brake holds: three rows, each with `live_message_refs = 1`, and each name also
-present in `s3_chat_media.txt`.
+Expected while the brake holds: **every** row has `live_message_refs >= 1`, and **every** name is also
+present in `s3_chat_media.txt`. A row with `live_message_refs = 0` is a catalog orphan candidate; a
+name absent from the S3 listing is a broken reference. Either is a finding; a rising row count is not.
+
+To confirm the specific objects INC-001 §2.7 flagged survived, partition on the containment timestamp
+rather than on a total. This is the query that was actually run and verified:
+
+```sql
+select count(*) filter (where created_at < '2026-11-09 11:40:00+00') as pre_brake_objects,
+       count(*) filter (where created_at >= '2026-11-09 11:40:00+00') as post_brake_objects,
+       coalesce(sum((metadata->>'size')::bigint)
+         filter (where created_at < '2026-11-09 11:40:00+00'
+                   and metadata->>'size' ~ '^[0-9]+$'), 0) as pre_brake_bytes
+from storage.objects where bucket_id = 'chat-media';
+```
+
+Verified 2026-11-09 15:20 UTC: `pre_brake_objects = 3`, `pre_brake_bytes = 895720` — byte-identical to
+the INC-001 baseline, so the three flagged objects are intact — and `post_brake_objects = 7`, which are
+ordinary new uploads. The `~ '^[0-9]+$'` guard is required: an unguarded `::bigint` cast on malformed
+metadata raises and aborts the whole query.
 
 ## 6. Measure the erasure gap
 
