@@ -129,6 +129,8 @@ The three highest-value facts, if time is short:
 
 Those three determine whether the containment approved under P00-037 is urgent or merely prudent.
 
+**Answered 2026-11-09 (observation clock, read-only connector):** all three were read directly and the answer is **urgent**. The guard is unapplied (head `20270118120200`), the live body does contain `storage.objects`, and the run log shows **72 deletions across 16 completed runs**. Full evidence, mechanism, and unknowns: `docs/security/incident-retention-storage-loss.md`. The remaining queries in this runbook are still worth running for P00-022b…e, P00-026a…d, and P00-027, which were not covered. **The OWNER boxes stay unchecked**: agent-observed connector reads are not owner manual acceptance.
+
 ## 8. Boundary
 
 This runbook performs nothing. It does not check any OWNER box, and it does not authorise a production change. P00-028 may be written only from the evidence the owner supplies here.

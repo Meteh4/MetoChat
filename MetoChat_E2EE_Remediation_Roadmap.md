@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 393 IMPL tasks, 255 OWNER manual procedures, 31 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 435 IMPL tasks, 277 OWNER manual procedures, 46 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 51 | 41 |
+| P00 | 98 | 51 | 47 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **763** | **53** | **710** |
+| **Total** | **769** | **53** | **716** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-08 — MLS realignment for the selected OpenMLS 0.9.2 baseline`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 live retention data-loss confirmation; P00-086…P00-091 added`.
 
 ### 1.4. Dependency and release discipline
 
@@ -233,7 +233,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 ### P00-B — Establish the live backend facts without changing them
 
-**Owner procedure:** `docs/qa/p00b-backend-inventory-runbook.md` provides read-only commands and queries for every task in this block, with the object names verified against the repository migrations. It performs nothing and checks no box. P00-B is the current critical path: all remaining P00 work except P00-028 is an owner action, and P01 is gated on M00.
+**Owner procedure:** `docs/qa/p00b-backend-inventory-runbook.md` provides read-only commands and queries for every task in this block, with the object names verified against the repository migrations. It performs nothing and checks no box. P00-B is the current critical path: all remaining P00 work except P00-028 is an owner action, and P01 is gated on M00. **Update:** the three highest-value facts were since read through the owner-connected Supabase connector and are recorded in `docs/security/incident-retention-storage-loss.md`; the OWNER boxes below stay unchecked pending owner ratification.
 
 - [ ] **P00-021 [OWNER]** Manually export the deployed Supabase migration ledger into the private evidence register. **Acceptance:** environment and export time are recorded; repository filenames alone are not treated as deployment proof.
 - [ ] **P00-022a [OWNER]** Manually inspect the live retention function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
@@ -250,7 +250,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [ ] **P00-026c [OWNER]** Manually inspect deployed account-related Edge Function versions/hashes. **Acceptance:** each live source identity is recorded separately from the Git commit.
 - [ ] **P00-026d [OWNER]** Manually inspect deployed DSAR/export-related Edge Function versions/hashes. **Acceptance:** each live source identity is recorded separately from the Git commit.
 - [ ] **P00-027 [OWNER]** Manually record which client builds/accounts can currently write legacy and group ciphertext. **Acceptance:** the compatibility baseline contains actual versions rather than assumptions.
-- [ ] **P00-028 [IMPL]** Document the observed backend drift and containment options in a remediation note based only on owner-supplied evidence. **Acceptance:** unknown live facts remain Unknown and no production change is implied. **Blocked:** requires the P00-021…P00-027 evidence; the agent cannot supply live backend facts.
+- [ ] **P00-028 [IMPL]** Document the observed backend drift and containment options in a remediation note based only on owner-supplied evidence. **Acceptance:** unknown live facts remain Unknown and no production change is implied. **Blocked:** requires owner ratification of the P00-021…P00-027 evidence. Read-only connector observations are now recorded in `docs/security/incident-retention-storage-loss.md` (INC-001), but agent-observed reads are not owner manual acceptance; the owner must confirm them before this closes.
 
 ### P00-C — Contain destructive lifecycle risk before protocol work
 
@@ -262,7 +262,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [ ] **P00-034 [OWNER]** Manually invoke retention against synthetic live sealed media and a group photo in the test environment. **Acceptance:** both remain readable and no direct physical-object deletion is attempted by the guarded path.
 - [x] **P00-035 [IMPL]** Disable or guard the application's manual `retention_run` entry point while the backend safety flag is closed. **Acceptance:** `RunRetentionJobUseCase` cannot bypass containment through the UI.
 - [ ] **P00-036 [OWNER]** Manually open the retention administration UI and attempt the guarded action. **Acceptance:** the action is unavailable or reports the safe disabled state without deleting data.
-- [x] **P00-037 [OWNER][DECISION]** Decide whether the validated containment must be deployed to production before feature implementation continues. **Acceptance:** the environment-specific decision and remaining exposure are recorded. **Result:** owner approved **production deployment** on 2026-11-08, **sequenced after** the isolated test environment passes P00-033/P00-034. Production is not to be used as the first validation target. Remaining exposure: contained Storage orphans accumulate until P06. **Nothing has been deployed by the agent**; P00-038/P00-039 remain open owner actions with the runbook's commands and evidence requirements.
+- [x] **P00-037 [OWNER][DECISION]** Decide whether the validated containment must be deployed to production before feature implementation continues. **Acceptance:** the environment-specific decision and remaining exposure are recorded. **Result:** owner approved **production deployment** on 2026-11-08, **sequenced after** the isolated test environment passes P00-033/P00-034. Production is not to be used as the first validation target. Remaining exposure: contained Storage orphans accumulate until P06. **Nothing has been deployed by the agent**; P00-038/P00-039 remain open owner actions with the runbook's commands and evidence requirements. **Superseded premise:** this approval was made before live impact was confirmed; INC-001 shows the next scheduled run will delete three live media objects, so the sequence must be re-decided under P00-086.
 - [ ] **P00-038 [OWNER]** If production deployment is approved, manually apply the exact reviewed containment change and record its live version. **Acceptance:** no unreviewed migration/function bundle is deployed.
 - [ ] **P00-039 [OWNER]** Manually repeat the synthetic sealed-media/group-photo preservation check in the approved production-like environment. **Acceptance:** live references and download behavior survive the guarded invocation.
 
@@ -326,6 +326,17 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version. **PARTIAL:** the owner reported a successful host build on 2026-11-08 ("derleme başarılı"). BLOCKED: the exact resolved crate/toolchain versions and the advisory check at those versions have not been supplied, so the acceptance is not yet met.
 - [ ] **P00-084 [OWNER]** Manually inspect the candidate FFI boundary for secret handling and panic behavior using synthetic keys. **Acceptance:** the owner records whether secrets cross into managed memory, how they are cleared, and what happens on a Rust panic.
 - [ ] **P00-085 [OWNER]** Manually build the JVM/desktop native MLS library for each host OS/architecture the desktop app ships for, using the pinned toolchain and feature allowlist. **Acceptance:** the owner records the targets built, the toolchain, and the load result; mobile success is not accepted as desktop evidence.
+
+### P00-H — Confirmed live retention data loss (INC-001)
+
+Added after read-only connector inspection on the observation clock 2026-11-09 11:17 UTC confirmed that MC-001 is active in production, not merely present in code. Evidence and mechanism: `docs/security/incident-retention-storage-loss.md`. The destructive definition is live (migration head `20270118120200`, guard `20270118120300` unapplied), the scheduler is armed, 72 objects have already been deleted, one referenced group photo is already missing, and three live encrypted media messages have no protecting reference row before the next `0 3 * * *` run.
+
+- [ ] **P00-086 [OWNER][DECISION]** Re-decide the containment sequence now that live impact is confirmed, choosing between the one-row config brake, immediate production guard deployment, or keeping the test-environment-first sequence. **Acceptance:** the decision explicitly accounts for the next scheduled run deleting the three live media objects in INC-001 §2.7, and names which of P00-033/P00-034 is waived or retained. The P00-037 approval predates this evidence and does not cover it.
+- [ ] **P00-087 [OWNER]** Manually apply whichever containment P00-086 selects, in the environment it selects. **Acceptance:** a before/after record shows the exact statement or migration applied and the resulting live value/hash; no unreviewed bundle is deployed.
+- [ ] **P00-088 [OWNER]** Manually verify containment held by observing the next scheduled run after P00-087. **Acceptance:** the new `retention_run_log` row shows `storage_orphans_deleted = 0` while tombstone cleanup still functions, and the three INC-001 media objects remain present and downloadable.
+- [ ] **P00-089 [OWNER]** Manually determine whether the 72 already-deleted objects are recoverable, including whether direct SQL deletion removed physical blobs or only catalog rows, and whether backup/PITR coverage spans 2026-10-25 onward. **Acceptance:** the owner records a recoverability verdict with its source; Unknown stays Unknown and no recovery is assumed.
+- [ ] **P00-090 [OWNER][DECISION]** Decide whether affected users must be notified of the media loss, and whether any public claim must be corrected meanwhile. **Acceptance:** the decision is recorded against `docs/security/product-claims-policy.md`; if notification is declined the rationale is explicit.
+- [ ] **P00-091 [IMPL]** Record the confirmed incident, mechanism, and containment options in a remediation note. **Acceptance:** observed live facts, repository-derived mechanism, and unknowns are separated, and no production change or recovery is implied. **Result:** `docs/security/incident-retention-storage-loss.md` records the read-only connector observations, the two structural reference gaps (`send_encrypted_message` never writes `message_attachments`; group photos live in `conversations.group_photo_path`), and three containment options. Recovery explicitly Unknown. No write, DDL, deploy, or scheduler change performed.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -1244,6 +1255,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-08 | P00-009 / P00-010 | Owner rejected libsignal due to legal/distribution risk; ADR 0064 and inventory record NO-GO and alternative shortlist. | Original Option B blocked; OpenMLS 0.9.2 recommended for feasibility, Matrix `matrix-sdk-crypto` secondary; no protocol dependency added; P00-010 remains open. | Conversation 2026-11-08: request for a different alternative |
 | 2026-11-08 | P00-010 | Owner selected OpenMLS 0.9.2; ADR 0064 rewritten as an accepted MLS selection with Option A/B/C/M/X comparison. | Signal-family Option B retired; MLS becomes the single DM+group protocol target; roadmap realignment tracked as new P00-066…P00-073 tasks. | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi" |
 | 2026-11-08 | P00-066…P00-073 | Roadmap version 2.2: MLS realignment completed. | Task set grew from 690 to 729 (new P00-066…P00-084, P02-056…P02-062, P03-078…P03-085, P04-058…P04-062); P03/P04/P11 rewritten; SR-36…SR-41 added. No dependency added, no build/test/deployment performed. | Owner selection of OpenMLS 0.9.2 |
+| 2026-11-09 | INC-001 / P00-086…P00-091 | Read-only connector inspection confirmed MC-001 is active in production: guard unapplied, scheduler armed, 72 objects deleted, one referenced group photo missing, three live encrypted media objects unprotected before the next run. | Incident note added; P00-028 blocker and P00-037 premise updated; six new tasks. No write, DDL, deploy, or scheduler change performed; recovery Unknown. | Owner question about where to run the inventory queries |
 
 ## 7. Primary references and verification boundaries
 
