@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 123 | 72 | 50 |
+| P00 | 123 | 73 | 49 |
 | P01 | 60 | 3 | 57 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **796** | **78** | **717** |
+| **Total** | **796** | **79** | **716** |
 
 P00-055 is excluded from applicable remaining tasks as owner-approved N/A; all other tasks, including deferred P11, remain in the count until explicitly marked N/A. Completed items include documentation/policy work, P00 implementation artifacts, recorded owner decisions, and owner-accepted manual evidence. P00-023b records an explicitly delegated read-only connector query whose summary the owner reviewed and accepted; it is not an owner-executed query or a containment test.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -244,7 +244,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [ ] **P00-022c [OWNER]** Manually inspect the live key-exchange function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
 - [ ] **P00-022d [OWNER]** Manually inspect the live group-distribution function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
 - [ ] **P00-022e [OWNER]** Manually inspect the live message-write function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
-- [ ] **P00-023a [OWNER]** Manually inspect the scheduled retention job configuration. **Acceptance:** enabled state, schedule, and invocation path are recorded.
+- [x] **P00-023a [OWNER]** Manually inspect the scheduled retention job configuration. **Acceptance:** enabled state, schedule, and invocation path are recorded. **Result (2026-11-09):** Production cron.job: retention-daily is active, schedule `0 3 * * *` (03:00 UTC daily), command `SELECT public.retention_run();`. Owner reviewed and accepted delegated read-only connector output; schedule inspection is not a job execution or safety validation. The agent performed the read-only query at the owner’s request; the owner accepted the reported evidence.
 - [x] **P00-023b [OWNER]** Manually inspect recent retention execution results. **Acceptance:** last run time, status, and errors are recorded without exposing user content. **Result:** the owner explicitly requested the agent perform the read-only production connector query, reviewed its summary, and accepted it as evidence on 2026-11-09. Latest recorded run: 2026-11-09 03:00 UTC, completed, no error flag, 2 Storage orphan rows deleted. The 10 returned runs were completed with no error flag; this query exposed no error text or message content. **Boundary:** this was owner review of delegated query results, not an owner-executed SQL query. The latest run predates containment; P00-088 remains open and no post-containment execution is established.
 - [ ] **P00-024 [OWNER]** Manually identify the deployed Storage deletion protections/version behavior using a synthetic object in a non-production environment. **Acceptance:** the observed result is recorded without deleting real user objects.
 - [ ] **P00-025 [OWNER]** Manually inventory sealed message media references and group-photo references for synthetic test conversations. **Acceptance:** the owner can distinguish a referenced live object from a genuinely unreferenced candidate.
@@ -1285,6 +1285,7 @@ Use synthetic identifiers. Add one row per executed procedure; do not overwrite 
 | Date | Task/procedure ID | Commit/build | Platform/OS/device alias | Environment | Expected result | Actual result | Pass/Fail/Blocked | Evidence reference | Owner notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | — | — | — | — | — | — | — | Not run | — | — |
+| 2026-11-09 | P00-023a | Production metadata; no client build | Owner reviewed agent connector output | Production | Record deployed metadata for this task | Production cron.job: retention-daily is active, schedule `0 3 * * *` (03:00 UTC daily), command `SELECT public.retention_run();`. | Owner accepted | Conversation 2026-11-09; Supabase read-only connector | Owner reviewed and accepted delegated read-only connector output; schedule inspection is not a job execution or safety validation. |
 | 2026-11-09 | P00-023b | Production database metadata; no client build | Owner reviewed agent connector output; no device test | Production | Record latest run time, status and errors | Latest 2026-11-09 03:00 UTC completed, no error flag; 2 Storage orphan rows deleted; all 10 returned runs completed without error flag | Owner accepted read-only evidence | Conversation 2026-11-09; Supabase connector read-only query | Agent executed query at owner request; owner accepted its summary. Pre-containment result only; P00-088 remains open. |
 | 2026-11-08 | P00-001 | Roadmap v2.1 / process commit `9e268f6` | Delivery process; no device test | Local/Git repository | Owner approves no-CI/CD and owner-only manual validation for `MetoChat_E2EE_Remediation_Roadmap.md` v2.1 | Owner explicitly requested no CI/CD, manual device testing, per-task push, and command handoff; rules were persisted | Decision recorded; no device test claimed | Conversation 2026-11-08; `PROJECT_RULES.md` §§14/16; `docs/qa/e2ee-owner-handoff.md` | Implementation publication is not manual acceptance |
 | 2026-11-08 | P00-009 | ADR 0064 amendment / P00-009 decision publication | Decision record; no device test | Local/Git repository | Written go/no-go for libsignal AGPL/distribution and unsupported-external-use risk | Owner requested a different alternative due to legal risk; libsignal path recorded as NO-GO and fallback candidates documented | Decision recorded; no device test claimed | Conversation 2026-11-08; `docs/adr/0064-e2ee-protocol-and-library-selection.md`; `docs/security/dependency-license-inventory.md` | Not a legal opinion; P00-010 alternative selection remains open |
