@@ -1229,6 +1229,14 @@ evidence register, never this repo (ADR 0074 / P00-064).
 `EV-<date>-<task>-<platform>` with PASS/FAIL/BLOCKED. A changed hash means the definition moved since
 this observation. Ratifying P00-021…027 is what unblocks **P00-028**, the only non-owner P00 task left.
 
+**Follow-up `4d8686e`:** two gaps in my own filing, caught on review. §7a named a date but no time, so
+it now carries **2026-11-09 13:42 UTC** with the clock source stated — you cannot tell whether a hash
+moved since an observation without a precise instant. And §7's claim that P00-022b…e/026a…d/027 "were
+not covered" went stale the moment §7a landed; it is now marked superseded in part, with P00-027 still
+requiring client builds. That same older note cites head `20270118120200`, which was right when written
+but is the **pre-guard** state — a reader could take it as current and conclude INC-001 is still
+uncontained. Left the historical value intact, labelled it, and pointed at the current head.
+
 **Census:** 791 / 70 / 721. Dangling refs: none. Read-only throughout — no production write, DDL, or
 deployment.
 
