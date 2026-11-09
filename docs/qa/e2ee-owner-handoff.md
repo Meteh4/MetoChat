@@ -1737,3 +1737,14 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this evidence record.
 - **Not performed:** production writes, deployments, tests, or device validation.
+
+## 2026-11-09 — P00-026c: owner-accepted account Edge Function inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** no custom account-related Edge Function is listed in production;
+  Supabase Auth is managed. Account-related database functions are separate.
+- **Evidence:** agent-executed read-only connector listing; owner reviewed and
+  accepted the reported result.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command needed for this evidence record.
+- **Not performed:** production writes, deployments, tests, or device validation.
