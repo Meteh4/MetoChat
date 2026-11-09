@@ -40,7 +40,7 @@ Versions below were read from the crate manifests in the `v0.9.2` tag on 2026-11
 | `openmls_rust_crypto` | `0.6.0` | MIT | Default RustCrypto provider | Candidate provider; P00-075 |
 | `openmls_basic_credential` | `0.6.0` | MIT | Basic credential type | Candidate credential; P00-075 |
 | `openmls_memory_storage` | `0.6.0` | MIT | Reference storage | **Not** production persistence; volatile |
-| `openmls_sqlite_storage` | `0.3.0` | MIT | SQLite storage provider | Candidate only; plaintext-at-rest and bundled SQLite conflict with the vault decision unless wrapped (P00-078) |
+| `openmls_sqlite_storage` | `0.3.0` | MIT | SQLite storage provider | **Not a production dependency** (P00-078 decided). Disposable feasibility spike only. |
 | `openmls_libcrux_crypto` | `0.4.0` | MIT (verify at pin) | Alternative provider | Not selected by default |
 
 Workspace metadata at that tag declares `rust-version = "1.91.0"`. Notable transitive dependencies of the RustCrypto provider include `hpke-rs`, `sha2`, `aes-gcm`, `chacha20poly1305`, `hmac`, `hkdf`, `ed25519-dalek`, `p256`/`p384`, `rand_core`/`rand_chacha`, and `ml-dsa`; `openmls_sqlite_storage` adds `rusqlite` (bundled SQLite) and `refinery`. Each transitive license must be verified at the pinned lockfile, not assumed from this list.
@@ -80,7 +80,7 @@ The owner selected platform-vault protection: platform-protected wrapping keys p
 - P00-051/P00-052: post-quantum posture. OpenMLS exposes PQ ciphersuites only behind `draft-ietf-mls-pq-ciphersuites`; draft support is not a PQ guarantee. No PQ claim until decided and validated.
 - P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
 - P00-075: **decided 2026-11-08** under owner delegation — MTI ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`), `BasicCredential` + Ed25519, `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY`, 256-byte padding buckets. Only `fork-resolution` is enabled; `crypto-debug`, `content-debug`, `unchecked-conversions`, `test-utils`, and all draft features are excluded. Because Cargo features are additive across the graph, the allowlist must be re-asserted against the resolved lockfile at P00-083.
-- P00-078: MLS storage provider. `openmls_sqlite_storage` 0.3.0 pulls `rusqlite` with the `bundled` feature and writes a separate SQLite file, which does not inherit the Room/vault protection by default.
+- P00-078: **decided 2026-11-08** under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store, sharing the Room transaction domain. `openmls_sqlite_storage` 0.3.0 is **not** a production dependency (plaintext values, `rusqlite` `bundled`, second transaction domain); its custom-`Codec` path was also rejected because the codec is static/global and is applied to SQL key columns. It may be used only in the owner's disposable feasibility spike.
 - P00-079: Rust/FFI toolchain and its licenses (`uniffi` MPL-2.0; JNA `Apache-2.0 OR LGPL-2.1-or-later`).
 - P00-011/P00-012 remain open, so distribution/notice obligations for the whole stack are not yet finalized.
 - P00-040…P00-047 and P00-083/P00-084: owner manual mobile/vault/FFI feasibility before integration. The candidate is now known (OpenMLS 0.9.2), but no build has been performed by the agent.

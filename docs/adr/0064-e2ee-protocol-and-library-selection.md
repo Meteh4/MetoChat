@@ -162,6 +162,55 @@ The allowlist must be asserted against the resolved dependency graph at pin time
 
 `past_epoch_deletion_policy` (upstream default `MaxEpochs(0)`), `sender_ratchet_configuration`, `number_of_resumption_psks`, `use_ratchet_tree_extension` (default `false`), and KeyPackage `Lifetime` are **not** fixed here. They belong to P00-080/P00-081 and must be set explicitly rather than inherited, because the upstream defaults are not suitable for offline-tolerant mobile delivery.
 
+## Selected MLS storage provider (P00-078, decided 2026-11-08)
+
+**Decision authority:** owner delegation, same instruction as P00-075. Reversible before integration; after groups exist it becomes a state-migration project.
+
+### The constraint that drives this decision
+
+OpenMLS treats its `StorageProvider` as **trusted**. It does not re-authenticate persisted group state when loading it, and forward secrecy only holds if deleted secrets are actually unrecoverable. The provider is therefore inside the trust boundary, not outside it (SR-01, SR-38).
+
+Two facts were verified at tag `v0.9.2`:
+
+- `openmls_traits::storage::CURRENT_VERSION` is `1`, and `StorageProvider<const VERSION: u16>` declares **72 methods** (23 write/append/queue, 23 delete/remove/clear, 25 readers, plus `version()`).
+- `openmls_memory_storage` `0.6.0` implements all 72 as thin delegations to a handful of generic `(label, key) -> value` helpers in **1343 lines**. The surface is wide but mechanically shallow.
+
+### Options considered
+
+| Option | Assessment |
+| --- | --- |
+| **S1 — `openmls_sqlite_storage` 0.3.0 with the default codec** | Writes a separate SQLite file with plaintext values via `rusqlite` (`bundled`). Directly violates SR-01/SR-38. **Rejected for production.** Permitted only for the owner's throwaway feasibility spike (P00-083/P00-040/P00-041) with synthetic keys and disposable data. |
+| **S2 — `openmls_sqlite_storage` with a custom encrypting `Codec`** | Superficially attractive: the crate exposes `pub trait Codec` and `SqliteStorageProvider<C: Codec, ConnectionRef>`. **Rejected** for three concrete reasons found in the source: (1) `Codec: Default` declares **static** `to_vec`/`from_slice` with no `&self`, so the encryption key would have to be process-global, defeating per-owner isolation and clean zeroization; (2) `KeyRefWrapper` runs the *same* codec over SQL key columns used in `WHERE` clauses, so randomized AEAD would break equality lookups and force deterministic/SIV encryption of everything; (3) it is still a second database file, so the cross-store atomicity problem with the Room outbox remains. |
+| **S3 — Custom `StorageProvider<1>` over the P01 vault-backed record store** | **Selected.** See below. |
+| **S4 — SQLCipher or another encrypted SQLite engine** | New dependency, new license/audit surface, still two stores and two transaction domains. Rejected; also barred by the inventory rule against silently adding a crypto/persistence dependency. |
+| **S5 — One serialized blob per group** | Loses the granular per-epoch and per-KeyPackage delete operations the trait exposes, which are exactly what makes FS real. Rejected. |
+
+### Decision
+
+Implement a **project-owned `StorageProvider<CURRENT_VERSION>`** whose backing store is the P01 vault-protected record store, held in **the same Room database and transaction domain as the message table and durable outbox**.
+
+Rationale, in priority order:
+
+1. **Atomicity is the deciding factor.** P03-027/P03-030/P03-039 require group state and the canonical message/outbox row to commit together. Two separate database files cannot give that without a bespoke two-phase protocol and a crash-recovery journal. One transaction domain removes the problem instead of managing it.
+2. **Per-owner keys.** Each record is encrypted under an owner-scoped vault key with randomized AEAD and associated context (owner, label, key, schema generation). No process-global key, unlike S2.
+3. **Bounded cost.** The 72 methods are one-line delegations over roughly six primitives (`read`, `read_list`, `write`, `append`, `delete`, `delete_list`), using `openmls_memory_storage` as the structural reference. This is a wide but shallow adapter, not 72 designs.
+4. **No second SQLite engine.** Avoids the `rusqlite` `bundled` duplicate engine and its size/update surface.
+
+### Obligations this creates
+
+- **Tamper detection before load.** Because OpenMLS trusts loaded state, the adapter must authenticate every record and fail closed on mismatch. A decrypted-but-unauthenticated record must never reach the library.
+- **Real deletion.** Provider deletes must hard-delete rows. SQLite does not guarantee physical erasure of freed pages, so `secure_delete` and WAL/checkpoint behavior must be handled explicitly, and the ultimate erasure guarantee is destruction of the owner record key. This residual must be stated, not assumed away.
+- **Version discipline.** The adapter pins storage version `1` and must fail closed on an unknown version rather than reinterpreting bytes. An OpenMLS upgrade that bumps `CURRENT_VERSION` is a migration task, not a dependency bump. `0-8-1-storage-format` and `migration-import` stay disabled.
+- **Upgrade coupling.** The trait is large; an upstream release may add methods. Budget adapter maintenance at every OpenMLS upgrade.
+
+### What this does not decide
+
+The vault key hierarchy, record envelope format, locked-device behavior, and scratch-file policy remain ADR 0066 / P01-001, which is still open. This decision fixes *where OpenMLS state lives*, not the full vault design.
+
+### Manual acceptance
+
+Owner procedures under P01 (vault/locked-device), P03-025a…P03-025e (adapter), and P03-065 (crash at the receive commit boundary). No part of this is validated by writing the decision down.
+
 ## Architecture consequences
 
 1. **Conversation model (proposed baseline, requires owner approval):** one MLS group per conversation; each approved device is a leaf. A "DM" is a group whose members are the approved devices of two accounts. Adding/removing a device is an Add/Remove proposal plus commit, not a silent fan-out change.
@@ -220,7 +269,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 - Conversation-as-group / per-device-leaf model approval.
 - ~~Ciphersuite, credential type, and wire-format policy.~~ Decided 2026-11-08 (P00-075); see "Selected protocol parameters".
 - AS/DS split and the Supabase commit-ordering guarantee.
-- Storage provider and encrypted-at-rest approach.
+- ~~Storage provider and encrypted-at-rest approach.~~ Decided 2026-11-08 (P00-078); the vault envelope itself remains ADR 0066.
 - Rust/UniFFI toolchain and owner-run mobile build procedure.
 - KeyPackage lifetime, last-resort, and replenishment policy.
 - Past-epoch retention, out-of-order tolerance, and fork-resolution policy.

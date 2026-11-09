@@ -73,10 +73,10 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 30 | 61 |
+| P00 | 91 | 31 | 60 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
-| P03 | 87 | 0 | 87 |
+| P03 | 91 | 0 | 91 |
 | P04 | 61 | 0 | 61 |
 | P05 | 49 | 0 | 49 |
 | P06 | 63 | 0 | 63 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **729** | **30** | **699** |
+| **Total** | **733** | **31** | **702** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -311,7 +311,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds. **Result:** decided 2026-11-08 under the owner's explicit delegation ("en uygun yolu seç ve başla"): MTI suite `0x0001`, BasicCredential + Ed25519, pure-ciphertext wire format, 256-byte padding buckets, `fork-resolution` as the only enabled feature. Reversible before integration; recorded in ADR 0064.
 - [x] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. **Result:** ADR 0064 "Selected protocol parameters" records every symbol/code point read from tag `v0.9.2`, with rejected alternatives and the verified feature allowlist.
 - [ ] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations.
-- [ ] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS.
+- [x] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS. **Result:** decided 2026-11-08 under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store in the same Room transaction domain as messages/outbox; sqlite provider rejected for production, allowed only for the disposable feasibility spike. Recorded in ADR 0064 with the five rejected alternatives.
 - [ ] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure.
 - [ ] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off.
 - [ ] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry.
@@ -521,7 +521,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 ### P03-C — Atomic group state and receive deduplication
 
 - [ ] **P03-024 [IMPL]** Define the encrypted MLS group-state record keyed by account, local device, and group ID. **Acceptance:** one account/device cannot open another's group state.
-- [ ] **P03-025 [IMPL]** Implement the OpenMLS storage provider through the P01 protected persistence boundary with authenticated encryption. **Acceptance:** group state, epoch secrets, and KeyPackage private keys are never persisted in plaintext, and stored-state tampering is detected before load.
+- [ ] **P03-025a [IMPL]** Define the `(label, key) -> ciphertext` primitive layer for MLS records inside the P01 vault boundary, in the same Room transaction domain as messages and the outbox. **Acceptance:** read/read-list/write/append/delete/delete-list are the only primitives the adapter needs, and none writes plaintext.
+- [ ] **P03-025b [IMPL]** Implement `StorageProvider<CURRENT_VERSION>` as a thin adapter over those primitives. **Acceptance:** all 72 trait methods are covered by delegation rather than bespoke logic, with `openmls_memory_storage` used only as a structural reference.
+- [ ] **P03-025c [IMPL]** Authenticate each MLS record with owner/label/key/schema context. **Acceptance:** tampering or cross-owner substitution fails before any value reaches OpenMLS, which trusts loaded state.
+- [ ] **P03-025d [IMPL]** Implement irrevocable deletion for group, epoch, and KeyPackage records. **Acceptance:** deletes are hard deletes with explicit `secure_delete`/WAL handling, and the residual SQLite page-remanence limit plus owner-key destruction path are documented.
+- [ ] **P03-025e [IMPL]** Pin storage version `1` and fail closed on an unknown version. **Acceptance:** an unrecognized storage version refuses to load rather than reinterpreting bytes, and an OpenMLS version bump is routed to a migration task.
 - [ ] **P03-026 [IMPL]** Serialize all MLS operations for the same group across app workers. **Acceptance:** concurrent encrypt/process/merge calls cannot race on one mutable group snapshot.
 - [ ] **P03-027 [IMPL]** Define the atomic commit containing MLS group state, the canonical message/event record, and the dedupe marker. **Acceptance:** either all required local effects commit or none are reported complete.
 - [ ] **P03-028 [IMPL]** Implement canonical incoming-message dedupe before a second state mutation. **Acceptance:** replay of an already processed message returns the existing result without advancing/consuming state again.
