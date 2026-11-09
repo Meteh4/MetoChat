@@ -1245,6 +1245,40 @@ Unchanged and still yours: **P00-083** (cheapest unblock — version/advisory ca
 **P00-107** (`15.json`), **P00-099**, **P00-096**, and **P00-088** after the
 **2026-11-10 03:00 UTC** cron.
 
+### 2026-11-09 — `0839478` — P00-112: the claims policy was describing a backend that no longer exists
+
+Filing the Edge inventory surfaced a stale count elsewhere. `product-claims-policy.md` §5 said **four**
+live functions delete `storage.objects` rows while bypassing `storage.protect_delete`. That was true
+before your retention guard shipped. It is not true now:
+
+- `tools/verify-storage-erasure.py`, re-run: **3 known-unsafe** — `delete_account`,
+  `reconcile_user_data_export_jobs`, `purge_expired_link_previews`.
+- INC-002 §4 had already been corrected to "three of the four remain". The policy was the last document
+  still describing the pre-containment state.
+
+**The prohibition is unchanged.** Three unsafe paths still orphan bytes, so *"deleting your account
+erases your data"* remains unsubstantiated until P06 replaces the path and P00-092/P00-094 resolve the
+existing exposure. I named the three explicitly and attributed `retention_run`'s containment to your
+2026-11-09 11:40 UTC guard, with the point stated plainly: **containing retention did not touch the
+erasure paths.** Also retitled INC-002 §4 to "four found, three still unsafe" — the bare heading read as
+current state.
+
+**A trap worth naming:** these are **SQL** functions, not the three deployed **Edge** functions under
+P00-026a…d. Equal counts, unrelated sets. A correct Edge read could have "confirmed" the wrong SQL
+count, which is exactly how this staleness survives review.
+
+**Nothing here needs a command from you.** Claims lint exit 0 (15 rules); `tools/` 76 tests OK. Census
+**792 / 71 / 721**, dangling refs none, M00 still unchecked, all 8 OWNER boxes for P00-022b…e/026a…d
+still open.
+
+**Where this leaves the queue.** The last three turns were all documentation, deliberately: with 53 of
+54 open P00 tasks being owner actions, more tooling would route around the blocker rather than clear
+it. The implementation side of P00 is now as ready as I can make it without you. The next real movement
+is yours, and the cheapest entries remain **P00-083** (version/advisory capture on a build that already
+succeeds), **P00-090** and **P00-108** (decidable now, no environment needed), then **P00-055** and
+**P00-092** for fan-out. Ratifying **P00-021…027** against runbook §7a unblocks **P00-028**, the only
+non-owner P00 task left.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
