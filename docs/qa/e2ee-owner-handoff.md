@@ -927,6 +927,56 @@ Unchanged and still owed by you: **P00-099** (journal test environment), **P00-0
 attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
 was performed.
 
+### 2026-11-09 — `9a7f685` — P09-080: the claims policy is now enforced, in Turkish too
+
+`product-claims-policy.md` had a prohibited-claims table (§5) and a mandatory disclosure (§6a), but
+**nothing checked either**. P09-022 and P09-079 corrected wording by hand; nothing stopped it drifting
+back. `tools/verify-product-claims.py` now does: 15 rules over all 12 `strings.xml` locales plus the
+README, and it **requires** the §6a not-audited disclosure in `## Security status`.
+
+**Two defects the probe caught that inspection did not.** Both would have shipped as false confidence:
+
+1. **The first rule set was English-only.** I injected a Turkish overclaim into the *same file* as a
+   failing English one. The English string failed; **the Turkish string passed**. A `values-tr` locale
+   ships and you are Turkish-speaking, so the language you actually read was the unprotected one.
+   Added `*-tr` rules.
+2. **Turkish negation comes after the phrase.** "kuantum güvenli **değildir**" is a required-style
+   disclosure, but the English window only looks backward, so it was flagged as a violation. Added a
+   trailing-negation check; morphological negation ("denetlen**me**miştir") is a distinct word and is
+   matched explicitly.
+
+**Three things a naive scan gets wrong**, all regression-tested:
+
+- **XML comments are not claims.** The P09-079 guard comment in the profile strings literally contains
+  *"permanently deleted"*. A text scan reports the comment that exists to prevent the violation as the
+  violation. Only element text is read.
+- **Mandated negations are disclosures**, not claims — "has **not** been independently audited",
+  "does **not** erase uploaded files".
+- **Account deletion ≠ file erasure.** Deleting the account row really is permanent, so
+  "permanently delete your account" passes. INC-002 falsified the *file* claim; the file rules require a
+  file noun in the same sentence.
+
+**Evidence:** 21 new tests, **51 across `tools/`**, all passing. End-to-end probe: a Turkish-only
+violation exits **1**, while the guard comment and the required disclosure stay clean. Both gates are
+green on the repository.
+
+**Limits.** This matches known English and Turkish phrasings. A paraphrased or other-language
+overclaim will pass. Green means *no known prohibited phrasing found* — never *the claims are
+accurate*. **P09-047 and the M09 gate (P09-076) are still required.** No CI, no build dependency,
+nothing deployed.
+
+**Census:** 784 / 64 / 720. Dangling refs: none. Build files untouched.
+
+```bash
+python3 tools/verify-product-claims.py
+python3 tools/verify-storage-erasure.py --list
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096** (production-first
+attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron — which is now the
+next occurrence. No production write was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
