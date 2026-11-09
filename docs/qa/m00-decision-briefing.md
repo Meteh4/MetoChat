@@ -34,7 +34,7 @@ Assessed against those four evidence families:
 | **Policy alignment** | Done | Claims policy + §6a disclosure; license resolved (AGPL-3.0 + `NOTICE`, P00-011) |
 | **Live backend inventory** | **Not ratified** | P00-021…P00-027 open; agent connector reads are not owner acceptance |
 | **Containment** | INC-001 contained; **INC-002 open** | §4 |
-| **Feasibility** | **Not established** | P00-040…046, P00-084, P00-085 open; P00-083 PARTIAL |
+| **Feasibility** | **Not established** | P00-040…046, P00-084, P00-085 open; P00-083 built only on an unpinned toolchain (§5) |
 
 **Assessment: M00 is not currently passable on the recorded evidence.** Three of the five families
 have open blockers, and the gate explicitly forbids substituting implementation count. This is an
@@ -101,19 +101,26 @@ P00-057 (iOS provisioning + Rust cross-compile)
                                     ├─ P00-045 (iOS lock/first-unlock)
                                     ├─ P00-046 (storage-unavailable behaviour)
                                     └─ P00-084 (FFI secrets/panic boundary)
-P00-083 (host build) — PARTIAL: build reported successful, versions + advisory check missing
+P00-083 (host build) — OPEN: built once on an unpinned 1.99.1; pinned-toolchain build + advisory still missing
 P00-085 (desktop native lib) — required only if desktop participates in MLS writes
 ```
 
-**P00-083 is the cheapest unblock in the whole phase.** The build already succeeded; only the recorded
-versions and advisory check are missing:
+**Correction, 2026-11-09 (P00-113).** An earlier revision of this briefing called P00-083 "the cheapest
+unblock in the whole phase" and listed the four capture commands as if they ran at the repository root.
+Both parts were wrong, and the owner's attempt proved it:
 
-```bash
-rustc --version && cargo --version
-cargo tree -e features --depth 1
-grep -A 2 '^name = "openmls"' Cargo.lock
-cargo audit
-```
+- **The commands cannot run here.** This repository contains no Rust project — no `Cargo.toml`,
+  `Cargo.lock`, `rust-toolchain.toml`, or `.rs` file is tracked, and no Gradle file has cargo/NDK wiring.
+  Creating the core crate is **P03-086**, still open. The 2026-11-08 build happened in a spike directory
+  outside the repo, so the commands must be run **there**. The owner predictably got
+  ``could not find `Cargo.toml` ``.
+- **It was not the cheapest unblock.** The toolchain in use is `1.99.1 (Homebrew)`, not the pinned
+  `1.91.0`, and `cargo-audit` is not installed. So "build with the pinned toolchain" is unmet, not merely
+  unrecorded, and environment setup precedes any capture. Homebrew's `rust` formula is not a rustup
+  proxy and ignores `rust-toolchain.toml`, so adding a pin file alone would silently change nothing.
+
+The corrected, verified procedure is `docs/qa/openmls-host-spike-runbook.md`. P00-083 stays open. The
+cheapest unblocks are now **P00-090** and **P00-108**, which need no environment at all.
 
 Note: the owner's reported `:androidApp:assembleDebug` success does **not** advance this chain.
 `androidApp/build.gradle.kts` has no cargo/NDK/Rust integration, so that build exercises no Rust and no
@@ -127,7 +134,7 @@ Ordered by how much each unblocks, not by ID.
 
 | Action | Unblocks |
 | --- | --- |
-| **P00-083** version/advisory capture (commands above) | Completes a PARTIAL; feeds P00-047 |
+| **P00-083** host spike per `docs/qa/openmls-host-spike-runbook.md` | Needs rustup + `cargo-audit` setup first; feeds P00-047 |
 | **P00-055** isolated Supabase test environment | **P00-033, P00-034, P00-099** |
 | **P00-092** read-only S3 orphan inventory | **P00-089, P00-093, P00-094** |
 | **P00-090** notification decision | Itself; user-facing exposure |
