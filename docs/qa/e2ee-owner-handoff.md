@@ -2218,3 +2218,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no additional command required to record this observation.
 - **Not performed by agent:** build, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-028: synthetic KeyPackage mailbox draft
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added an owner-run localhost-only, in-memory single-use KeyPackage
+  mailbox for the existing two-peer spike. The first peer publishes one frame;
+  the second claims it, then the mailbox bridges the synthetic MLS exchange.
+- **Boundary:** not yet run or tested; no production delivery service, identity
+  authentication, persistence, concurrency or retry guarantees. It cannot prove
+  production publication/claim behavior, physical iOS behavior or FFI security.
+  P00-042 remains open pending actual owner evidence and applicable review.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** fetch the branch and run the synthetic procedure as directed;
+  report the output or exact failure. No backend write or deployment is needed.
+- **Not performed by agent:** builds, execution, tests, deployment or backend writes.
