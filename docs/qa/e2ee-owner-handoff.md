@@ -2508,3 +2508,14 @@ predates a post-containment cron execution; it is not proof of the current live 
   supplied. Debug build is not evidence for installed or release artifacts.
   P00-062 remains open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-047: Android retention profile screen observation
+
+- **Operator:** owner; Android app profile retention screen. Owner reported
+  informational text only and no action button. No button was pressed and no
+  deletion was authorized or performed as part of this observation.
+- **Boundary:** this is the ordinary profile screen, not confirmed to be a
+  separate retention administration UI; installed artifact identity was not
+  re-verified. Other clients and backend invocation behavior were not tested.
+  P00-036 remains open.
+- **Publication:** commit and push recorded in Git history.
