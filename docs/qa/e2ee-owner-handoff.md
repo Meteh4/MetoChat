@@ -2405,3 +2405,20 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record the report.
 - **Not performed:** message sending, backend writes, deployment or tests.
+
+## 2026-11-09 — AUDIT-040: aggregate message-envelope metadata
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Agent read-only observation:** at 21:09:40 UTC, joining production
+  non-deleted, non-system messages to conversations yielded direct-chat counts
+  of 366 rows flagged encrypted with non-null ciphertext and nonce and 0 rows
+  not flagged encrypted; no group row appeared in the filtered result. This
+  operation was performed by the agent under the owner's read-only delegation.
+- **Boundary:** encrypted-flagged rows missing a field are in neither count;
+  deleted and system rows excluded. No messages, payloads, identifiers, account
+  data or per-user breakdown returned. Counts prove neither cryptographic
+  validity, current build/author attribution nor absence of historical group
+  ciphertext. P00-027 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command needed to record this observation.
+- **Not performed:** backend writes, message sends, tests or deployment.
