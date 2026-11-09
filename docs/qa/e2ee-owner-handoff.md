@@ -264,6 +264,41 @@ P00-011 (license/copyright holder), P00-013 (member-device ceiling), P00-014 (ge
 
 The MLS **technical** parameter set is now complete; what remains is product/legal scope plus the owner's own feasibility runs.
 
+### 2026-11-08 — Post-quantum posture and conversation model (`8478fdd`, `2145ec4`)
+
+| Task | Commit | Decision | Push |
+| --- | --- | --- | --- |
+| P00-051 + P00-052 | `8478fdd` | Classical-only first release; draft PQ feature disabled; establishment/authentication/key-schedule exposures separated in ADR 0064 | succeeded |
+| P00-074 | `2145ec4` | One MLS group per conversation, one leaf per device, with the model's costs recorded | succeeded |
+
+- **Not performed:** builds, tests, device acceptance, deployment, dependency integration. No source or build file changed.
+- **Census:** 744 tasks, 40 checked, 704 open.
+
+**Cost recorded with P00-074 that affects implementation shape:** revoking one device requires a Remove commit in *every* conversation that device belongs to. P02-027 was changed from a trigger into a durable, resumable, rate-aware operation, because a user with many conversations cannot revoke a lost phone in one fire-and-forget call.
+
+### 2026-11-08 — Owner host build reported (P00-083 remains open)
+
+The owner reported "derleme başarılı" (compilation succeeded) for the OpenMLS host build.
+
+**What this establishes:** OpenMLS 0.9.2 compiles on the owner's host toolchain. The library choice is not blocked at the most basic level, which was the main risk behind recommending this check before writing the adapter.
+
+**What it does not establish, and why P00-083 stays unchecked:** the task's acceptance is specifically that the owner *records the exact resolved dependency versions and any advisory found at that version*. "It compiled" does not identify which transitive versions Cargo resolved, whether the ADR 0064 feature allowlist was actually applied, or whether an advisory affects the resolved graph. Because Cargo features are additive across the graph, a transitive crate could have enabled a debug or draft feature without an obvious build failure.
+
+No `Cargo.toml` exists in this repository, so the build took place outside it — consistent with a feasibility spike rather than integration.
+
+**Evidence needed to close P00-083.** From the spike directory, with the owner's Rust toolchain:
+
+```bash
+rustc --version
+cargo --version
+cargo tree -e features --depth 1
+grep -A 2 '^name = "openmls"' Cargo.lock
+```
+
+Expected: the toolchain version, the resolved `openmls` version (should be exactly `0.9.2`), and the enabled feature list. Report the output; do not paste secrets. If `cargo-audit` is already installed, `cargo audit` output closes the advisory half of the acceptance; if it is not installed, say so and the advisory check stays open rather than being assumed clean.
+
+Still open and independent of this build: **P00-040** (Android), **P00-041** (iOS XCFramework), **P00-084** (FFI secret/panic inspection).
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
