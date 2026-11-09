@@ -1,6 +1,6 @@
 # ADR 0066: Local vault, encrypted persistence, and Room safety
 
-- **Status:** Accepted for the vault approach and the iOS accessibility trade-off (owner selections, 2026-11-08). Drafted under roadmap P01-001. **P01 implementation remains gated on M00**, and the desktop L1 root is still open (P01-056, opened by P00-015).
+- **Status:** Accepted for the vault approach and the iOS accessibility trade-off (owner selections, 2026-11-08). Drafted under roadmap P01-001. **P01 implementation remains gated on M00**, and the desktop L1 root (P01-056, opened by P00-015 and decided 2026-11-08 after research).
 - **Date:** 2026-11-08
 - **Owners:** mobile-lead, security-architect
 - **Roadmap tasks:** P01-001 (this draft), P01-002…P01-041, P03-025a…P03-025e
@@ -104,11 +104,62 @@ A partially migrated state must be safe to resume.
 - Temporary decrypted media/scratch files are encrypted or explicitly bounded, and cleaned on success, failure, and cancellation (P01-020…P01-022).
 - Vault material and protected records are excluded from platform cloud backup. Recovery is the explicit, validated mechanism in ADR 0072 / P08 — never an OS backup side channel.
 
-## 8a. Desktop gap opened by P00-015
+## 8a. Desktop L1 root (P01-056, decided 2026-11-08)
 
-The owner selected **full desktop MLS participation** on 2026-11-08. This ADR's L1 root is Android Keystore / iOS Keychain, and **neither exists on a JVM desktop host**. Desktop therefore needs its own L1 protection before it may store an RMK or MLS group state.
+The owner selected full desktop MLS participation (P00-015) but asked for research and a recommendation on how to protect desktop secrets, having no prior position on the topic. This section records that research and the resulting choice.
 
-That choice is **not made here** and is tracked as **P01-056**. Desktop MLS writes stay disabled until it is decided; the approved scope is a target, not permission to persist desktop secrets unprotected.
+### Decision
+
+**Use the operating system's credential store, reached through the Rust `keyring` crate inside the existing Rust core.** Store a random 32-byte **desktop root key** there and use it to wrap the owner RMK, exactly as mobile L1 wraps L2. The architecture stays uniform across platforms and the secret never crosses into the JVM.
+
+| Host | Backend | Crate feature |
+| --- | --- | --- |
+| Windows | Windows Credential Manager | `windows-native-keyring-store` |
+| macOS | Keychain Services | `apple-native-keyring-store/keychain` |
+| Linux / BSD | Secret Service over D-Bus | `zbus-secret-service-keyring-store` |
+
+Verified at tag `v4.2.0` of `open-source-cooperative/keyring-rs` (2026-11-08): license **MIT OR Apache-2.0**, `rust-version = 1.88.0` (below the project's pinned 1.91.0, so no toolchain conflict), repository pushed 2026-11-06, not archived. The default `v1` feature selects one store per platform and is target-gated by Cargo. The Linux path uses **zbus**, a pure-Rust D-Bus implementation, so it does not require a system `libdbus` — this differs from older documentation of the crate.
+
+Both license options are permissive and compatible with the project's AGPL-3.0-or-later (see the inventory).
+
+### Why this rather than the alternatives
+
+| Alternative | Why not |
+| --- | --- |
+| Hand-written JNA bindings to DPAPI, Keychain, and libsecret | Three separate hand-written native bindings, which is exactly the risk ADR 0076 rejected as option F2. It would also pull secrets into JVM memory, contradicting the opaque-handle rule. |
+| A JVM keyring library | Adds a second native secret path beside the Rust core, so secrets cross the FFI boundary and two implementations must be reviewed instead of one. |
+| Passphrase-derived key as the primary root | Works everywhere and needs no OS daemon, but imposes a prompt at every launch, blocks unattended background operation, and creates a password-recovery burden. Kept as a **deferred fallback**, not the default (P01-060). |
+| File permissions only | Violates SR-01. This is precisely the design Signal Desktop was publicly criticized for, and the failure mode below shows how easily it reappears. |
+| SQLCipher / whole-database encryption | Already rejected under P00-078: new dependency, new audit surface, and a second transaction domain. |
+
+### The precedent that shaped the rules
+
+Signal Desktop stored its SQLCipher key in **plaintext** in `config.json` until 2024, drew public criticism, and moved to Electron `safeStorage` (macOS Keychain, Windows DPAPI, Linux libsecret). That is the same direction chosen here.
+
+But the move did not end the problem. Signal Desktop issue #7944 documents that on Linux the selected backend changes when the desktop environment or KWallet/libsecret availability changes, producing `SafeStorageBackendChangeError` and blocking startup — and that users and packagers work around it with `--password-store=basic`, which stores the key as **plaintext** again. The Signal Flatpak defaults to that basic mode deliberately, for compatibility. Only a `kwallet5 → kwallet6` migration exists.
+
+**The lesson is not "avoid OS keyrings". It is "an OS keyring with a silent plaintext fallback is worse than no claim at all."** Three rules follow directly:
+
+1. **Never fall back to plaintext.** If the store is unavailable, locked, or errors, desktop MLS writes are disabled with a typed reason. The app may still read legacy history. There is no `basic_text` equivalent in this design.
+2. **Record which backend wrapped the RMK.** On startup, if the available backend differs from the recorded one, refuse to proceed and surface an explicit recovery state rather than silently re-wrapping or regenerating a key. Silent regeneration would create a new device identity and break verification.
+3. **Treat "unavailable" as a normal, expected state on Linux**, not an exotic error. A headless session or a minimal window manager without a Secret Service daemon is a legitimate configuration in which desktop MLS simply does not run.
+
+### Residual risks — desktop is weaker than mobile, and that must be said
+
+- **No hardware backing.** Unlike Android StrongBox or the iOS Secure Enclave path, a desktop credential store is software protected and user-scoped. Malware running as the same user can generally obtain the secret; DPAPI material, for example, is decryptable in that user's context. Desktop at-rest protection raises the bar against other users and casual disk inspection; it does not stop same-user malware.
+- **Linux availability.** Secret Service needs a running daemon and an active D-Bus session. Where absent, desktop MLS is disabled by rule 1.
+- **IPC latency.** Secret Service calls cost tens to hundreds of milliseconds. The root key must be read once per session and the unwrapped RMK held in Rust memory, never fetched per message.
+- **Platform quirks to honour.** Windows Credential Manager does not serialize concurrent access to one credential, so access must be single-threaded per entry. macOS treats empty service/user names as wildcards, so both must be non-empty.
+- **D-Bus transport confidentiality** must be verified at the pinned version; older crate documentation notes that Secret Service traffic is not encrypted by default. Tracked as an owner verification item rather than assumed safe.
+- **No audit claim.** `keyring` is widely used and maintained; no independent audit of it, or of MetoChat's use of it, is claimed.
+
+### Scope boundary
+
+Desktop MLS writes remain disabled until P01-057…P01-059 are implemented and manually checked. A passphrase fallback for hosts without a credential store is **deferred** to P01-060 and must not be built implicitly.
+
+### Manual acceptance
+
+P01-059 (locked, unavailable, and backend-changed behaviour on each desktop OS the app ships for). Mobile acceptance does not cover any of this.
 
 ## 9. What this ADR does not decide
 

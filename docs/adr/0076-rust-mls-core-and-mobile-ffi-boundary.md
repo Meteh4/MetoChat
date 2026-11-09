@@ -102,9 +102,9 @@ All builds are **owner-run**. No CI/CD, no hosted runner, no automated release g
 
 ADR 0066 builds its L1 root on Android Keystore and iOS Keychain. **Neither exists on a JVM desktop host.** Full participation means desktop must store an owner RMK and MLS group state, so it needs an equivalent L1 protection, and that choice is not yet made.
 
-This is recorded as an open decision (**P01-056**) rather than silently resolved. The candidate approaches are an OS keyring integration, a passphrase-derived key, or file-permission-only storage — the last of which would not meet SR-01 and is listed only to be explicitly rejected or explicitly accepted with a narrowed claim.
+This was recorded as **P01-056** and decided on 2026-11-08 after research: the OS credential store is reached through the Rust `keyring` crate **inside this core**, so the desktop root key never crosses the FFI boundary either. See ADR 0066 §8a for the backends, the no-plaintext-fallback rule, and the residual risks.
 
-**Until P01-056 is decided, desktop MLS writes must not be enabled.** Full participation is the approved target; it is not a licence to store desktop secrets unprotected in the meantime.
+**Desktop MLS writes stay disabled until P01-057…P01-059 are implemented and manually validated.** Full participation is the approved target; it is not a licence to store desktop secrets unprotected in the meantime.
 
 ### Rejected alternatives
 

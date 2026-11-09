@@ -100,6 +100,16 @@ The project is now AGPL-3.0-or-later, which changes the compatibility landscape 
 
 **Correction to an earlier rationale:** the Wire `core-crypto` entry above says it is "not recommended under the owner's current copyleft-avoidance direction". That wording is now outdated, because the owner has chosen a copyleft license for the project itself. The rejection can still stand on engineering grounds — it is a full Wire stack rather than a drop-in MLS core, and OpenMLS is already selected and validated by the owner's host build — but it must not continue to be justified by a license posture the project no longer holds. No selection is reopened by this note.
 
+### 4.2. Desktop credential store (selected by P01-056, not yet added)
+
+| Crate | Version observed | License | MSRV | Role | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `keyring` (`open-source-cooperative/keyring-rs`) | tag `v4.2.0` | **MIT OR Apache-2.0** | `1.88.0` | Desktop L1 root: Windows Credential Manager, macOS Keychain, Linux/BSD Secret Service | Repository pushed 2026-11-06, not archived. Default `v1` feature is target-gated per platform. Linux uses **zbus** (pure Rust), so no system `libdbus` is required. |
+
+Both license options are permissive and compatible with the project's AGPL-3.0-or-later. The MSRV is below the project's pinned Rust 1.91.0, so it introduces no toolchain conflict. Transitive crates (`apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store`, `keyring-core`) must have their licenses and advisories verified at the resolved lockfile, not assumed from this row. D-Bus transport confidentiality for the Secret Service path is an explicit verification item, since older crate documentation states that traffic is unencrypted by default.
+
+**Nothing has been added to the build.** This entry records the selection so the dependency is not introduced silently later.
+
 ## 5. Rules for future dependency changes
 
 1. Add or update this inventory before adding a protocol/vault dependency.

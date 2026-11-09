@@ -74,7 +74,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
 | P00 | 92 | 43 | 49 |
-| P01 | 56 | 1 | 55 |
+| P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
 | P04 | 66 | 0 | 66 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **747** | **44** | **703** |
+| **Total** | **751** | **45** | **706** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -125,7 +125,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | --- | --- | --- |
 | 0064 | Protocol/library/licensing selection | **Accepted 2026-11-08:** MLS (RFC 9420) via OpenMLS 0.9.2 (MIT); libsignal NO-GO; no homemade protocol; parameters still open |
 | 0065 | Account/device identity, MLS credentials, and authenticated key directory | One leaf credential/signature key per device; client-side credential validation; no shared account private key |
-| 0066 | Vault, encrypted local persistence, and Room safety | **Accepted 2026-11-08:** platform root → owner RMK → per-record keys; iOS `AfterFirstUnlockThisDeviceOnly`; encrypted records rather than whole-database encryption; destructive downgrade removed before protocol state exists. Desktop L1 open (P01-056) |
+| 0066 | Vault, encrypted local persistence, and Room safety | **Accepted 2026-11-08:** platform root → owner RMK → per-record keys; iOS `AfterFirstUnlockThisDeviceOnly`; desktop L1 via the OS credential store with no plaintext fallback (P01-056); encrypted records rather than whole-database encryption; destructive downgrade removed before protocol state exists |
 | 0067 | MLS conversation adapter, atomic group-state store, and outbox | One ciphertext per group message; AAD context binding; commit group state and durable message atomically |
 | 0068 | MLS membership, epochs, DS ordering, and fork recovery | Authenticated commits with validated credentials; total per-group commit order; Welcome after commit; bounded fork recovery |
 | 0069 | Encrypted actions, search, and metadata | Append-only events; audience binding; local content search; explicit metadata policy |
@@ -400,7 +400,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P01-053 [OWNER]** Manually cancel a media operation and inspect its scratch location. **Acceptance:** the operation's plaintext temporary file is removed according to policy.
 - [ ] **P01-054 [OWNER]** Manually background/force-stop the app during a sensitive local write and relaunch. **Acceptance:** the record is intact or the operation is safely incomplete; no plaintext fallback appears.
 - [ ] **P01-055 [OWNER]** Manually review M01 and record platform-specific results for MC-006, MC-008, and MC-020. **Acceptance:** unresolved device/platform checks block the phase rather than being averaged away.
-- [ ] **P01-056 [OWNER][DECISION]** Decide the desktop L1 vault root, since JVM hosts have neither Android Keystore nor iOS Keychain. **Acceptance:** one approach is recorded (OS keyring, passphrase-derived key, or explicitly rejected file-permission-only), it meets SR-01 or the claim is narrowed, and desktop MLS writes stay disabled until it is decided. Opened by P00-015.
+- [x] **P01-056 [OWNER][DECISION]** Decide the desktop L1 vault root, since JVM hosts have neither Android Keystore nor iOS Keychain. **Acceptance:** one approach is recorded (OS keyring, passphrase-derived key, or explicitly rejected file-permission-only), it meets SR-01 or the claim is narrowed, and desktop MLS writes stay disabled until it is decided. **Result:** decided 2026-11-08 after research the owner explicitly requested — OS credential store via the Rust `keyring` crate `v4.2.0` (MIT OR Apache-2.0) inside the existing core, wrapping the owner RMK; **never a plaintext fallback**, backend identity recorded, unavailable means desktop MLS disabled. File-permission-only rejected; passphrase fallback deferred to P01-060. Recorded in ADR 0066 §8a.
+- [ ] **P01-057 [IMPL]** Implement the desktop L1 root through the Rust `keyring` crate, storing a random desktop root key that wraps the owner RMK. **Acceptance:** the secret never crosses into JVM memory, the root key is read once per session rather than per message, and an unavailable/locked/erroring store disables desktop MLS writes with a typed reason and never writes plaintext.
+- [ ] **P01-058 [IMPL]** Record the credential-store backend identity alongside the wrapped RMK and refuse a silent backend change. **Acceptance:** starting with a different backend than the one recorded surfaces an explicit recovery state instead of re-wrapping, regenerating an identity, or falling back to plaintext (ADR 0066 §8a).
+- [ ] **P01-059 [OWNER]** Manually verify desktop vault behavior on each desktop OS shipped: store locked, store unavailable, and backend changed since the RMK was wrapped. **Acceptance:** each case fails closed with a typed reason, no plaintext key file appears, and no new device identity is silently created.
+- [ ] **P01-060 [OWNER][DECISION]** Decide whether to add a passphrase-derived fallback for hosts with no OS credential store. **Acceptance:** deferred until real need is observed; if approved it names the KDF parameters and the forgotten-passphrase outcome, and it must still never write plaintext.
 
 ## P02 — Per-device identity, authenticated directory, and session lifecycle
 
@@ -501,7 +505,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-003 [IMPL]** Define a narrow MLS adapter interface in `core:data`/`core:crypto` without exposing OpenMLS or FFI types to feature UI. **Acceptance:** group create/join, propose, commit, merge, encrypt, process, export, and typed failures are represented explicitly.
 - [ ] **P03-004 [IMPL]** Implement Android FFI loading and initialization for the MLS core. **Acceptance:** initialization errors are typed, library-load failure is fail-closed, and the legacy cipher is never selected silently.
 - [ ] **P03-005 [IMPL]** Implement iOS XCFramework linking and initialization for the same core/version. **Acceptance:** the Swift/KMP boundary preserves byte arrays and error classes without text encoding changes.
-- [ ] **P03-006 [IMPL]** Implement the desktop MLS adapter for full participation per P00-015. **Acceptance:** desktop operates as a leaf with its own credential, cannot send legacy ciphertext under an MLS suite label, and keeps writes disabled until the desktop vault decision P01-056 is resolved.
+- [ ] **P03-006 [IMPL]** Implement the desktop MLS adapter for full participation per P00-015. **Acceptance:** desktop operates as a leaf with its own credential, cannot send legacy ciphertext under an MLS suite label, and keeps writes disabled until P01-057…P01-059 deliver and validate the desktop vault root.
 - [ ] **P03-007 [IMPL]** Define a versioned transport envelope carrying the MLS message bytes plus routing metadata (conversation, group ID, sender device, client-message ID). **Acceptance:** routing fields that must be authenticated are placed in MLS AAD rather than trusted from the server row.
 - [ ] **P03-008 [IMPL]** Implement strict envelope parsing with bounded sizes and no unknown-suite fallback before calling the MLS deserializer. **Acceptance:** malformed/truncated/oversized input returns a typed failure before protocol mutation or plaintext exposure.
 - [ ] **P03-009 [IMPL]** Bind MLS AAD to account/conversation/client/sender context. **Acceptance:** a ciphertext moved to another conversation or client-message identity cannot be accepted as the same message.
