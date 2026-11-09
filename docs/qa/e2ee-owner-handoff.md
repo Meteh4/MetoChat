@@ -343,6 +343,36 @@ P00-014 (generic notifications), P00-016 (recovery default), P00-017 (metadata c
 
 P01-056 is now on the critical path for the desktop scope the owner just approved.
 
+### 2026-11-08 — Desktop vault root researched and decided (`fc6fb5d`)
+
+The owner said they had no prior knowledge of this topic and asked for research plus a recommendation. P01-056 was decided on that basis, not by delegation of a pre-existing preference.
+
+**Chosen:** the OS credential store, reached through the Rust `keyring` crate `v4.2.0` inside the core that ADR 0076 already defines. Windows Credential Manager, macOS Keychain, Linux/BSD Secret Service. A random desktop root key lives there and wraps the owner RMK, so the secret never enters JVM memory.
+
+**Verified upstream (2026-11-08):** license `MIT OR Apache-2.0`, `rust-version = 1.88.0` (below the pinned 1.91.0), repository pushed 2026-11-06 and not archived, default `v1` feature target-gated per platform, Linux path uses **zbus** so no system `libdbus` is needed.
+
+**What the research changed.** Signal Desktop is the closest precedent and it is a warning, not a template. It stored its SQLCipher key in plaintext `config.json` until 2024 and was publicly criticized; it then moved to Electron `safeStorage`, which is the same OS-keyring direction chosen here. But Signal Desktop issue #7944 shows the problem survived the move: on Linux the backend changes with the desktop environment or KWallet/libsecret availability, which either blocks startup with `SafeStorageBackendChangeError` or pushes users and packagers to `--password-store=basic`, i.e. plaintext again. The Signal Flatpak defaults to that basic mode on purpose.
+
+So the decision is not merely "use the keyring". It is three rules: **never fall back to plaintext**, **record which backend wrapped the RMK and refuse a silent change**, and **treat an unavailable store as a normal state that disables desktop MLS** rather than an exotic error.
+
+**Disclosed limit:** desktop has no hardware backing. A desktop credential store is software protected and user-scoped, so same-user malware can generally obtain the secret. It raises the bar against other users and casual disk inspection; it does not match Android StrongBox or the iOS Secure Enclave path. This belongs in the P09 claims.
+
+- **New tasks:** P01-057 (implement, fail-closed), P01-058 (backend identity, no silent change), P01-059 (owner manual locked/unavailable/backend-change checks), P01-060 (deferred passphrase fallback decision).
+- **Not performed:** builds, tests, device acceptance, deployment, dependency integration. The `keyring` crate is recorded in the inventory as selected but **not added** to any build.
+- **Census:** 751 tasks, 45 checked, 706 open.
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 59f0a44..origin/arena/5c0fb8bf-metochat
+```
+
+### Verification owed at pin time for the desktop store
+
+When the desktop core is actually built, the owner must record the resolved `keyring` version and its transitive crates, check advisories at those versions, and confirm whether the Secret Service D-Bus transport is encrypted. Older crate documentation states it is not encrypted by default; this was recorded as a verification item rather than assumed safe.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
