@@ -10,7 +10,8 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has nine separate verifier entry points and no aggregate runner. Nothing recorded
+The repository has ten separate verifier entry points and no aggregate runner (nine at the time of
+the original P00-105 sweep; `verify-migration-schemas.py` was added under P00-109). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 

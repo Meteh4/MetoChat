@@ -1,0 +1,173 @@
+# M00 decision briefing — evidence, blockers, and the shortest path
+
+**Prepared:** 2026-11-09 (P00-110).
+**Audience:** the owner, for **P00-065** (review M00) and the **M00** gate itself.
+**This document decides nothing.** It assembles the evidence so the GO/NO-GO can be recorded in one
+sitting. No box is checked here, and no production change is implied.
+
+---
+
+## 1. Why this exists
+
+P00 has **116 tasks: 62 done, 54 open**. Of the 54 open, **53 are owner actions**. The only open
+non-owner task, **P00-028**, is itself blocked on owner ratification of P00-021…P00-027.
+
+**The critical path is no longer implementation.** Adding more agent-side tooling does not move M00.
+This briefing exists so the remaining work is visible as a decision queue rather than 54 scattered
+checkboxes.
+
+## 2. What M00 actually requires
+
+Verbatim from the roadmap:
+
+> **M00 [OWNER]** Approve P00 decisions, policy alignment, live backend inventory, containment, and
+> feasibility evidence. **Required:** all applicable P00 task results, including suffix-split and
+> completeness tasks; no unresolved license/containment blocker.
+
+And **P00-065**: *"the owner records GO or NO-GO for P01; implementation count alone is insufficient."*
+
+Assessed against those four evidence families:
+
+| Family | State | Basis |
+| --- | --- | --- |
+| **Decisions** | 25 of 30 recorded; **5 open** | §3 |
+| **Policy alignment** | Done | Claims policy + §6a disclosure; license resolved (AGPL-3.0 + `NOTICE`, P00-011) |
+| **Live backend inventory** | **Not ratified** | P00-021…P00-027 open; agent connector reads are not owner acceptance |
+| **Containment** | INC-001 contained; **INC-002 open** | §4 |
+| **Feasibility** | **Not established** | P00-040…046, P00-084, P00-085 open; P00-083 PARTIAL |
+
+**Assessment: M00 is not currently passable on the recorded evidence.** Three of the five families
+have open blockers, and the gate explicitly forbids substituting implementation count. This is an
+evidence assessment, not a decision — the owner may still record NO-GO with a scope reduction, or GO
+against an explicitly amended gate. Both are legitimate; neither can be inferred by the agent.
+
+## 3. The five open decisions
+
+| ID | Decision | Blocked by |
+| --- | --- | --- |
+| **P00-047** | Do OpenMLS/vault feasibility results permit MLS implementation? | The entire feasibility chain (§5). A failure may reopen P00-010 with `mls-rs`/Matrix as fallback. |
+| **P00-090** | Must affected users be notified of the INC-001 media loss? | Nothing technical — decidable now. Declining requires an explicit rationale. |
+| **P00-093** | Restore catalog rows for INC-001 objects whose bytes survived? | **P00-092** must first prove which bytes survived. |
+| **P00-094** | How to handle the INC-002 erasure gap for already-deleted accounts? | Partly **P00-092**; the claims-correction half is decidable now. |
+| **P00-108** | Provenance of `23.json`, or deliberate removal | Nothing — the owner knows which source state produced it. |
+
+**P00-090 and P00-108 need no new technical work.** They are the cheapest ways to reduce the open
+decision count, and P00-090 has a user-facing consequence that grows more awkward with delay.
+
+## 4. Containment state — one closed, one open
+
+**INC-001 (retention data loss): contained and verified.** Live head `20270118120300`; `retention_run`
+carries no executable Storage DELETE and no guard bypass; both flags `false`; the three live media
+objects survived with one reference each. **The 72 already-deleted objects remain Unknown** — never
+assert recovered or unrecoverable until P00-092 runs.
+
+Two items keep this from being fully clean:
+
+- **P00-096** — the guard was deployed **production-first**, skipping the P00-033/P00-034 isolated-test
+  gate. Only the owner can attest to their own deployment sequence. The agent declines to close it.
+- **P00-088** — verify containment held by observing the scheduled run. Next occurrence
+  **2026-11-10 03:00 UTC** (jobid 3, `0 3 * * *`). Unscheduling is not a substitute for observing it.
+
+**INC-002 (erasure) is open.** Three live functions still delete `storage.objects` rows via SQL while
+bypassing `storage.protect_delete`: `delete_account`, `reconcile_user_data_export_jobs`,
+`purge_expired_link_previews`. Supabase documents that this **orphans** bytes rather than removing
+them, so account deletion removes access, not data. The real fix is P06, which is behind M00 — a
+circular dependency the owner should weigh explicitly:
+
+> P06 fixes erasure → P06 requires M00 → M00 requires no unresolved containment blocker.
+
+The interim journal (ADR 0081, accepted) preserves object identity before the index is destroyed, but
+it is **syntax-parsed and never executed**. It deploys nothing until P00-099/P00-100. It does not
+resolve INC-002; it limits further irreversible index loss.
+
+**This is the sharpest question for the gate:** does "no unresolved containment blocker" mean *no
+active data loss* (INC-001 contained, journal pending) or *no known unfixed erasure defect* (INC-002
+open until P06)? The roadmap does not settle it. The owner must, and the answer determines whether
+M00 can pass before P06.
+
+## 5. Feasibility — the longest chain
+
+P00-047 cannot be recorded honestly until this runs. Nothing here is agent-executable: it needs the
+owner's devices, signing identities, and Mac.
+
+```
+P00-056 (Android toolchain: Rust 1.91.0, NDK, cargo-ndk 4.1.2)
+   └─ P00-040 (Android candidate) ──┐
+P00-057 (iOS provisioning + Rust cross-compile)
+   └─ P00-041 (XCFramework) ────────┤
+                                    ├─ P00-042 (Android→iOS MLS flow)
+                                    ├─ P00-043 (iOS→Android message)
+                                    ├─ P00-044 (Android key survives restart)
+                                    ├─ P00-045 (iOS lock/first-unlock)
+                                    ├─ P00-046 (storage-unavailable behaviour)
+                                    └─ P00-084 (FFI secrets/panic boundary)
+P00-083 (host build) — PARTIAL: build reported successful, versions + advisory check missing
+P00-085 (desktop native lib) — required only if desktop participates in MLS writes
+```
+
+**P00-083 is the cheapest unblock in the whole phase.** The build already succeeded; only the recorded
+versions and advisory check are missing:
+
+```bash
+rustc --version && cargo --version
+cargo tree -e features --depth 1
+grep -A 2 '^name = "openmls"' Cargo.lock
+cargo audit
+```
+
+Note: the owner's reported `:androidApp:assembleDebug` success does **not** advance this chain.
+`androidApp/build.gradle.kts` has no cargo/NDK/Rust integration, so that build exercises no Rust and no
+MLS code. P00-056/P00-057 remain open.
+
+## 6. Dependency-ordered queue
+
+Ordered by how much each unblocks, not by ID.
+
+**Tier 1 — no prerequisites, unblock the most:**
+
+| Action | Unblocks |
+| --- | --- |
+| **P00-083** version/advisory capture (commands above) | Completes a PARTIAL; feeds P00-047 |
+| **P00-055** isolated Supabase test environment | **P00-033, P00-034, P00-099** |
+| **P00-092** read-only S3 orphan inventory | **P00-089, P00-093, P00-094** |
+| **P00-090** notification decision | Itself; user-facing exposure |
+| **P00-108** `23.json` provenance | Itself; full-history Room check |
+| **P00-107** recover `15.json` | Full-history Room check; 2 blocked migration comparisons |
+| **P00-021…027** ratify inventory | **P00-028**, and the inventory evidence family |
+
+**Tier 2 — after Tier 1:** P00-099 (journal test env, then P00-100/P00-101), P00-033/034 (test-gate
+deviation), P00-093/094 (need P00-092 output), P00-056/057 (toolchains).
+
+**Tier 3 — the feasibility chain** (§5), then **P00-047**.
+
+**Time-gated:** P00-088 after **2026-11-10 03:00 UTC**.
+
+**Owner-only attestation:** P00-096 — no amount of agent reading can substitute.
+
+## 7. What the agent has already established
+
+Static evidence only. None of it is a device test, a deployment, or a passed gate.
+
+- All 78 migrations parse (SQL + plpgsql); six apparent plpgsql errors are **proven parser false
+  positives** (user-defined enums in multi-item `INTO`).
+- Erasure ratchet: 3 known-unsafe functions baselined; client/Edge catalog access prohibited.
+- Claims lint: 15 rules, 12 locales + README, English **and Turkish**.
+- Migration/schema cross-check: 13 migrations / 29 columns agree; 5 rebuilds skipped, 2 blocked by
+  `15.json`.
+- Room: `--current-only` green; `21.json` matches source; 21 files pass integrity.
+- Verifier baseline: 10 verifiers + 76 `tools/` tests + 15 `scripts/tests` tests.
+
+**These reduce regression risk. They do not satisfy M00**, which asks for owner-validated evidence.
+
+## 8. Recording the decision
+
+When the owner decides, record it against **P00-065** and **M00** with:
+
+1. **GO or NO-GO**, explicitly.
+2. Which of the five open decisions are resolved, and the rationale for any declined notification.
+3. The §4 interpretation: whether INC-002 blocks M00 or is accepted as a P06-scoped defect.
+4. Any gate amendment, stated as an amendment — not a silent reinterpretation.
+5. Evidence identifiers per ADR 0074 / P00-064 (`EV-<date>-<task>-<platform>`, PASS/FAIL/BLOCKED).
+
+Until then **M00 stays unchecked and no P01 implementation may begin.** ADR 0066 being Accepted and
+P01-035 being closed do not change that.

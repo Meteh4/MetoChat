@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 445 IMPL tasks, 283 OWNER manual procedures, 50 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 446 IMPL tasks, 283 OWNER manual procedures, 50 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 116 | 62 | 54 |
+| P00 | 117 | 63 | 54 |
 | P01 | 60 | 3 | 57 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **789** | **68** | **721** |
+| **Total** | **790** | **69** | **721** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — owner Room export landed (P01-035); P00-106 out-of-range check; P00-109 migration/schema cross-check; 15.json missing and 23.json unexplained (P00-107/108); journal unapplied`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — owner Room export landed (P01-035); P00-106/109 schema checks; P00-110 M00 briefing (53 of 54 open P00 tasks are owner actions); M00 still unchecked`.
 
 ### 1.4. Dependency and release discipline
 
@@ -365,6 +365,8 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 - [ ] **P00-108 [OWNER][DECISION]** Record the provenance of `23.json` or remove it deliberately. **Acceptance:** the owner states which source state produced it, and either commits the corresponding entity/migration work or removes the file with a recorded rationale. It declares version 23 while `MetoDatabase.VERSION` is 21 and no migration targets 22 or 23; it is genuinely different from `21.json`, adding `conversations.peer_mls_join_delivery_order` and `peer_mls_read_delivery_order`, columns that exist nowhere in this commit's Kotlin sources. It is therefore an export from another source state, not a copy with an edited number. **Renumbering it to 21 or 22 to silence the check is forbidden**, and the agent neither deleted nor altered it.
 
 - [x] **P00-109 [IMPL]** Cross-check the Room migration SQL against the newly committed schema exports, so a migration and its schema cannot silently disagree. **Acceptance:** the check distinguishes verified from skipped from blocked instead of reporting one green total, reports both directions of column drift, compares affinity/NOT NULL/DEFAULT, never claims to execute a migration, and is proven by mutation to fail on real drift. **Result:** `tools/verify-migration-schemas.py` + `tools/test_verify_migration_schemas.py` (19 new tests; **76 across `tools/`**, all passing). Of 20 migrations, **13 ALTER-only pairs verified across 29 columns** with zero disagreement in name, affinity, nullability, or default; **5 table-rebuild pairs SKIPPED** because column-set arithmetic does not model copy-and-drop; **2 BLOCKED** by the missing `15.json` (P00-107). The blocked pairs are reported as blocked, never counted as passes. **Proven end-to-end by mutation:** injecting an undeclared column into `21.json` and changing a migration's SQL type each exit 1 with the exact column named, while the unmutated control exits 0. This is a static comparison — it opens no database and validates neither data preservation nor index/foreign-key behaviour; `MigrationTestHelper` on a real toolchain is still required.
+
+- [x] **P00-110 [IMPL]** Assemble the M00 decision evidence into one briefing so the gate can be reviewed in a single sitting, without the agent deciding it. **Acceptance:** the counts and dependencies are derived from the roadmap text rather than asserted, each of M00's four evidence families is assessed against its actual state, the remaining work is ordered by what it unblocks, and the document checks no box and records no GO/NO-GO. **Result:** `docs/qa/m00-decision-briefing.md`. Measured: P00 has **116 tasks, 62 done, 54 open**, of which **53 are owner actions** and the only non-owner task (P00-028) is itself blocked on owner ratification — so the critical path is no longer implementation. **25 of 30 P00 decisions are recorded; 5 open** (P00-047, P00-090, P00-093, P00-094, P00-108), of which **P00-090 and P00-108 need no new technical work**. Assessed against the gate: policy alignment done and license resolved; decisions, live-inventory ratification, containment (INC-002) and feasibility all have open blockers, so **M00 is not passable on the recorded evidence** — stated as an evidence assessment, not a decision. Surfaces the circular dependency the owner must rule on: P06 fixes erasure, P06 requires M00, and M00 requires no unresolved containment blocker. Names **P00-083** as the cheapest unblock (build already succeeded; only version/advisory capture is missing) and **P00-055/P00-092** as the highest-fan-out prerequisites. Re-states that the owner's `assembleDebug` success exercises no Rust because `androidApp/build.gradle.kts` has no cargo/NDK integration.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -1298,6 +1300,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | P00-105 | Running every toolchain-free verifier showed the chat-encryption gate red on stale post-refactor assertions, while the Room schema check was red correctly. A permanently-red security gate trains reviewers to ignore it. | Baseline documented for 9 verifiers + 66 tests; stale assertions repaired and proven by mutation to still catch both regressions; Room left red as an owner export action; tracked `.pyc` untracked; exit-code-after-pipe measurement trap recorded. | Continuation |
 | 2026-11-09 | P01-035 / P00-106…P00-108 | Owner reported BUILD SUCCESSFUL and pushed 21 Room exports (`2b6411e`). Verified: `--current-only` green, `21.json` matches the source entity set, all files pass an integrity sweep. But `15.json` is missing (a real intermediate version) and `23.json` declares a version the source never had, adding two `peer_mls_*` columns absent from this commit. | P01-035 closed for export/documentation only; M00 untouched. Verifier blind spot closed so out-of-range exports surface. Two owner tasks opened; nothing deleted, renumbered, or fabricated. | Owner report: "BUILD SUCCESSFUL in 31s … Room schema exports verified for version(s) 21..21." + "şemaları da pushladım" |
 | 2026-11-09 | P00-109 | The committed schema exports made it possible to compare each migration's declared column delta against the compiler's schema delta — a check the existing migration test does not perform. | 13 ALTER-only migrations / 29 columns agree exactly; 5 rebuilds skipped and 2 blocked by missing `15.json`, reported separately rather than as passes. Mutation-proven to fail on undeclared columns and type drift. Static only; no database opened. | Continuation |
+| 2026-11-09 | P00-110 | P00 has 54 open tasks and 53 are owner actions, so further agent tooling would not move M00. The gate evidence was scattered across the roadmap, two incident notes and several runbooks. | One briefing assembles it: 5 open decisions, 4 evidence families assessed, dependency-ordered queue, and the P06↔M00 circular dependency the owner must rule on. Records no GO/NO-GO and checks no box; M00 assessed as not passable on current evidence. | Continuation |
 
 ## 7. Primary references and verification boundaries
 
