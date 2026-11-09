@@ -160,7 +160,7 @@ The allowlist must be asserted against the resolved dependency graph at pin time
 
 ### Parameters deliberately left to their own decisions
 
-`past_epoch_deletion_policy` (upstream default `MaxEpochs(0)`), `sender_ratchet_configuration`, `number_of_resumption_psks`, `use_ratchet_tree_extension` (default `false`), and KeyPackage `Lifetime` are **not** fixed here. They belong to P00-080/P00-081 and must be set explicitly rather than inherited, because the upstream defaults are not suitable for offline-tolerant mobile delivery.
+`past_epoch_deletion_policy`, `sender_ratchet_configuration`, `number_of_resumption_psks`, `use_ratchet_tree_extension`, and KeyPackage `Lifetime` were **not** fixed by P00-075. They are now decided in ADR 0078 §1–§2 (P00-080/P00-081) and must be set explicitly rather than inherited, because the upstream defaults are not suitable for offline-tolerant mobile delivery.
 
 ## Selected MLS storage provider (P00-078, decided 2026-11-08)
 
@@ -272,7 +272,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 - ~~Storage provider and encrypted-at-rest approach.~~ Decided 2026-11-08 (P00-078); the vault envelope itself remains ADR 0066.
 - ~~Rust/UniFFI toolchain and owner-run mobile build procedure.~~ Decided 2026-11-08 (P00-079); see ADR 0076.
 - ~~KeyPackage lifetime, last-resort, and replenishment policy.~~ Decided 2026-11-08 (P00-080); see ADR 0078 §1.
-- Past-epoch retention, out-of-order tolerance, and fork-resolution policy.
+- ~~Past-epoch retention, out-of-order tolerance, and fork-resolution policy.~~ Decided 2026-11-08 (P00-081); see ADR 0078 §2.
 - Attachment key derivation (per-message content key vs MLS exporter).
 - Post-quantum posture, group ceiling, desktop scope, recovery default, notification trade-off, metadata claims, and independent-review requirement.
 

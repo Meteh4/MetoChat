@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 34 | 57 |
+| P00 | 91 | 35 | 56 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **743** | **35** | **708** |
+| **Total** | **743** | **36** | **707** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -137,7 +137,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
-| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080); epoch retention/out-of-order/fork policy and attachment key derivation are added as separate sections |
+| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080) and epoch retention/out-of-order/fork recovery (P00-081); attachment key derivation is added as a separate section |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -317,7 +317,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS. **Result:** decided 2026-11-08 under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store in the same Room transaction domain as messages/outbox; sqlite provider rejected for production, allowed only for the disposable feasibility spike. Recorded in ADR 0064 with the five rejected alternatives.
 - [x] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure. **Result:** decided 2026-11-08 under owner delegation — UniFFI `v0.32.2` (MPL-2.0) with JNA under Apache-2.0, `cargo-ndk` `v4.1.2`, Rust `1.91.0` pinned; opaque handles for secrets, `catch_unwind` at every entry, `clonable` off. Recorded in new ADR 0076 with rejected alternatives.
 - [x] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off. **Result:** decided 2026-11-08 under owner delegation — 28-day standard lifetime, stock target 25 / refill at 10, exactly one 84-day last-resort package rotated after use, and **claims are irrevocable consumption** (no lease returns a package to stock). Recorded in ADR 0078 §1.
-- [ ] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry.
+- [x] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry. **Result:** decided 2026-11-08 under owner delegation — `MaxEpochs(5)` hard ceiling plus a 7-day time-based pass, sender ratchet `new(32, 1000)`, 7-day self-update cadence, and `readd`/`reboot` recovery bounded to 2 attempts. `KeepAll` and `usize::MAX` explicitly rejected. Recorded in ADR 0078 §2.
 - [ ] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior.
 - [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version.
 - [ ] **P00-084 [OWNER]** Manually inspect the candidate FFI boundary for secret handling and panic behavior using synthetic keys. **Acceptance:** the owner records whether secrets cross into managed memory, how they are cleared, and what happens on a Rust panic.
@@ -534,10 +534,10 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-026 [IMPL]** Serialize all MLS operations for the same group across app workers. **Acceptance:** concurrent encrypt/process/merge calls cannot race on one mutable group snapshot.
 - [ ] **P03-027 [IMPL]** Define the atomic commit containing MLS group state, the canonical message/event record, and the dedupe marker. **Acceptance:** either all required local effects commit or none are reported complete.
 - [ ] **P03-028 [IMPL]** Implement canonical incoming-message dedupe before a second state mutation. **Acceptance:** replay of an already processed message returns the existing result without advancing/consuming state again.
-- [ ] **P03-029 [IMPL]** Implement incoming processing with the approved out-of-order tolerance and past-epoch retention policy. **Acceptance:** state changes commit only with the accepted message according to ADR 0067 and P00-081.
+- [ ] **P03-029 [IMPL]** Configure `MaxEpochs(5)` and `SenderRatchetConfiguration::new(32, 1000)` from ADR 0078 §2 and implement incoming processing against them. **Acceptance:** state changes commit only with the accepted message, the values are configuration rather than literals, and neither `KeepAll` nor `usize::MAX` can be selected.
 - [ ] **P03-030 [IMPL]** Persist a recoverable commit journal or equivalent transaction mechanism spanning the MLS storage provider and the app database. **Acceptance:** process death between the two stores has a defined recovery path.
 - [ ] **P03-031 [IMPL]** Implement recovery of an incomplete receive commit on app restart. **Acceptance:** the message becomes committed once or remains safely unprocessed; group state and message rows cannot diverge permanently.
-- [ ] **P03-032 [IMPL]** Bound past-epoch secret and out-of-order key storage per P00-081. **Acceptance:** excessive out-of-order or stale-epoch input cannot grow local secret storage without limit.
+- [ ] **P03-032 [IMPL]** Bound past-epoch and out-of-order key storage and run the 7-day `delete_past_epoch_secrets()` pass on foreground and after catch-up. **Acceptance:** the epoch ceiling is enforced by the library even if the time-based pass never runs, and stale input cannot grow secret storage without limit.
 - [ ] **P03-033 [IMPL]** Delete local group state for left/removed conversations and revoked local devices through the adapter. **Acceptance:** deleted state cannot be resurrected by a stale directory or Realtime snapshot.
 - [ ] **P03-034 [IMPL]** Ensure MLS failure logs contain only typed error codes and non-sensitive identifiers. **Acceptance:** no plaintext, group-state bytes, epoch secrets, private keys, or recovery secrets are logged, and OpenMLS debug features stay disabled.
 
@@ -656,7 +656,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 ### P04-D — Offline catch-up, forks, and history
 
 - [ ] **P04-031 [IMPL]** Implement ordered commit catch-up from the last locally merged epoch. **Acceptance:** gaps produce a blocked state rather than trusting an arbitrary latest roster.
-- [ ] **P04-032 [IMPL]** Define a bounded offline catch-up limit and explicit resync requirement. **Acceptance:** exceeding the limit does not silently discard membership authenticity.
+- [ ] **P04-032 [IMPL]** Define the offline catch-up limit consistently with the 5-epoch retention ceiling in ADR 0078 §2, with an explicit resync requirement. **Acceptance:** exceeding the limit routes to the unavailable-history state rather than silently discarding membership authenticity or fabricating plaintext.
 - [ ] **P04-033 [IMPL]** Apply the approved past-epoch retention policy to historical message decryption. **Acceptance:** cache/secret eviction alone is not described as permanent history loss when ciphertext and retained secrets still permit decryption.
 - [ ] **P04-034 [IMPL]** Persist leaf credential pins with the exact group/leaf/credential fingerprint. **Acceptance:** a pin from another group or a replaced device is not accepted.
 - [ ] **P04-035 [IMPL]** Bootstrap historical sender authenticity from the authenticated commit history. **Acceptance:** a current-roster-only shortcut cannot authenticate a departed historical sender.
@@ -688,7 +688,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-056 [OWNER]** Manually verify that a failed commit or missing Welcome cannot fall back to legacy static-epoch ciphertext. **Acceptance:** the message remains blocked/pending with a typed reason.
 - [ ] **P04-057 [OWNER]** Manually review M04 for MC-003, MC-007, MC-018, and MC-024. **Acceptance:** the owner records the exact protocol properties and remaining group-history limits.
 - [ ] **P04-058 [IMPL]** Implement fork detection by comparing local epoch/confirmation state with the DS commit log. **Acceptance:** divergence is detected and surfaced rather than producing silent undecryptable messages.
-- [ ] **P04-059 [IMPL]** Implement the approved bounded fork-recovery procedure (re-add affected leaves or group reboot). **Acceptance:** recovery preserves history read-only, requires authorized action, and cannot loop indefinitely.
+- [ ] **P04-059 [IMPL]** Implement the bounded fork-recovery procedure from ADR 0078 §2: `readd` for a known small divergent set, `reboot` otherwise, stopping after 2 failed attempts. **Acceptance:** recovery preserves history read-only, requires authorized action, never auto-rejoins externally, and cannot loop indefinitely.
 - [ ] **P04-060 [IMPL]** Define behavior for messages received while a fork is unresolved. **Acceptance:** the client blocks or labels them explicitly instead of dropping them silently.
 - [ ] **P04-061 [OWNER]** Manually force two devices to merge conflicting commits in a controlled environment. **Acceptance:** the fork is detected, reported, and recovered through the documented procedure with recorded evidence.
 - [ ] **P04-062 [OWNER]** Manually verify that a DS attempting to show different commit histories to different leaves is detected. **Acceptance:** the split view is surfaced as a security event rather than accepted as normal operation.

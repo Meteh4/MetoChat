@@ -58,3 +58,53 @@ Any lease concept is limited to observability (reporting an in-flight claim), ne
 ### Manual acceptance
 
 P03-066 (concurrent claim of the final package), P03-067 (exhaustion and replenishment), P03-083 (declined Welcome and stranded private material). All remain open owner procedures.
+
+## 2. Epoch retention, out-of-order tolerance, and fork recovery (P00-081, decided 2026-11-08)
+
+### Upstream facts
+
+- `PastEpochDeletionPolicy` defaults to **`MaxEpochs(0)`**. The source carries an explicit warning: any other policy stores message secrets from past epochs, is a trade-off against forward secrecy, should only be enabled if the DS cannot guarantee that application messages are delivered in the epoch that generated them, and the number should be **as low as possible**.
+- `PastEpochDeletionPolicy::KeepAll` makes the application responsible for deletion via `MlsGroup::delete_past_epoch_secrets()`. Time-based helpers exist: `older_than_duration`, `before_timestamp`, `delete_all`, each optionally combined with `max_past_epochs`.
+- **Serialization trap:** `MaxEpochs(usize::MAX)` is returned as `KeepAll` after deserialization. Using `usize::MAX` as "unlimited" silently changes the policy across a restart.
+- `SenderRatchetConfiguration::default()` is **`new(5, 1000)`** — an out-of-order tolerance of 5 generations and a maximum forward distance of 1000.
+
+### Why the defaults are wrong for this product
+
+ADR 0077 orders **commits**, not application messages, and mobile devices go offline for days. A message generated in epoch `n` can therefore arrive after the receiver has merged several commits. With `MaxEpochs(0)` those messages are permanently undecryptable; with an out-of-order tolerance of 5, a reconnect burst drops messages. Both defaults would present as random message loss.
+
+### Decision
+
+| Parameter | Value | Reason |
+| --- | --- | --- |
+| `past_epoch_deletion_policy` | **`MaxEpochs(5)`** | A hard ceiling that survives even if the periodic cleanup never runs. Covers a typical multi-day offline period with a few membership changes. |
+| Time-based cleanup | `delete_past_epoch_secrets()` with `older_than_duration(7 days)`, capped at `max_past_epochs(5)`, run on foreground and after catch-up | Tightens the epoch ceiling with a wall-clock bound, so a quiet group does not retain secrets indefinitely |
+| `sender_ratchet_configuration` | **`new(32, 1000)`** | Raises out-of-order tolerance from 5 to 32 generations for reconnect bursts; keeps the upstream forward distance |
+| `number_of_resumption_psks` | **0** (upstream default) | No resumption/branching feature is in scope; retaining PSKs would add secrets with no consumer |
+| `use_ratchet_tree_extension` | **`false`** (upstream default) | The tree is fetched from the DS at join (P03-080), keeping Welcome messages smaller |
+| Self-update cadence | At least every **7 days** while the device is active, and **immediately** after a last-resort join or suspected compromise | Bounds the post-compromise window; PCS requires a clean update the attacker cannot influence |
+
+**`KeepAll` was rejected** even though the manual suggests it pairs well with time-based schedules: if the periodic job never runs (crash, force-stop, long background suspension), retention becomes unbounded and forward secrecy silently disappears. `MaxEpochs(5)` gives a ceiling the library enforces on every merged commit, and the time-based pass only ever tightens it.
+
+**`usize::MAX` is forbidden** as a retention value because of the deserialization trap above.
+
+### The disclosed cost
+
+- Retaining up to 5 past epochs and 32 skipped generations **weakens forward secrecy inside that window**. This is a deliberate availability trade, not an oversight, and it must appear in the security claims (SR-40, P09).
+- A device offline across **more than 5 epochs** permanently loses the ability to decrypt those messages even when the ciphertext is still on the server. That must surface as the explicit unavailable-history state (P04-038), never as a silent gap or a fabricated placeholder.
+- These numbers are **starting values, not measured optima**. They are configuration, and the owner should tune them **downward** after P04-048/P04-049 catch-up measurements. Nothing here has been measured.
+
+### Fork recovery policy
+
+Detection follows ADR 0077: members echo the commit hash they merged and compare `epoch_authenticator` out of band. Treating every undecryptable message as a fork is rejected as the sole signal — with the retention policy above, an undecryptable message is now an expected outcome for a long-offline device, so that heuristic would produce constant false positives.
+
+| Situation | Action |
+| --- | --- |
+| Divergent member set is known and small | `readd` helper (remove + re-add the forked leaves with fresh KeyPackages) |
+| Divergence is broad or the forked set is unknown | `reboot` helper (new group ID, migrate group-context extensions, re-invite everyone) |
+| After **2** failed recovery attempts | Stop, block sending, and require an explicit user decision — never loop |
+
+Both helpers require the `fork-resolution` feature, which is the only feature enabled in ADR 0064. Recovery never performs an automatic external rejoin (ADR 0077, P04-065), and old history stays read-only rather than being rewritten.
+
+### Manual acceptance
+
+P03-062 (out-of-order delivery), P04-048 (offline catch-up inside the window), P04-049 (exceeding retention), P04-061 (forced fork and bounded recovery), P03-070a/070b (separate FS and PCS experiments). All remain open owner procedures.
