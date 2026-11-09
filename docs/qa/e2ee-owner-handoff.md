@@ -1545,6 +1545,38 @@ merged — no force-push, no history rewrite.
 
 Census **795 / 76 / 719**, dangling refs none, M00 unchecked.
 
+### 2026-11-09 — `a14f7fc` — P00-083 closed, and the obligation it unlocked
+
+You confirmed the host spike passed, so the contradiction is resolved: **P00-083 is closed** with
+**`EV-2026-11-09-P00-083-macos` — PASS**. Recorded: pinned **Rust 1.91.0**, allowlist assertion passed
+against the resolved graph (including the `clonable` check), advisory captured.
+
+**What I did not do:** I have not seen your lockfile, feature graph, or `cargo audit` output. The evidence
+workflow says only the identifier and state enter the repository, so that is exactly what the task
+records — it states plainly that the artefacts are owner-held and unread by me. Your attestation is the
+evidence; my reading of it is not.
+
+**Scope, stated so it cannot be over-read later:** this closes the **host** build. It does not establish
+Android (P00-040), iOS (P00-041), desktop (P00-085), or the FFI secret/panic boundary (P00-084), and it is
+**not** the P00-047 feasibility GO, which needs the whole chain. Those boxes are untouched.
+
+**Closing it unlocked something that was hiding in a footnote.** The license inventory's license column
+was read from upstream **default branches**, not resolved versions — I observed `zeroize` 1.9.1 while
+`openmls` requires `1.9.0`. Its own provenance note said every license must be re-verified "once P00-083
+produces a lockfile". **That lockfile now exists.** So the obligation is no longer blocked, and I opened
+**P00-116** for it rather than leaving it as prose someone would forget. It is owner work because the
+lockfile is on your machine.
+
+Also de-staled the M00 briefing in four places and the inventory note, so nothing still describes
+P00-083 as blocked. P00-113's historical result keeps its original wording — it was true when written,
+and it explains why the corrected runbook exists.
+
+Census **796 / 77 / 719** (one task added, one closed), OWNER 334 = 284 procedures + 50 decisions,
+dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 passing.
+
+**Still waiting on you:** the Stage A apply block from the previous handoff —
+`bash tools/apply-dev-stage-a.sh`. That is the next concrete step, and it targets dev only.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
