@@ -1674,3 +1674,16 @@ predates a post-containment cron execution; it is not proof of the current live 
   Production procedures must be adapted before being handed off for execution.
 - **Not performed:** backend access, writes, deployments, builds, tests, deletion,
   or owner acceptance. No other task was marked complete.
+
+## 2026-11-09 — AUDIT-003: flag superseded retention runbook
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added a prominent historical/do-not-execute warning to the retention
+  deployment runbook, whose old isolated-environment and production deployment
+  steps conflict with the current decision and recorded production deployment.
+  The historical procedure is retained, not represented as current guidance.
+- **Publication:** commit and push are recorded in Git history. Neither constitutes
+  deployment or acceptance.
+- **Owner action for this documentation correction:** no runtime command needed.
+- **Not performed:** backend access, writes, deployments, builds, tests, deletion,
+  or owner acceptance.

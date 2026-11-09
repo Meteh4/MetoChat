@@ -1,5 +1,19 @@
 # Retention containment — owner deployment runbook
 
+> **HISTORICAL PROCEDURE — DO NOT EXECUTE.** As of the owner's 2026-11-09
+> production-only decision, the isolated-environment-first procedure below is
+> superseded. P00-096 records the owner's attestation that the guard was already
+> deployed to production; the claims below that nothing was deployed and that
+> production deployment is still pending describe an earlier point in time.
+> The `supabase link`, `supabase db push`, `retention_run()` invocation, scheduler
+> and rollback instructions below are not current instructions. Do not repeat
+> them or change production based on this historical document. Production-specific
+> procedures must be reviewed and handed off separately; each destructive or
+> hard-to-reverse operation needs its own explicit owner approval. Source files and
+> historical observations do not establish the current live state. See the current
+> roadmap §1.4 and `docs/qa/e2ee-owner-handoff.md` for status and next steps.
+
+
 - **Roadmap tasks:** P00-029 and P00-037 (owner decisions, decided 2026-11-08); execution remains P00-030/031/033/034/036/038/039
 - **Status:** Decision recorded and procedure prepared. **Nothing has been deployed.** The agent has not connected to, migrated, or altered any Supabase environment.
 - **Owner decision:** pause the unsafe path **and** deploy the validated containment to production.
