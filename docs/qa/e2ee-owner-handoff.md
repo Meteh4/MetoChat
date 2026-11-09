@@ -683,6 +683,32 @@ journal plus an AFTER DELETE row trigger on `storage.objects` capturing path/own
 - **Still awaiting you:** P00-096 ratification (needs an explicit statement that production was the
   first and only target), P00-092 orphan inventory, and now P00-097.
 
+### 2026-11-09 — `913fb66` — ADR 0081: why the journal, and what was rejected
+
+Before asking the owner to accept the journal's trade-offs, the alternatives were checked against live
+facts rather than assumed. One of them turned out to be unsafe:
+
+**Option B — just stop deleting catalog rows**, letting the index survive. Superficially the simplest
+fix. **Rejected:** `storage.buckets` shows `avatars` and `link-previews` are **public**. Leaving those
+rows in place after an account deletion keeps the objects publicly reachable at a stable URL — trading
+a retention problem for an access-control problem.
+
+Also rejected: waiting for P06 (the index loss compounds irreversibly, so waiting is not neutral) and
+converting to the Storage API now (that is P06-036…038 and needs a credentialed worker with
+partial-batch and retry semantics — too much to land unvalidated on the account-deletion path).
+
+The ADR also separates the two harms properly: **retained bytes are stable** and still discoverable by
+an S3 listing today; **the destroyed path index is cumulative and permanent**. That asymmetry is the
+whole argument for an interim measure.
+
+- **ADR 0081 stays Proposed.** P00-097 is still the owner's call; nothing was decided on their behalf.
+- **Five weaknesses are listed in the ADR**, not buried: unvalidated; journals legitimate API deletes
+  too; grows until P06 drains it; stores paths/owner identifiers (new metadata surface); does not cover
+  historical deletions.
+- **Added:** P00-102 (the ADR itself, checked). Linked from the migration header and INC-002.
+- **Census:** 780 tasks, 57 checked, 723 open.
+- **Not performed:** no write, no deploy, no validation. Live head remains `20270118120300`.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
