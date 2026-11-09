@@ -73,20 +73,20 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 35 | 56 |
+| P00 | 91 | 36 | 55 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
-| P06 | 63 | 0 | 63 |
+| P06 | 64 | 0 | 64 |
 | P07 | 44 | 0 | 44 |
 | P08 | 60 | 0 | 60 |
 | P09 | 101 | 0 | 101 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **743** | **36** | **707** |
+| **Total** | **744** | **37** | **707** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -137,7 +137,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
-| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080) and epoch retention/out-of-order/fork recovery (P00-081); attachment key derivation is added as a separate section |
+| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), and per-object attachment content keys (P00-082) |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -318,7 +318,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure. **Result:** decided 2026-11-08 under owner delegation — UniFFI `v0.32.2` (MPL-2.0) with JNA under Apache-2.0, `cargo-ndk` `v4.1.2`, Rust `1.91.0` pinned; opaque handles for secrets, `catch_unwind` at every entry, `clonable` off. Recorded in new ADR 0076 with rejected alternatives.
 - [x] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off. **Result:** decided 2026-11-08 under owner delegation — 28-day standard lifetime, stock target 25 / refill at 10, exactly one 84-day last-resort package rotated after use, and **claims are irrevocable consumption** (no lease returns a package to stock). Recorded in ADR 0078 §1.
 - [x] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry. **Result:** decided 2026-11-08 under owner delegation — `MaxEpochs(5)` hard ceiling plus a 7-day time-based pass, sender ratchet `new(32, 1000)`, 7-day self-update cadence, and `readd`/`reboot` recovery bounded to 2 attempts. `KeepAll` and `usize::MAX` explicitly rejected. Recorded in ADR 0078 §2.
-- [ ] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior.
+- [x] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior. **Result:** decided 2026-11-08 under owner delegation — random per-object content key AEAD-wrapped inside the MLS application message; exporter derivation rejected because §2 retention would make media undecryptable after ~5 epochs/7 days. The media-FS asymmetry is disclosed. Recorded in ADR 0078 §3.
 - [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version.
 - [ ] **P00-084 [OWNER]** Manually inspect the candidate FFI boundary for secret handling and panic behavior using synthetic keys. **Acceptance:** the owner records whether secrets cross into managed memory, how they are cleared, and what happens on a Rust panic.
 
@@ -790,10 +790,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 ### P06-B — Encrypted stream and key audience
 
 - [ ] **P06-012 [IMPL]** Define a versioned encrypted attachment manifest with object digest, size, chunk count, and finalization tag. **Acceptance:** truncation/reordering/missing chunks are detectable.
-- [ ] **P06-013 [IMPL]** Bind content-key delivery to the message's exact recipient-device/epoch audience. **Acceptance:** Storage metadata and push payloads contain no plaintext content key.
+- [ ] **P06-013 [IMPL]** Deliver a random per-object content key AEAD-wrapped inside the MLS application message for the committed leaf audience (ADR 0078 §3). **Acceptance:** Storage metadata and push payloads contain no plaintext content key, and forwarding re-wraps the key for the new audience rather than reusing the original envelope.
 - [ ] **P06-014 [IMPL]** Bind manifest additional data to conversation/message/object identity. **Acceptance:** ciphertext copied to another message context fails authentication.
 - [ ] **P06-015 [IMPL]** Implement chunk sequence/authentication checks during download. **Acceptance:** dropped/reordered/duplicate chunks cannot produce accepted partial plaintext.
 - [ ] **P06-016 [IMPL]** Verify final digest/size before exposing a completed decrypted file. **Acceptance:** incomplete media remains temporary and is never labeled fully downloaded.
+- [ ] **P06-065 [IMPL]** Document and implement the media forward-secrecy asymmetry from ADR 0078 §3. **Acceptance:** deleting past-epoch secrets is never described as erasing media access, and media erasure is tied to deleting the local message record plus the P06 remote-object lifecycle.
 - [ ] **P06-017 [IMPL]** Apply protected cache/scratch rules to thumbnails and transcoded derivatives. **Acceptance:** a protected original does not leave an unreviewed plaintext thumbnail cache.
 - [ ] **P06-018 [IMPL]** Encrypt or explicitly classify group-photo/avatar metadata under the approved policy. **Acceptance:** the product does not accidentally call public profile metadata secret.
 - [ ] **P06-019 [IMPL]** Use private-bucket authorization for protected content downloads. **Acceptance:** an unauthorized account cannot fetch the ciphertext through a broad Storage policy.

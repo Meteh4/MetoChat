@@ -38,7 +38,7 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | SR-16 | Protected message-content search stays local and does not send query text to Supabase. | MC-016 | P05-023…P05-027 | M05 |
 | SR-17 | Link-preview and location external requests follow explicit privacy consent/default policy. | MC-017 | P05-028…P05-031, P05-048…P05-049 | M05 |
 | SR-18 | Every retained protected media object has a durable registry reference before message/conversation commit. | MC-001 | P06-001…P06-011 | M06 |
-| SR-19 | Encrypted attachment streams detect truncation/reorder/tampering and bind keys to the message audience. | MC-001 | P06-012…P06-021 | M06 |
+| SR-19 | Encrypted attachment streams detect truncation/reorder/tampering and bind per-object content keys to the message audience; the media-FS asymmetry is disclosed rather than implied away. | MC-001 | P06-012…P06-021, P06-065 | M06 |
 | SR-20 | Physical Storage deletion uses the Storage API with per-object confirmation, retry, and no direct SQL sweep. | MC-001 | P00-032, P06-022…P06-035 | M06 |
 | SR-21 | Account deletion and DSAR cleanup use the same safe object lifecycle and disclose recipient-copy limits. | MC-001 | P06-036…P06-042 | M06 |
 | SR-22 | MLS remote push payloads are generic and contain no protected content, display name, media key, or group state. | MC-015 | P07-009…P07-017 | M07 |

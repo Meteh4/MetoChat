@@ -108,3 +108,49 @@ Both helpers require the `fork-resolution` feature, which is the only feature en
 ### Manual acceptance
 
 P03-062 (out-of-order delivery), P04-048 (offline catch-up inside the window), P04-049 (exceeding retention), P04-061 (forced fork and bounded recovery), P03-070a/070b (separate FS and PCS experiments). All remain open owner procedures.
+
+## 3. Attachment key derivation (P00-082, decided 2026-11-08)
+
+### Upstream facts
+
+`openmls/src/group/mls_group/exporting.rs` at `v0.9.2` exposes `export_secret`, `safe_export_secret`, `safe_export_secret_from_pending`, and `epoch_authenticator`. Exporter secrets belong to an **epoch**, so they are subject to the past-epoch deletion policy decided in §2.
+
+### The interaction that decides this
+
+Section 2 retains at most **5 past epochs** and deletes secrets older than **7 days**. If attachment keys were exporter-derived, every photo, video, and document would become undecryptable on that same schedule — while the ciphertext object still sits in Storage and the user still sees the message. Media would silently rot after roughly a week, and a device joining later could never derive the historical keys at all.
+
+That is acceptable semantics for a chat message and unacceptable semantics for an attachment library.
+
+### Decision
+
+**Use a random per-object content key, AEAD-wrapped inside the MLS application message payload.** Exporter-derived attachment keys are rejected for this release.
+
+| Property | Consequence |
+| --- | --- |
+| One random key per object | Compromise of one object does not expose others; an epoch compromise does not retroactively expose every attachment key stored in local message records |
+| Key travels inside the MLS application message | The DS never sees it; matches the existing rule that file keys must not appear in Storage metadata or push payloads |
+| Media readability follows the **message record**, not epoch retention | Re-downloading an old photo works as long as the local message record (and its wrapped key) exists |
+| Forwarding to another conversation | Requires explicitly re-wrapping the key for the new audience; never an implicit reuse of the original envelope |
+
+### The honest limit this creates
+
+**Deleting past-epoch secrets does not forward-secure attachments.** Once a message is decrypted, its wrapped content key lives in the local message record. Media forward secrecy therefore depends on:
+
+1. deleting the local message record and its key, and
+2. the P06 object lifecycle actually deleting the remote ciphertext through the Storage API.
+
+This asymmetry between message FS and media FS must be stated in the security claims (SR-19, SR-35, P09) rather than hidden behind a generic "forward secrecy" label. It is a deliberate consequence of choosing usability for media, not an oversight.
+
+### Alternatives rejected
+
+- **Exporter-derived keys:** rejected for the retention coupling above, and because epoch-wide derivation gives all attachments in an epoch a shared key ancestry.
+- **A separate long-lived per-conversation media key:** would make rotation and membership removal coarse, and a removed device could retain a key that still opens future objects unless the whole conversation key is rotated and every object re-encrypted.
+- **Server-side key wrapping:** contradicts the zero-knowledge content goal; the DS must never hold content keys.
+
+### If the exporter is used later
+
+Any future exporter-based derivation must use `safe_export_secret` with explicit domain separation, and must **re-open the retention coupling decision** in §2 rather than inheriting these values. It is not a drop-in substitution.
+
+### Manual acceptance
+
+P06 encrypted-stream and lifecycle procedures, P09-067…P09-070 (kind-specific media checks), and the P09 security-claim review that must disclose the media-FS asymmetry. All remain open owner procedures.

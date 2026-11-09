@@ -273,7 +273,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 - ~~Rust/UniFFI toolchain and owner-run mobile build procedure.~~ Decided 2026-11-08 (P00-079); see ADR 0076.
 - ~~KeyPackage lifetime, last-resort, and replenishment policy.~~ Decided 2026-11-08 (P00-080); see ADR 0078 §1.
 - ~~Past-epoch retention, out-of-order tolerance, and fork-resolution policy.~~ Decided 2026-11-08 (P00-081); see ADR 0078 §2.
-- Attachment key derivation (per-message content key vs MLS exporter).
+- ~~Attachment key derivation (per-message content key vs MLS exporter).~~ Decided 2026-11-08 (P00-082); see ADR 0078 §3.
 - Post-quantum posture, group ceiling, desktop scope, recovery default, notification trade-off, metadata claims, and independent-review requirement.
 
 These are tracked as P00 tasks in `MetoChat_E2EE_Remediation_Roadmap.md`. None of them is implicitly approved by selecting OpenMLS.

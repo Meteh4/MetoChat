@@ -58,7 +58,8 @@
 6. Physical Storage deletion is confirmed through the Storage API before registry completion.
 7. Unknown/unsupported kinds fail closed for new writes and do not trigger plaintext fallback.
 9. A new device receives future epochs only; historical access requires an explicit transfer, never a cloned group state.
-10. Attachment keys travel inside MLS application messages (or the approved exporter derivation), never in server-readable columns.
+10. Attachment keys are random per-object content keys wrapped inside MLS application messages, never in server-readable columns; exporter derivation was rejected (ADR 0078 §3).
+11. Deleting past-epoch secrets does not erase media access: the wrapped content key persists in the local message record, so media erasure depends on local-record deletion plus the P06 object lifecycle.
 8. Public/profile metadata is disclosed as metadata, not marketed as E2EE content.
 
 ## 5. Manual acceptance mapping
