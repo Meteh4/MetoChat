@@ -2594,3 +2594,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Boundary:** no signer identity, device execution, installed APK identity,
   release signature or security property established. P00-056 stays open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-054: synthetic Android chain visibility fix
+
+- **Owner report:** candidate app opened but appeared blank. Owner suggested
+  system-bar overlap; root cause has not been established. Owner had approved
+  the new app install and used Android's normal installer; exact install log
+  and installed hash were not supplied. No PASS runtime result is claimed.
+- **Change:** candidate 1.1 applies system-bar insets, density-aware padding
+  and explicit high-contrast text/background; no production code modified.
+- **Boundary:** agent has not built or tested it. A rebuild and a separate
+  owner-approved update to the installed synthetic app are required; no
+  product app or vault-spike update is authorized. P00-056 remains open.
+- **Publication:** commit and push recorded in Git history.
