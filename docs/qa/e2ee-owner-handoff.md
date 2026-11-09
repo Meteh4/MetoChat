@@ -1364,6 +1364,66 @@ verification for these eight crates.
 
 Census **794 / 73 / 721**, dangling refs none, M00 unchecked, **P00-083 still open**.
 
+### 2026-11-09 — `9e6ddf1` — your two answers, applied
+
+Both decisions you made without needing a terminal are now in the tree.
+
+**P00-108 — closed.** You said `23.json` was a leftover from an earlier experiment, so it is **removed**,
+not renumbered. No entity, migration, or `VERSION` change went with it, because none was intended. The
+exact commit that produced it is still **Unknown** and the task says so — what your answer satisfied was
+the *removal* branch of the acceptance, not the *provenance* branch. It is recoverable:
+blob `899ce981f7f2c484e4f62b3d89382153e18ffe45`, 28,978 bytes, via
+`git show c4cedc0:core/database/schemas/com.metoly.metochat.core.database.MetoDatabase/23.json`.
+
+The schema check afterwards: `--current-only` **exit 0**, and the out-of-range warning is gone. Full
+history is still **exit 1 for exactly one reason** — the missing `15.json` (**P00-107**). That red is
+correct and I did not weaken the check to get green.
+
+**P00-090 — deferred, still open.** You chose to establish the scope first. That is recorded as a
+deferral with a named unblock (**P00-092**), not a refusal and not a checked box. The reasoning is in the
+claims policy **§6c**: the retention log stores *counts only* — 72 deletions, no filenames — so a notice
+today could tell your users neither *what* was lost nor *whether it is recoverable*.
+
+I also answered the "what do we say in the meantime?" half by checking rather than guessing: a static
+sweep of every user-facing `strings.xml` found **no promise about media durability, retention, or
+backup**, so there is no live in-app claim that needs correcting. That sweep covers repository strings
+only — **not** your store listing, website, or onboarding copy, which I cannot see.
+
+### 2026-11-09 — `3bfa376` — P00-115: the ground moved under our own baseline
+
+Before handing you the storage inventory I re-read the live catalog, and it no longer matched what we
+had written down: **`chat-media` 3 → 10 objects**, **`avatars` 1 → 4**.
+
+**This is not a new incident, and I checked instead of assuming.** Splitting `chat-media` at the
+containment timestamp shows the original **3 objects still there at 895,720 bytes — byte-identical to
+the baseline** — plus **7 uploaded after 11:40 UTC**. All 10 belong to live, undeleted messages. Your
+project is simply being used.
+
+**It would still have cost you an afternoon.** The P00-092 runbook told you to *"expect three rows"*.
+You would have run it, seen ten, and reasonably concluded something was broken. §5 now checks the
+**predicate** — every object still maps to a live message, every name still exists in the backend — so
+normal uploads can never masquerade as a failure. A rising count is not a finding; a zero-reference row
+or a missing backend object is.
+
+**I also had to narrow a containment claim.** The newest retention run is `2026-11-09 03:00 UTC`, which
+ran **before** the 11:40 brake. So no scheduled run has actually exercised the guard yet. The brake is
+verified **by its definition, not by watching it work**. INC-001 §6 now says exactly that, and
+**P00-088** stays open until the `2026-11-10 03:00 UTC` run leaves a row reading
+`storage_orphans_deleted = 0`. That is a free, no-terminal check — one SQL query, the morning after.
+
+**A bookkeeping error of mine, fixed:** the progress table still read 792/71 while the actual task lines
+counted 794/74. Earlier edits of mine had updated the tasks and left the table behind. Recomputed.
+
+**Your next step is unchanged: P00-092.** One caveat you should know before starting, so it is not a
+surprise halfway through: its backend half needs **your S3 read credentials**. My Supabase connection
+can query the database but **cannot list stored objects** — I checked all 44 available tools. I can
+pre-fill the catalog half read-only; the backend half genuinely requires your access. Because you chose
+to wait for scope, P00-092 now unblocks **four** tasks (089/090/093/094), which makes it the single
+highest-value thing on your list — and the one most at risk of stalling without those credentials.
+
+Census **795 / 75 / 720**, dangling refs none, M00 unchecked, all ten verifiers as expected, `tools/` 76
+and `scripts/tests` 15 passing.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
