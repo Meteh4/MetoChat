@@ -1,6 +1,7 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
 import com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.Properties
 
@@ -86,7 +87,7 @@ fun isSupportedClientKey(key: String): Boolean {
         val bytes = decoder.decode(parts[1])
         decoder.decode(parts[2])
         if (bytes.size > 8192) return false
-        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: Exception) {
         return false
     }

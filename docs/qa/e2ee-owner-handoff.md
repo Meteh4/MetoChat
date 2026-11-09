@@ -2725,3 +2725,14 @@ predates a post-containment cron execution; it is not proof of the current live 
   intentionally rejected; use a publishable key. No build or test was run by
   the agent. P00-117 and P00-062 remain open pending owner validation.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-063: owner key-guard script compilation failure
+
+- **Operator:** owner, detached worktree at `74d6571`; the synthetic Gradle
+  task failed at script compilation before any case ran: `Unresolved reference
+  nio` on `java.nio.ByteBuffer`. Gradle's `java` DSL accessor shadows the
+  package-qualified reference in this context.
+- **Correction:** import `java.nio.ByteBuffer` and refer to `ByteBuffer`
+  directly. Agent did not build or test; owner re-run required. P00-117 and
+  P00-062 remain open; no security test has passed from this failed attempt.
+- **Publication:** commit and push recorded in Git history.
