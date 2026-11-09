@@ -2088,3 +2088,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record this partial result.
 - **Not performed by agent:** build, test, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-019: owner test-platform availability
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner report:** physical Android device and iOS simulator are available;
+  no Windows or Linux machine/VM is currently available. Recorded as planning
+  information against P00-042 and P00-085, not a platform scope change.
+- **Boundary:** no device test or MLS flow performed; iOS simulator cannot
+  establish physical iPhone Keychain lock or APNs behavior. Other desktop
+  targets remain Unknown; their applicable tasks remain open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record availability.
+- **Not performed:** builds, tests, deployments or backend changes.
