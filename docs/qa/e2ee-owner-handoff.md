@@ -1974,3 +1974,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no command should be run from the invalidated procedure. Support
   contact is a suggested read-only inquiry; do not share secrets or object paths in chat.
 - **Not performed:** project S3 listing, backend changes, deployment, tests or deletion.
+
+## 2026-11-09 — AUDIT-011: propagate P00-092 method correction
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** corrected current roadmap task wording and added prominent notices to
+  both incident records and the claims policy: the earlier S3 diff is not proven
+  to independently inventory physical storage. Historical observations remain intact.
+- **Boundary:** P00-092 and dependent decisions remain open; no recoverability or
+  physical deletion verdict.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** ask Supabase Support for a documented independent read-only
+  physical inventory method; do not share credentials or object paths in chat.
+- **Not performed:** production access, support request, deployment or tests.
