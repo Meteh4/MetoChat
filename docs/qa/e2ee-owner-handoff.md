@@ -1748,3 +1748,15 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command needed for this evidence record.
 - **Not performed:** production writes, deployments, tests, or device validation.
+
+## 2026-11-09 — P00-022a: owner-accepted retention definition review
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** production `retention_run` body and basic definition match migration
+  `20270118120300` at repository revision `6846889`; live md5
+  `9e8fee2800075a171e38d80ace4bed1c`. No Storage orphan sweep is in the body.
+- **Evidence:** agent-executed read-only connector retrieval and comparison;
+  owner reviewed and accepted the reported result. This is not an execution test.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command needed for this evidence record.
+- **Not performed:** production writes, deployments, tests, or device validation.
