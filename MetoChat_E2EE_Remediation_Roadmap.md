@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 437 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 438 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 108 | 54 | 54 |
+| P00 | 109 | 55 | 54 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **779** | **56** | **723** |
+| **Total** | **780** | **57** | **723** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -140,6 +140,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), per-object attachment content keys (P00-082), and the 150-leaf ceiling (P00-013) |
 | 0079 | Recovery default and history-backup boundary | **Accepted 2026-11-08 (P00-016):** WhatsApp-referenced shape — separate opt-in history backup, one 256-bit user-held Recovery Secret with domain-separated uses, new leaf on identity recovery, no plaintext fallback; HSM-dependent password and passkey routes refused for now |
 | 0080 | Generic push and preview boundary | **Accepted 2026-11-08 (P00-014):** generic remote payloads and background rendering; content only on in-app/widget surfaces after the main app's authenticated commit; no MLS state or access token in the NSE; rich-preview designs deferred on scope |
+| 0081 | Interim Storage erasure containment | **Proposed 2026-11-09 (P00-097 pending):** journal object identity before the three remaining unsafe erasure paths destroy the path index; fail-closed, operator-only, deletes/restores nothing. Option B rejected because `avatars`/`link-previews` are public buckets; Option C deferred to P06. Artifact unvalidated and unapplied |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -345,11 +346,13 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 
 - [ ] **P00-096 [OWNER]** Ratify the containment deployment record: confirm what was applied on 2026-11-09, and record that the P00-033/P00-034 isolated-test-environment gate was bypassed by deploying the guard straight to production. **Acceptance:** the owner confirms the deployed migration and the resulting definition, states explicitly that production was the first and only target, and either accepts that deviation with a rationale or records the compensating check. Agent connector reads do not close P00-087/P00-088 on the owner's behalf.
 
-- [ ] **P00-097 [OWNER][DECISION]** Approve or reject the INC-002 interim journal design, including its fail-closed trade-off and its use of a trigger on the platform-owned `storage.objects`. **Acceptance:** the decision explicitly accepts or rejects that a journal insert failure aborts the object delete (so a journal outage blocks account deletion), and accepts or rejects depending on a trigger that a Supabase Storage upgrade may silently drop. Rejecting keeps the current silent index loss; the decision must say which risk is preferred.
-- [x] **P00-098 [IMPL]** Add an interim deletion journal that preserves object identity before catalog rows are destroyed by the remaining unsafe erasure paths. **Acceptance:** the artifact deletes/restores nothing, does not claim to fix erasure, records its own validation status, and leaves deployment to the owner. **Result:** `supabase/migrations/20270118120400_storage_deletion_journal.sql` adds an operator-only, RLS-enabled `storage_deletion_journal` plus an AFTER DELETE row trigger capturing name/owner/size/version and `session_user`. `physical_state` defaults to `unknown` and only the future P06 worker may advance it. **UNVALIDATED** — no local PostgreSQL was available, so the file has never been parsed or executed; P00-099 is a hard prerequisite. Not deployed.
+- [ ] **P00-097 [OWNER][DECISION]** Approve or reject the INC-002 interim journal design, including its fail-closed trade-off and its use of a trigger on the platform-owned `storage.objects`. **Acceptance:** the decision explicitly accepts or rejects that a journal insert failure aborts the object delete (so a journal outage blocks account deletion), and accepts or rejects depending on a trigger that a Supabase Storage upgrade may silently drop. Rejecting keeps the current silent index loss; the decision must say which risk is preferred. Options and rejection rationale: ADR 0081.
+- [x] **P00-098 [IMPL]** Add an interim deletion journal that preserves object identity before catalog rows are destroyed by the remaining unsafe erasure paths. **Acceptance:** the artifact deletes/restores nothing, does not claim to fix erasure, records its own validation status, and leaves deployment to the owner. **Result:** `supabase/migrations/20270118120400_storage_deletion_journal.sql` adds an operator-only, RLS-enabled `storage_deletion_journal` plus an AFTER DELETE row trigger capturing name/owner/size/version and `session_user`. `physical_state` defaults to `unknown` and only the future P06 worker may advance it. **UNVALIDATED** — no local PostgreSQL was available, so the file has never been parsed or executed; P00-099 is a hard prerequisite. Not deployed. Design rationale and rejected alternatives: ADR 0081.
 - [ ] **P00-099 [OWNER]** Manually review the journal migration and apply it to an isolated test environment, verifying the three stated uncertainties. **Acceptance:** the owner records whether the trigger can be created on the platform-owned table, whether it fires for client-role deletions despite revoked `EXECUTE`, and whether a forced journal failure actually aborts the delete. A syntax or privilege failure is reported verbatim, not worked around.
 - [ ] **P00-100 [OWNER]** Manually deploy the validated journal to production and confirm it captures a real deletion. **Acceptance:** a journal row appears for a controlled synthetic deletion with the correct path and actor, and no physical object is deleted or restored by the journal itself.
 - [ ] **P00-101 [OWNER]** Re-check that the journal trigger still exists after any Supabase Storage platform upgrade. **Acceptance:** the owner records a repeatable check (`pg_trigger` on `storage.objects`) and treats a missing trigger as a containment outage, not as a passing state. The journal is not self-healing.
+
+- [x] **P00-102 [IMPL]** Record the interim erasure-containment options, rejected alternatives, and trade-offs in an ADR. **Acceptance:** the recommendation is traceable to verified facts, rejected options carry a rejection rationale, and the ADR stays Proposed until the owner decides P00-097. **Result:** ADR 0081 records four options. Option B (leave catalog rows in place) rejected on the verified fact that `avatars` and `link-previews` are public buckets, so retaining rows would keep deleted accounts' objects publicly reachable; Option C (Storage API conversion) deferred to P06-036…038; Option A (wait) rejected because the index loss compounds irreversibly. Option D recommended with its five known weaknesses listed, including that the artifact is unvalidated.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 

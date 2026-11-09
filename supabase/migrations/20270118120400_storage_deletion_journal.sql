@@ -36,6 +36,7 @@
 --   (P00-099). In particular verify: trigger creation privilege on a platform-owned table, that
 --   revoked EXECUTE does not prevent trigger firing for client roles, and the fail-closed behavior.
 --
+-- Design rationale, rejected alternatives, and known weaknesses: docs/adr/0081-interim-storage-erasure-containment.md.
 -- Applying this file is a separate owner action. Nothing here is deployed by the agent.
 
 create table if not exists public.storage_deletion_journal (

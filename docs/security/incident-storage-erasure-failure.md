@@ -156,8 +156,12 @@ parsed or executed. Two trade-offs require an explicit owner decision under **P0
 - **Platform-owned table:** the trigger sits on `storage.objects`, owned by `supabase_storage_admin`.
   A Storage upgrade may drop it silently, so **P00-101** makes the post-upgrade re-check mandatory.
 
-Review and deployment procedure: `docs/qa/storage-deletion-journal-runbook.md`. This does **not**
-make account deletion an erasure; SR-21 remains unmet until P06.
+Review and deployment procedure: `docs/qa/storage-deletion-journal-runbook.md`. Alternatives, rejected
+options, and the two trade-offs are recorded in **ADR 0081** (Proposed). Notably, simply leaving catalog
+rows in place was rejected on a verified fact: `avatars` and `link-previews` are **public** buckets, so
+retaining their rows after account deletion would keep the objects publicly reachable — trading a
+retention problem for an access-control problem. This does **not** make account deletion an erasure;
+SR-21 remains unmet until P06.
 
 ## 7. What is NOT known
 
