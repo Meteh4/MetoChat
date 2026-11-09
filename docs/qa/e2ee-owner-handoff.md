@@ -1808,3 +1808,13 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this decision record.
 - **Not performed:** production writes, deployments, builds or tests.
+
+## 2026-11-09 — P00-022c: delegated read-only function inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** `publish_device_key`, `get_peer_device_key`, and `save_key_backup` live function bodies match `20261113120000_e2ee_key_exchange.sql` byte-for-byte by MD5 and length.
+- **Evidence:** agent read-only production metadata and repository comparison under
+  the owner's explicit inventory delegation. Signatures, security-definer flags and search paths were observed; this inventory does not establish RLS, grants, authentication correctness or runtime security.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this inventory record.
+- **Not performed:** production writes, deployments, builds, tests or device validation.
