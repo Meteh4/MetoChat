@@ -29,10 +29,11 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/design-system-reuse-check.py` | 0 | No new Material widgets; 25 files of known debt |
 | `python3 tools/verify-storage-erasure.py` | 0 | Ratchet holds: 3 known-unsafe baselined, no new offender |
 | `python3 tools/verify-product-claims.py` | 0 | 15 rules, 12 locales + README, §6a disclosure present |
+| `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; 5 skipped, 2 blocked (§4a) |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **51 tests** |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **76 tests** |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | **1** | **Still red: `15.json` missing, `23.json` out of range** (§4) |
@@ -121,6 +122,34 @@ until `15.json` is recovered and `23.json` is explained.
 today's entities under an older version number, or relaxing the check to make CI green. Any of those
 would produce invalid migration references while appearing to pass. This is an **owner action**, not
 an agent task, and it is not closed by this document.
+
+## 4a. Migration/schema cross-check — new, enabled by the export (P00-109)
+
+With real schemas committed, each migration's declared column delta can be compared against the
+compiler's delta between version N and N+1. `MetoDatabaseMigrationTest.kt` does not do this: it
+exercises a subset of migration SQL and checks the chain has no gaps.
+
+`tools/verify-migration-schemas.py` compares added `table.column` sets in **both** directions, plus
+affinity, `NOT NULL`, and `DEFAULT`. Result on this repository:
+
+| Outcome | Count | Meaning |
+| --- | --- | --- |
+| **VERIFIED** | 13 migrations, 29 columns | ALTER-only; every column agrees in name, type, nullability, default |
+| **SKIPPED** | 5 | Table rebuilds (`3→4`, `5→6`, `8→9`, `10→11`, `13→14`); column arithmetic does not model copy-and-drop |
+| **BLOCKED** | 2 | `14→15` and `15→16`, both needing the missing `15.json` (P00-107) |
+
+The three outcomes are reported separately on purpose. Folding skipped and blocked pairs into a
+single "pass" would overstate coverage — 7 of 20 migrations are **not** verified by this tool.
+
+**Proven by mutation, not asserted.** Injecting an undeclared column into `21.json` produced
+`20->21: schema 21 has new column conversations.ghost_col that the migration never adds` (exit 1);
+changing a migration's SQL type produced
+`17->18: messages.link_preview_json affinity SQL=INTEGER schema=TEXT` (exit 1); the unmutated control
+exited 0.
+
+**Not a migration test.** It opens no database, runs no migration, and cannot validate data
+preservation, index/trigger equivalence, or foreign-key behaviour. `MigrationTestHelper` on a real
+toolchain remains required, and the skipped rebuilds are exactly where that matters most.
 
 ## 5. A measurement trap worth recording
 

@@ -56,6 +56,14 @@ build was ever distributed, record that release decision and choose a clean-star
 separate review. Do **not** silently delete migrations or the outbox: offline messages, stickers,
 and drafts may exist on development devices even without a public release.
 
+## What the export already unlocked (P00-109)
+
+`tools/verify-migration-schemas.py` now compares each migration's declared `ADD COLUMN` delta against
+the delta between consecutive exports — name, affinity, `NOT NULL`, and `DEFAULT`, in both directions.
+13 ALTER-only migrations (29 columns) agree exactly. 5 table-rebuild migrations are **skipped** (column
+arithmetic cannot model copy-and-drop) and `14→15` / `15→16` are **blocked** by the missing `15.json`.
+Those 7 are not verified by that tool; the `MigrationTestHelper` work below is still what covers them.
+
 ## What the JSON unlocks
 
 After real historical schemas are committed, add a Room `MigrationTestHelper` test using the
