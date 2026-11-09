@@ -2169,3 +2169,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no additional command required to record this observation.
 - **Not performed by agent:** builds, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-025: owner iOS simulator synthetic MLS flow
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner built the `677aec2` synthetic flow using locked
+  Rust 1.91.0 for `aarch64-apple-ios-sim`; deployment target 18.2 was supplied
+  in the procedure. One simulator was booted and `xcrun simctl spawn booted`
+  ran the executable; the in-process two-direction flow reported success.
+- **Boundary:** simulator model/runtime and binary hash not captured. No physical
+  iPhone, Android–iOS communication, production FFI, network or delivery service
+  tested. P00-042/043 remain open; provisional simulator policy applies.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record this observation.
+- **Not performed by agent:** builds, simulator execution, deployment or backend writes.
