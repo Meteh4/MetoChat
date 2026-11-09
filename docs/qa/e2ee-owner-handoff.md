@@ -2736,3 +2736,14 @@ predates a post-containment cron execution; it is not proof of the current live 
   directly. Agent did not build or test; owner re-run required. P00-117 and
   P00-062 remain open; no security test has passed from this failed attempt.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-064: synthetic key guard cases passed
+
+- **Operator:** owner in detached worktree at `fc1b6cf` with no local Supabase
+  configuration. `:core:network:verifySyntheticSupabaseKeyGuard` reported
+  `Synthetic Supabase key guard cases: PASS (13)` and BUILD SUCCESSFUL.
+- **Boundary:** helper-level synthetic cases only; the actual key was not
+  inspected and application compilation or end-to-end config rejection were
+  not demonstrated. It does not verify JWT signatures or server auth.
+  P00-117/P00-062 remain open. No deployment or real credentials involved.
+- **Publication:** commit and push recorded in Git history.
