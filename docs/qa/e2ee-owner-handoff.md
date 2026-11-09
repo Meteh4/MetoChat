@@ -2032,3 +2032,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record the build result.
 - **Not performed by agent:** builds, device tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-015: owner Android spike PQ-related dependency paths
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** shared locked Android `cargo tree -e features -i` outputs
+  for ml-kem 0.3.4 and ml-dsa 0.1.2; dependency paths and HPKE experimental
+  feature recorded in dependency inventory §2.1b and checked against OpenMLS
+  v0.9.2 upstream manifests. They are in this spike graph, not merely its lockfile.
+- **Boundary:** no claim of selected/negotiated PQ suite, final binary linkage,
+  app integration or license compatibility. Owner classical-only decision remains;
+  P00-116 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command needed to record this observation.
+- **Not performed by agent:** builds, device tests, deployment or backend changes.

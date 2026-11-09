@@ -112,6 +112,28 @@ The actual feature graph remains the owner-held P00-083 evidence.
 | `thiserror` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/Cargo.toml) |
 | `log` 0.4.35 | MIT OR Apache-2.0 | [v0.4.35](https://github.com/rust-lang/log/blob/v0.4.35/Cargo.toml) |
 
+#### Android spike feature-graph observation (owner output, 2026-11-09)
+
+The owner ran `cargo tree --locked --target aarch64-linux-android -e features -i` for
+`ml-kem` and `ml-dsa` in the host spike. Unlike name-only lockfile presence, this is evidence
+of paths in the **resolved Android spike feature graph**; the Android build log also reports
+compiling both. It is not proof that the trivial final binary retains or executes these crates,
+that a PQ ciphersuite is enabled/selected, or that the eventual product uses this graph.
+
+- `ml-kem` 0.3.4 is reached through `hpke-rs-rust-crypto` 0.7.0, whose `default` and
+  `experimental` features are requested by `openmls_rust_crypto` 0.6.0. Its `hazmat` feature
+  is reached via `x-wing` 0.1.1 and the same HPKE provider.
+- `ml-dsa` 0.1.2 with its default features is reached through both `openmls_basic_credential`
+  0.6.0 and `openmls_rust_crypto` 0.6.0. The owner output shows `alloc`, `getrandom`, `pkcs8`
+  and `rand_core` on that package.
+
+The agent checked the [OpenMLS v0.9.2 provider manifest](https://github.com/openmls/openmls/blob/v0.9.2/openmls_rust_crypto/Cargo.toml)
+and [credential manifest](https://github.com/openmls/openmls/blob/v0.9.2/basic_credential/Cargo.toml):
+they declare these dependencies, and the provider explicitly enables HPKE `experimental`.
+That dependency feature must not be confused with an OpenMLS feature or with a negotiated
+ciphersuite. The classical-only owner decision and P00-116 remain unchanged; dependency license
+and any future distribution review must account for the actual graph rather than assume its absence.
+
 #### Build-host support crates in the reported lockfile
 
 The following exact-version manifest declarations were additionally read from upstream tags.
