@@ -2786,3 +2786,82 @@ predates a post-containment cron execution; it is not proof of the current live 
   17-case result does not authenticate JWT signatures or test real keys.
   P00-117 and P00-062 remain open. No cleanup or deployment performed.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-068: key guard build completed at 510789c
+
+- **Operator:** owner in the detached worktree
+  `~/MetoChatEvidence/keyguard-510789c`, after freeing disk space (30 GiB
+  available on the data volume; the exact deletions were not itemized to the
+  agent). Configuration was supplied as environment variables only —
+  `SUPABASE_URL=https://example.invalid`,
+  `SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic`; the worktree has no
+  `local.properties`. No production project was contacted.
+- **Result:** `Synthetic Supabase key guard cases: PASS (17)` and
+  `:androidApp:assembleDebug` `BUILD SUCCESSFUL in 16m 5s` (426 actionable
+  tasks: 395 executed, 18 from cache, 13 up-to-date). Artifact
+  `androidApp/build/outputs/apk/debug/androidApp-debug.apk`, 114 MB, SHA-256
+  `33c8c8ffaff18053afe3a5bccefad303d67a42c0c910cd97ae9c2090113f3ad9`. This
+  supersedes the AUDIT-067 disk-full outcome **for build completion only**;
+  that record is kept.
+- **Warnings recorded as part of the result, none investigated as defects:**
+  Compose `generateActualResourceCollectorsForAndroidMain` reported missing
+  `_collectCommonMain*Resources` functions in generated accessors for `shared`,
+  `core/designsystem`, `core/ui`, and the `auth`, `chat`, `contacts`,
+  `conversations`, `groups`, `home`, `profile` feature modules;
+  `stripDebugDebugSymbols` could not strip `libandroidx.graphics.path.so`,
+  `libdatastore_shared_counter.so`, `libsqliteJni.so`, `libxeno_native.so` and
+  packaged them as-is; Kotlin warnings in `ProfileViewModel`,
+  `BlockedUsersViewModel`, `E2eeKeyManager`, `MessageActionsMenu`,
+  `ChatItemsMapper`, `StarredMessagesViewModel`; Gradle 9.8.1 deprecation,
+  incubating type-safe-accessor and configuration-cache notices.
+- **No key logging (static review of `core/network/build.gradle.kts`):** the
+  configuration-time `check(isSupportedClientKey(...))` message names only the
+  field and the dashboard path, and the missing-credential `logger.warn` lists
+  field names, never values. This is a source review, not a runtime log audit.
+- **Boundary:** the APK was built with invented credentials and was **not
+  installed, launched or exercised**, so no runtime, real-key, backend
+  authentication or artifact-content claim is made. Header/payload shape
+  checking never authenticates a JWT signature or proves that a
+  publishable-looking string is genuine. The fail-closed configuration-time
+  rejection was owner-observed at `fc1b6cf` and was **not re-run at
+  `510789c`**; `git diff fc1b6cf 510789c -- core/network/build.gradle.kts`
+  shows the `check(...)` wiring and its message unchanged (39 insertions and
+  23 deletions lie in `isSupportedClientKey`, `parseFlatJwtObject` and the
+  fixtures), and the 17-case run covers the `sb_secret_` prefix, service-role
+  whitespace and escaped/duplicate role forms at helper level. Other
+  configuration fields are not inspected. P00-062 remains open.
+- **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-069: stale build-logic plugin descriptors after disk exhaustion
+
+- **Observation:** the owner's Android Studio Gradle sync of the main project
+  (`~/AndroidStudioProjects/MetoChat`) failed with `Could not apply requested
+  plugin [id: 'metochat.kmp.compose'] … Plugin with id 'metochat.kmp.compose'
+  not found` at `shared/build.gradle.kts:3`, while the same run reported
+  `:build-logic:convention:pluginDescriptors UP-TO-DATE`, `compileKotlin
+  UP-TO-DATE` and `jar UP-TO-DATE`.
+- **Diagnosis:** not a source defect. `build-logic/convention/build.gradle.kts`
+  registers all four IDs (`metochat.kmp.library`, `metochat.kmp.compose`,
+  `metochat.kmp.feature.api`, `metochat.kmp.feature.impl`) and
+  `KmpComposeConventionPlugin.kt` exists. The most probable cause is that the
+  earlier `No space left on device` build left the generated `build-logic`
+  outputs incomplete while their up-to-date markers survived, so Gradle never
+  regenerated the descriptors. This cause is **inferred, not proven**.
+- **Resolution (owner-run, regenerable outputs only):** `./gradlew --stop`,
+  then delete `build-logic/convention/build`, `build-logic/build` and
+  `build-logic/.gradle`, then run
+  `./gradlew :build-logic:convention:pluginDescriptors` → `BUILD SUCCESSFUL in
+  1m 19s`, producing all four descriptors including
+  `build/pluginDescriptors/metochat.kmp.compose.properties`, and configuring
+  the main project's modules successfully from the CLI. The same three
+  deletions were applied inside the `510789c` worktree before its successful
+  build (AUDIT-068).
+- **Boundary:** no source file, `.git` data, `local.properties`, evidence
+  artifact, simulator, SDK or cache outside `build-logic` was deleted. The
+  agent did not run these commands and did not observe the IDE sync being
+  repeated, so **Android Studio sync success is not claimed** — only the CLI
+  configuration and the worktree build are. This is a local build-hygiene
+  finding, not a product security result, and it changes no recorded evidence.
+  It is recorded because a corrupted generated-output tree can masquerade as a
+  missing plugin after any disk-exhaustion failure.
+- **Publication:** commit and push recorded in Git history.
