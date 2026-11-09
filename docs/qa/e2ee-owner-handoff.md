@@ -2463,3 +2463,21 @@ predates a post-containment cron execution; it is not proof of the current live 
   abort behavior, or a full boundary review. P00-084 remains open.
 - **Publication:** commit and push recorded in Git history.
 - **Not performed by agent:** build, runtime execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-044: partial client credential checks
+
+- **Operator:** owner, locally. Owner identified the configured
+  `SUPABASE_PUBLISHABLE_KEY` as publishable; no key value was shared.
+- **Source candidate scan:** 5,739 text files scanned, 36 matching files,
+  4,079 binary/symlink/large files skipped. The script silently ignored directory
+  traversal errors; zero reported read/missing-path errors is not complete coverage.
+  Matches are not themselves evidence of credentials.
+- **APK candidate scan:** one APK was found; owner reported four ZIP entries
+  scanned, zero skipped, zero errors, and zero candidates for `sb_secret_` or
+  JWT `service_role`. APK identity, build variant, installed-app correspondence
+  and nested archives were not established. Other formats and larger skipped
+  files are outside this pattern scan. No build was performed by the agent.
+- **Boundary:** these observations do not establish absence of all private
+  deployment credentials in source, configuration or artifacts. P00-062 remains
+  open; no sensitive values or local files were collected.
+- **Publication:** commit and push recorded in Git history.
