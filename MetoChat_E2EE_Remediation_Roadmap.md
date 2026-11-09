@@ -73,20 +73,20 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 44 | 48 |
+| P00 | 92 | 45 | 47 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
 | P06 | 64 | 0 | 64 |
-| P07 | 44 | 0 | 44 |
+| P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
 | P09 | 101 | 0 | 101 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **759** | **46** | **713** |
+| **Total** | **761** | **47** | **714** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -130,7 +130,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0068 | MLS membership, epochs, DS ordering, and fork recovery | Authenticated commits with validated credentials; total per-group commit order; Welcome after commit; bounded fork recovery |
 | 0069 | Encrypted actions, search, and metadata | Append-only events; audience binding; local content search; explicit metadata policy |
 | 0070 | Attachment registry and Storage lifecycle | Durable references; authenticated streams; Storage API deletion; reconciled cleanup |
-| 0071 | Push and notification-extension boundary | Generic push first; no copied MLS group state or leaf private keys in an extension |
+| 0071 | Push and notification-extension boundary | Generic push first; no copied MLS group state or leaf private keys in an extension; product boundary fixed by ADR 0080 |
 | 0072 | Recovery, linking, and history transfer | Recovery secret plus device approval; private identity keys stay device-bound |
 | 0073 | Compatibility, cutover, and legacy retirement | Read-only legacy history; capability-gated new writes; no silent downgrade |
 | 0074 | Manual-only delivery and release assurance | Owner-run device/backend gates; no CI/CD or automated test requirement |
@@ -139,12 +139,13 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
 | 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), per-object attachment content keys (P00-082), and the 150-leaf ceiling (P00-013) |
 | 0079 | Recovery default and history-backup boundary | **Accepted 2026-11-08 (P00-016):** WhatsApp-referenced shape — separate opt-in history backup, one 256-bit user-held Recovery Secret with domain-separated uses, new leaf on identity recovery, no plaintext fallback; HSM-dependent password and passkey routes refused for now |
+| 0080 | Generic push and preview boundary | **Accepted 2026-11-08 (P00-014):** generic remote payloads and background rendering; content only on in-app/widget surfaces after the main app's authenticated commit; no MLS state or access token in the NSE; rich-preview designs deferred on scope |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
 ### 2.1. Security limits that remain after implementation
 
-Supabase/provider operators can still observe account identifiers, device registrations, public keys, membership/authorization relationships, conversation routing identifiers, message timing/sizes, attachment existence/sizes, push tokens, and network metadata unless a specific later design hides a particular field. E2EE does not hide all metadata. Device compromise after decryption, recipient exports/screenshots, and explicitly transferred history remain outside a promise to erase every recipient copy. Forward secrecy (FS), post-compromise security (PCS), authenticated identity, backup recovery, and metadata privacy are different properties and must be described separately. Under ADR 0079 a history backup is a separate opt-in product: the operator cannot reset or recover it, a recovery secret is not itself a backup, and backed-up content retains plaintext access beyond the point where MLS epoch secrets were deleted.
+Supabase/provider operators can still observe account identifiers, device registrations, public keys, membership/authorization relationships, conversation routing identifiers, message timing/sizes, attachment existence/sizes, push tokens, and network metadata unless a specific later design hides a particular field. E2EE does not hide all metadata. Device compromise after decryption, recipient exports/screenshots, and explicitly transferred history remain outside a promise to erase every recipient copy. Forward secrecy (FS), post-compromise security (PCS), authenticated identity, backup recovery, and metadata privacy are different properties and must be described separately. Under ADR 0079 a history backup is a separate opt-in product: the operator cannot reset or recover it, a recovery secret is not itself a backup, and backed-up content retains plaintext access beyond the point where MLS epoch secrets were deleted. Under ADR 0080 generic push hides content from the provider and from OS notification storage, but not the existence, timing, size, or target of a notification; legacy conversations retain rich previews until retirement.
 
 ## 3. Finding and source coverage
 
@@ -222,7 +223,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent. **Result:** owner selected **AGPL-3.0 with copyright holder `Meteh4`** on 2026-11-08. Recorded as `AGPL-3.0-or-later` (the FSF standard notice variant) in `NOTICE`, with the version choice stated rather than assumed. Chain of title could not be audited from a shallow clone; the owner must confirm rights before distribution.
 - [x] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented. **Result:** `LICENSE` contains the verbatim AGPL-3.0 text (34,523 bytes, retrieved from the GitHub licenses API, unmodified). `NOTICE` records the holder, SPDX id, the §13 network obligation, and compatibility notes; the complete SBOM/distribution notice remains owed under P09-025/P09-046/P09-054.
 - [x] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Result:** owner selected **150 leaves** on 2026-11-08. Enforced client-side before claim, server-side on commit, and client-side on merge; the revisit threshold is set by the P04-052 measurement rather than an invented number. Recorded in ADR 0078 §4.
-- [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
+- [x] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure. **Result:** approved 2026-11-08 under owner delegation after research. Remote payloads carry routing/version only; background rendering (iOS NSE, cold Android) is generic and holds no MLS state; content may be shown on in-app/widget surfaces only after the main app's authenticated receive commit and under the preview preference. Decisive evidence: CVE-2026-28950 (Apple advisory, iOS 26.4.2/18.7.8) and the FBI recovery of Signal preview text from the iOS notification database after app deletion — decrypted previews cross into OS-owned storage. Rich-preview alternatives are deferred, not impossible (P07-029). Recorded in ADR 0080.
 - [x] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible. **Result:** owner selected **full MLS participation** on 2026-11-08. A JVM native build is in scope (P00-085/P03-089) and desktop is a leaf. This opened a desktop L1 vault gap, tracked as P01-056; desktop writes stay disabled until that is decided. Recorded in ADR 0076.
 - [x] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss. **Result:** owner directed on 2026-11-08 that WhatsApp's approach be used as the reference. Adopted: history backup is a **separate opt-in product** from identity recovery; one user-held 256-bit Recovery Secret (64 hex characters) with two domain-separated derived keys; identity recovery always creates a **new leaf**, never a restored private key; no operator reset. Stricter divergence: "off" means **no backup**, never a plaintext cloud backup. Refused for now: the password route (needs an HSM/OPRF seed this project does not have) and the passkey route, deferred to P08-066/P08-067. Recorded in ADR 0079.
 - [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies.
@@ -882,7 +883,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P07-009 [IMPL]** Define a minimal new-suite push hint containing only approved routing/version fields. **Acceptance:** message text, sender/group display name, attachment key, and ciphertext preview are absent.
 - [ ] **P07-010 [IMPL]** Update `send-push` to use the generic payload for new-suite messages. **Acceptance:** legacy notification behavior is separated by explicit suite/version rather than guessed from content.
-- [ ] **P07-011 [IMPL]** Remove new-suite plaintext/ciphertext preview fields from shared APNs/FCM payload builders. **Acceptance:** provider-bound JSON cannot carry protected preview content.
+- [ ] **P07-011 [IMPL]** Remove new-suite plaintext/ciphertext preview fields from shared APNs/FCM payload builders. **Acceptance:** provider-bound JSON cannot carry protected preview content, and the `sealed_message`/`mutable-content` rich path built by `send-push` and `_shared/apns.ts` is not reachable for new-suite messages (ADR 0080 §2).
 - [ ] **P07-012 [IMPL]** Set iOS new-suite alerts to the approved generic behavior without requiring NSE decryption. **Acceptance:** missing/locked extension state cannot expose or corrupt message content.
 - [ ] **P07-013 [IMPL]** Add a durable push-hint outbox keyed by canonical message/event and target device. **Acceptance:** retry does not create duplicate logical hints.
 - [ ] **P07-014 [IMPL]** Record provider acceptance/failure separately from message delivery/read state. **Acceptance:** a push acceptance is never displayed as cryptographic delivery confirmation.
@@ -896,14 +897,14 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P07-019 [IMPL]** Route notification taps through authenticated conversation/message navigation. **Acceptance:** a payload cannot open another account's conversation merely by supplying an ID.
 - [ ] **P07-020 [IMPL]** Allow local in-app rich presentation only after the main app's authenticated receive commit. **Acceptance:** local UI rendering never advances a second copy of MLS group state.
 - [ ] **P07-021 [IMPL]** Make iOS NSE leave MLS alerts generic without reading or decrypting MLS group state. **Acceptance:** no group state, leaf private key, or KeyPackage private key is copied into the extension.
-- [ ] **P07-022 [IMPL]** Remove new-suite identity/session fields from `NotificationSnapshotStore` and its producers. **Acceptance:** the extension's shared storage contains no new-protocol secret state.
+- [ ] **P07-022 [IMPL]** Remove new-suite identity/session fields from `NotificationSnapshotStore` and its producers. **Acceptance:** the extension's shared storage contains no new-protocol secret state, and no account `accessToken` or `secrets` map is shared with the NSE for new-suite rendering (ADR 0080 §2/§3.2).
 - [ ] **P07-023 [IMPL]** Preserve legacy NSE behavior only under the explicit legacy suite path until P09 retirement. **Acceptance:** legacy decoding cannot be selected for new-suite ciphertext.
 - [ ] **P07-024 [IMPL]** Clear pending notifications on logout/account switch through P01 owner cleanup. **Acceptance:** old-account content cannot remain in the notification panel.
 - [ ] **P07-025 [IMPL]** Apply lock-screen/show-preview preference to any locally rendered content. **Acceptance:** disabling previews produces generic wording across supported local surfaces.
 - [ ] **P07-026 [IMPL]** Ensure widget snapshots receive content only from the main app's authorized local commit path. **Acceptance:** push/NSE never writes new-suite plaintext or keys into widget storage.
 - [ ] **P07-027 [IMPL]** Apply owner erase and preview preference to widget snapshots. **Acceptance:** sign-out removes old-account previews and disabled previews stay generic.
 - [ ] **P07-028 [IMPL]** Update notification/widget documentation to describe the intentional new-suite preview limitation. **Acceptance:** existing rich-push checklists are not presented as validation of the new protocol.
-- [ ] **P07-029 [IMPL]** Add an explicit future-design note for shared atomic protocol storage or a separate notification envelope. **Acceptance:** neither is silently included in the current release scope.
+- [ ] **P07-029 [IMPL]** Add an explicit future-design note for shared atomic protocol storage or a separate notification envelope. **Acceptance:** neither is silently included in the current release scope, and the note records that a read-only locked shared store inside the NSE's memory/time budget was rejected on scope rather than feasibility, and would still cross the OS-storage boundary (ADR 0080 §4).
 
 ### P07-M — Owner-only manual acceptance
 
@@ -923,6 +924,9 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P07-042 [OWNER]** Manually verify the APNs provider-token JWT regression uses ES256 with raw r||s signature encoding. **Acceptance:** the previously fixed wire format is not reintroduced as DER or a wrong algorithm.
 - [ ] **P07-043 [OWNER]** Manually verify the iOS ShareExtension does not receive new-suite private keys or plaintext message state. **Acceptance:** shared extension containers/Keychain groups expose no new-protocol secret material.
+
+- [ ] **P07-045 [OWNER]** Manually inspect OS notification storage/history after new-suite messages with previews enabled in-app. **Acceptance:** no new-suite message text or display name is recoverable from the iOS notification database or Android Notification History, and the check records the OS version used (ADR 0080 §1).
+- [ ] **P07-046 [OWNER]** Manually review the legacy-versus-new notification wording on both platforms. **Acceptance:** the UI and docs state that legacy conversations keep ADR 0050 rich previews until retirement while new-suite conversations are generic by design, without presenting this as a defect.
 
 - [ ] **P07-044 [OWNER]** Manually review M07 for MC-015 and MR-01 on each available platform. **Acceptance:** unavailable APNs/FCM/device conditions remain BLOCKED rather than inferred from code.
 

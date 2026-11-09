@@ -63,6 +63,7 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | SR-40 | Past-epoch retention and out-of-order tolerance are explicit bounded policies balancing FS against offline catch-up, with a defined unavailable-history state. | MC-002, MC-018 | P00-081, P03-029, P03-032, P04-031…P04-038 | M03, M04 |
 | SR-41 | The Rust/FFI boundary contains panics, bounds untrusted deserialization, and clears secret material crossing into managed memory; debug/draft crypto features stay disabled in shipped builds. | MC-006, MC-010 | P00-075, P00-079, P00-084, P03-004…P03-008, P03-034, P03-086…P03-088 | M00, M03 |
 | SR-42 | History backup is a separate opt-in product from identity recovery; disabling it leaves no backup and no plaintext path, the operator cannot reset or recover it, and no claim asserts an HSM, an attempt limit, or parity with another product. | MC-012, MC-023 | P00-016, P08-035, P08-058, P08-062…P08-069, P09-020 | M08, M09 |
+| SR-43 | New-suite message content is never handed to the OS notification layer from a background surface; content appears only on in-app/widget surfaces after the main app's authenticated receive commit, and the OS-storage boundary and legacy asymmetry are disclosed. | MC-015, MR-01 | P00-014, P07-011, P07-020…P07-029, P07-045, P07-046 | M07, M09 |
 
 ## 3. Finding-to-requirement index
 
@@ -82,7 +83,7 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | MC-012 | SR-25, SR-27, SR-42 |
 | MC-013 | SR-14 |
 | MC-014 | SR-14, SR-35 |
-| MC-015 | SR-22, SR-23, SR-24 |
+| MC-015 | SR-22, SR-23, SR-24, SR-43 |
 | MC-016 | SR-16 |
 | MC-017 | SR-17, SR-35 |
 | MC-018 | SR-13, SR-27, SR-40 |
@@ -93,12 +94,13 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | MC-023 | SR-25, SR-42 |
 | MC-024 | SR-07, SR-12 |
 | MC-025 | SR-15 |
-| MR-01 | SR-24 |
+| MR-01 | SR-24, SR-43 |
 
 ## 4. Change control
 
 - New requirements receive new SR IDs; do not reuse a closed ID for a different property.
 - SR-36…SR-41 were added on 2026-11-08 for the MLS baseline (roadmap P00-072). Existing IDs kept their subject and were reworded from Signal/prekey/sender-chain terms to MLS terms; none was closed or marked validated by that revision.
 - **SR-42** was added on 2026-11-08 for the P00-016 recovery default (ADR 0079). SR-25 keeps its validation subject; SR-42 covers the product boundary and the forbidden claims, which SR-25 did not address. No requirement was closed or marked validated.
+- **SR-43** was added on 2026-11-08 for the P00-014 generic-push decision (ADR 0080). SR-22 keeps its provider-payload subject and SR-24 keeps its extension-secret subject; SR-43 covers the OS notification-storage boundary, which neither addressed. No requirement was closed or marked validated.
 - If a requirement is descoped, record the owner decision and narrow product claims.
 - If manual acceptance fails, keep the owner checkbox unchecked and add an atomic fix task linked to the SR ID.

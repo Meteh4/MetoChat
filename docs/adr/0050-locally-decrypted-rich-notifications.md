@@ -12,6 +12,8 @@ The phase-1 narrative in §§1–11 records the earlier Android decision; **§13
 iOS-deferral, no-photo and unchanged-server statements.** The 2026-10-27 deploy history is not a
 claim that the new APNs wire is live.
 
+> **Scope notice (2026-11-08):** ADR 0080 supersedes this ADR **for the new MLS suite only**. New-suite remote payloads and background rendering are generic; the locally decrypted rich previews described here remain the legacy behaviour until P09 retirement. This ADR's historical acceptance is unchanged, and its photo/preview evidence is not validation of the new protocol. See ADR 0080 §1 for the OS notification-storage evidence (CVE-2026-28950) behind that boundary.
+
 ## 1. Context
 
 Since ADR 0048, a new direct conversation is end-to-end encrypted. Its row has `body = NULL`;
@@ -316,7 +318,6 @@ verification remains a prerequisite before claiming a working iOS background not
 The historic live-function version and missing-APNs-secret figures in §6 were observations from
 2026-10-27, not current status. The §13 change alters the APNs payload **in source** but does not
 deploy `send-push`; the new wire requires a separate manual deploy.
-
 
 ## 13. 2026-11-05: sealed photos and iOS NSE (supersedes phase-1 limitations)
 
