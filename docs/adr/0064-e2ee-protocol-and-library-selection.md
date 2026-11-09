@@ -1,6 +1,6 @@
 # ADR 0064: E2EE protocol and library selection
 
-- **Status:** Accepted for protocol/library selection (owner decision, 2026-11-08): **MLS (RFC 9420) through OpenMLS 0.9.2**. Downstream design ADRs 0065–0073 and the P00 sub-decisions listed below remain Proposed/unapproved.
+- **Status:** Accepted for protocol/library selection (owner decision, 2026-11-08): **MLS (RFC 9420) through OpenMLS 0.9.2**. Protocol parameters accepted under owner delegation on 2026-11-08 (P00-075, see below). Downstream design ADRs 0065–0073 and the remaining P00 sub-decisions stay unapproved.
 - **Date:** 2026-11-08
 - **Owners:** security-architect, protocol-engineer, mobile-lead, backend-lead
 - **Roadmap tasks:** P00-009 (libsignal NO-GO), P00-010 (this decision), P00-053 (group implementation), P00-051/P00-052 (post-quantum posture)
@@ -89,6 +89,79 @@ Binding/build tooling (`uniffi` MPL-2.0, JNA `Apache-2.0 OR LGPL-2.1-or-later`, 
 
 **Audit scope:** an independent SRLabs audit of OpenMLS exists. It audits the library, not MetoChat's FFI boundary, storage provider, DS ordering, credential policy, or product claims.
 
+## Selected protocol parameters (P00-075, decided 2026-11-08)
+
+**Decision authority:** the owner delegated this choice in chat on 2026-11-08 ("en uygun yolu seç ve başla" — choose the most appropriate path and start) after the agent recommended starting with ciphersuite, storage, and FFI. The selection below is the agent's engineering recommendation adopted under that delegation. It is reversible: changing it before integration costs a document edit; changing it after groups exist costs a protocol migration.
+
+All symbols and code points below were read from the `v0.9.2` tag, not from memory or from a newer `main`.
+
+### Ciphersuite
+
+**Selected:** `Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`).
+
+- It is the RFC 9420 mandatory-to-implement suite and the value in `MlsGroupCreateConfig::default()` at this tag, so it has the widest conformance/KAT coverage.
+- X25519 + Ed25519 give small keys and signatures, which matters because every device is a leaf and commit size grows with membership churn.
+- AES-128-GCM is hardware-accelerated on the ARMv8 cores targeted by this app's Android and iOS floor.
+
+| Alternative (code point) | Why not selected |
+| --- | --- |
+| `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (`0x0003`) | Better on cores without AES acceleration, but not MTI. A group has exactly one ciphersuite, so this cannot be a per-message fallback; adopting it later is a group migration. Revisit only if owner measurements show an AES penalty on a supported device. |
+| `MLS_128_DHKEMP256_AES128GCM_SHA256_P256` (`0x0002`) | P-256/ECDSA is for FIPS-constrained deployments. No such requirement here; larger signatures and slower signing than Ed25519. |
+| `MLS_256_DHKEMP384_AES256GCM_SHA384_P384` (`0x0007`) | Higher margin, but larger leaves/commits and more CPU per membership change. Not justified at the current conversation ceiling. |
+| `0x0004` / `0x0005` / `0x0006` (X448, P521, Ed448) | Large payloads, weak ecosystem coverage, no requirement. |
+| Any PQ/hybrid suite (`0x004D`, `0x004F`, `0x004E`, `0xF042`, `0x0050`, `0x0042`, `0x0052`, `0x0051`, `0x0906`, `0x0907`) | All are gated behind `draft-ietf-mls-pq-ciphersuites` and several use **provisional code points** that upstream explicitly documents as subject to change. Enabling them risks wire-incompatible groups. Excluded from shipped builds regardless of how P00-051 is later decided. |
+
+**Consequence:** the first release is **classical-only**. No post-quantum claim may be made. P00-051/P00-052 remain open owner items; this decision only fixes the shipped feature set.
+
+### Credential type
+
+**Selected:** `BasicCredential` from `openmls_basic_credential` `0.6.0`, carrying a TLS-serialized identity binding of account ID, device ID, credential version, and ciphersuite, signed by the leaf signature key (Ed25519, `SignatureScheme::ED25519` = `0x0807`).
+
+- X.509 credentials were rejected: they require a CA and certificate lifecycle that this product does not have, and Supabase must not become that CA (P00-077).
+- A `BasicCredential` is **not self-authenticating**. Authenticity comes entirely from the application validation policy in ADR 0065 / P02-056…P02-062, applied on join and on every Add/Update in a staged commit. Selecting BasicCredential therefore makes that validation mandatory, not optional.
+
+### Wire format
+
+**Selected:** `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` (the upstream `WireFormatPolicy::default()` at this tag). Handshake messages are encrypted as well as application messages.
+
+| Alternative | Why not selected |
+| --- | --- |
+| `MIXED_PLAINTEXT_WIRE_FORMAT_POLICY` / `PURE_PLAINTEXT_WIRE_FORMAT_POLICY` | Would expose proposal/commit contents to the Delivery Service. That would let the server inspect membership deltas, but it directly contradicts the metadata-minimization goal. |
+| `MIXED_CIPHERTEXT_WIRE_FORMAT_POLICY` | Splits behavior by message type and gives the server partial visibility with no compensating benefit for this design. |
+
+**Consequence:** because the DS cannot read commit contents, server-side checks are limited to authenticated routing metadata, membership authorization, and ordering. Semantic validation of a membership change stays on the client. This is consistent with, and a precondition for, P00-077.
+
+**Residual leakage (unchanged):** group ID, epoch, sender leaf, message size buckets, and timing remain visible to the DS.
+
+### Padding
+
+`padding_size` is set to a non-zero bucket size, initially **256 bytes**, so payload lengths are bucketed rather than exact. The value is a privacy/bandwidth trade-off and must be confirmed by owner measurement (P00-081, and P11-006 if stronger metadata protection is pursued). Padding reduces size correlation; it does not hide timing or membership.
+
+### Feature-flag allowlist for shipped builds
+
+Verified against `openmls/Cargo.toml` at `v0.9.2`.
+
+**Enabled:** `fork-resolution` only. It is a plain `cfg` gate with no dependency side effects and is required by the bounded fork-recovery work in P04-059. (Note: the feature is named `fork-resolution`, not `fork-resolution-helpers`.)
+
+**Explicitly disabled:**
+
+| Feature | Reason |
+| --- | --- |
+| `crypto-debug` | Upstream marks it as logging sensitive cryptographic information. |
+| `content-debug` | Upstream marks it as logging sensitive message content. |
+| `unchecked-conversions` | Bypasses verification/validation on types that require it. |
+| `test-utils`, `all-ciphersuites`, `generate-kats`, `backtrace` | Test/KAT/diagnostic surface; pulls test-only dependencies. |
+| `draft-ietf-mls-pq-ciphersuites`, `extensions-draft`, `virtual-clients-draft`, `targeted-messages-draft` and their `*-test-dependencies` variants | Draft wire formats and provisional code points. |
+| `sqlite-provider`, `libcrux-provider` | Not the selected storage/crypto path (see P00-078). |
+| `0-8-1-storage-format`, `migration-import` | Legacy-format compatibility; not needed for a greenfield store and would widen the parsing surface. |
+| `js`, `js-test` | WASM targets; not a MetoChat target. |
+
+The allowlist must be asserted against the resolved dependency graph at pin time (P00-083), because Cargo features are additive across the graph — a transitive dependency enabling a debug feature would silently defeat this list.
+
+### Parameters deliberately left to their own decisions
+
+`past_epoch_deletion_policy` (upstream default `MaxEpochs(0)`), `sender_ratchet_configuration`, `number_of_resumption_psks`, `use_ratchet_tree_extension` (default `false`), and KeyPackage `Lifetime` are **not** fixed here. They belong to P00-080/P00-081 and must be set explicitly rather than inherited, because the upstream defaults are not suitable for offline-tolerant mobile delivery.
+
 ## Architecture consequences
 
 1. **Conversation model (proposed baseline, requires owner approval):** one MLS group per conversation; each approved device is a leaf. A "DM" is a group whose members are the approved devices of two accounts. Adding/removing a device is an Add/Remove proposal plus commit, not a silent fan-out change.
@@ -145,7 +218,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 ## Open sub-decisions that still gate implementation
 
 - Conversation-as-group / per-device-leaf model approval.
-- Ciphersuite, credential type, and wire-format policy.
+- ~~Ciphersuite, credential type, and wire-format policy.~~ Decided 2026-11-08 (P00-075); see "Selected protocol parameters".
 - AS/DS split and the Supabase commit-ordering guarantee.
 - Storage provider and encrypted-at-rest approach.
 - Rust/UniFFI toolchain and owner-run mobile build procedure.

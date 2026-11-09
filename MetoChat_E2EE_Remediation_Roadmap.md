@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 28 | 63 |
+| P00 | 91 | 30 | 61 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
 | P03 | 87 | 0 | 87 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **729** | **28** | **701** |
+| **Total** | **729** | **30** | **699** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -308,8 +308,8 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 Selecting OpenMLS does not approve these parameters. Each is a separate owner decision or feasibility check, and implementation stays blocked until the relevant one is recorded.
 
 - [ ] **P00-074 [OWNER][DECISION]** Approve the conversation-as-MLS-group model with one leaf per approved device. **Acceptance:** the decision states that a DM is a group of two accounts' device leaves, and that device add/remove is an authenticated commit rather than a silent fan-out change.
-- [ ] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds.
-- [ ] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. BLOCKED: P00-075 owner decision pending.
+- [x] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds. **Result:** decided 2026-11-08 under the owner's explicit delegation ("en uygun yolu seç ve başla"): MTI suite `0x0001`, BasicCredential + Ed25519, pure-ciphertext wire format, 256-byte padding buckets, `fork-resolution` as the only enabled feature. Reversible before integration; recorded in ADR 0064.
+- [x] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. **Result:** ADR 0064 "Selected protocol parameters" records every symbol/code point read from tag `v0.9.2`, with rejected alternatives and the verified feature allowlist.
 - [ ] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations.
 - [ ] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS.
 - [ ] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure.

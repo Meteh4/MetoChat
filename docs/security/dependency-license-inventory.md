@@ -79,7 +79,7 @@ The owner selected platform-vault protection: platform-protected wrapping keys p
 - P00-011/P00-012: project license and root `LICENSE`. The owner previously selected AGPL-3.0 as project direction, but the copyright holder is still unnamed, so no `LICENSE` file has been invented.
 - P00-051/P00-052: post-quantum posture. OpenMLS exposes PQ ciphersuites only behind `draft-ietf-mls-pq-ciphersuites`; draft support is not a PQ guarantee. No PQ claim until decided and validated.
 - P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
-- P00-075: ciphersuite, credential type, wire-format policy, and feature-flag allowlist. Debug features (`crypto-debug`, `content-debug`) log key material/plaintext and must stay off.
+- P00-075: **decided 2026-11-08** under owner delegation — MTI ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`), `BasicCredential` + Ed25519, `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY`, 256-byte padding buckets. Only `fork-resolution` is enabled; `crypto-debug`, `content-debug`, `unchecked-conversions`, `test-utils`, and all draft features are excluded. Because Cargo features are additive across the graph, the allowlist must be re-asserted against the resolved lockfile at P00-083.
 - P00-078: MLS storage provider. `openmls_sqlite_storage` 0.3.0 pulls `rusqlite` with the `bundled` feature and writes a separate SQLite file, which does not inherit the Room/vault protection by default.
 - P00-079: Rust/FFI toolchain and its licenses (`uniffi` MPL-2.0; JNA `Apache-2.0 OR LGPL-2.1-or-later`).
 - P00-011/P00-012 remain open, so distribution/notice obligations for the whole stack are not yet finalized.
