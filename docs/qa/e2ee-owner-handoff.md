@@ -2392,3 +2392,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no command required for this observation. Separate explicit
   approval is required for each destructive production operation.
 - **Not performed:** backend writes, object deletion, deployment or tests.
+
+## 2026-11-09 — AUDIT-039: owner Android messaging compatibility report
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner report:** owner stated they have personally used both direct and
+  group messaging on the installed Android MetoChat 1.0 app. No new message
+  was sent for this report and no account identifier was shared.
+- **Boundary:** a retrospective usability report is not a ciphertext payload
+  inspection or proof of all accounts/builds. Original test dates, exact build
+  identity and account scope remain Unknown; P00-027 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record the report.
+- **Not performed:** message sending, backend writes, deployment or tests.
