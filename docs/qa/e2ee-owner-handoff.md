@@ -2046,3 +2046,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command needed to record this observation.
 - **Not performed by agent:** builds, device tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-016: partial macOS native-load evidence (P00-085)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner built a minimal Rust 1.91.0 OpenMLS 0.9.2 `cdylib`
+  from the host spike lockfile for Darwin arm64, then reported Mach-O arm64,
+  SHA-256 `b994d0c525d960d4c61246fb118cf940ef7902be99d708ac4546a98efdb3187a`
+  and successful `System.load` using Temurin Java 26. Spike remains outside Git.
+- **Boundary:** trivial size-of export only; no function call, MLS flow, JNA,
+  product packaging, full graph allowlist re-check or other OS/architecture
+  shown. P00-085 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command needed to record this partial result.
+- **Not performed by agent:** builds, loading, device tests, deployment or backend changes.
