@@ -2681,3 +2681,17 @@ predates a post-containment cron execution; it is not proof of the current live 
   tests stay deferred; Windows/Linux hosts stay unavailable/BLOCKED. No test
   result, P09 release matrix, phase gate, deployment or deletion is implied.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-060: pre-implementation erasure ordering review
+
+- **Operator:** agent; static review of repository migrations only. ADR 0070
+  now highlights loss-of-discovery risks when account deletion clears group
+  photo references and deletes auth/profile/job rows, DSAR expiry consumes
+  ready paths, or link-preview cleanup deletes cache rows. It proposes atomic
+  candidate capture plus relational mutation and later API work as a design
+  invariant, with privacy and failure/retry boundaries.
+- **Boundary:** proposed design review only, not P06 implementation, an owner
+  decision, deployed behavior or runtime proof. Live definitions must be
+  rechecked and synthetic destructive checks separately approved. Existing
+  INC-002 remains open; M00 and P06 prerequisites are unchanged.
+- **Publication:** commit and push recorded in Git history.

@@ -80,6 +80,39 @@ relational deletion must not destroy the only queue identity before the worker s
 requests with surviving shared references require the explicit P06-037 owner policy before behavior
 is implemented; account deletion cannot promise removal of recipient-held copies.
 
+## Pre-implementation review: capture before destructive relational changes
+
+This section is a **proposal derived from repository SQL**, not a deployed fix, runtime
+observation, approval to implement P06 early, or physical-erasure evidence. The live
+`delete_account` text was separately inventoried under P00-022b; its simple normalized
+comparison has semantic limitations. Recheck the actual deployed definitions and all callers
+before designing a migration.
+
+- `20270118120000_restore_qr_e2ee.sql` clears some surviving group-photo paths before
+  its Storage catalog deletes; its account-deletion predicate then identifies objects using
+  owner fields, path segments, deleted conversation IDs and message attachment references.
+  Later it deletes export jobs, profile and `auth.users`. An eventual replacement must capture
+  and durably record object identities **before** clearing or cascading away the only references
+  used for discovery. Do not assume that just looking at the remaining profile, messages or
+  Storage owner field after auth deletion can reconstruct the original set.
+- `20261031120000_dsar_data_export.sql` changes ready jobs to expired and collects their paths
+  for the same operation. Any conversion must transactionally preserve each non-null path before
+  a retry can see only the already-expired state or account deletion removes the job. Its
+  all-account expiry behavior and authorization must be reviewed, not accidentally narrowed.
+- `20261106120100_link_preview_hardening.sql` deletes cache entries and derives candidate paths
+  from the removed rows, while checking remaining message and cache references. A future queue
+  must preserve these candidates atomically with the source-row mutation and re-evaluate the full
+  authoritative reference invariant; expiration of one cache row alone is not deletion permission.
+
+A proposed invariant is **capture/queue + relational transition commit together or neither does**;
+network deletion happens later. Durable queue records must survive account deletion and failures
+without storing credentials or message content. This does not justify retaining personal data
+indefinitely: scope, access, retention period and eventual purge need an owner-approved policy.
+Before any production rollout, an owner-run synthetic failure/retry exercise must verify each
+ordering and cascade, including rollback before commit and restart after commit. Such an exercise
+can delete or alter production data and requires separate explicit approval per destructive action.
+The existing INC-002 paths remain unsafe until a validated replacement is deployed.
+
 ## Cryptographic, platform and backend consequences
 
 Per ADR 0078 §3, each new encrypted object uses a random content key carried inside the MLS message
