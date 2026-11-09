@@ -49,20 +49,45 @@ order by p.proname;
 
 **A missing row is a finding**, not an empty result — it means the function was never deployed under that name.
 
-For the retention function specifically, also check whether the destructive path is still present:
+For the retention function specifically, test whether an **executable** destructive statement is
+present. Use this three-column form:
 
 ```sql
-select pg_get_functiondef('public.retention_run()'::regproc) ilike '%storage.objects%'
-       as live_body_mentions_storage_objects;
+select pg_get_functiondef(p.oid) ~* 'delete[[:space:]]+from[[:space:]]+storage\.objects'
+         as has_direct_sql_delete,
+       pg_get_functiondef(p.oid) ilike '%allow_delete_query%'      as bypasses_storage_guard,
+       pg_get_functiondef(p.oid) ilike '%storage_cleanup_contained%' as has_containment_marker
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.proname = 'retention_run';
 ```
 
-`true` means the **pre-containment** definition is live and the direct-SQL sweep risk is present. That single boolean is the most important fact in this whole inventory.
+| `has_direct_sql_delete` | `bypasses_storage_guard` | `has_containment_marker` | Verdict |
+| --- | --- | --- | --- |
+| false | false | true | **Contained** — the P00-032 guard is live |
+| true | true | false | **Unsafe** — pre-containment definition is live |
+| anything else | | | Unexpected drift — record the full definition |
 
-To compare against a revision, dump one definition and diff it locally:
+> **Correction, 2026-11-09.** An earlier revision of this runbook used
+> `ilike '%storage.objects%'` as the headline test and called it the single most important fact.
+> **That test is unreliable and must not be used.** The containment guard deliberately contains the
+> comment *"No storage.objects DELETE is executed here"*, so a plain substring match returns `true`
+> on a **correctly contained** function. Match the executable statement with the regex above instead.
+>
+> The earlier revision also used `'public.retention_run()'::regproc`, which fails with
+> `42883 function ... does not exist`: `regproc` takes a bare name, not an argument list. Use
+> `'public.retention_run'::regproc`, `'public.retention_run()'::regprocedure`, or the `pg_proc` join
+> shown above.
+
+To compare against a revision, dump the definition and diff it locally:
 
 ```sql
-select pg_get_functiondef('public.retention_run()'::regproc);
+select pg_get_functiondef('public.retention_run'::regproc);
 ```
+
+The same three-column test applies to the other functions that touch Storage. As of the 2026-11-09
+observation, `delete_account`, `reconcile_user_data_export_jobs`, and `purge_expired_link_previews`
+still return `true / true / false` — see `docs/security/incident-storage-erasure-failure.md`.
 
 ## 3. P00-023a / P00-023b — scheduler and recent runs
 

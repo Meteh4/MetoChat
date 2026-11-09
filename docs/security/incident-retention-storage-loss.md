@@ -1,8 +1,9 @@
 # INC-001 — Live retention sweep is deleting referenced E2EE media
 
-**Status:** Confirmed active data loss. Containment **decided** (P00-086, Option A) but **not yet applied**.
+**Status:** Historical data loss confirmed; **containment now live and verified** (see §6). Recovery of the 72 still Unknown.
 **Finding:** MC-001. **Requirements:** SR-18, SR-20. **Tasks:** P00-028…P00-039, P00-086…P00-091, P06.
 **Observation clock:** `2026-11-09 11:17:56 UTC` (database `now()`, not the analyst's local date).
+**Containment verified:** `2026-11-09 11:40 UTC` — owner-applied; agent re-read only.
 **Method:** read-only SQL through the owner-connected Supabase connector. **No write, DDL, deploy, or scheduler change was performed.**
 
 ---
@@ -179,7 +180,43 @@ removes the `storage.objects` statement, and only P06 replaces it with a safe li
 **The agent executed nothing.** Applying the brake (P00-087) and verifying the next run (P00-088) are
 owner actions. The exact statements are in `docs/qa/e2ee-owner-handoff.md`.
 
-## 6. Boundary
+## 6. Containment verification — 2026-11-09 11:40 UTC
+
+The owner applied containment between the two observations. The agent only re-read. Observed:
+
+| Check | Result |
+| --- | --- |
+| Applied migration head | **`20270118120300_retention_storage_safety_guard`** — now in the ledger |
+| `retention_run` definition md5 | `9e8fee2800075a171e38d80ace4bed1c` (was `31178a6117b6aaeab07ecff0c0f9ebd7`) |
+| Definition length | 2351 chars (was 3935) |
+| Executable `DELETE FROM storage.objects` | **absent** (regex-tested, not substring) |
+| `allow_delete_query` bypass | **absent** |
+| `storage_cleanup_contained` marker | **present** |
+| `retention_storage_orphan_cleanup_enabled` | `false` |
+| `retention_storage_reference_model_verified` | `false` (closed, as designed) |
+| Three live media objects (§2.7) | **all present**, each with exactly 1 live message reference |
+
+The guard is live, the ledger matches the local tree at 77 migrations, and the media that was queued
+for deletion survived. Tombstone TTL cleanup is preserved.
+
+**A false positive worth recording.** The naive test `definition ilike '%storage.objects%'` still
+returns `true` on the contained function, because the guard carries the comment *"No storage.objects
+DELETE is executed here."* The inventory runbook originally presented that substring test as its
+headline signal; it has been corrected to a regex over the executable statement plus the containment
+marker. A substring match on a body that contains comments is not a safety test.
+
+**Deviation from the recorded decision.** P00-086 selected Option A and explicitly *retained* the
+P00-033/P00-034 test-environment gate. What was applied is the durable guard, deployed directly to
+the only project — i.e. production first, with no isolated test environment. The outcome is better
+than Option A, but the gate was not honoured as recorded. This needs owner ratification rather than
+silent acceptance: **P00-096**. P00-087/P00-088 are annotated with these observations but remain
+unchecked, because connector reads are not owner manual acceptance.
+
+**Still open:** the 72 prior deletions are not undone by containment, and INC-002 is untouched —
+`delete_account`, `reconcile_user_data_export_jobs`, and `purge_expired_link_previews` still carry
+executable direct-SQL deletes and still bypass `storage.protect_delete`.
+
+## 7. Boundary
 
 These are agent-observed connector reads, **not owner manual acceptance**. P00-021…P00-027 remain
 unchecked OWNER tasks; the owner must ratify these observations before P00-028 can close. This note

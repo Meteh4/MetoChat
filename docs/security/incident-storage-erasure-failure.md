@@ -1,6 +1,6 @@
 # INC-002 — Erasure paths delete catalog rows but leave physical bytes
 
-**Status:** Confirmed by live inspection + primary vendor documentation. **No remediation applied.**
+**Status:** Confirmed by live inspection + primary vendor documentation. **Retention contained 2026-11-09; the three erasure paths remain unsafe.**
 **Finding:** MC-001. **Requirements:** SR-20, SR-21. **Tasks:** P00-092…P00-095, P06-022…P06-042.
 **Related:** `docs/security/incident-retention-storage-loss.md` (INC-001) — same root anti-pattern, opposite consequence.
 **Observation clock:** `2026-11-09 11:32 UTC` (database `now()`).
@@ -75,7 +75,13 @@ Read from `pg_proc` on `wflcfgmqwymgqnuuxwqc`; every row below returned `true` f
 | `delete_account(p_email text, p_code text)` | yes | yes | **Account erasure** |
 | `reconcile_user_data_export_jobs(p_user_id uuid)` | yes | yes | **DSAR export cleanup** |
 | `purge_expired_link_previews(p_batch_limit integer)` | yes | yes | Link-preview purge |
-| `retention_run()` | yes | yes | Retention sweep (INC-001) |
+| `retention_run()` | **no — fixed 2026-11-09 11:40 UTC** | **no** | Retention sweep (INC-001); contained by the P00-032 guard |
+
+**Update, 2026-11-09 11:40 UTC:** the owner deployed the retention guard, so `retention_run` no longer
+carries an executable delete and no longer bypasses the trigger. **Three of the four remain unsafe** —
+the erasure paths were not touched. Re-reading confirmed `delete_account`,
+`reconcile_user_data_export_jobs`, and `purge_expired_link_previews` all still return
+`has_direct_sql_delete = true` and `bypasses_guard = true`.
 
 Two other functions reference `storage.objects` but do not delete from it
 (`set_group_photo`, `verified_chat_media`) and are not implicated.
