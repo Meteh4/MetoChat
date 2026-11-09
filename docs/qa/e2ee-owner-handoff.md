@@ -1089,6 +1089,51 @@ python3 tools/verify-room-schemas.py          # must stop reporting 15.json miss
 Also still open, unchanged: **P00-099** (journal test env), **P00-096** (production-first attestation),
 **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write was performed.
 
+### 2026-11-09 — `d0bd58f` — P00-109: your export unlocked a check that did not exist before
+
+Pushing the schemas made something newly possible: comparing each migration's **declared** column
+delta against the **compiler's** delta between version N and N+1. `MetoDatabaseMigrationTest.kt` does
+not do this — it exercises a subset of migration SQL and checks the chain has no gaps.
+
+`tools/verify-migration-schemas.py` compares added `table.column` in both directions, plus affinity,
+`NOT NULL`, and `DEFAULT`:
+
+| Outcome | Count | Meaning |
+| --- | --- | --- |
+| **VERIFIED** | **13 migrations, 29 columns** | Zero disagreement in name, type, nullability, or default |
+| **SKIPPED** | 5 | Table rebuilds (`3→4`, `5→6`, `8→9`, `10→11`, `13→14`) |
+| **BLOCKED** | 2 | `14→15`, `15→16` — both need the missing `15.json` |
+
+**I am deliberately not calling this "20 migrations pass".** Seven of twenty are *not* verified by this
+tool, and the three outcomes are printed separately so the number cannot be misread. Rebuilds are
+skipped because column-set arithmetic does not model copy-and-drop — that is exactly where
+`MigrationTestHelper` still matters.
+
+**Proven by mutation:** an undeclared column injected into `21.json` → exit 1 naming
+`conversations.ghost_col`; a migration's SQL type changed → exit 1 naming
+`messages.link_preview_json affinity SQL=INTEGER schema=TEXT`; unmutated control → exit 0.
+
+The tool also guards its own parsing: an `ADD COLUMN` it cannot parse is **reported, not dropped**;
+Kotlin comments mentioning SQL are ignored; the `ALL` array cannot extend the last migration body.
+
+**19 new tests, 76 across `tools/`**, all passing. All three gates green.
+
+**Limits:** static comparison only. It opens no database, runs no migration, and validates neither data
+preservation nor index/foreign-key behaviour. It does not replace the `MigrationTestHelper` work in
+`core/database/schemas/README.md`.
+
+**Census:** 789 / 68 / 721. Dangling refs: none. No build files touched, no CI, nothing deployed.
+
+```bash
+python3 tools/verify-migration-schemas.py --verbose
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+**Still owed by you:** **P00-107** (`15.json` — this is what unblocks the last 2 migrations),
+**P00-108** (`23.json` provenance), **P00-099** (journal test env), **P00-096** (production-first
+attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
+was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
