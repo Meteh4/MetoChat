@@ -2101,3 +2101,15 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record availability.
 - **Not performed:** builds, tests, deployments or backend changes.
+
+## 2026-11-09 — AUDIT-020: defer physical iOS device validation
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner decision:** defer physical iOS device tests until the end; continue
+  feasible work using the Android device and iOS simulator in the meantime.
+- **Boundary:** sequencing only; no physical-device check passed, waived or
+  removed from release scope. Simulator results cannot establish physical
+  Keychain lock, APNs or actual-device behavior.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record this sequencing choice.
+- **Not performed:** builds, device validation, deployment or backend changes.
