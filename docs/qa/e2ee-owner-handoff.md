@@ -2747,3 +2747,17 @@ predates a post-containment cron execution; it is not proof of the current live 
   not demonstrated. It does not verify JWT signatures or server auth.
   P00-117/P00-062 remain open. No deployment or real credentials involved.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-065: key guard config and synthetic app build
+
+- **Operator:** owner in detached worktree at `fc1b6cf`. Synthetic
+  `sb_secret_` input caused Gradle configuration to fail with the expected
+  guard message; synthetic publishable input produced BUILD SUCCESSFUL for
+  `:androidApp:assembleDebug`. Compose resource-generation, native strip and
+  Gradle warnings were reported. No production credentials or deployment.
+- **Remaining issue:** the guard checks decodability and payload shape, not
+  JWT header semantics or signature. The positive fixture's empty JSON header
+  is not a complete valid JWT header. Therefore the existing results do not
+  meet an unqualified claim of rejecting every malformed JWT, nor prove
+  authenticity. P00-117 and P00-062 remain open; app runtime not tested.
+- **Publication:** commit and push recorded in Git history.
