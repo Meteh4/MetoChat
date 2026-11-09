@@ -49,9 +49,10 @@ Workspace metadata at that tag declares `rust-version = "1.91.0"`. Notable trans
 
 | Tool | License observed | Source | Notes |
 | --- | --- | --- | --- |
-| `mozilla/uniffi-rs` | MPL-2.0 | https://github.com/mozilla/uniffi-rs | File-level copyleft; notice obligations must be reviewed with the project license decision (P00-011/P00-012/P00-079). |
+| `mozilla/uniffi-rs` | MPL-2.0 | https://github.com/mozilla/uniffi-rs | **Selected** (P00-079), newest tag observed `v0.32.2`; no GitHub latest-release object, so tags are the source. File-level copyleft; notice obligations still depend on P00-011/P00-012. |
 | `java-native-access/jna` | `Apache-2.0 OR LGPL-2.1-or-later` (LICENSE header; GitHub license API reports NOASSERTION for the dual license) | https://github.com/java-native-access/jna/blob/master/LICENSE | UniFFI's Kotlin path uses JNA. The owner may choose Apache-2.0; record the choice at the pinned version. |
-| Rust toolchain / `cargo-ndk` / Apple targets | Per-component; verify at pin | Upstream project pages | Owner-run cross-compilation only; no CI is introduced (P00-056/P00-057/P00-079). |
+| `bbqsrc/cargo-ndk` | Apache-2.0 | https://github.com/bbqsrc/cargo-ndk | **Selected** (P00-079), `v4.1.2` released 2025-08-09. Owner-run cross-compilation only; no CI (P00-056/P00-057). |
+| Rust toolchain / Apple targets | Per-component; verify at pin | Upstream project pages | Rust `1.91.0` pinned from the OpenMLS `v0.9.2` workspace MSRV; Xcode/Apple SDK terms apply. |
 
 ### Assurance and mobile-binding notes
 
@@ -81,7 +82,7 @@ The owner selected platform-vault protection: platform-protected wrapping keys p
 - P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
 - P00-075: **decided 2026-11-08** under owner delegation — MTI ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`), `BasicCredential` + Ed25519, `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY`, 256-byte padding buckets. Only `fork-resolution` is enabled; `crypto-debug`, `content-debug`, `unchecked-conversions`, `test-utils`, and all draft features are excluded. Because Cargo features are additive across the graph, the allowlist must be re-asserted against the resolved lockfile at P00-083.
 - P00-078: **decided 2026-11-08** under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store, sharing the Room transaction domain. `openmls_sqlite_storage` 0.3.0 is **not** a production dependency (plaintext values, `rusqlite` `bundled`, second transaction domain); its custom-`Codec` path was also rejected because the codec is static/global and is applied to SQL key columns. It may be used only in the owner's disposable feasibility spike.
-- P00-079: Rust/FFI toolchain and its licenses (`uniffi` MPL-2.0; JNA `Apache-2.0 OR LGPL-2.1-or-later`).
+- P00-079: **decided 2026-11-08** under owner delegation — UniFFI `v0.32.2` (MPL-2.0), JNA with **Apache-2.0 elected**, `cargo-ndk` `v4.1.2` (Apache-2.0), Rust `1.91.0` pinned. Boundary rules and rejected alternatives are in ADR 0076. Nothing is added to the build yet.
 - P00-011/P00-012 remain open, so distribution/notice obligations for the whole stack are not yet finalized.
 - P00-040…P00-047 and P00-083/P00-084: owner manual mobile/vault/FFI feasibility before integration. The candidate is now known (OpenMLS 0.9.2), but no build has been performed by the agent.
 

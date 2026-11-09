@@ -270,7 +270,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 - ~~Ciphersuite, credential type, and wire-format policy.~~ Decided 2026-11-08 (P00-075); see "Selected protocol parameters".
 - AS/DS split and the Supabase commit-ordering guarantee.
 - ~~Storage provider and encrypted-at-rest approach.~~ Decided 2026-11-08 (P00-078); the vault envelope itself remains ADR 0066.
-- Rust/UniFFI toolchain and owner-run mobile build procedure.
+- ~~Rust/UniFFI toolchain and owner-run mobile build procedure.~~ Decided 2026-11-08 (P00-079); see ADR 0076.
 - KeyPackage lifetime, last-resort, and replenishment policy.
 - Past-epoch retention, out-of-order tolerance, and fork-resolution policy.
 - Attachment key derivation (per-message content key vs MLS exporter).

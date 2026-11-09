@@ -73,10 +73,10 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 31 | 60 |
+| P00 | 91 | 32 | 59 |
 | P01 | 55 | 0 | 55 |
 | P02 | 61 | 0 | 61 |
-| P03 | 91 | 0 | 91 |
+| P03 | 94 | 0 | 94 |
 | P04 | 61 | 0 | 61 |
 | P05 | 49 | 0 | 49 |
 | P06 | 63 | 0 | 63 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **733** | **31** | **702** |
+| **Total** | **736** | **32** | **704** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -135,6 +135,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0073 | Compatibility, cutover, and legacy retirement | Read-only legacy history; capability-gated new writes; no silent downgrade |
 | 0074 | Manual-only delivery and release assurance | Owner-run device/backend gates; no CI/CD or automated test requirement |
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
+| 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -312,7 +313,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. **Result:** ADR 0064 "Selected protocol parameters" records every symbol/code point read from tag `v0.9.2`, with rejected alternatives and the verified feature allowlist.
 - [ ] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations.
 - [x] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS. **Result:** decided 2026-11-08 under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store in the same Room transaction domain as messages/outbox; sqlite provider rejected for production, allowed only for the disposable feasibility spike. Recorded in ADR 0064 with the five rejected alternatives.
-- [ ] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure.
+- [x] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure. **Result:** decided 2026-11-08 under owner delegation — UniFFI `v0.32.2` (MPL-2.0) with JNA under Apache-2.0, `cargo-ndk` `v4.1.2`, Rust `1.91.0` pinned; opaque handles for secrets, `catch_unwind` at every entry, `clonable` off. Recorded in new ADR 0076 with rejected alternatives.
 - [ ] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off.
 - [ ] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry.
 - [ ] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior.
@@ -601,6 +602,9 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-083 [OWNER]** Manually decline a synthetic Welcome and inspect local state. **Acceptance:** no group is created and no KeyPackage private material is stranded without a recorded policy outcome.
 - [ ] **P03-084 [OWNER]** Manually deliver a Welcome before its commit is accepted in a controlled environment. **Acceptance:** the client refuses or defers the join rather than creating a divergent group.
 - [ ] **P03-085 [OWNER]** Manually rejoin a conversation through the approved external-commit path after deleting local group state. **Acceptance:** the device rejoins at the correct epoch and past messages remain unavailable unless history was explicitly transferred.
+- [ ] **P03-086 [IMPL]** Create the Rust core crate with the pinned toolchain, exact OpenMLS versions, the approved feature allowlist, and UniFFI scaffolding. **Acceptance:** the crate contains no protocol logic yet, and the resolved feature graph matches ADR 0064.
+- [ ] **P03-087 [IMPL]** Wrap every exported FFI entry point in `catch_unwind` with typed error mapping and `panic = "unwind"`. **Acceptance:** an induced panic surfaces as a typed error rather than unwinding into the JVM/Swift runtime or aborting the app.
+- [ ] **P03-088 [IMPL]** Restrict the FFI crossing type set to opaque handles, byte arrays, identifiers, config values, and error enums, with Rust-side `zeroize` and `clonable` disabled. **Acceptance:** no private key or group-state bytes are returned to managed memory, and the residual managed-copy limit is documented.
 
 ## P04 — MLS group membership, epochs, and fork safety
 
