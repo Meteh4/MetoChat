@@ -2422,3 +2422,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command needed to record this observation.
 - **Not performed:** backend writes, message sends, tests or deployment.
+
+## 2026-11-09 — AUDIT-041: defer synthetic retention/Storage fixtures
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner sequencing:** when asked about two synthetic accounts and a synthetic
+  group for production retention/Storage checks, owner chose to skip those
+  validations for now and continue other work. Recorded in the production
+  preservation procedure.
+- **Boundary:** no synthetic accounts, group or test result assumed; P00-025,
+  P00-034 and related owner validations remain open. No destructive operation
+  is approved and no M00 gate is decided by this deferral.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required for this decision.
+- **Not performed:** backend changes, tests, deployment or deletion.

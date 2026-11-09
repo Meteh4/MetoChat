@@ -1,6 +1,8 @@
 # Production retention preservation — proposed owner procedure
 
 - **Status:** Prepared only. No invocation, deployment or validation is authorized by this file.
+- **Owner sequencing (2026-11-09):** defer the synthetic-account/group fixture and related
+  retention/Storage checks for now. The tasks stay open; this is not a waiver or test result.
 - **Roadmap:** adapts the environment for P00-034 and informs P00-088/P00-039. Those tasks
   remain open until their respective acceptance criteria and owner evidence are satisfied.
 - **Context:** the owner selected production-only validation and requires a separate explicit
