@@ -81,8 +81,35 @@ All builds are **owner-run**. No CI/CD, no hosted runner, no automated release g
 
 - Android: `cargo-ndk` produces per-ABI libraries; the ABI list and Android 16 KB page-size compatibility must be recorded by the owner rather than assumed.
 - iOS: device and simulator slices combined into an XCFramework on the owner's Mac.
-- Desktop: included or excluded strictly per P00-015.
+- **Desktop: full MLS participation** (owner selection, 2026-11-08, P00-015). A desktop installation is a leaf like any mobile device and can read and write MLS messages. This requires a JVM-loadable native build of the same Rust core per host OS/architecture, packaged with the application and loaded through the JNA path. The owner builds these manually (P00-085); packaging/loading is P03-089.
 - The resolved Cargo lockfile and the enabled-feature graph are recorded at P00-083, because Cargo features are additive and a transitive crate could otherwise re-enable a debug or draft feature.
+
+## Desktop scope (P00-015, decided 2026-11-08)
+
+**Decision authority:** explicit owner selection in chat on 2026-11-08 — **full MLS participation**, not read-only and not excluded.
+
+### What this adds
+
+| Area | Consequence |
+| --- | --- |
+| Native targets | A cdylib per host OS/architecture the desktop app ships for, built from the same pinned core and feature allowlist as mobile |
+| Loading | JNA resolves the host library at runtime; a missing or mismatched library must fail closed, never fall back to legacy writes |
+| Identity | A desktop installation is a **leaf** with its own credential and must appear in the member list and verification UI like a phone |
+| Revocation | Removing a desktop device triggers the same conversation-wide Remove commits as any other device (P02-027) |
+| Validation | Desktop needs its own owner manual acceptance; passing on Android/iOS says nothing about the JVM path |
+
+### The gap this creates — desktop has no platform vault
+
+ADR 0066 builds its L1 root on Android Keystore and iOS Keychain. **Neither exists on a JVM desktop host.** Full participation means desktop must store an owner RMK and MLS group state, so it needs an equivalent L1 protection, and that choice is not yet made.
+
+This is recorded as an open decision (**P01-056**) rather than silently resolved. The candidate approaches are an OS keyring integration, a passphrase-derived key, or file-permission-only storage — the last of which would not meet SR-01 and is listed only to be explicitly rejected or explicitly accepted with a narrowed claim.
+
+**Until P01-056 is decided, desktop MLS writes must not be enabled.** Full participation is the approved target; it is not a licence to store desktop secrets unprotected in the meantime.
+
+### Rejected alternatives
+
+- **Legacy read-only desktop:** less work and no desktop vault problem, but the owner explicitly chose participation.
+- **Excluding desktop:** smallest surface, also rejected by the owner's selection.
 
 ## Licensing consequences
 

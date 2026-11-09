@@ -100,6 +100,12 @@ A partially migrated state must be safe to resume.
 - Temporary decrypted media/scratch files are encrypted or explicitly bounded, and cleaned on success, failure, and cancellation (P01-020…P01-022).
 - Vault material and protected records are excluded from platform cloud backup. Recovery is the explicit, validated mechanism in ADR 0072 / P08 — never an OS backup side channel.
 
+## 8a. Desktop gap opened by P00-015
+
+The owner selected **full desktop MLS participation** on 2026-11-08. This ADR's L1 root is Android Keystore / iOS Keychain, and **neither exists on a JVM desktop host**. Desktop therefore needs its own L1 protection before it may store an RMK or MLS group state.
+
+That choice is **not made here** and is tracked as **P01-056**. Desktop MLS writes stay disabled until it is decided; the approved scope is a target, not permission to persist desktop secrets unprotected.
+
 ## 9. What this ADR does not decide
 
 Recovery-secret design and device linking (ADR 0072), key transparency level (ADR 0075), and the notification boundary (ADR 0071). It also does not approve implementation: M00 and the owner's approval of this draft come first.

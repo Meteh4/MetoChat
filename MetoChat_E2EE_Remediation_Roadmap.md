@@ -73,10 +73,10 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 40 | 51 |
-| P01 | 55 | 1 | 54 |
+| P00 | 92 | 41 | 51 |
+| P01 | 56 | 1 | 55 |
 | P02 | 63 | 0 | 63 |
-| P03 | 94 | 0 | 94 |
+| P03 | 95 | 0 | 95 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
 | P06 | 64 | 0 | 64 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **744** | **41** | **703** |
+| **Total** | **747** | **42** | **705** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -222,7 +222,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
 - [x] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Result:** owner selected **150 leaves** on 2026-11-08. Enforced client-side before claim, server-side on commit, and client-side on merge; the revisit threshold is set by the P04-052 measurement rather than an invented number. Recorded in ADR 0078 §4.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
-- [ ] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible.
+- [x] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible. **Result:** owner selected **full MLS participation** on 2026-11-08. A JVM native build is in scope (P00-085/P03-089) and desktop is a leaf. This opened a desktop L1 vault gap, tracked as P01-056; desktop writes stay disabled until that is decided. Recorded in ADR 0076.
 - [ ] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss.
 - [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies.
 - [ ] **P00-018 [OWNER][DECISION]** Decide whether an independent external security review is required before making professional-security claims. **Acceptance:** the owner records the choice and its assurance limits; manual self-testing is not described as an independent audit.
@@ -321,6 +321,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior. **Result:** decided 2026-11-08 under owner delegation — random per-object content key AEAD-wrapped inside the MLS application message; exporter derivation rejected because §2 retention would make media undecryptable after ~5 epochs/7 days. The media-FS asymmetry is disclosed. Recorded in ADR 0078 §3.
 - [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version. **PARTIAL:** the owner reported a successful host build on 2026-11-08 ("derleme başarılı"). BLOCKED: the exact resolved crate/toolchain versions and the advisory check at those versions have not been supplied, so the acceptance is not yet met.
 - [ ] **P00-084 [OWNER]** Manually inspect the candidate FFI boundary for secret handling and panic behavior using synthetic keys. **Acceptance:** the owner records whether secrets cross into managed memory, how they are cleared, and what happens on a Rust panic.
+- [ ] **P00-085 [OWNER]** Manually build the JVM/desktop native MLS library for each host OS/architecture the desktop app ships for, using the pinned toolchain and feature allowlist. **Acceptance:** the owner records the targets built, the toolchain, and the load result; mobile success is not accepted as desktop evidence.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -399,6 +400,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P01-053 [OWNER]** Manually cancel a media operation and inspect its scratch location. **Acceptance:** the operation's plaintext temporary file is removed according to policy.
 - [ ] **P01-054 [OWNER]** Manually background/force-stop the app during a sensitive local write and relaunch. **Acceptance:** the record is intact or the operation is safely incomplete; no plaintext fallback appears.
 - [ ] **P01-055 [OWNER]** Manually review M01 and record platform-specific results for MC-006, MC-008, and MC-020. **Acceptance:** unresolved device/platform checks block the phase rather than being averaged away.
+- [ ] **P01-056 [OWNER][DECISION]** Decide the desktop L1 vault root, since JVM hosts have neither Android Keystore nor iOS Keychain. **Acceptance:** one approach is recorded (OS keyring, passphrase-derived key, or explicitly rejected file-permission-only), it meets SR-01 or the claim is narrowed, and desktop MLS writes stay disabled until it is decided. Opened by P00-015.
 
 ## P02 — Per-device identity, authenticated directory, and session lifecycle
 
@@ -499,7 +501,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-003 [IMPL]** Define a narrow MLS adapter interface in `core:data`/`core:crypto` without exposing OpenMLS or FFI types to feature UI. **Acceptance:** group create/join, propose, commit, merge, encrypt, process, export, and typed failures are represented explicitly.
 - [ ] **P03-004 [IMPL]** Implement Android FFI loading and initialization for the MLS core. **Acceptance:** initialization errors are typed, library-load failure is fail-closed, and the legacy cipher is never selected silently.
 - [ ] **P03-005 [IMPL]** Implement iOS XCFramework linking and initialization for the same core/version. **Acceptance:** the Swift/KMP boundary preserves byte arrays and error classes without text encoding changes.
-- [ ] **P03-006 [IMPL]** Implement the owner-approved desktop adapter or an explicit unsupported-suite result. **Acceptance:** desktop behavior matches P00-015 and cannot send legacy ciphertext under an MLS suite label.
+- [ ] **P03-006 [IMPL]** Implement the desktop MLS adapter for full participation per P00-015. **Acceptance:** desktop operates as a leaf with its own credential, cannot send legacy ciphertext under an MLS suite label, and keeps writes disabled until the desktop vault decision P01-056 is resolved.
 - [ ] **P03-007 [IMPL]** Define a versioned transport envelope carrying the MLS message bytes plus routing metadata (conversation, group ID, sender device, client-message ID). **Acceptance:** routing fields that must be authenticated are placed in MLS AAD rather than trusted from the server row.
 - [ ] **P03-008 [IMPL]** Implement strict envelope parsing with bounded sizes and no unknown-suite fallback before calling the MLS deserializer. **Acceptance:** malformed/truncated/oversized input returns a typed failure before protocol mutation or plaintext exposure.
 - [ ] **P03-009 [IMPL]** Bind MLS AAD to account/conversation/client/sender context. **Acceptance:** a ciphertext moved to another conversation or client-message identity cannot be accepted as the same message.
@@ -609,6 +611,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-086 [IMPL]** Create the Rust core crate with the pinned toolchain, exact OpenMLS versions, the approved feature allowlist, and UniFFI scaffolding. **Acceptance:** the crate contains no protocol logic yet, and the resolved feature graph matches ADR 0064.
 - [ ] **P03-087 [IMPL]** Wrap every exported FFI entry point in `catch_unwind` with typed error mapping and `panic = "unwind"`. **Acceptance:** an induced panic surfaces as a typed error rather than unwinding into the JVM/Swift runtime or aborting the app.
 - [ ] **P03-088 [IMPL]** Restrict the FFI crossing type set to opaque handles, byte arrays, identifiers, config values, and error enums, with Rust-side `zeroize` and `clonable` disabled. **Acceptance:** no private key or group-state bytes are returned to managed memory, and the residual managed-copy limit is documented.
+- [ ] **P03-089 [IMPL]** Package and load the desktop native library per host OS/architecture through the JNA path. **Acceptance:** a missing, wrong-architecture, or version-mismatched library fails closed with a typed error and never falls back to legacy writes.
 
 ## P04 — MLS group membership, epochs, and fork safety
 
