@@ -9,11 +9,11 @@ sitting. No box is checked here, and no production change is implied.
 
 ## 1. Why this exists
 
-P00 has **116 tasks: 62 done, 54 open**. Of the 54 open, **53 are owner actions**. The only open
+P00 has **122 tasks: 70 done, 52 open**. Of the 52 open, **51 are owner actions**. The only open
 non-owner task, **P00-028**, is itself blocked on owner ratification of P00-021…P00-027.
 
 **The critical path is no longer implementation.** Adding more agent-side tooling does not move M00.
-This briefing exists so the remaining work is visible as a decision queue rather than 54 scattered
+This briefing exists so the remaining work is visible as a decision queue rather than 52 scattered
 checkboxes.
 
 ## 2. What M00 actually requires
@@ -70,8 +70,10 @@ assert recovered or unrecoverable until P00-092 runs.
 
 Two items keep this from being fully clean:
 
-- **P00-096** — the guard was deployed **production-first**, skipping the P00-033/P00-034 isolated-test
-  gate. Only the owner can attest to their own deployment sequence. The agent declines to close it.
+- **P00-096 — RESOLVED 2026-11-09.** The owner attested the deployment (`supabase db push`,
+  production first and only) and **accepted** the production-first deviation on the rationale that the
+  app is not publicly released. P00-033/P00-034 remain open; P00-055 (isolated environment) was raised
+  in priority so the next change does not repeat it.
 - **P00-088** — verify containment held by observing the scheduled run. Next occurrence
   **2026-11-10 03:00 UTC** (jobid 3, `0 3 * * *`). Unscheduling is not a substitute for observing it.
 
@@ -154,7 +156,7 @@ deviation), P00-093/094 (need P00-092 output), P00-056/057 (toolchains).
 
 **Time-gated:** P00-088 after **2026-11-10 03:00 UTC**.
 
-**Owner-only attestation:** P00-096 — no amount of agent reading can substitute.
+**Owner-only attestation:** P00-096 is **done** (2026-11-09). The remaining owner-only items are the manual procedures below, not this attestation.
 
 ## 7. What the agent has already established
 

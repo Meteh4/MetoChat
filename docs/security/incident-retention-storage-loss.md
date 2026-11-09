@@ -223,9 +223,13 @@ marker. A substring match on a body that contains comments is not a safety test.
 **Deviation from the recorded decision.** P00-086 selected Option A and explicitly *retained* the
 P00-033/P00-034 test-environment gate. What was applied is the durable guard, deployed directly to
 the only project — i.e. production first, with no isolated test environment. The outcome is better
-than Option A, but the gate was not honoured as recorded. This needs owner ratification rather than
-silent acceptance: **P00-096**. P00-087/P00-088 are annotated with these observations but remain
-unchecked, because connector reads are not owner manual acceptance.
+than Option A, but the gate was not honoured as recorded. **Ratified by the owner 2026-11-09 under
+P00-096:** applied via `supabase db push`, production the first and only target, deviation **accepted**
+because the app is not publicly released. That rationale limits the user-facing blast radius; it does
+not retroactively satisfy P00-033/P00-034, whose purpose was to avoid an unvalidated destructive change
+against the only copy of real data. Those boxes stay open, and **P00-055** (isolated environment) was
+raised in priority so the next change does not repeat the deviation. P00-087/P00-088 remain unchecked,
+because connector reads are not owner manual acceptance.
 
 **Still open:** the 72 prior deletions are not undone by containment, and INC-002 is untouched —
 `delete_account`, `reconcile_user_data_export_jobs`, and `purge_expired_link_previews` still carry
