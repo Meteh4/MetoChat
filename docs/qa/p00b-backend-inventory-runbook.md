@@ -156,6 +156,78 @@ Those three determine whether the containment approved under P00-037 is urgent o
 
 **Answered 2026-11-09 (observation clock, read-only connector):** all three were read directly and the answer is **urgent**. The guard is unapplied (head `20270118120200`), the live body does contain `storage.objects`, and the run log shows **72 deletions across 16 completed runs**. Full evidence, mechanism, and unknowns: `docs/security/incident-retention-storage-loss.md`. The remaining queries in this runbook are still worth running for P00-022b…e, P00-026a…d, and P00-027, which were not covered. **The OWNER boxes stay unchecked**: agent-observed connector reads are not owner manual acceptance.
 
+## 7a. Agent-observed values, ready for owner ratification (P00-111, 2026-11-09)
+
+Read through the owner-connected Supabase connector against `wflcfgmqwymgqnuuxwqc`
+(PostgreSQL 17.11), **read-only**. These were previously observed but never filed in any document,
+which meant P00-022b…e and P00-026a…d had to be started from scratch. They are recorded here so the
+owner can **verify and ratify** rather than re-derive.
+
+**These are not owner acceptance. Every OWNER box stays unchecked.** Re-run the query in §2/§4 and
+compare; a changed hash means the definition moved since this observation.
+
+### P00-022a…e — live function definitions
+
+| Task | Function | `definition_md5` | `body_len` |
+| --- | --- | --- | --- |
+| P00-022a | `retention_run` | `9e8fee2800075a171e38d80ace4bed1c` | 2351 |
+| P00-022b | `delete_account` | `223a509fd1d8653260c7f0217a37eeab` | 8132 |
+| P00-022c | `publish_device_key` | `a0c9a5e2924d80c708ac6c287d3e0f07` | 1327 |
+| P00-022c | `get_peer_device_key` | `c3111b5b95bd4eaa67943e72b304a75d` | 991 |
+| P00-022c | `save_key_backup` | `7add138d9576461c408546840eb46e4b` | 1187 |
+| P00-022d | `publish_group_key_deliveries` | `f1bd4bbd585a354dcf08254bc8704ba7` | 4603 |
+| P00-022d | `get_group_key_deliveries` | `da71358ed345617f37522691b5c239af` | 706 |
+| P00-022d | `get_group_key_snapshot` | `4c57992dc3caf717b812aa12627498f2` | 740 |
+| P00-022e | `enforce_group_message_encryption` | `00010e5be2a0d4e792a4426e90f35f4a` | 1065 |
+| P00-022e | `enforce_message_security_on_update` | `49e7f0795be0cee7bd530ca7ac8deb03` | 6535 |
+
+**All 10 rows returned** — no function is missing, which §2 notes would itself be a finding.
+`retention_run`'s hash matches the contained definition recorded in INC-001 §6, an independent
+confirmation that the guard is still live and unmodified.
+
+**Matching to a repository revision is still the owner's step.** A hash proves *identity*, not
+*provenance*: the owner must confirm which migration produced it, or record drift. `delete_account`
+is expected to match `20270118120000_restore_qr_e2ee.sql`, the latest definition in the local history.
+
+### P00-026a…d — deployed Edge Function identity
+
+| Task | Function | Version | Status | `verify_jwt` | Updated (UTC) |
+| --- | --- | --- | --- | --- | --- |
+| P00-026a | `send-push` | **28** | ACTIVE | false | 2026-11-05 19:41:56 |
+| P00-026b | `unfurl-link` | **14** | ACTIVE | false | 2026-10-23 10:37:28 |
+| P00-026c | *no custom account function* | — | — | — | — |
+| P00-026d | `export-user-data` | **13** | ACTIVE | false | 2026-10-22 21:32:33 |
+
+`send-push` exposes `ezbr_sha256`
+`bda91c783d9b5c9516a7bd466238ddfdb5de56ff2ee933b81e8daad4dc8750fa`. The other two return **no hash
+field**, so their content hash is **Unknown** — the version number is recorded instead, as §4 requires.
+The local file's hash was not substituted.
+
+**P00-026c:** only three functions are deployed and none is account-related; Auth is Supabase-managed.
+The owner should record "none deployed" rather than leaving it Unknown.
+
+**`verify_jwt = false` on all three is by design, not a finding.** Each validates a caller in source:
+`send-push` requires `x-metochat-push-secret` (`index.ts:76`); `unfurl-link` and `export-user-data`
+accept that shared secret **or** an `Authorization: Bearer` JWT and return 401 otherwise
+(`index.ts:1679–1691` and `:72–83`). This matches ADR 0013 and the trust-boundary matrix. Recorded so
+the owner does not have to re-derive the justification.
+
+### P00-021 — migration ledger
+
+**77 migrations applied; head `20270118120300` (`retention_storage_safety_guard`).** The local tree has
+78 files; the only unapplied one is `20270118120400_storage_deletion_journal.sql` — consistent with the
+journal being written but never deployed (P00-099/P00-100 still open).
+
+The full ordered ledger was returned by the connector. Filing it verbatim is the owner's P00-021 step,
+because that task requires export into the **private** evidence register, which never enters this
+repository (ADR 0074 / P00-064).
+
+### Still not established by these reads
+
+P00-023a/b (scheduler and run log) were verified earlier under INC-001 but are not re-read here;
+P00-024, P00-025 and P00-027 need synthetic objects and client builds and cannot be answered by a
+connector query at all. **No production write, DDL, or deployment was performed.**
+
 ## 8. Boundary
 
 This runbook performs nothing. It does not check any OWNER box, and it does not authorise a production change. P00-028 may be written only from the evidence the owner supplies here.
