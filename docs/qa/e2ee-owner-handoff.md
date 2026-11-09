@@ -2551,3 +2551,17 @@ predates a post-containment cron execution; it is not proof of the current live 
   not verification of signing, other split APKs, runtime security, or a combined
   Rust/NDK app candidate. P00-056 remains open. No installation or deletion.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-051: combined Android Rust chain candidate
+
+- **Scope:** prepared a separate `com.metoly.manualrustchain` synthetic Android
+  app and Rust `cdylib` for P00-056. JNI returns only constant 42; no OpenMLS,
+  vault, network, user data or product-app change. The owner must cross-compile
+  the library, manually build the debug APK, and separately decide whether to
+  install it. No build, test, signing, installation or backend change performed
+  by the agent. Source alone does not satisfy P00-056.
+- **Boundary:** this is packaging/toolchain feasibility, not a production FFI,
+  security, cryptography or release-signing test. Separate installation must
+  not overwrite the product or existing vault spike; package state should be
+  checked and an existing candidate not silently updated.
+- **Publication:** commit and push recorded in Git history.
