@@ -31,10 +31,12 @@
 --   journal failure creates a permanently unindexable orphan. The cost is that a journal outage
 --   blocks account deletion until repaired. Owner approval of this trade-off is P00-097.
 --
--- VALIDATION STATUS: UNVALIDATED. No local PostgreSQL was available to parse or execute this file.
---   It has not been run anywhere. The owner must review it and apply it to a test environment first
---   (P00-099). In particular verify: trigger creation privilege on a platform-owned table, that
---   revoked EXECUTE does not prevent trigger firing for client roles, and the fail-closed behavior.
+-- VALIDATION STATUS: SYNTAX-PARSED, NEVER EXECUTED. Checked with libpg_query (pglast v8.7, PG 18.6
+--   grammar) on both the SQL and plpgsql passes; both clean. Method and limits:
+--   docs/qa/sql-static-parse-check.md. A parse does not resolve objects, privileges, or behaviour.
+--   This file has still not been run anywhere. The owner must apply it to a test environment first
+--   (P00-099) and verify: trigger creation privilege on a platform-owned table, that revoked EXECUTE
+--   does not prevent trigger firing for client roles, and the fail-closed behavior.
 --
 -- Design rationale, rejected alternatives, and known weaknesses: docs/adr/0081-interim-storage-erasure-containment.md.
 -- Applying this file is a separate owner action. Nothing here is deployed by the agent.

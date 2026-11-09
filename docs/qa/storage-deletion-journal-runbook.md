@@ -2,8 +2,9 @@
 
 **Tasks:** P00-097 (design decision) → P00-099 (test env) → P00-100 (production) → P00-101 (post-upgrade re-check).
 **Artifact:** `supabase/migrations/20270118120400_storage_deletion_journal.sql`.
-**Status:** written by the agent, **UNVALIDATED and NOT deployed**. No local PostgreSQL was available,
-so this file has never been parsed or executed anywhere.
+**Status:** written by the agent, **syntax-parsed but NEVER EXECUTED, and NOT deployed**. Both the SQL
+and plpgsql passes of `libpg_query` accept it (`docs/qa/sql-static-parse-check.md`), which rules out a
+syntax error but resolves no objects, privileges, or behaviour. §2 below is still required.
 
 ---
 
@@ -46,7 +47,8 @@ supabase migration list --linked
 supabase db push
 ```
 
-Then verify the three uncertainties the migration header names.
+Syntax is already checked, so a parse failure here would mean a tooling/version difference rather
+than a typo. Concentrate on the three runtime uncertainties the migration header names.
 
 **(a) Was the trigger actually created?**
 
