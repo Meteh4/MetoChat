@@ -2436,3 +2436,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required for this decision.
 - **Not performed:** backend changes, tests, deployment or deletion.
+
+## 2026-11-09 — AUDIT-042: manual synthetic FFI boundary candidate
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** prepared owner-run Rust/JNA source under `docs/qa/manual-spikes/`
+  for a fixed synthetic Rust-owned byte array, `zeroize::Zeroizing` drop and a
+  caught intentional panic. Only status integers cross the FFI boundary.
+- **Boundary:** source not built or run. It is not the product MLS/UniFFI
+  boundary, actual secrets, proof of erased memory, panic=abort, or full
+  P00-084 evidence. P00-084 remains open. No production dependencies changed.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** instructions will create a separate outside-repo spike and
+  build it manually; report errors or result without sharing real secrets.
+- **Not performed:** builds, tests, device execution, deployment or backend writes.
