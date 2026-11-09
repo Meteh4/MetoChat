@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 45 | 47 |
+| P00 | 92 | 46 | 46 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -82,11 +82,11 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P06 | 64 | 0 | 64 |
 | P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
-| P09 | 101 | 0 | 101 |
+| P09 | 103 | 0 | 103 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **761** | **47** | **714** |
+| **Total** | **763** | **48** | **715** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -226,7 +226,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure. **Result:** approved 2026-11-08 under owner delegation after research. Remote payloads carry routing/version only; background rendering (iOS NSE, cold Android) is generic and holds no MLS state; content may be shown on in-app/widget surfaces only after the main app's authenticated receive commit and under the preview preference. Decisive evidence: CVE-2026-28950 (Apple advisory, iOS 26.4.2/18.7.8) and the FBI recovery of Signal preview text from the iOS notification database after app deletion — decrypted previews cross into OS-owned storage. Rich-preview alternatives are deferred, not impossible (P07-029). Recorded in ADR 0080.
 - [x] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible. **Result:** owner selected **full MLS participation** on 2026-11-08. A JVM native build is in scope (P00-085/P03-089) and desktop is a leaf. This opened a desktop L1 vault gap, tracked as P01-056; desktop writes stay disabled until that is decided. Recorded in ADR 0076.
 - [x] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss. **Result:** owner directed on 2026-11-08 that WhatsApp's approach be used as the reference. Adopted: history backup is a **separate opt-in product** from identity recovery; one user-held 256-bit Recovery Secret (64 hex characters) with two domain-separated derived keys; identity recovery always creates a **new leaf**, never a restored private key; no operator reset. Stricter divergence: "off" means **no backup**, never a plaintext cloud backup. Refused for now: the password route (needs an HSM/OPRF seed this project does not have) and the passkey route, deferred to P08-066/P08-067. Recorded in ADR 0079.
-- [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies.
+- [x] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies. **Result:** approved 2026-11-08 under owner delegation. `docs/security/product-claims-policy.md` is the binding register: every permitted claim carries an evidence gate, the §4 metadata disclosure must accompany any E2EE claim, and §5 lists prohibited wording (product equivalence, post-quantum, recipient-copy erasure, unqualified audit/zero-knowledge claims). Because **no M-gate has passed, no §3 claim may be published yet**. Grounded in the FTC's Zoom action, where a privately redefined "end-to-end" was still deceptive. Recorded wording fixes for P09-022; jurisdiction left to the owner under P09-078.
 - [ ] **P00-018 [OWNER][DECISION]** Decide whether an independent external security review is required before making professional-security claims. **Acceptance:** the owner records the choice and its assurance limits; manual self-testing is not described as an independent audit.
 - [x] **P00-019 [IMPL]** Add a dependency/license inventory document for the selected protocol and vault components. **Acceptance:** each candidate records source, exact version, license, maintenance status, supported targets, and unresolved restrictions.
 - [x] **P00-020 [IMPL]** Create the threat-model document with attacker capabilities, trust boundaries, protected assets, and explicit non-goals. **Acceptance:** malicious server, participant, stolen device, lost device, and rollback scenarios are separate.
@@ -1053,13 +1053,13 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P09-019 [IMPL]** Align deletion/expiration copy with recipient-copy limits. **Acceptance:** no screen promises forensic erasure from other devices.
 - [ ] **P09-020 [IMPL]** Align recovery copy with identity-versus-history behavior. **Acceptance:** password reset and recovery secret are not described as interchangeable, a recovery secret is not presented as a backup, and no claim asserts WhatsApp parity, an HSM, an attempt limit, or operator recovery (ADR 0079 §6).
 - [ ] **P09-021 [IMPL]** Align notification copy with the generic-push decision. **Acceptance:** users understand why background previews may be generic.
-- [ ] **P09-022 [IMPL]** Update README security claims to the exact validated scope. **Acceptance:** planned features and unverified platform behavior are labeled as such.
+- [ ] **P09-022 [IMPL]** Update README security claims to the exact validated scope. **Acceptance:** planned features and unverified platform behavior are labeled as such, and the specific wording defects listed in `product-claims-policy.md` §6 are corrected — the Android rich-preview bullet is scoped to legacy, and "never logged" is not asserted before the log review is performed.
 - [ ] **P09-023 [IMPL]** Update ADR statuses/relationships from owner decisions and evidence. **Acceptance:** historical ADRs remain traceable and new claims do not exceed M-gate results.
 - [ ] **P09-024 [IMPL]** Update Supabase README with final grants/RLS/function lifecycle and residual metadata. **Acceptance:** backend operators can see the zero-knowledge content boundary and its limits.
 - [ ] **P09-025 [IMPL]** Prepare a dependency/license notice for the actual distributed artifacts. **Acceptance:** only selected versions are listed and unresolved license restrictions remain release blockers.
 - [ ] **P09-026 [OWNER][DECISION]** Approve retention periods for messages, tombstones, key history, push hints, exports, and orphan candidates. **Acceptance:** each period has an owner/product/privacy rationale rather than an undocumented code default.
 - [ ] **P09-027 [IMPL]** Apply the approved retention periods to the documented backend/client policy. **Acceptance:** configuration and user-facing explanations agree.
-- [ ] **P09-028 [IMPL]** Prepare store privacy disclosures from the metadata inventory. **Acceptance:** disclosures match actual SDK/backend collection and do not claim E2EE eliminates metadata.
+- [ ] **P09-028 [IMPL]** Prepare store privacy disclosures from the metadata inventory. **Acceptance:** disclosures match actual SDK/backend collection, do not claim E2EE eliminates metadata, and use only claim wording permitted by `product-claims-policy.md` §3 with the §4 disclosure attached.
 - [ ] **P09-029 [IMPL]** Create an owner-run release checklist derived from the applicable M-gates. **Acceptance:** every check has a platform/environment and no automated pipeline prerequisite.
 - [ ] **P09-030 [IMPL]** Create a security incident/rollback note for key compromise, bad migration, Storage deletion failure, and push leakage. **Acceptance:** actions preserve evidence and do not promise impossible remote-copy erasure.
 
@@ -1109,7 +1109,7 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-044 [OWNER]** Manually exercise the new-write kill switch in a test environment. **Acceptance:** new writes stop, history remains readable, and no downgrade occurs.
 - [ ] **P09-045 [OWNER]** Manually rehearse the documented backend/client rollback order with synthetic data. **Acceptance:** expanded data remains intact and unsupported clients fail visibly.
 - [ ] **P09-046 [OWNER]** Manually review dependency versions/licenses against the actual candidate artifacts. **Acceptance:** every distributed cryptographic component is approved and no unresolved restriction remains.
-- [ ] **P09-047 [OWNER]** Manually review security UI, privacy disclosures, retention, recovery, and deletion wording. **Acceptance:** claims do not exceed the recorded evidence and residual metadata is disclosed.
+- [ ] **P09-047 [OWNER]** Manually review security UI, privacy disclosures, retention, recovery, and deletion wording. **Acceptance:** claims do not exceed the recorded evidence, residual metadata is disclosed, and every published claim maps to a `product-claims-policy.md` §3 row whose gate has actually passed.
 - [ ] **P09-048 [OWNER]** If P00 required external review, manually obtain and review the external report and remediation evidence. **Acceptance:** critical/high findings are closed or release claims/scope are narrowed; this is not labeled a CI test.
 - [ ] **P09-049 [OWNER]** Manually reconcile every MC finding to a closed, blocked, or explicitly out-of-scope subject. **Acceptance:** MC-009 is recorded as removed delivery scope, not working CI; ambiguous old subjects are resolved honestly.
 ### P09-D — Release documentation, supply chain, and manual non-functional checks
@@ -1139,6 +1139,9 @@ The owner chooses realistic device/OS coverage. Each selected matrix row must be
 - [ ] **P09-073 [OWNER]** Manually verify the sticker message kind and sticker-pack reference in a protected conversation. **Acceptance:** sticker content/backup lifecycle does not bypass encryption or retention references.
 - [ ] **P09-074 [OWNER]** Manually exercise approved rate limits for directory, KeyPackage, commit/proposal, message, action, push, backup, and pairing paths with synthetic requests. **Acceptance:** server-side bounds hold and failures do not create unbounded rows or provider calls.
 - [ ] **P09-075 [OWNER]** Manually review the final evidence index for platform/environment gaps. **Acceptance:** every claimed property maps to an executed manual procedure or is explicitly excluded/blocked.
+
+- [ ] **P09-077 [IMPL]** Maintain the mapping from each published security claim to its recorded evidence identifier. **Acceptance:** every claim in README/store/onboarding/security UI resolves to a `product-claims-policy.md` §3 row and a passed gate, and an unsupported claim is removed rather than reworded more vaguely.
+- [ ] **P09-078 [OWNER][DECISION]** Decide which consumer-protection and privacy regimes apply to the markets where the app is offered, and whether legal review of security wording is required. **Acceptance:** the owner records the applicable regimes (for example KVKK/GDPR/FTC depending on distribution) and who reviews claims; the engineering policy is not treated as legal advice.
 
 - [ ] **P09-076 [OWNER]** Manually review M09 and sign the release-candidate evidence index. **Acceptance:** all applicable gates pass and unsupported platforms/properties remain excluded from claims.
 

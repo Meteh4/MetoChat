@@ -119,6 +119,7 @@ The model does not certify the live deployed Supabase environment. Live migratio
 - Forward secrecy and post-compromise security are different properties; neither follows from a successful chat.
 - Operator-controlled append-only key history is not independent key transparency.
 - Manual owner testing is not an independent security audit.
+- A privately redefined security term is still a claim: wording is governed by `product-claims-policy.md` (P00-017), and no claim may be published before its evidence gate passes.
 
 ## 6. Current-state vs target-state summary
 

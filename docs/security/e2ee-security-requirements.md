@@ -54,7 +54,7 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | SR-32 | Distributed cryptographic dependencies have approved licenses, exact versions, notices, and unresolved-restriction tracking. | MC-010 | P00-009…P00-012, P00-019, P09-025, P09-046, P09-054 | M00, M09 |
 | SR-33 | Delivery uses owner manual evidence; no CI/CD or automated test result is a hidden release gate. | MC-009 | P00-002…P00-007, P00-059…P00-060, P09-055 | M00, M09 |
 | SR-34 | MLS writes are capability-gated per conversation and device; rollback stops writes without downgrading or deleting history. | MC-002, MC-003 | P09-001…P09-013 | M09 |
-| SR-35 | Product/security claims disclose residual metadata, epoch-granular FS/PCS, and no post-quantum protection; they do not promise recipient-copy erasure or independent audit by default. | MC-014, MC-017 | P09-014…P09-028, P09-047 | M09 |
+| SR-35 | Product/security claims disclose residual metadata, epoch-granular FS/PCS, and no post-quantum protection; they do not promise recipient-copy erasure or independent audit by default. Every published claim maps to an approved `product-claims-policy.md` row whose evidence gate has passed. | MC-014, MC-017 | P00-017, P09-014…P09-028, P09-047, P09-077, P09-078 | M09 |
 
 | SR-36 | The Delivery Service provides one authoritative per-group commit order; divergent histories are detected as forks and recovered by a bounded authorized procedure. | MC-003, MC-007 | P00-077, P04-014, P04-029, P04-058…P04-067 | M04 |
 | SR-37 | A Welcome is delivered and processed only after its commit is accepted, and joining validates the inviter, member set, and credentials before creating group state. | MC-002, MC-007 | P03-078…P03-085, P04-015, P04-063 | M03, M04 |
@@ -102,5 +102,6 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 - SR-36…SR-41 were added on 2026-11-08 for the MLS baseline (roadmap P00-072). Existing IDs kept their subject and were reworded from Signal/prekey/sender-chain terms to MLS terms; none was closed or marked validated by that revision.
 - **SR-42** was added on 2026-11-08 for the P00-016 recovery default (ADR 0079). SR-25 keeps its validation subject; SR-42 covers the product boundary and the forbidden claims, which SR-25 did not address. No requirement was closed or marked validated.
 - **SR-43** was added on 2026-11-08 for the P00-014 generic-push decision (ADR 0080). SR-22 keeps its provider-payload subject and SR-24 keeps its extension-secret subject; SR-43 covers the OS notification-storage boundary, which neither addressed. No requirement was closed or marked validated.
+- **SR-35** was reworded on 2026-11-08 for P00-017 to add the evidence-gate mapping requirement. Its subject (claims must not exceed reality) is unchanged; no new SR ID was consumed because no new property was introduced.
 - If a requirement is descoped, record the owner decision and narrow product claims.
 - If manual acceptance fails, keep the owner checkbox unchecked and add an atomic fix task linked to the SR ID.

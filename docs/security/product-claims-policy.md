@@ -1,0 +1,93 @@
+# Product claims and residual-metadata disclosure policy
+
+- **Roadmap task:** P00-017 (owner decision, decided 2026-11-08)
+- **Date:** 2026-11-08
+- **Status:** Approved policy. This document defines what the product may say. It does **not** assert that any listed claim is currently true — every claim is gated on the evidence column, and no M-gate has been passed.
+- **Related requirement:** SR-35 (primary), SR-19, SR-22, SR-34, SR-42, SR-43
+- **Companion documents:** `supabase-trust-boundary-matrix.md` (field-level leakage), `e2ee-threat-model.md` §5 (non-goals), `e2ee-security-requirements.md`
+- **Consumed by:** P09-014, P09-018…P09-022, P09-028, P09-047, P09-077
+
+## 1. Why this is a policy and not a style preference
+
+Security wording is a liability surface, not marketing copy. The clearest public precedent is **In re Zoom Video Communications (FTC, 2020)**. Zoom advertised "end-to-end AES 256-bit encryption". The FTC's complaint was not that Zoom lacked encryption — it was that:
+
+1. Zoom **held keys** that could access meeting content, so "end-to-end" did not mean what consumers reasonably understand it to mean;
+2. the actual level was **lower than advertised** (128-bit in part, not 256-bit);
+3. recordings advertised as encrypted immediately after a meeting were stored **unencrypted for up to 60 days**.
+
+Zoom's public defence — that by "end-to-end" it meant "encrypted from Zoom endpoint to Zoom endpoint" — did not survive. The settlement barred misrepresentations about privacy and security and imposed a security programme with **independent third-party assessments every two years for twenty years**.
+
+The lesson for this project is narrow and practical: **a privately redefined security term is still a deceptive claim.** "End-to-end encrypted", "secure", "private", and "deleted" all have ordinary meanings that the implementation must actually satisfy.
+
+In August 2025 the FTC also warned companies that **weakening a represented security measure** — including in response to foreign legal demands — may itself be deceptive under Section 5. A claim, once made, constrains future behaviour.
+
+> **Jurisdiction caveat.** The precedent above is US enforcement. The project owner is based in Türkiye, and KVKK, GDPR, and other regimes may apply depending on where the app is offered. This document is engineering guidance, **not legal advice**, and does not determine which law applies. P09-078 records that as an owner decision. The engineering rule — claims must match the shipped behaviour — holds regardless of jurisdiction.
+
+## 2. The gating rule
+
+> **No public claim ships before the evidence that substantiates it exists.**
+
+Every row in §3 carries an evidence gate. Until this project has passed that gate with recorded owner evidence, the claim may appear **only** in planning documents marked as a target, never in the README feature list, store listing, onboarding, or a security screen.
+
+This is stricter than "be accurate". A design that is correct on paper but unvalidated on a device is still an unsupported claim. The repository currently has **zero passed M-gates**, so as of this date **none of the §3 claims may be published**.
+
+## 3. Permitted claims, each with its gate
+
+| Claim (maximum wording) | Evidence gate | Must be accompanied by |
+| --- | --- | --- |
+| "Messages in this conversation are end-to-end encrypted" — **only** on a new-suite conversation whose capability gate is on | M03, M04, M09 | §4 metadata disclosure; per-conversation scope, not app-wide |
+| "Only the devices in this conversation can read new messages" | M02, M04 | The device list must be visible and revocable; verification state shown honestly (P09-018) |
+| "New messages stay unreadable to a device removed from the conversation" | M02, M04 | Epoch granularity; does not cover already-delivered messages or media (§5) |
+| "Past messages become unreadable to a compromised device after secrets are deleted and a clean update round-trip" | M03, M04 | FS **and** PCS stated separately; bounded by ADR 0078 §2 retention |
+| "Your backup is encrypted and we cannot open it" — only if history backup is enabled | M08 | Operator cannot reset it; losing the Recovery Secret loses the history (ADR 0079) |
+| "Notifications for these conversations do not include message text" | M07 | New-suite scope only; legacy conversations differ (ADR 0080) |
+
+Wording may be translated or simplified. It may not be **strengthened**. "Unhackable", "military-grade", "100% secure", "completely private", and "zero-knowledge" as an unqualified app-wide adjective are prohibited regardless of evidence.
+
+## 4. Required residual-metadata disclosure
+
+The following must be disclosed wherever the product makes an E2EE claim, in plain language, not only in a policy page. It is derived from `supabase-trust-boundary-matrix.md` and is not a new analysis:
+
+**The service can still see:**
+- that an account exists, its identifiers, and its profile/social graph (friends, blocks, reports);
+- which accounts and **devices** are in a conversation, and when membership changed;
+- **when** messages are sent and their approximate **size**, and which conversation they belong to;
+- that an attachment exists, its size and type, and when it was accessed;
+- device registrations, public keys, push tokens, and platform;
+- network metadata such as IP addresses at the provider.
+
+**The service cannot see:** message content, media content, or private keys — for new-suite conversations, subject to the gates in §3.
+
+**Push providers (Apple/Google) additionally see** that a notification occurred, its timing, size, and target device. Generic payloads hide content, not existence (ADR 0080 §5).
+
+Group membership, leaf identity, and message timing are **not** hidden from the Delivery Service. This is an MLS property (RFC 9750), not an implementation gap to be fixed later, and must never be implied otherwise.
+
+## 5. Prohibited claims
+
+| Prohibited | Why |
+| --- | --- |
+| "As secure as Signal" / "WhatsApp-level security" / any product equivalence | Different protocols, different metadata posture, different audit history. Adopting a product *shape* (ADR 0079) is not inheriting its assurance. |
+| "Quantum-safe" / "post-quantum protected" | P00-051/052 chose classical-only. X25519 HPKE is retroactively breakable by a future cryptographically relevant quantum computer. |
+| "Deleted for everyone means it is gone" | Recipient devices may hold plaintext, exports, screenshots, or OS notification copies (ADR 0080 §1). |
+| "Your messages are never stored" | Ciphertext is stored; backed-up plaintext access persists by consent (ADR 0079 §5). |
+| "Independently audited" / "audited encryption" | OpenMLS has an upstream audit. **MetoChat's integration does not.** P00-018 is still open. |
+| "Metadata-free" / "anonymous" / "no one can see who you talk to" | Contradicts §4 directly. |
+| "We can recover your account if you lose your key" | Contradicts ADR 0079. Support cannot recover history. |
+| "Encrypted backups, like WhatsApp" | No HSM, no attempt counter, no parity (ADR 0079 §4/§6). |
+| "Works on all platforms" while a platform is BLOCKED | Capability-gated per P09-001…P09-013; unsupported writers must not be implied compatible. |
+| "Forward secret" applied to media without qualification | Media is not forward-secured by epoch deletion (SR-19, P06-065). |
+
+## 6. Existing repository wording that must change
+
+Recorded here so P09-022 has a concrete target rather than a general instruction:
+
+1. **`README.md`, notification feature bullet** — currently states *"E2EE messages still show their text on Android"* and describes local decryption as the E2EE behaviour. Under ADR 0080 this is **legacy-only**. It must be scoped explicitly, or it becomes a claim about the new suite that the new suite deliberately does not satisfy.
+2. **The same bullet** asserts *"Plaintext never reaches the server, is never written back to the database and is never logged."* The first two are design properties; **"never logged"** is an evidence-gated claim (P09-015…P09-017, P09-043) and may not be stated as established before that review is performed.
+3. **Store listings and onboarding**, when written, inherit this policy by P09-028 and may not exceed §3.
+
+## 7. Change control
+
+- A new claim requires a new row with an evidence gate; it may not be added by editing marketing copy alone.
+- Weakening a shipped behaviour that a published claim depends on requires updating the claim **before or with** the change, not after.
+- P09-077 maintains the mapping from each published claim to its recorded evidence identifier.
+- This policy approves wording rules. It validates nothing, deploys nothing, and checks no owner task.
