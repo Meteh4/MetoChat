@@ -339,7 +339,7 @@ cat NOTICE
 
 ### Remaining owner decisions
 
-P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), and P00-064 (evidence storage). P00-014, P00-016, P00-017, P00-060, and P01-056 were decided later on 2026-11-08; see the entries below.
+P00-047 (feasibility go/no-go). P00-014, P00-016, P00-017, P00-018, P00-029, P00-037, P00-060, P00-064, and P01-056 were decided later on 2026-11-08; see the entries below.
 
 P01-056 is now on the critical path for the desktop scope the owner just approved.
 
@@ -454,6 +454,51 @@ Local inspection from `<repo>`:
 ```bash
 git fetch origin arena/5c0fb8bf-metochat
 git log --oneline bea9787..origin/arena/5c0fb8bf-metochat
+```
+
+### 2026-11-08 — Three owner decisions recorded (`0f9ea1d`, `f617be7`, `a0cc008`)
+
+These were **explicit owner selections** via a question round, not delegations.
+
+| Task | Owner selection | Recorded consequence |
+| --- | --- | --- |
+| P00-018 | **No independent review planned** | Audited/reviewed/certified wording permanently barred; claims policy **§6a** now *requires* disclosing "not independently audited" on every security-describing surface |
+| P00-064 | **Local storage on the owner's machine** | `docs/qa/manual-evidence-workflow.md`: artefacts outside any Git tree on an encrypted volume; repo receives only `EV-<date>-<task>-<platform>` IDs and PASS/FAIL/BLOCKED |
+| P00-029 / P00-037 | **Pause the unsafe path and deploy containment** | `docs/qa/retention-containment-runbook.md`; production approved but **sequenced after** isolated test validation |
+
+**P00-018.** Choosing no audit is legitimate; it changes what must be *said*, not only what must not be said. Suggested wording is in §6a and may be translated but not weakened. P09-022 and P09-047 now check that the disclosure appears on each surface rather than only in a policy page. An upstream OpenMLS audit still does not cover this integration.
+
+**P00-064.** Backup and device-loss risk is explicitly the owner's. A claim may not outlive its evidence: if the evidence directory is lost, the procedures are re-run or the claim is withdrawn. `.gitignore` gained `MetoChatEvidence/` and `**/EV-*/` as a **second** line of defence — the primary rule is that evidence never lives inside the checkout. Both patterns were verified with `git check-ignore`.
+
+**P00-029/P00-037 — the engineering reasoning.** "Pause" had two possible meanings and they are not equivalent. Unscheduling `retention-daily` would stop the destructive sweep **and** stop safe tombstone TTL cleanup, while leaving the unsafe function definition callable by any other path. Deploying the guarded definition instead contains cron, RPC, and any future grant at once, and safe cleanup continues. So **deploying the guard is the pause**; the scheduler may keep running.
+
+Accepted exposure: unreferenced Storage objects accumulate until P06 ships the registry-backed Storage API lifecycle. Accumulating ciphertext is recoverable; deleting live media is not.
+
+**Not performed — important:** the agent has **not deployed anything**, connected to any Supabase environment, or run any migration. P00-030/031/033/034/036/038/039 all remain **unchecked owner actions**. The runbook is preparation only.
+
+- **Census:** 763 tasks, 53 checked, 710 open.
+- **Also this turn:** recovered a sandbox re-clone (HEAD had reverted to `b2596ec` with all work uncommitted) by verifying `git diff --cached FETCH_HEAD` was empty and using `git reset --soft`; no work was lost. Fixed a sentence-join typo in P09-022 (`588f41b`).
+
+#### Owner commands now outstanding — retention containment
+
+Prerequisites: Supabase CLI, an **isolated test project**, synthetic data. From `<repo>`:
+
+```bash
+supabase migration list --linked
+sha256sum supabase/migrations/20270118120300_retention_storage_safety_guard.sql
+supabase link --project-ref <test-project-ref>
+supabase db push
+```
+
+Then run the three verification queries in `docs/qa/retention-containment-runbook.md` §4 and record the evidence ID. **Expected:** both retention flags `false`, no `storage.objects` DELETE in the function body, and `has_function_privilege('authenticated', …)` returns `false`.
+
+Report back: the evidence ID, PASS/FAIL/BLOCKED, and the deployed migration version. Only after that passes should production follow under P00-038.
+
+Local doc sync:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 0948ee2..origin/arena/5c0fb8bf-metochat
 ```
 
 ## Outstanding owner commands
