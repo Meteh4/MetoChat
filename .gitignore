@@ -32,3 +32,9 @@ iosApp/Configuration/Local.xcconfig
 
 # What `supabase link` writes: the project ref of *this* checkout, per developer.
 supabase/.temp/
+
+# Manual test evidence is stored outside the checkout by policy (P00-064,
+# docs/qa/manual-evidence-workflow.md). These patterns are a second line of defence
+# in case an evidence directory is ever created inside the working tree.
+MetoChatEvidence/
+**/EV-*/

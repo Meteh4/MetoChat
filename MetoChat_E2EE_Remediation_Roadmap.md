@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 48 | 44 |
+| P00 | 92 | 49 | 43 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **763** | **50** | **713** |
+| **Total** | **763** | **51** | **712** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -293,7 +293,7 @@ These are owner-run feasibility checks, not agent-run builds or automated tests.
 - [x] **P00-061 [IMPL]** Create a Supabase authorization/trust-boundary matrix for tables, RPCs, Storage, Realtime, Edge Functions, and push. **Acceptance:** each surface names caller role, grant/RLS boundary, secret exposure, and residual metadata.
 - [ ] **P00-062 [OWNER]** Manually verify that no service-role key or private deployment credential exists in client source/build configuration. **Acceptance:** the inspection result is recorded and any finding becomes an atomic fix task.
 - [x] **P00-063 [IMPL]** Create a message-kind/security coverage matrix. **Acceptance:** text, photo/album, video, voice, document, location, poll, sticker, group photo, avatar, and export classes each have encryption/action/lifecycle rules.
-- [ ] **P00-064 [OWNER][DECISION]** Approve the private manual-evidence storage location and redaction workflow. **Acceptance:** evidence can be linked by identifier without committing secrets or personal content.
+- [x] **P00-064 [OWNER][DECISION]** Approve the private manual-evidence storage location and redaction workflow. **Acceptance:** evidence can be linked by identifier without committing secrets or personal content. **Result:** owner selected **local storage on their own machine** on 2026-11-08. `docs/qa/manual-evidence-workflow.md` defines it: artefacts live outside any Git tree on an encrypted volume, the repository receives only `EV-<date>-<task>-<platform>` identifiers plus PASS/FAIL/BLOCKED and context, and redaction rules forbid keys, tokens, secrets, and real user data. Backup/device-loss risk is explicitly the owner's; a claim may not outlive its evidence.
 
 ### P00-F — MLS realignment after the owner's OpenMLS 0.9.2 selection
 
