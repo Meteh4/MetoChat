@@ -1134,6 +1134,63 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
 was performed.
 
+### 2026-11-09 — `e54d52d` — P00-110: M00 is now reviewable in one sitting, and the blocker is you (in a good way)
+
+I stopped adding tools this turn. The reason is measurable: **P00 has 116 tasks, 62 done, 54 open — and
+53 of the 54 are owner actions.** The single non-owner task, P00-028, is itself blocked on your
+ratification of P00-021…P00-027. More agent-side tooling would not move M00; it would route around the
+real blocker. So I assembled the evidence instead: **`docs/qa/m00-decision-briefing.md`**.
+
+**It decides nothing.** No box checked, no GO/NO-GO recorded. It exists so you can review the gate in
+one pass rather than hunting through the roadmap, two incident notes and several runbooks.
+
+**Decisions: 25 of 30 recorded, 5 open.**
+
+| Open decision | Needs |
+| --- | --- |
+| **P00-090** — notify users of the media loss? | **Nothing technical. Decidable now.** |
+| **P00-108** — `23.json` provenance | **Nothing. You know which source state produced it.** |
+| P00-093 — restore INC-001 catalog rows? | P00-092 output first |
+| P00-094 — INC-002 gap for deleted accounts | Partly P00-092; claims half decidable now |
+| P00-047 — feasibility GO/NO-GO | The whole device/toolchain chain |
+
+**M00 against its four evidence families:** policy alignment done and license resolved; **decisions,
+live-inventory ratification, containment (INC-002) and feasibility all carry open blockers.** Recorded
+as *"M00 is not passable on the recorded evidence"* — an assessment, not a decision. You may still
+record NO-GO with reduced scope, or GO against an explicitly amended gate.
+
+**The circular dependency you need to rule on.** P06 fixes erasure → P06 requires M00 → M00 requires
+"no unresolved containment blocker". The roadmap never settles whether that means *no active data
+loss* (INC-001 is contained) or *no known unfixed erasure defect* (INC-002 stays open until P06). Your
+answer determines whether M00 can pass before P06. I did not pick for you.
+
+**Cheapest unblock in the whole phase — P00-083.** Your host build already succeeded; only the version
+and advisory capture is missing:
+
+```bash
+rustc --version && cargo --version
+cargo tree -e features --depth 1
+grep -A 2 '^name = "openmls"' Cargo.lock
+cargo audit
+```
+
+**Highest fan-out:** **P00-055** (isolated test env) unblocks P00-033/034/099; **P00-092** (read-only S3
+inventory) unblocks P00-089/093/094.
+
+**A scope reminder:** your `assembleDebug` success does **not** advance the feasibility chain.
+`androidApp/build.gradle.kts` has no cargo/NDK/Rust integration, so that build exercises no Rust and no
+MLS code. P00-056/P00-057 stay open.
+
+Also fixed a stale count of my own: verifier entry points are **10**, not 9, after P00-109 added
+`verify-migration-schemas.py`. Dated handoff entries were left as written — they describe their own
+moment.
+
+**Census:** 790 / 69 / 721. Dangling refs: none. No build or schema file touched. Nothing deployed, no
+production write.
+
+Unchanged and still yours: **P00-107** (`15.json`), **P00-108**, **P00-099**, **P00-096**, **P00-092**,
+and **P00-088** after the **2026-11-10 03:00 UTC** cron — now the next occurrence.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
