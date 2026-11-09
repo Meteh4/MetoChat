@@ -709,6 +709,35 @@ whole argument for an interim measure.
 - **Census:** 780 tasks, 57 checked, 723 open.
 - **Not performed:** no write, no deploy, no validation. Live head remains `20270118120300`.
 
+### 2026-11-09 — `a50f6ac` — P09-079: corrected a false erasure claim in the UI
+
+Rather than idle on the three pending decisions, the repository was scanned for wording that INC-002
+falsifies. One concrete violation was found and fixed.
+
+The account-deletion confirmation told users: *"Your profile, messages, photos, voice notes, stickers,
+and friend connections will be permanently deleted."* INC-002 proved the media part false —
+`delete_account` removes catalog rows, which orphans the files. `product-claims-policy.md` §5 already
+prohibits that claim and was accepted under P00-017, so correcting it needed no new decision.
+
+- **Strings:** the body now says uploaded files are removed from the account and **"may remain in
+  server storage after deletion"**; the row subtitle dropped "permanently erase … and data".
+- **Guard against regression:** a comment at the edit site explains the constraint and points at
+  SR-21/P06/P09-047, so the stronger wording is not quietly restored.
+- **KDoc:** `ProfileRepository.deleteAccount` and `UserRemoteDataSource.deleteAccount` now say
+  relational data, not "all associated data".
+- **ADR 0036:** historical acceptance preserved, with a correction notice. Its Option C row claiming
+  *"Full compliance … and Storage objects"* under GDPR Art. 17 / KVKK is not substantiated. Relational
+  erasure and the store-policy account-record requirement still hold — only the Storage claim fails.
+- **Locale coverage:** only the default `values/strings.xml` defines these keys, so there is no
+  translation drift to fix.
+- **Verified:** XML well-formed. **Not built, not device-verified.** Owner wording review is P09-047.
+- **Census:** 781 tasks, 58 checked, 723 open.
+- **Runtime command needed:** yes, when convenient — `./gradlew :androidApp:assembleDebug` and a look
+  at the deletion confirmation sheet. This is a wording change, not a behaviour change.
+
+**Still awaiting the owner:** P00-097 (journal trade-offs), P00-096 (production-first ratification),
+P00-092 (orphan inventory). None of them block the correction above.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
