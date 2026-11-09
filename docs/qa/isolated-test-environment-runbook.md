@@ -120,6 +120,55 @@ Ctrl-C cannot leave the repository missing a migration.
 
 **After it prints its result, send the output back.** The actual push is the next deliberate step.
 
+## 0d. Dry run reviewed — 2026-11-09
+
+The owner ran `tools/setup-dev-environment.sh`. Output verified:
+
+- Branch `arena/5c0fb8bf-metochat`, **78** migrations present — the checkout trap did not trigger.
+- The checkout **had been linked to production**; the script re-linked to dev and verified the ref.
+  This is exactly the silent-target risk §1 warns about, observed in practice.
+- Dry run listed **77** migrations ending at `20270118120300_retention_storage_safety_guard.sql`,
+  with the journal absent. Journal restored on exit.
+
+**Set comparison, not eyeballing.** The 77 versions in the dry run were compared programmatically
+against production's `supabase_migrations.schema_migrations`: **exact match, zero difference in either
+direction.** Stage A therefore reproduces production's schema history precisely.
+
+**Extensions checked on dev before applying:** `pg_net` 0.20.4, `pg_trgm` 1.6, `pg_cron` 1.6.4 all
+*available but not installed*; `supabase_vault` 0.3.1, `pgcrypto` 1.3, `uuid-ossp` 1.1 already installed.
+The migrations create the first three themselves, so no manual extension step is needed. All three
+`cron.schedule` call sites are guarded by an `if exists (pg_extension … pg_cron)` test, so with `pg_cron`
+absent the push will **not** fail — it will simply leave retention unscheduled, which is what a test
+project wants.
+
+### CLI version note
+
+The owner's CLI is **v2.122.0**, which printed:
+`supabase db push will target the local database by default in the next major version. Pass --linked…`
+Per the vendor's v3 migration guide, `--linked` is the v2 selector (v3 renames it `--remote`, and v2
+rejects `--remote`). The apply script therefore passes **`--linked` explicitly**, which is correct on
+v2.122.0 and keeps the hosted project targeted. **Do not upgrade to v3 mid-procedure** — finish Stage A
+first, then upgrade deliberately and switch the flag.
+
+## 0e. Stage A apply — the write step
+
+`tools/apply-dev-stage-a.sh`. Same guards as the setup script, plus it re-asserts the dry run
+immediately before writing, and confirms the migration directory is clean afterwards.
+
+```bash
+cd ~/AndroidStudioProjects/MetoChat
+bash tools/apply-dev-stage-a.sh
+```
+
+Proven with a fake CLI, each case checked for whether a **write was attempted at all**:
+
+| Case | Result |
+| --- | --- |
+| Happy path | exit 0, journal restored, tree clean |
+| Links to production | exit 1, **no write attempted** |
+| Dry-run count wrong | exit 1, **no write attempted** |
+| Push fails mid-way | exit 1, journal still restored |
+
 ## 1. Create the project (browser, ~5 minutes)
 
 1. <https://supabase.com/dashboard> → **New project**.
