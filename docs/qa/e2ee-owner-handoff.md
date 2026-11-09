@@ -2565,3 +2565,20 @@ predates a post-containment cron execution; it is not proof of the current live 
   not overwrite the product or existing vault spike; package state should be
   checked and an existing candidate not silently updated.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-052: combined Android candidate build; install stopped
+
+- **Operator:** owner; candidate source `dc93342`. Rust 1.91.0 / cargo-ndk
+  arm64-v8a API 24 cross-build succeeded and Gradle `:app:assembleDebug`
+  reported BUILD SUCCESSFUL. Gradle reported it could not strip the native
+  library and packaged it as-is. Owner-reported debug APK SHA-256:
+  `a75477c1ddf30ae4a28a7675cb23e88de85e09de46c5a082fbc6f2eb1770edcd`.
+- **Installation:** owner approved a new synthetic app install, contingent on
+  a package check. `pm path` returned no output, exit 1; `pm list packages`
+  produced `SecurityException` for user 150. The guard stopped before `adb
+  install`. Package presence across profiles is unknown. Do not bypass the
+  profile permission or silently overwrite an existing package.
+- **Boundary:** build success does not establish installed execution or verified
+  signing identity. This is a fixed-value JNI feasibility candidate, not the
+  product or an MLS/vault test. P00-056 stays open.
+- **Publication:** commit and push recorded in Git history.
