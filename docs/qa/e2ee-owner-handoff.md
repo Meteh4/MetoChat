@@ -1424,6 +1424,45 @@ highest-value thing on your list — and the one most at risk of stalling withou
 Census **795 / 75 / 720**, dangling refs none, M00 unchecked, all ten verifiers as expected, `tools/` 76
 and `scripts/tests` 15 passing.
 
+### 2026-11-09 — `043401e` — P00-096: your attestation, and where I drew the line
+
+You answered the three questions, so this one is **closed**. Recorded: applied with **`supabase db push`**,
+**production the first and only target**, deviation **accepted** because the app is not publicly released.
+
+**One distinction I did not let collapse.** You said, reasonably, "we're not public, so we're effectively
+in a test environment anyway." That is true about your *users* — nobody public was exposed. But
+P00-033/P00-034 were not really about users. They were about not running an unvalidated destructive
+change against **the only copy of your real data**. That risk existed regardless of release status: 72
+objects had already been deleted, and you uploaded 7 more that same day. So the record says the deviation
+is **accepted, not erased** — and **P00-033/P00-034 stay open**. Accepting a past shortcut is not the same
+as having tested it.
+
+**Your second-environment idea already had a task.** You said a second test environment sounded good.
+Rather than open a duplicate, I raised **P00-055** ("isolated Supabase test environment with synthetic
+data") in priority and linked it. It is the prerequisite that lets **P00-033/P00-034** and **P00-099**
+(the journal migration) be done *as written*, instead of forcing the same production-first shortcut a
+second time. Worth knowing: P00-099 currently has nowhere valid to run.
+
+**Not closed by this:** P00-087 and P00-088. Your attestation covers *what you deployed*, not *that the
+guard works under a scheduled run*. That still needs tomorrow's `03:00 UTC` row.
+
+**A measurement error of mine, caught and corrected.** My verifier sweep printed `exit=0` for the Room
+schema gate, which should be red. I did not accept the convenient result — I re-ran it directly and got
+**exit 1, one issue** (`15.json` missing), then found the cause: my shell loop read `$?` after an
+intervening command, so it reported a stale status. The gate was never green. This is the third time this
+exact trap has appeared in this project, which is why the baseline document calls it out.
+
+Census **795 / 76 / 719**, dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 and
+`scripts/tests` 15 passing.
+
+**Also worth flagging:** the sandbox reset to the base commit again mid-session (sixth time). No work was
+lost — all three prior commits were on the remote. I verified the worktree was byte-identical to
+`9944b22` before restoring HEAD, including removing a regenerated `.pyc` that had been auto-staged.
+
+**Your next step is P00-092** — the storage inventory that unblocks four tasks. Reminder of the one hard
+requirement: its backend half needs **your S3 read credentials**, which I cannot obtain through my
+Supabase connection.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
