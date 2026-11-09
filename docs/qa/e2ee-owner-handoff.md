@@ -579,6 +579,43 @@ Owner selected **Option A**. Set `retention_storage_orphan_cleanup_enabled = 'fa
 - **Runtime command needed:** yes — the two statements under "Outstanding owner commands" item 2,
   then the verification query after the next scheduled run.
 
+### 2026-11-09 — `25d511b` — INC-002: the erasure paths do not erase
+
+Chasing INC-001's recoverability question produced a second finding that runs the other way.
+Supabase's own documentation is explicit: deleting `storage.objects` rows with SQL **does not remove
+the object from the bucket** — it orphans it
+(<https://supabase.com/docs/guides/storage/management/delete-objects>).
+
+The live database carries a guard against exactly this, `storage.protect_delete()`, whose hint reads
+*"This prevents accidental data loss from orphaned objects."* Four live functions disable it with
+`set_config('storage.allow_delete_query', 'true', true)`:
+
+| Live function | What it is supposed to do |
+| --- | --- |
+| `delete_account` | Erase an account's files |
+| `reconcile_user_data_export_jobs` | Clean up DSAR exports |
+| `purge_expired_link_previews` | Purge expired previews |
+| `retention_run` | The INC-001 sweep |
+
+**Consequence:** account deletion and DSAR cleanup remove *access*, not *bytes*. That is a
+right-to-erasure gap, and it is the mirror image of INC-001 — the same statement that destroys a
+user's access to a live file fails to destroy a file the user asked to have erased.
+
+**Good news for INC-001:** because SQL deletion orphans rather than destroys, the 72 objects' bytes
+plausibly still exist. Recovery stops being speculation and becomes a measurement. **PITR was the
+wrong instrument** — it restores catalog rows, not bytes. The authoritative check is the S3-protocol
+listing diffed against the catalog, now written up in
+`docs/qa/storage-orphan-reconciliation-runbook.md` (P00-092). Still **Unknown** until it is run;
+Supabase's orphan scanner may already have removed them.
+
+- **Added:** P00-092 (inventory), P00-093 (restore decision), P00-094 (erasure-gap handling),
+  P00-095 (this record, checked). SR-21 extended; a prohibited erasure claim added to the claims policy.
+- **Not performed:** no write, no restore, no deletion, no deploy. No OWNER box checked.
+- **Census:** 773 tasks, 55 checked, 718 open.
+- **Runtime command needed:** yes — but **the INC-001 brake comes first**. As of the 2026-11-09
+  11:32 UTC read, `retention_storage_orphan_cleanup_enabled` was still `'true'`, so P00-087 had not
+  been applied and the 2026-11-10 03:00 UTC run was still armed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
