@@ -1892,3 +1892,15 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed.
 - **Not performed:** production writes, deployments, builds or tests.
+
+## 2026-11-09 — P00-038: owner-performed containment deployment
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** recorded the production guard deployment already attested by the
+  owner under P00-096, not a new deploy. Ledger head moved from
+  `20270118120200` to `20270118120300`; function MD5 is
+  `9e8fee2800075a171e38d80ace4bed1c`. The production-first deviation was accepted,
+  not rewritten as a test-first deployment. P00-034/039/087/088 remain open.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this record.
+- **Not performed:** new production writes, deployment, builds, tests or device validation.
