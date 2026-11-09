@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 39 | 52 |
+| P00 | 91 | 40 | 51 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **744** | **40** | **704** |
+| **Total** | **744** | **41** | **703** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -137,7 +137,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
-| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), and per-object attachment content keys (P00-082) |
+| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), per-object attachment content keys (P00-082), and the 150-leaf ceiling (P00-013) |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -220,7 +220,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. **Result:** owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT) on 2026-11-08; ADR 0064 accepted for protocol/library selection; no dependency added.
 - [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
-- [ ] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Note:** P00-074 is now decided, so the leaf multiplier is fixed; an account-based ceiling would understate commit cost by the average device count.
+- [x] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Result:** owner selected **150 leaves** on 2026-11-08. Enforced client-side before claim, server-side on commit, and client-side on merge; the revisit threshold is set by the P04-052 measurement rather than an invented number. Recorded in ADR 0078 §4.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
 - [ ] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible.
 - [ ] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss.
@@ -519,7 +519,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P03-019 [IMPL]** Add low-stock KeyPackage replenishment from the owning device. **Acceptance:** replenishment is idempotent, authenticated, and quota-bounded.
 - [ ] **P03-020 [IMPL]** Rotate/republish KeyPackages before lifetime expiry and prune expired entries. **Acceptance:** rotation does not invalidate an in-flight Add and expired packages are not claimed.
 - [ ] **P03-021a [IMPL]** Fetch the complete eligible recipient-device set in one bounded directory operation. **Acceptance:** partial directory results cannot silently omit an active device from an Add commit.
-- [ ] **P03-021b [IMPL]** Claim KeyPackages for the resolved eligible device set. **Acceptance:** missing/exhausted stock produces a typed outcome rather than silently adding fewer devices than intended.
+- [ ] **P03-021b [IMPL]** Check the 150-leaf ceiling against the whole eligible device set **before** claiming, then claim KeyPackages for that set. **Acceptance:** an Add that would exceed the ceiling is refused without burning any KeyPackage, and missing/exhausted stock produces a typed outcome rather than silently adding fewer devices.
 - [ ] **P03-022 [IMPL]** Implement the approved last-resort KeyPackage fallback. **Acceptance:** the fallback is explicit, recorded as a weakened reuse guarantee, and never invents a static-key protocol.
 - [ ] **P03-023 [IMPL]** Add server-side KeyPackage upload/claim quotas. **Acceptance:** a participant cannot drain another device's stock through unlimited claims.
 
@@ -651,7 +651,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-027 [IMPL]** Require credential-change review before committing an Add/Update for a changed member identity. **Acceptance:** the group does not silently trust a replacement credential.
 - [ ] **P04-028 [IMPL]** Track per-epoch Welcome delivery and join completion by leaf. **Acceptance:** a partially joined member set is visible and can resume without duplicating committed Adds.
 - [ ] **P04-029 [IMPL]** Add server-side uniqueness for group/epoch/commit identity. **Acceptance:** conflicting commit bytes cannot overwrite an accepted commit.
-- [ ] **P04-030 [IMPL]** Add bounded commit/proposal size and rate quotas for the approved group ceiling. **Acceptance:** oversized membership churn or payload cannot cause unbounded work.
+- [ ] **P04-030 [IMPL]** Add bounded commit/proposal size and rate quotas plus the 150-leaf ceiling from ADR 0078 §4. **Acceptance:** oversized membership churn cannot cause unbounded work, and a commit that would exceed 150 leaves is rejected by the DS and by merging clients.
 
 ### P04-D — Offline catch-up, forks, and history
 
@@ -679,7 +679,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-049 [OWNER]** Manually exceed the past-epoch retention limit while historical ciphertext remains available. **Acceptance:** the result matches the documented FS/history trade-off rather than an unexplained failure.
 - [ ] **P04-050 [OWNER]** Manually open historical messages from a sender who later left. **Acceptance:** the result matches the documented pin/membership-history policy.
 - [ ] **P04-051 [OWNER]** Manually link a new device and inspect old/new group history. **Acceptance:** unavailable old epochs are labeled accurately and future epochs work.
-- [ ] **P04-052 [OWNER]** Manually exercise the approved maximum member-device count on available devices/accounts, recording any simulation limits. **Acceptance:** commit size/latency and partial failures are observed without claiming untested devices passed.
+- [ ] **P04-052 [OWNER]** Manually exercise the 150-leaf ceiling on available devices/accounts, recording any simulation limits. **Acceptance:** commit payload size and processing latency at 150 leaves are recorded as the evidence that sets the P00-013 revisit threshold, without claiming untested devices passed.
 
 ### P04-N — Fork detection and recovery
 

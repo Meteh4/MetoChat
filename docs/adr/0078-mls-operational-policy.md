@@ -154,3 +154,34 @@ Any future exporter-based derivation must use `safe_export_secret` with explicit
 ### Manual acceptance
 
 P06 encrypted-stream and lifecycle procedures, P09-067…P09-070 (kind-specific media checks), and the P09 security-claim review that must disclose the media-FS asymmetry. All remain open owner procedures.
+
+## 4. Conversation ceiling (P00-013, decided 2026-11-08)
+
+**Decision authority:** explicit owner selection in chat on 2026-11-08 (150 leaves), not delegation.
+
+**Decision: a conversation may contain at most 150 leaves.** The limit counts **devices, not accounts** — roughly 50 accounts at three devices each. This follows directly from P00-074: the cryptographic member set is leaves, so an account-based limit would understate commit cost by the average device multiplier.
+
+### Enforcement
+
+| Layer | Rule |
+| --- | --- |
+| Client, before claiming | Refuse an Add that would exceed 150 leaves **before** requesting KeyPackages |
+| Server (DS) | Reject a commit whose resulting leaf count would exceed 150, as part of the P04-030 quota work |
+| Client, on merge | Reject a staged commit that would exceed the ceiling, so a malicious or buggy committer cannot push a group past it |
+
+**Ordering matters here.** The ceiling check must happen *before* KeyPackage claim. Because ADR 0078 §1 makes a claim irrevocable consumption, claiming first and rejecting the Add afterwards would burn other users' KeyPackages for an operation that was never allowed. This is a concrete interaction between the ceiling and the single-use rule.
+
+### Revisit trigger
+
+Reopen P00-013 when the owner's P04-052 measurement at the ceiling shows either:
+
+- commit payload growth that makes membership changes impractical on the declared mobile devices, or
+- commit processing latency that users experience as a stall when someone joins or leaves.
+
+No numeric threshold is invented here because nothing has been measured. P04-052 must record actual size and latency at 150 leaves, and that measurement — not an assumption — sets the threshold. Raising the ceiling later is a schema/quota change plus a fresh measurement, not a constant edit.
+
+### Consequences
+
+- A group at the ceiling cannot admit a new device until a leaf is removed; the UI must say so explicitly rather than failing silently.
+- Adding a account with many devices consumes several leaf slots at once, so the pre-check must count the account's whole eligible device set.
+- 150 is a product limit, not an MLS protocol limit. MLS scales far beyond it; this value is chosen to keep commit cost and manual validation tractable for this release.
