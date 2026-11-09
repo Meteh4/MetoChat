@@ -73,11 +73,11 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 32 | 59 |
+| P00 | 91 | 33 | 58 |
 | P01 | 55 | 0 | 55 |
-| P02 | 61 | 0 | 61 |
+| P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
-| P04 | 61 | 0 | 61 |
+| P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
 | P06 | 63 | 0 | 63 |
 | P07 | 44 | 0 | 44 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **736** | **32** | **704** |
+| **Total** | **743** | **33** | **710** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -136,6 +136,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0074 | Manual-only delivery and release assurance | Owner-run device/backend gates; no CI/CD or automated test requirement |
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
+| 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -311,7 +312,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [ ] **P00-074 [OWNER][DECISION]** Approve the conversation-as-MLS-group model with one leaf per approved device. **Acceptance:** the decision states that a DM is a group of two accounts' device leaves, and that device add/remove is an authenticated commit rather than a silent fan-out change.
 - [x] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds. **Result:** decided 2026-11-08 under the owner's explicit delegation ("en uygun yolu seç ve başla"): MTI suite `0x0001`, BasicCredential + Ed25519, pure-ciphertext wire format, 256-byte padding buckets, `fork-resolution` as the only enabled feature. Reversible before integration; recorded in ADR 0064.
 - [x] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. **Result:** ADR 0064 "Selected protocol parameters" records every symbol/code point read from tag `v0.9.2`, with rejected alternatives and the verified feature allowlist.
-- [ ] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations.
+- [x] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations. **Result:** decided 2026-11-08 under continued owner delegation — strongly consistent DS that orders but does not adjudicate commits; DS `seq` kept distinct from the MLS epoch to avoid the RFC 9750 §5.3.2 deadlock; AS enforced in the client. Recorded in new ADR 0077.
 - [x] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS. **Result:** decided 2026-11-08 under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store in the same Room transaction domain as messages/outbox; sqlite provider rejected for production, allowed only for the disposable feasibility spike. Recorded in ADR 0064 with the five rejected alternatives.
 - [x] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure. **Result:** decided 2026-11-08 under owner delegation — UniFFI `v0.32.2` (MPL-2.0) with JNA under Apache-2.0, `cargo-ndk` `v4.1.2`, Rust `1.91.0` pinned; opaque handles for secrets, `catch_unwind` at every entry, `clonable` off. Recorded in new ADR 0076 with rejected alternatives.
 - [ ] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off.
@@ -463,6 +464,8 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-060 [OWNER]** Manually join a synthetic group containing a credential that fails the validation policy. **Acceptance:** the client refuses the join with a typed reason and records the result.
 - [ ] **P02-061 [OWNER]** Manually process a synthetic Add proposal carrying an invalid or cross-account credential. **Acceptance:** the staged commit is rejected and no epoch advance is committed locally.
 - [ ] **P02-062 [OWNER]** Manually replace a member device's credential and inspect the verification state. **Acceptance:** the prior verification does not carry over to the new fingerprint.
+- [ ] **P02-063 [IMPL]** Implement cross-conversation client-set consistency checking as a malicious-AS detection heuristic (RFC 9750 §4.8). **Acceptance:** a credential seen for an account in only one conversation raises a warning, and normal asynchronous churn does not trigger automatic removal or an accusation.
+- [ ] **P02-064 [OWNER]** Manually inject a synthetic credential that appears in only one of an account's conversations. **Acceptance:** the client surfaces the inconsistency as a warning and records the observed false-positive behavior.
 
 ### P02-M — Owner-only manual acceptance
 
@@ -628,7 +631,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-011 [IMPL]** Add additive server tables for the per-group ordered commit/proposal log and Welcome delivery. **Acceptance:** legacy membership remains readable during expansion.
 - [ ] **P04-012 [IMPL]** Validate admin authority server-side for who may submit commits/proposals on behalf of the conversation. **Acceptance:** RLS/RPC prevents an ordinary member from forging an admin mutation, while clients still verify the MLS-level transition.
 - [ ] **P04-013 [IMPL]** Verify the committer's leaf credential and the resulting member set client-side before merging a staged commit. **Acceptance:** server acceptance alone cannot silently rewrite the cryptographic roster.
-- [ ] **P04-014 [IMPL]** Implement a single authoritative per-group commit sequence with atomic epoch assignment. **Acceptance:** two conflicting commits cannot both be accepted for the same prior epoch, and clients never observe an epoch without its commit.
+- [ ] **P04-014 [IMPL]** Implement a single authoritative per-group commit **sequence** under a per-group lock, recording the committer's claimed prior epoch separately. **Acceptance:** ordering is linear and clients never observe an epoch without its commit, while the DS does not claim the ordered commit is cryptographically valid and does not hard-advance an epoch it cannot inspect (ADR 0077).
 - [ ] **P04-015 [IMPL]** Implement member-add transition with Welcome delivery only after commit acceptance. **Acceptance:** the new leaf joins the same epoch the group merged and cannot be left with an invalid group instance.
 - [ ] **P04-016 [IMPL]** Implement member-remove transition with the resulting epoch rotation. **Acceptance:** the removed account/device cannot derive the next epoch's secrets.
 - [ ] **P04-017 [IMPL]** Implement voluntary-leave transition with local state retirement. **Acceptance:** the leaving device cannot publish into later epochs and its local secrets are deleted per policy.
@@ -688,6 +691,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-060 [IMPL]** Define behavior for messages received while a fork is unresolved. **Acceptance:** the client blocks or labels them explicitly instead of dropping them silently.
 - [ ] **P04-061 [OWNER]** Manually force two devices to merge conflicting commits in a controlled environment. **Acceptance:** the fork is detected, reported, and recovered through the documented procedure with recorded evidence.
 - [ ] **P04-062 [OWNER]** Manually verify that a DS attempting to show different commit histories to different leaves is detected. **Acceptance:** the split view is surfaced as a security event rather than accepted as normal operation.
+- [ ] **P04-063 [IMPL]** Bind each Welcome to the exact winning commit hash rather than only an epoch number. **Acceptance:** a Welcome for a losing or superseded commit is discarded and cannot initialize a member (RFC 9750 §5.2.3).
+- [ ] **P04-064 [IMPL]** Implement an authorized supersede path for an ordered-but-rejected commit. **Acceptance:** a group whose members all reject the DS-ordered commit can advance instead of deadlocking, and the DS never hard-advances an authoritative epoch it cannot validate (RFC 9750 §5.3.2).
+- [ ] **P04-065 [IMPL]** Forbid automatic external rejoin on invalid-commit or undecryptable-message events. **Acceptance:** recovery is an explicit user-visible action, and GroupInfo is checked against local pins and authenticated commit history before use (RFC 9750 §5.3.4).
+- [ ] **P04-066 [OWNER]** Manually post a commit that the DS orders but every client rejects, in a controlled environment. **Acceptance:** the group recovers through the supersede path rather than becoming permanently stuck, and the evidence records the recovery steps.
+- [ ] **P04-067 [OWNER]** Manually serve a rolled-back or corrupted GroupInfo during an external rejoin attempt. **Acceptance:** the client refuses the rollback rather than rejoining a state that could contain a compromised leaf.
 
 ## P05 — Encrypted actions, search, typing, and auxiliary privacy
 

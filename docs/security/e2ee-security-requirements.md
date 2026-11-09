@@ -56,10 +56,10 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | SR-34 | MLS writes are capability-gated per conversation and device; rollback stops writes without downgrading or deleting history. | MC-002, MC-003 | P09-001…P09-013 | M09 |
 | SR-35 | Product/security claims disclose residual metadata, epoch-granular FS/PCS, and no post-quantum protection; they do not promise recipient-copy erasure or independent audit by default. | MC-014, MC-017 | P09-014…P09-028, P09-047 | M09 |
 
-| SR-36 | The Delivery Service provides one authoritative per-group commit order; divergent histories are detected as forks and recovered by a bounded authorized procedure. | MC-003, MC-007 | P04-014, P04-029, P04-058…P04-062 | M04 |
-| SR-37 | A Welcome is delivered and processed only after its commit is accepted, and joining validates the inviter, member set, and credentials before creating group state. | MC-002, MC-007 | P03-078…P03-085, P04-015 | M03, M04 |
+| SR-36 | The Delivery Service provides one authoritative per-group commit order; divergent histories are detected as forks and recovered by a bounded authorized procedure. | MC-003, MC-007 | P00-077, P04-014, P04-029, P04-058…P04-067 | M04 |
+| SR-37 | A Welcome is delivered and processed only after its commit is accepted, and joining validates the inviter, member set, and credentials before creating group state. | MC-002, MC-007 | P03-078…P03-085, P04-015, P04-063 | M03, M04 |
 | SR-38 | The MLS storage provider is integrity-protected and encrypted at rest, and secret deletion is irrevocable; stored state is never trusted as unauthenticated input. | MC-006, MC-002 | P00-078, P01-001…P01-025, P03-025a…P03-025e, P03-030…P03-033 | M01, M03 |
-| SR-39 | Leaf credentials are validated against the registered device identity on join and on Add/Update; the Delivery Service is not the sole identity authority. | MC-004, MC-005 | P00-077, P02-056…P02-062, P04-013 | M02, M04 |
+| SR-39 | Leaf credentials are validated against the registered device identity on join and on Add/Update; the Delivery Service is not the sole identity authority. | MC-004, MC-005 | P00-077, P02-056…P02-064, P04-013 | M02, M04 |
 | SR-40 | Past-epoch retention and out-of-order tolerance are explicit bounded policies balancing FS against offline catch-up, with a defined unavailable-history state. | MC-002, MC-018 | P00-081, P03-029, P03-032, P04-031…P04-038 | M03, M04 |
 | SR-41 | The Rust/FFI boundary contains panics, bounds untrusted deserialization, and clears secret material crossing into managed memory; debug/draft crypto features stay disabled in shipped builds. | MC-006, MC-010 | P00-075, P00-079, P00-084, P03-004…P03-008, P03-034, P03-086…P03-088 | M00, M03 |
 
