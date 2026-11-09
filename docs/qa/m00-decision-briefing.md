@@ -34,9 +34,10 @@ this update rather than treating them as current instructions. In particular:
   object identity and does not physically erase blobs. Owner prioritizes the permanent fix over
   deploying that journal. P00-092 requires physical backend reconciliation; catalog counts alone
   cannot show which bytes survived or were erased.
-- **Feasibility/license:** P00-083 is owner-attested host-only; P00-116 remains open. The owner shared
-  a name/version-only lockfile extract, not checksums or an active feature graph; tagged manifest
-  comparisons and their limits are in `docs/security/dependency-license-inventory.md` §2.1b.
+- **Feasibility/license:** P00-083 is owner-attested host-only. P00-116 is complete for its bounded
+  exact resolved-version declaration check: owner supplied locked Cargo metadata and accepted its
+  comparison to tagged manifests (§2.1b of the dependency inventory). Package checksums, the full
+  transitive distribution review and license compatibility are not established by this result.
 - **Decision:** M00 and P00-065 remain owner decisions, not agent approvals. P01 requires M00;
   P06 lists M00 containment among its prerequisites, while the permanent P06 work is needed for the
   erasure lifecycle. This circularity is visible for the owner to resolve; this update neither

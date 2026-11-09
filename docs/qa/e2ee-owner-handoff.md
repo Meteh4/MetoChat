@@ -2360,3 +2360,19 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record this partial observation.
 - **Not performed:** backend changes, deployments, builds or tests.
+
+## 2026-11-09 — AUDIT-037: P00-116 owner metadata verification
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence and decision:** owner ran locked Cargo metadata for the
+  P00-083 host spike and shared name, version, license and source classification.
+  The 19 applicable package-version rows report crates.io and match the exact
+  upstream tagged manifest declarations in inventory §2.1b; the two alternative
+  OpenMLS providers are absent from resolved metadata. Owner accepted the
+  bounded comparison; P00-116 is recorded complete.
+- **Boundary:** no independent checksum/byte verification, full transitive
+  distribution review, product linkage or legal compatibility conclusion.
+  Build-host and runtime attribution remain separate for distribution review.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no additional command required to record this result.
+- **Not performed by agent:** builds, tests, deployment or backend writes.

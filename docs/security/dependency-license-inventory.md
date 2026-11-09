@@ -101,6 +101,16 @@ or a license-compatibility opinion. The lockfile can list optional, target-speci
 inactive packages: presence alone does **not** prove a crate was compiled, shipped, or enabled.
 The actual feature graph remains the owner-held P00-083 evidence.
 
+**Owner verification, 2026-11-09 (P00-116):** the owner ran locked `cargo metadata` for the host
+spike and shared name/version/license/source classification for every package in the tables below.
+The 19 resolved package-version rows (including both `syn` versions) all report crates.io, and
+all license declarations match the exact upstream tagged manifests; the owner accepted this
+bounded comparison. `openmls_sqlite_storage` and `openmls_libcrux_crypto` did not appear in the
+resolved metadata and therefore have no pinned host-spike version to compare. This does not
+independently verify crate bytes or checksums, actual product linkage, all transitive licenses,
+distribution notices or legal compatibility. The Android spike feature-graph observation below
+is separate from this host metadata listing.
+
 | Crates / resolved versions reported | Manifest license | Exact tagged source inspected |
 | --- | --- | --- |
 | `openmls` 0.9.2; `openmls_traits`, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage` 0.6.0; `openmls_serialization_helpers` 0.1.0 | MIT | [OpenMLS v0.9.2](https://github.com/openmls/openmls/tree/v0.9.2) — each crate manifest |
@@ -131,7 +141,7 @@ The agent checked the [OpenMLS v0.9.2 provider manifest](https://github.com/open
 and [credential manifest](https://github.com/openmls/openmls/blob/v0.9.2/basic_credential/Cargo.toml):
 they declare these dependencies, and the provider explicitly enables HPKE `experimental`.
 That dependency feature must not be confused with an OpenMLS feature or with a negotiated
-ciphersuite. The classical-only owner decision and P00-116 remain unchanged; dependency license
+ciphersuite. The classical-only owner decision remains unchanged; dependency license
 and any future distribution review must account for the actual graph rather than assume its absence.
 
 #### Build-host support crates in the reported lockfile
@@ -152,7 +162,7 @@ which macro; that attribution must come from the owner-held feature graph.
 
 These are manifest declarations, not independently verified package checksums, distribution
 notices, legal compatibility findings or proof of actual linkage. The full transitive dependency
-review and P00-116 owner review remain open.
+review remains open; P00-116 is complete only for its specified resolved-version scope.
 
 `openmls_sqlite_storage` and `openmls_libcrux_crypto` are **not listed** in the supplied name/version
 extract; their exact candidate manifests at the [OpenMLS v0.9.2 tag](https://github.com/openmls/openmls/tree/v0.9.2)
@@ -161,8 +171,8 @@ other `libcrux-*`, ML-KEM and ML-DSA package names; because a lockfile is not an
 this is **not** evidence of a selected provider, enabled post-quantum suite, or shipped dependency.
 Likewise `syn` appears at both 2.0.119 and 3.0.10; the extract alone cannot identify which version is
 used by each proc macro. Build-host versus runtime attribution and all transitive licenses remain
-separate work for the actual selected build and distribution notice. The owner-held evidence and
-owner review remain required for P00-116; do not mark it complete from this agent review alone.
+separate work for the actual selected build and distribution notice. The owner subsequently supplied and accepted the bounded exact-version metadata comparison above;
+P00-116 does not close those remaining distribution and transitive-license questions.
 
 ### 2.2. Binding and build tooling (not yet added)
 
