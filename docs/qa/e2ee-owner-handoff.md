@@ -1618,40 +1618,44 @@ Census **796 / 77 / 719**, dangling refs none, M00 unchecked, ten verifiers as e
 
 ## Outstanding owner commands
 
-These commands remain outstanding from earlier handoffs unless the owner has already reported results:
+**Current status (2026-11-09, completed-task recheck):** Earlier handoffs above are
+historical records, not instructions to repeat their commands. In particular, do **not**
+run the previously listed production configuration UPDATE or redeploy the guard merely
+because an old entry says it is outstanding. P00-096 records the owner's attestation
+that the retention guard was deployed to production first; P00-087 and P00-088 remain
+open for the distinct owner evidence they require. The latest recorded live observation
+predates a post-containment cron execution; it is not proof of the current live state.
 
-1. **Retention candidate build — REPORTED SUCCESSFUL by the owner on 2026-11-09** ("build başarılı").
-   The command was `./gradlew :androidApp:assembleDebug`. No further action needed for this item.
+- **P00-055:** Finish preparing synthetic accounts and media in the isolated test
+  project using `docs/qa/isolated-test-environment-runbook.md` §4. Do not restore a
+  production backup or use real user data. Report which synthetic fixtures were created;
+  do not include credentials or personal data. No shell command is required for this
+  browser-based step. The project and 77-migration Stage A were already recorded as
+  applied; do not repeat them without checking the actual environment first.
+- **P00-033 / P00-034:** Once the synthetic environment is ready, follow the separate
+  owner procedures in `docs/qa/retention-containment-runbook.md` and the roadmap. The
+  production-first deviation was accepted, not retroactively validated. Check target
+  and current state before any deployment or invocation; obtain explicit approval for
+  any further production deployment.
+- **P00-087 / P00-088:** Record the required before/after and post-containment
+  execution evidence according to the roadmap and incident runbook. Do not mark either
+  passed based on P00-096 or on a source-only review. A zero deletion count alone is
+  insufficient: P00-088 also requires tombstone cleanup and media availability.
+- **P00-083:** Owner-reported host spike PASS is recorded as
+  `EV-2026-11-09-P00-083-macos`; no repeat is requested here. This is host-only and
+  does not close the platform/FFI feasibility work. **P00-116** remains open for
+  license checks against the owner-held resolved lockfile.
+- **Android candidate build:** The owner reported success. No repeat is requested;
+  this does not validate backend behavior, device behavior, or MLS integration.
 
-   What this establishes: the Android candidate compiles, including the P09-079 string changes and the
-   P00-035 retention guard. What it does **not** establish: retention safety, SQL guard deployment,
-   device behaviour, or anything about the MLS/Rust toolchain — `androidApp/build.gradle.kts` has no
-   cargo/NDK integration, so this build exercises none of it. P00-056 (pinned Rust/NDK toolchain) and
-   P00-083 (exact crate/toolchain versions) remain open.
+## 2026-11-09 — AUDIT-001: correct outstanding-command handoff
 
-2. **Backend containment — now time-sensitive (INC-001, P00-086).** The inventory is no longer outstanding for the three decisive facts: they were read read-only and the destructive sweep is **confirmed live and armed**, with the next run at **2026-11-10 03:00 UTC**. The owner must first choose a containment option under P00-086; the earlier test-environment-first approval (P00-037) predates this evidence.
-
-   **P00-086 decided 2026-11-09: Option A.** P00-033/P00-034 are retained, not waived. Run this in the Supabase SQL Editor against `wflcfgmqwymgqnuuxwqc` **before 2026-11-10 03:00 UTC**.
-
-   **Option A — emergency config brake.** Single-row UPDATE, no DDL, no deploy, reversible. The live function reads this key on every invocation and skips the whole `storage.objects` block when it is not `'true'`, so tombstone cleanup continues:
-
-   ```sql
-   update public.retention_config
-   set value = 'false', updated_at = now(), updated_by = null
-   where key = 'retention_storage_orphan_cleanup_enabled';
-
-   select key, value from public.retention_config order by key;
-   ```
-
-   Expected: that key reads `false`. The durable guard is still owed under P00-033…P00-039.
-
-   **Still owed after the brake:** the brake is configuration, not a code fix — the unsafe definition stays callable and re-arms if that key is ever set back to `'true'`. Deploy the reviewed guard via `docs/qa/retention-containment-runbook.md` through the retained P00-033/034 test-environment gate, then production under P00-037.
-
-   **After either:** confirm the next run is inert (P00-088):
-
-   ```sql
-   select started_at, status, storage_orphans_deleted
-   from public.retention_run_log order by started_at desc limit 3;
-   ```
-
-   Expected: the newest row shows `storage_orphans_deleted = 0`. Do not unschedule `retention-daily` as a substitute — that also stops safe tombstone TTL cleanup and leaves the unsafe definition callable.
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** replaced stale outstanding instructions that could prompt a repeated
+  production write with a summary consistent with P00-055, P00-083, P00-096 and the
+  still-open P00-033/034/087/088. Earlier dated entries remain historical.
+- **Publication:** the commit and push are recorded by Git history; neither is a
+  deployment or a validation result.
+- **Owner action:** no runtime command is required for this documentation correction.
+  The remaining owner procedures above are not newly completed by this change.
+- **Not performed:** backend writes, deployments, builds, tests, or owner acceptance.
