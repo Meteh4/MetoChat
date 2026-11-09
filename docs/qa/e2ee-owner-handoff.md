@@ -578,6 +578,8 @@ These commands remain outstanding from earlier handoffs unless the owner has alr
 
 2. **Backend containment — now time-sensitive (INC-001, P00-086).** The inventory is no longer outstanding for the three decisive facts: they were read read-only and the destructive sweep is **confirmed live and armed**, with the next run at **2026-11-10 03:00 UTC**. The owner must first choose a containment option under P00-086; the earlier test-environment-first approval (P00-037) predates this evidence.
 
+   **P00-086 decided 2026-11-09: Option A.** P00-033/P00-034 are retained, not waived. Run this in the Supabase SQL Editor against `wflcfgmqwymgqnuuxwqc` **before 2026-11-10 03:00 UTC**.
+
    **Option A — emergency config brake.** Single-row UPDATE, no DDL, no deploy, reversible. The live function reads this key on every invocation and skips the whole `storage.objects` block when it is not `'true'`, so tombstone cleanup continues:
 
    ```sql
@@ -590,7 +592,7 @@ These commands remain outstanding from earlier handoffs unless the owner has alr
 
    Expected: that key reads `false`. The durable guard is still owed under P00-033…P00-039.
 
-   **Option B — deploy the reviewed guard.** Follow `docs/qa/retention-containment-runbook.md`; this waives the P00-033/034 test-environment gate and must be recorded as such.
+   **Still owed after the brake:** the brake is configuration, not a code fix — the unsafe definition stays callable and re-arms if that key is ever set back to `'true'`. Deploy the reviewed guard via `docs/qa/retention-containment-runbook.md` through the retained P00-033/034 test-environment gate, then production under P00-037.
 
    **After either:** confirm the next run is inert (P00-088):
 

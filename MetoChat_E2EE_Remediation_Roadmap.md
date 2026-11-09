@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 98 | 51 | 47 |
+| P00 | 98 | 52 | 46 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **769** | **53** | **716** |
+| **Total** | **769** | **54** | **715** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -331,7 +331,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 
 Added after read-only connector inspection on the observation clock 2026-11-09 11:17 UTC confirmed that MC-001 is active in production, not merely present in code. Evidence and mechanism: `docs/security/incident-retention-storage-loss.md`. The destructive definition is live (migration head `20270118120200`, guard `20270118120300` unapplied), the scheduler is armed, 72 objects have already been deleted, one referenced group photo is already missing, and three live encrypted media messages have no protecting reference row before the next `0 3 * * *` run.
 
-- [ ] **P00-086 [OWNER][DECISION]** Re-decide the containment sequence now that live impact is confirmed, choosing between the one-row config brake, immediate production guard deployment, or keeping the test-environment-first sequence. **Acceptance:** the decision explicitly accounts for the next scheduled run deleting the three live media objects in INC-001 §2.7, and names which of P00-033/P00-034 is waived or retained. The P00-037 approval predates this evidence and does not cover it.
+- [x] **P00-086 [OWNER][DECISION]** Re-decide the containment sequence now that live impact is confirmed, choosing between the one-row config brake, immediate production guard deployment, or keeping the test-environment-first sequence. **Acceptance:** the decision explicitly accounts for the next scheduled run deleting the three live media objects in INC-001 §2.7, and names which of P00-033/P00-034 is waived or retained. The P00-037 approval predates this evidence and does not cover it. **Result:** owner selected **Option A — the one-row config brake** on 2026-11-09, before the 2026-11-10 03:00 UTC run. Set `retention_storage_orphan_cleanup_enabled = 'false'`; no DDL, no migration deploy, no scheduler change, reversible. **P00-033/P00-034 are retained, not waived** — the durable guard still owes the test-environment gate, and P00-037's production approval still stands behind it. **Accepted exposure:** the brake is configuration, not a code fix; the unsafe definition remains callable and any future flip of that key re-arms the sweep until P00-032's guard is deployed and P06 delivers the registry-backed lifecycle. Execution and verification remain open owner actions P00-087/P00-088; **the agent performed no production write**.
 - [ ] **P00-087 [OWNER]** Manually apply whichever containment P00-086 selects, in the environment it selects. **Acceptance:** a before/after record shows the exact statement or migration applied and the resulting live value/hash; no unreviewed bundle is deployed.
 - [ ] **P00-088 [OWNER]** Manually verify containment held by observing the next scheduled run after P00-087. **Acceptance:** the new `retention_run_log` row shows `storage_orphans_deleted = 0` while tombstone cleanup still functions, and the three INC-001 media objects remain present and downloadable.
 - [ ] **P00-089 [OWNER]** Manually determine whether the 72 already-deleted objects are recoverable, including whether direct SQL deletion removed physical blobs or only catalog rows, and whether backup/PITR coverage spans 2026-10-25 onward. **Acceptance:** the owner records a recoverability verdict with its source; Unknown stays Unknown and no recovery is assumed.

@@ -1,6 +1,6 @@
 # INC-001 — Live retention sweep is deleting referenced E2EE media
 
-**Status:** Confirmed active data loss. Containment **not** applied.
+**Status:** Confirmed active data loss. Containment **decided** (P00-086, Option A) but **not yet applied**.
 **Finding:** MC-001. **Requirements:** SR-18, SR-20. **Tasks:** P00-028…P00-039, P00-086…P00-091, P06.
 **Observation clock:** `2026-11-09 11:17:56 UTC` (database `now()`, not the analyst's local date).
 **Method:** read-only SQL through the owner-connected Supabase connector. **No write, DDL, deploy, or scheduler change was performed.**
@@ -161,8 +161,19 @@ cleanup intact.
 | **B — deploy guard to production now** | Durable containment | Skips the P00-033/034 test-env gate the owner set |
 | **C — keep the approved sequence** | Test env first, then production | Next run fires first; §2.7 media is lost |
 
-Option C was approved when MC-001's live impact was unverified. §2 changes that premise. The choice
-is the owner's: **P00-086**. Nothing here has been executed.
+Option C was approved when MC-001's live impact was unverified. §2 changes that premise.
+
+**Decision — P00-086, owner, 2026-11-09: Option A.** Set
+`retention_storage_orphan_cleanup_enabled = 'false'` before the 2026-11-10 03:00 UTC run. No DDL, no
+migration deploy, no scheduler change; reversible. **P00-033/P00-034 are retained, not waived** — the
+durable guard still owes the test-environment gate before production.
+
+Residual exposure of Option A: this is configuration, not a code fix. The unsafe definition stays
+callable, and flipping that key back to `'true'` re-arms the sweep. Only deploying the P00-032 guard
+removes the `storage.objects` statement, and only P06 replaces it with a safe lifecycle.
+
+**The agent executed nothing.** Applying the brake (P00-087) and verifying the next run (P00-088) are
+owner actions. The exact statements are in `docs/qa/e2ee-owner-handoff.md`.
 
 ## 6. Boundary
 
