@@ -42,6 +42,12 @@ this update rather than treating them as current instructions. In particular:
   erasure lifecycle. This circularity is visible for the owner to resolve; this update neither
   amends the gate nor claims that containment, execution tests or physical erasure have passed.
 
+**Owner sequencing decision (2026-11-09):** When offered a narrow exception to begin P06
+implementation before resolving M00, the owner chose to preserve the existing prerequisites and
+review M00 first. This is a sequencing decision, **not** an M00 GO or NO-GO and not approval for a
+deployment or destructive action. Continue gathering applicable evidence and present the outstanding
+gate items for owner review; do not start P06 implementation under an inferred exception.
+
 For the current production-focused preservation procedure, see
 `docs/qa/production-retention-preservation-procedure.md`; it is not authorization to execute it.
 

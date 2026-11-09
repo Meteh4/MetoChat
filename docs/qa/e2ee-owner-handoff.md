@@ -1945,3 +1945,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no command needed to consume this documentation update; M00
   review and separate operation approvals remain with the owner.
 - **Not performed:** production writes, deployment, builds, tests or device validation.
+
+## 2026-11-09 — AUDIT-009: owner retains M00 prerequisite
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner decision:** offered a narrow P06 implementation exception, M00-first
+  review, or design-only continuation, the owner selected M00-first review and
+  preservation of existing prerequisites. Recorded in the M00 briefing.
+- **Boundary:** no GO/NO-GO or change to P06 prerequisites; no authorization for
+  production deployment, destructive operations, or owner-only tests.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required for recording this decision; the owner
+  retains the eventual M00 gate decision.
+- **Not performed:** backend changes, builds, tests or device validation.
