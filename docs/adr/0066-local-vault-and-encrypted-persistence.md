@@ -163,7 +163,7 @@ P01-059 (locked, unavailable, and backend-changed behaviour on each desktop OS t
 
 ## 9. What this ADR does not decide
 
-Recovery-secret design and device linking (ADR 0072), key transparency level (ADR 0075), and the notification boundary (ADR 0071). It also does not approve implementation: M00 and the owner's approval of this draft come first.
+Recovery-secret design and device linking (ADR 0072), whose product boundary is now fixed by **ADR 0079** (P00-016): the local vault protects live secrets, while a history backup is a separate opt-in product with its own user-held secret. Key transparency level (ADR 0075) and the notification boundary (ADR 0071) remain out of scope here. It also does not approve implementation: M00 and the owner's approval of this draft come first.
 
 ## 10. Manual acceptance
 

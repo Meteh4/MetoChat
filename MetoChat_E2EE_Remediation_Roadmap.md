@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 43 | 49 |
+| P00 | 92 | 44 | 48 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -81,12 +81,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P05 | 49 | 0 | 49 |
 | P06 | 64 | 0 | 64 |
 | P07 | 44 | 0 | 44 |
-| P08 | 60 | 0 | 60 |
+| P08 | 68 | 0 | 68 |
 | P09 | 101 | 0 | 101 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **751** | **45** | **706** |
+| **Total** | **759** | **46** | **713** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -138,12 +138,13 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
 | 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080), epoch retention/out-of-order/fork recovery (P00-081), per-object attachment content keys (P00-082), and the 150-leaf ceiling (P00-013) |
+| 0079 | Recovery default and history-backup boundary | **Accepted 2026-11-08 (P00-016):** WhatsApp-referenced shape — separate opt-in history backup, one 256-bit user-held Recovery Secret with domain-separated uses, new leaf on identity recovery, no plaintext fallback; HSM-dependent password and passkey routes refused for now |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
 ### 2.1. Security limits that remain after implementation
 
-Supabase/provider operators can still observe account identifiers, device registrations, public keys, membership/authorization relationships, conversation routing identifiers, message timing/sizes, attachment existence/sizes, push tokens, and network metadata unless a specific later design hides a particular field. E2EE does not hide all metadata. Device compromise after decryption, recipient exports/screenshots, and explicitly transferred history remain outside a promise to erase every recipient copy. Forward secrecy (FS), post-compromise security (PCS), authenticated identity, backup recovery, and metadata privacy are different properties and must be described separately.
+Supabase/provider operators can still observe account identifiers, device registrations, public keys, membership/authorization relationships, conversation routing identifiers, message timing/sizes, attachment existence/sizes, push tokens, and network metadata unless a specific later design hides a particular field. E2EE does not hide all metadata. Device compromise after decryption, recipient exports/screenshots, and explicitly transferred history remain outside a promise to erase every recipient copy. Forward secrecy (FS), post-compromise security (PCS), authenticated identity, backup recovery, and metadata privacy are different properties and must be described separately. Under ADR 0079 a history backup is a separate opt-in product: the operator cannot reset or recover it, a recovery secret is not itself a backup, and backed-up content retains plaintext access beyond the point where MLS epoch secrets were deleted.
 
 ## 3. Finding and source coverage
 
@@ -223,7 +224,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Result:** owner selected **150 leaves** on 2026-11-08. Enforced client-side before claim, server-side on commit, and client-side on merge; the revisit threshold is set by the P04-052 measurement rather than an invented number. Recorded in ADR 0078 §4.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
 - [x] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible. **Result:** owner selected **full MLS participation** on 2026-11-08. A JVM native build is in scope (P00-085/P03-089) and desktop is a leaf. This opened a desktop L1 vault gap, tracked as P01-056; desktop writes stay disabled until that is decided. Recorded in ADR 0076.
-- [ ] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss.
+- [x] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss. **Result:** owner directed on 2026-11-08 that WhatsApp's approach be used as the reference. Adopted: history backup is a **separate opt-in product** from identity recovery; one user-held 256-bit Recovery Secret (64 hex characters) with two domain-separated derived keys; identity recovery always creates a **new leaf**, never a restored private key; no operator reset. Stricter divergence: "off" means **no backup**, never a plaintext cloud backup. Refused for now: the password route (needs an HSM/OPRF seed this project does not have) and the passkey route, deferred to P08-066/P08-067. Recorded in ADR 0079.
 - [ ] **P00-017 [OWNER][DECISION]** Approve the residual metadata disclosure and the claims that the product may make. **Acceptance:** no claim promises hidden membership/timing, equivalence to another product's overall security, post-quantum protection, or erasure of recipient copies.
 - [ ] **P00-018 [OWNER][DECISION]** Decide whether an independent external security review is required before making professional-security claims. **Acceptance:** the owner records the choice and its assurance limits; manual self-testing is not described as an independent audit.
 - [x] **P00-019 [IMPL]** Add a dependency/license inventory document for the selected protocol and vault components. **Acceptance:** each candidate records source, exact version, license, maintenance status, supported targets, and unresolved restrictions.
@@ -974,7 +975,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 ### P08-D — History transfer and all-device loss
 
-- [ ] **P08-035 [OWNER][DECISION]** Choose whether history transfer is manual local export/import, approved-device encrypted transfer, or unavailable in the first release. **Acceptance:** the choice states trust, connectivity, and FS implications.
+- [ ] **P08-035 [OWNER][DECISION]** Choose whether history transfer is manual local export/import, approved-device encrypted transfer, or unavailable in the first release. **Acceptance:** the choice states trust, connectivity, and FS implications and stays within the ADR 0079 boundary — an unencrypted local export is not an available option.
 - [ ] **P08-036 [IMPL]** Define a versioned history package bound to source/destination devices and included message/group generations. **Acceptance:** history access is explicit and cannot activate a different identity.
 - [ ] **P08-037 [IMPL]** Encrypt history transfer for the approved destination device without sending plaintext to Supabase. **Acceptance:** relay/storage sees ciphertext only.
 - [ ] **P08-038 [IMPL]** Validate history package integrity, account, destination, and completeness before import. **Acceptance:** truncated/tampered/wrong-device packages are rejected.
@@ -1001,9 +1002,20 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P08-056 [OWNER]** Manually simulate all-device loss with and without the recovery secret/history package. **Acceptance:** UI accurately distinguishes identity recovery from unrecoverable history.
 ### P08-N — Recovery parameter completeness
 
-- [ ] **P08-058 [OWNER][DECISION]** Approve recovery-secret format/entropy and, if password wrapping is enabled, the password KDF parameters. **Acceptance:** the decision records exact parameters and offline-guessing limits without treating HKDF as a password KDF.
+- [ ] **P08-058 [OWNER][DECISION]** Approve the remaining backup KDF/encoding parameters. **Acceptance:** the decision records exact parameters and offline-guessing limits without treating HKDF as a password KDF. The secret format/entropy is already fixed by ADR 0079 §3.2 (256-bit, 64 hex characters); password KDF parameters apply only if P08-066 enables that route.
 - [ ] **P08-059 [IMPL]** Record the approved recovery/KDF parameters in ADR 0072 and backup version metadata. **Acceptance:** parameters are authenticated and unsupported/downgraded values are refused.
 - [ ] **P08-060 [OWNER]** Manually verify wrong recovery-secret/password attempts are bounded and do not create a useful validation oracle. **Acceptance:** failures are generic where required and no secret material is logged.
+
+### P08-O — Recovery default implementation (ADR 0079)
+
+- [ ] **P08-062 [IMPL]** Derive the recovery-authority and history-backup-wrap keys from the Recovery Secret under the distinct ADR 0079 §3.2 `info` labels. **Acceptance:** the two derivations are domain-separated, versioned, and neither key is used for the other purpose.
+- [ ] **P08-063 [IMPL]** Require authenticated account access in addition to the recovery-authority key before activating a new leaf. **Acceptance:** a stolen Recovery Secret alone cannot register or activate a device.
+- [ ] **P08-064 [IMPL]** Make history backup opt-in with no unencrypted or convenience fallback path. **Acceptance:** disabling backup leaves no server-side backup, and no code path writes a plaintext export to cloud storage (ADR 0079 §3.3).
+- [ ] **P08-065 [IMPL]** Restrict history-package creation to a leaf that holds the decrypted content and record the generations it covers. **Acceptance:** a recently added leaf cannot emit a package implying completeness, and import surfaces gaps (ADR 0079 §5).
+- [ ] **P08-066 [OWNER][DECISION]** Decide whether a password-wrapped recovery route is added later. **Acceptance:** the decision states the real offline-guessing bound, does not describe Supabase Vault or a software counter as an HSM equivalent, and does not reuse the legacy `key_backups` path implicitly (ADR 0079 §4).
+- [ ] **P08-067 [OWNER][DECISION]** Decide whether a passkey/WebAuthn-PRF recovery route is added later. **Acceptance:** the decision addresses credential deletion causing permanent loss, platform support against `minSdk 24`, and multi-wrap envelope encryption so no single authenticator is a point of total loss (ADR 0079 §6).
+- [ ] **P08-068 [OWNER]** Manually verify that with history backup disabled no backup row/object is created and no plaintext export path is reachable. **Acceptance:** server inspection shows no backup and the UI offers no unencrypted alternative.
+- [ ] **P08-069 [OWNER]** Manually rotate the Recovery Secret from an authorized device without entering the old secret, then attempt the same from a device that has lost access. **Acceptance:** rotation succeeds only where key material is already held locally, re-wraps the current head, and is refused after access loss.
 
 - [ ] **P08-061 [OWNER]** Manually review M08 for MC-005/MC-011/MC-012/MC-018/MC-023. **Acceptance:** backup, linking, and history-transfer limits are recorded separately.
 
@@ -1035,7 +1047,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P09-017 [IMPL]** Redact any newly identified sensitive log field from Edge Function code. **Acceptance:** provider/function logs retain only approved diagnostics.
 - [ ] **P09-018 [IMPL]** Align security labels with actual verification state. **Acceptance:** unverified TOFU, verified identity, legacy E2EE, and new-suite E2EE are not visually conflated.
 - [ ] **P09-019 [IMPL]** Align deletion/expiration copy with recipient-copy limits. **Acceptance:** no screen promises forensic erasure from other devices.
-- [ ] **P09-020 [IMPL]** Align recovery copy with identity-versus-history behavior. **Acceptance:** password reset and recovery secret are not described as interchangeable.
+- [ ] **P09-020 [IMPL]** Align recovery copy with identity-versus-history behavior. **Acceptance:** password reset and recovery secret are not described as interchangeable, a recovery secret is not presented as a backup, and no claim asserts WhatsApp parity, an HSM, an attempt limit, or operator recovery (ADR 0079 §6).
 - [ ] **P09-021 [IMPL]** Align notification copy with the generic-push decision. **Acceptance:** users understand why background previews may be generic.
 - [ ] **P09-022 [IMPL]** Update README security claims to the exact validated scope. **Acceptance:** planned features and unverified platform behavior are labeled as such.
 - [ ] **P09-023 [IMPL]** Update ADR statuses/relationships from owner decisions and evidence. **Acceptance:** historical ADRs remain traceable and new claims do not exceed M-gate results.
