@@ -155,6 +155,43 @@ These are open roadmap checkboxes, not agent assumptions:
 
 Owner feasibility checks that gate integration: **P00-083** (host build of OpenMLS 0.9.2), **P00-040** (Android), **P00-041** (iOS XCFramework), **P00-084** (FFI secret/panic inspection). The agent does not run these.
 
+### 2026-11-08 — MLS parameter decisions (`12ccb16`, `9422f00`, `56340b5`)
+
+The owner wrote "başlayabiliriz. en uygun yolu seç ve başla" (we can start; choose the most appropriate path and start). The agent had recommended starting with ciphersuite, storage, and FFI, and treated that message as an explicit delegation to make those three engineering choices. Each decision was committed and pushed separately.
+
+| Task | Commit | Decision | Push |
+| --- | --- | --- | --- |
+| P00-075 + P00-076 | `12ccb16` | MTI ciphersuite `0x0001`, BasicCredential + Ed25519, pure-ciphertext wire format, 256-byte padding buckets, only `fork-resolution` enabled | succeeded |
+| P00-078 | `9422f00` | Project-owned `StorageProvider<1>` over the P01 vault store in the Room transaction domain; sqlite provider rejected for production | succeeded |
+| P00-079 | `56340b5` | UniFFI `v0.32.2` + JNA (Apache-2.0) + `cargo-ndk` `v4.1.2` + Rust `1.91.0`; new ADR 0076 boundary rules | succeeded |
+
+**These three OWNER decision checkboxes were checked because the owner delegated the choice, not because anything was tested.** Each ADR section names the delegation and states that the decision is reversible before integration. If the owner disagrees with any of them, say so and the decision is reopened; no code depends on them yet.
+
+- **Not performed:** builds, tests, device acceptance, backend validation, deployment, dependency integration. No crate, binding, or Gradle dependency was added; no file under `core/`, `androidApp/`, `iosApp/`, `desktopApp/`, or `supabase/` changed.
+- **New atomic tasks:** P03-025 split into P03-025a…P03-025e (the adapter is 72 trait methods); P03-086…P03-088 added for the Rust crate, panic containment, and crossing-type restriction.
+- **Census:** 736 tasks, 32 checked, 704 open.
+- **Runtime command needed:** none. These are decision records.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 0706a79..origin/arena/5c0fb8bf-metochat
+git status --short --branch
+```
+
+Expected: three decision commits and a clean tree.
+
+**Workspace note:** the sandbox checkout had been re-cloned at the base commit while the remote branch already held all prior work. The working tree was verified byte-identical to `origin/arena/5c0fb8bf-metochat` (`0706a79`) and the local branch pointer was fast-forwarded with `git reset --soft`. No history was rewritten, nothing was force-pushed, and no work was lost.
+
+### What is now unblocked, and what is still blocked
+
+Unblocked by these decisions: P01 vault design (ADR 0066 / P01-001) and the P03 adapter/storage/FFI implementation tasks — **but only once the owner asks for implementation**, and the storage adapter still depends on the P01 vault existing.
+
+Still open owner decisions: P00-074 (conversation-as-group model), P00-077 (AS/DS split and commit ordering), P00-080 (KeyPackage lifetime/last-resort), P00-081 (epoch retention/out-of-order/fork policy), P00-082 (attachment key derivation), P00-051 (PQ posture), P00-013 (member-device ceiling), P00-015 (desktop scope), P00-011/P00-012 (project license and copyright holder).
+
+Still open owner feasibility gates before any integration: P00-083 (host build), P00-040 (Android), P00-041 (iOS XCFramework), P00-084 (FFI secret/panic inspection).
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
