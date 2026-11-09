@@ -79,14 +79,14 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P03 | 95 | 0 | 95 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
-| P06 | 64 | 0 | 64 |
+| P06 | 64 | 1 | 63 |
 | P07 | 46 | 0 | 46 |
 | P08 | 68 | 0 | 68 |
 | P09 | 105 | 3 | 102 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **796** | **84** | **711** |
+| **Total** | **796** | **85** | **710** |
 
 P00-055 is excluded from applicable remaining tasks as owner-approved N/A; all other tasks, including deferred P11, remain in the count until explicitly marked N/A. Completed items include documentation/policy work, P00 implementation artifacts, recorded owner decisions, and owner-accepted manual evidence. P00-023b records an explicitly delegated read-only connector query whose summary the owner reviewed and accepted; it is not an owner-executed query or a containment test.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -841,7 +841,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 ### P06-A — Durable object/reference registry
 
-- [ ] **P06-001 [IMPL]** Draft ADR 0070 covering object identity, references, upload states, retention, and Storage API deletion. **Acceptance:** message attachments, group photos, avatars/stickers, exports, and scratch uploads are classified separately.
+- [x] **P06-001 [IMPL]** Draft ADR 0070 covering object identity, references, upload states, retention, and Storage API deletion. **Acceptance:** message attachments, group photos, avatars/stickers, exports, and scratch uploads are classified separately. **Result:** Proposed `docs/adr/0070-attachment-registry-and-storage-lifecycle.md` classifies the media classes and proposes an owner-bound registry, multi-reference queue, Storage API worker and failure/rollout boundaries. Drafting does not waive phase prerequisites, approve the design, deploy changes or validate erasure.
 - [ ] **P06-002 [IMPL]** Add an additive attachment-object registry with owner, bucket/path, content type/size policy, and lifecycle state. **Acceptance:** an uploaded protected object cannot be treated as unreferenced merely because `message_attachments` lacks a row.
 - [ ] **P06-003 [IMPL]** Add a reference table linking registry objects to messages/conversations/exports. **Acceptance:** multiple legitimate references are represented without duplicating physical ownership.
 - [ ] **P06-004 [IMPL]** Backfill registry entries for discoverable existing protected message objects using a reviewed one-time migration/procedure. **Acceptance:** live synthetic references are preserved and unknown objects are not guessed into deletion.

@@ -1760,3 +1760,15 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command needed for this evidence record.
 - **Not performed:** production writes, deployments, tests, or device validation.
+
+## 2026-11-09 — P06-001: proposed permanent Storage lifecycle ADR
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** drafted ADR 0070 for registry identities, reference classes, upload
+  states, a Storage API deletion queue and worker, failure and rollout boundaries.
+  Proposed only; phase prerequisites and owner decisions are not waived.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this documentation task.
+  P06 owner decisions and manual checks remain open; no deletion is authorized.
+- **Not performed:** backend access or writes, deployment, builds, tests, deletion,
+  or owner acceptance.
