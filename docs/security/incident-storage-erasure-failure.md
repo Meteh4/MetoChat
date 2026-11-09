@@ -125,6 +125,34 @@ function and growing a baselined one each exit non-zero.
 **A green run does not mean erasure works.** It means the known-broken surface did not get worse.
 INC-002 stays open until P06 replaces these paths with the Storage API lifecycle.
 
+### 4b. The non-SQL surface — audited clean, now prohibited (P00-104, 2026-11-09)
+
+SQL is not the only way to reach this bug. PostgREST exposes `storage.objects` as a table, so
+`postgrest.from("objects").delete { }` in Kotlin or `rest.delete("objects", …)` in an Edge Function
+orphans bytes identically — and §4a's migration-only gate would never have seen it.
+
+Every deletion call site was audited:
+
+| Surface | Call sites | Mechanism | Verdict |
+| --- | --- | --- | --- |
+| Kotlin chat media | `SupabaseMediaRemoteDataSource:81` | `BucketApi.delete` | Storage API — correct |
+| Kotlin avatars | `SupabaseUserRemoteDataSource:76` | `BucketApi.delete` | Storage API — correct |
+| Kotlin sticker backup | `SupabaseStickerLibraryBackupRemoteDataSource:53` | `BucketApi.delete` | Storage API — correct |
+| Edge `send-push` | `index.ts:447,504` | PostgREST delete on `device_tokens` | Unrelated table |
+| Edge `unfurl-link` | `index.ts:1856` | In-memory `Map.delete` | Not a backend call |
+
+No `postgrest.from("objects")`, `postgrest["objects"]`, `schema("storage")`, or `/rest/v1/objects`
+access exists in any production source. Because the audited baseline is **zero**, the gate now
+**prohibits** catalog access outright rather than baselining it, and reports file and line. Test
+sources are exempt so a regression test may name the forbidden pattern.
+
+This closes the *regression* hole, not INC-002: the three SQL functions in §4 are still unsafe.
+
+**Tooling defect worth recording.** While extending the gate, a generator script wrote `\b` into the
+regex as a literal backspace (`0x08`). The branch was silently dead and the source looked correct on
+screen; only a deliberate match probe exposed it. A test now asserts the compiled pattern contains no
+control characters. The lesson generalises to every generated regex in this repository.
+
 ## 5. Why this matters beyond quota
 
 For an E2EE messenger this is a **right-to-erasure** problem, not a billing annoyance:

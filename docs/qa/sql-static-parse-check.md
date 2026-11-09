@@ -120,7 +120,9 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
 It is a ratchet against the three known-unsafe erasure functions, not a certificate that erasure
-works. See `docs/security/incident-storage-erasure-failure.md` §4a.
+works. Since P00-104 it also prohibits client/Edge PostgREST access to the `storage.objects` catalog,
+which reaches the same bug without any SQL. See
+`docs/security/incident-storage-erasure-failure.md` §4a–§4b.
 
 ## 6. Boundary
 

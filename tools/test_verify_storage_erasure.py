@@ -152,5 +152,67 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertIn("retention_storage_safety_guard", filename)
 
 
+class ClientSurfaceTest(unittest.TestCase):
+    """P00-104: the same anti-pattern is reachable via PostgREST without writing SQL."""
+
+    VIOLATIONS = (
+        'supabase.postgrest.from("objects").delete { }',
+        "supabase.postgrest['objects'].delete {}",
+        'supabase.postgrest.schema("storage").from("objects")',
+        'await rest.delete("objects", { id: "eq.1" })',
+        'await client.read("objects", {})',
+        'fetch(`${url}/rest/v1/objects?bucket_id=eq.chat-media`)',
+        'const TABLE = "storage.objects"',
+    )
+    BENIGN = (
+        'if (paths.isNotEmpty()) bucket.delete(paths)',
+        'await rest.delete("device_tokens", { id: `eq.${device.id}` })',
+        'supabase.postgrest.from(PROFILES_TABLE)',
+        'inFlightUnfurls.delete(normalizedHash)',
+        'supabase.storage.from(StorageBuckets.CHAT_MEDIA)',
+        'const url = `${supabaseUrl}/storage/v1/object/public/avatars/x.jpg`',
+        'entries.remove(entry.topic.name)',
+    )
+
+    def test_every_violation_shape_is_detected(self):
+        for line in self.VIOLATIONS:
+            with self.subTest(line=line):
+                self.assertIsNotNone(gate.CATALOG_ACCESS.search(line))
+
+    def test_storage_api_and_unrelated_deletes_are_not_flagged(self):
+        for line in self.BENIGN:
+            with self.subTest(line=line):
+                self.assertIsNone(gate.CATALOG_ACCESS.search(line))
+
+    def test_pattern_contains_no_control_characters(self):
+        # Regression: a generator script once turned \b into a literal backspace (0x08),
+        # silently disabling one branch while the file looked correct in review.
+        for char in gate.CATALOG_ACCESS.pattern:
+            self.assertFalse(ord(char) < 32 and char not in "\n\t", repr(char))
+
+    def test_repository_client_surface_is_clean(self):
+        self.assertEqual(gate.scan_client_surface(gate.ROOT), [])
+
+    def test_injected_violation_is_reported_with_file_and_line(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "core/data/src/commonMain/kotlin/Probe.kt"
+            target.parent.mkdir(parents=True)
+            target.write_text(
+                'package p\n\nsupabase.postgrest.from("objects").delete {}\n', encoding="utf-8"
+            )
+            errors = gate.scan_client_surface(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("Probe.kt:3", errors[0])
+
+    def test_test_sources_are_exempt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "core/data/src/commonTest/kotlin/ProbeTest.kt"
+            target.parent.mkdir(parents=True)
+            target.write_text('supabase.postgrest.from("objects").delete {}\n', encoding="utf-8")
+            self.assertEqual(gate.scan_client_surface(root), [])
+
+
 if __name__ == "__main__":
     unittest.main()

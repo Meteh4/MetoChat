@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 440 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 441 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 110 | 58 | 52 |
+| P00 | 111 | 59 | 52 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **782** | **62** | **720** |
+| **Total** | **783** | **63** | **720** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — P00-097 journal design accepted; all migrations static-parsed; P00-103 erasure ratchet added; journal still unapplied`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — P00-097 journal design accepted; all migrations static-parsed; P00-103/P00-104 erasure ratchet covers SQL and client/Edge; journal still unapplied`.
 
 ### 1.4. Dependency and release discipline
 
@@ -355,6 +355,8 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 - [x] **P00-102 [IMPL]** Record the interim erasure-containment options, rejected alternatives, and trade-offs in an ADR. **Acceptance:** the recommendation is traceable to verified facts, rejected options carry a rejection rationale, and the ADR stays Proposed until the owner decides P00-097. **Result:** ADR 0081 records four options. Option B (leave catalog rows in place) rejected on the verified fact that `avatars` and `link-previews` are public buckets, so retaining rows would keep deleted accounts' objects publicly reachable; Option C (Storage API conversion) deferred to P06-036…038; Option A (wait) rejected because the index loss compounds irreversibly. Option D recommended with its five known weaknesses listed, including that the artifact is unvalidated.
 
 - [x] **P00-103 [IMPL]** Add a repeatable static ratchet that prevents new direct-SQL Storage deletion anti-patterns from entering the migration history unnoticed. **Acceptance:** the check needs no database and no build dependency, judges each function's latest definition rather than immutable history, ignores comments that forbid the pattern, baselines the three known-unsafe live functions to their retiring tasks, and fails on a new offender, on growth, and on a stale baseline entry. It must not be presentable as evidence that erasure works. **Result:** `tools/verify-storage-erasure.py` + `tools/test_verify_storage_erasure.py` (19 new tests, all passing; the 5 pre-existing `tools/` tests still pass — 24 total). Scans 148 functions across 78 migrations and reproduces the INC-002 catalog inventory exactly: `delete_account` (2 DELETE / 1 bypass, P06-036), `reconcile_user_data_export_jobs` (1/1, P06-038), `purge_expired_link_previews` (1/1, P06-061); contained `retention_run` correctly resolves to `20270118120300` with 0/0. Verified end-to-end, not just by unit test: injecting a new unsafe function and growing a baselined one each produce **exit 1**. It independently confirms the six-file anchor list already recorded in INC-002 §4 and explains why six files yield only three live offenders: four of those definitions are superseded by later migrations. One further match, `20261011120000_message_actions.sql`, is a comment that *forbids* the pattern — a naive substring gate would flag the repository's own correct guidance, so comment stripping is mandatory.
+
+- [x] **P00-104 [IMPL]** Close the non-SQL half of the Storage erasure gap: PostgREST exposes `storage.objects` as a table, so Kotlin or an Edge Function can orphan objects without writing any SQL, and the P00-103 ratchet did not cover that surface. **Acceptance:** the current client/Edge surface is audited against real call sites rather than assumed, the gate prohibits catalog access outright when the audited baseline is zero, legitimate Storage API deletion and unrelated table deletes are not flagged, and test sources are exempt so a regression test may name the forbidden pattern. **Result:** audited every deletion call site — the Kotlin client deletes through `BucketApi.delete` (`SupabaseMediaRemoteDataSource`, `SupabaseUserRemoteDataSource`, `SupabaseStickerLibraryBackupRemoteDataSource`), the only Edge PostgREST delete targets `device_tokens` (`send-push`), and no `postgrest.from("objects")`, `schema("storage")`, or `/rest/v1/objects` access exists anywhere. Baseline is therefore **zero** and `tools/verify-storage-erasure.py` now fails on any production catalog access, reporting file and line. 6 new tests (25 in the file, 30 across `tools/`), plus an end-to-end probe confirming an injected Kotlin violation is reported. **Defect found and fixed while building it:** a generator script had silently written `\b` as a literal backspace (`0x08`), disabling one regex branch while the source looked correct; a test now asserts the pattern contains no control characters.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -1281,6 +1283,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | INC-002 interim containment / P00-097…P00-101 | The three remaining erasure paths destroy the authoritative path index as well as orphaning bytes, so future reconciliation loses owner attribution. | Added an unvalidated, undeployed deletion-journal migration plus an owner design decision, test-env validation, production deploy, and post-upgrade re-check. Erasure itself is still unfixed (P06). | Continuation |
 | 2026-11-09 | Claim corrections / P09-079, P09-022; P00-091 reconciled | Scanned for wording falsified by INC-002 and for the §6/§6a defects the accepted claims policy already required. | Account-deletion UI no longer promises permanent media erasure; README bullet scoped to legacy with the log claim withdrawn, and a Security status section added carrying the not-audited and metadata disclosures plus both incidents. P00-091's checkbox was corrected to match its already-recorded Result. Docs/strings only; nothing built or deployed. | Continuation |
 | 2026-11-09 | P00-103 | Building a repeatable ratchet against the direct-SQL Storage deletion anti-pattern independently reproduced the INC-002 catalog inventory (3 unsafe functions) from the migration history alone, and showed why 6 anchor files yield 3 live offenders: later migrations supersede the rest. | `tools/verify-storage-erasure.py` + 19 tests added; fails on new offenders, baseline growth, and stale entries, proven end-to-end with exit 1. No CI, no build dependency, no deployment; erasure still unfixed (P06). | Continuation |
+| 2026-11-09 | P00-104 | Audit of every client/Edge deletion call site showed the non-SQL surface is clean (Storage API only; the sole PostgREST delete targets `device_tokens`), but nothing prevented a future `postgrest.from("objects")` from orphaning objects. | Ratchet extended to prohibit catalog access outright with a zero baseline; 6 tests added. A generator-induced backspace character that had disabled a regex branch was found and is now regression-tested. Nothing deployed. | Continuation |
 
 ## 7. Primary references and verification boundaries
 

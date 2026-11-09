@@ -21,6 +21,10 @@ file containing the pattern is history, not a live defect. Only each function's 
 definition is judged. Comments are stripped first, because several files mention the pattern
 in prose that explicitly forbids it.
 
+It also guards the non-SQL surface (P00-104): PostgREST exposes `storage.objects` as a table,
+so Kotlin or an Edge Function could orphan objects without writing a line of SQL. That surface
+is verified clean, so any production access to the catalog table fails outright.
+
 No database connection, no third-party dependency, no Gradle integration.
 
 Usage:
@@ -53,6 +57,69 @@ FUNCTION_START = re.compile(
 STORAGE_DELETE = re.compile(r"delete\s+from\s+storage\.objects\b", re.IGNORECASE)
 BYPASS = re.compile(r"set_config\(\s*'storage\.allow_delete_query'", re.IGNORECASE)
 DOLLAR_TAG = re.compile(r"\$[a-zA-Z_]*\$")
+
+# --------------------------------------------------------------------------------------
+# Client / Edge Function surface (P00-104).
+#
+# The same anti-pattern is reachable without writing any SQL: PostgREST exposes
+# `storage.objects` as a table, so `postgrest.from("objects").delete(...)` in Kotlin or
+# `rest.delete("objects", ...)` in an Edge Function orphans bytes exactly like the SQL did.
+# Verified clean on 2026-11-09: the client deletes through `BucketApi.delete` (Storage API)
+# and the only Edge PostgREST delete targets `device_tokens`. Baseline is therefore ZERO --
+# this is a prohibition, not an allowance.
+# --------------------------------------------------------------------------------------
+CATALOG_ACCESS = re.compile(
+    r"""(?:postgrest\s*(?:\.from\(|\[)\s*['"]objects['"]"""      # Kotlin postgrest
+    r"""|\.schema\(\s*['"]storage['"]\s*\)"""                    # switching to the storage schema
+    r"""|(?:rest|client)\s*\.\s*(?:delete|read|from)\(\s*['"]objects['"]"""  # Edge RestClient
+    r"""|/rest/v1/objects\b"""                                   # hand-rolled PostgREST URL
+    r"""|['"]storage\.objects['"]"""                             # fully-qualified table name
+    r""")""",
+    re.IGNORECASE | re.VERBOSE,
+)
+CLIENT_GLOBS = (
+    "core/**/*.kt",
+    "feature/**/*.kt",
+    "androidApp/**/*.kt",
+    "supabase/functions/**/*.ts",
+)
+TEST_PATH_MARKERS = (
+    "/commonTest/", "/androidUnitTest/", "/androidInstrumentedTest/",
+    "/jvmTest/", "/iosTest/", "/test/", "_test.ts", ".test.ts",
+)
+
+
+def is_test_path(path: Path) -> bool:
+    text = "/" + path.as_posix()
+    return any(marker in text for marker in TEST_PATH_MARKERS) or path.name.endswith("Test.kt")
+
+
+def scan_client_surface(root: Path) -> list[str]:
+    """Fail on any production client/Edge access to the storage.objects catalog table.
+
+    Test sources are skipped: a regression test may legitimately name the forbidden pattern.
+    Comments are not stripped here -- these are Kotlin/TS files, and a commented-out violation
+    is still worth a human look rather than silent passage.
+    """
+    errors: list[str] = []
+    for pattern in CLIENT_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file() or is_test_path(path):
+                continue
+            if "build/" in path.as_posix() or "node_modules/" in path.as_posix():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                if CATALOG_ACCESS.search(line):
+                    errors.append(
+                        f"{path.relative_to(root)}:{number}: direct access to the storage.objects "
+                        "catalog. Deleting rows there orphans the physical object. Use the Storage "
+                        "API (BucketApi.delete / storage.from(bucket).remove)."
+                    )
+    return errors
 
 
 def strip_comments(sql: str) -> str:
@@ -190,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             task = KNOWN_UNSAFE.get(name, (0, 0, "UNTRACKED"))[2]
             print(f"  {name:<46} del={deletes} bypass={bypasses}  {task}  ({filename})")
 
-    errors = errors + evaluate(latest)
+    errors = errors + evaluate(latest) + scan_client_surface(ROOT)
     if errors:
         print("Storage erasure ratchet: FAIL", file=sys.stderr)
         for error in errors:
@@ -199,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.list:
         print(
             f"Storage erasure ratchet: OK ({len(latest)} functions, "
-            f"{len(KNOWN_UNSAFE)} known-unsafe baselined). "
+            f"{len(KNOWN_UNSAFE)} known-unsafe baselined; client/Edge catalog access: none). "
             "This is NOT a claim that erasure works."
         )
     return 0
