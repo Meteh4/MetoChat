@@ -299,6 +299,50 @@ Expected: the toolchain version, the resolved `openmls` version (should be exact
 
 Still open and independent of this build: **P00-040** (Android), **P00-041** (iOS XCFramework), **P00-084** (FFI secret/panic inspection).
 
+### 2026-11-08 — Four explicit owner decisions (`42544cf`, `05f9ade`, `6e8c5da`, `b026082`)
+
+These came from the owner answering directly, not from delegation.
+
+| Task | Commit | Owner selection | Push |
+| --- | --- | --- | --- |
+| P00-013 | `42544cf` | 150-leaf conversation ceiling | succeeded |
+| P00-015 | `05f9ade` | Desktop: full MLS participation | succeeded |
+| ADR 0066 trade-off | `6e8c5da` | iOS `AfterFirstUnlockThisDeviceOnly` | succeeded |
+| P00-011 + P00-012 | `b026082` | AGPL-3.0, copyright holder `Meteh4` | succeeded |
+
+**Two consequences surfaced instead of being assumed away:**
+
+1. **The ceiling must be checked before claiming KeyPackages.** Claims are irrevocable consumption (ADR 0078 §1), so claiming first and then rejecting an over-ceiling Add would burn other users' KeyPackages for an operation that was never permitted. P03-021b now encodes that ordering.
+2. **Full desktop participation opened a vault gap.** ADR 0066's L1 root is Android Keystore / iOS Keychain, and neither exists on a JVM host. Rather than inventing a desktop protection scheme, this is recorded as a new open decision **P01-056**, and desktop MLS writes stay disabled until it is made. New tasks: **P00-085** (owner desktop native build) and **P03-089** (per-OS packaging/loading, fail-closed).
+
+**First non-documentation files added in this effort:** `LICENSE` (verbatim AGPL-3.0, 34,523 bytes, sha256 `8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef`, retrieved from the GitHub licenses API and unmodified) and `NOTICE`. No source, schema, migration, or build file was changed.
+
+**License caveats the owner should read:**
+
+- Recorded as `AGPL-3.0-or-later` because that matches the FSF's own recommended notice. Restricting to version 3 only is a one-line change; it was not assumed silently.
+- AGPL §13 reaches the **deployed service**, not just distributed binaries, so offering corresponding source is release work (P09/P10).
+- The checkout is a **shallow clone**, so the contribution history could not be audited. The owner must confirm they hold rights in the whole codebase before distributing under these terms. `NOTICE` states this explicitly.
+- `NOTICE` is **not** a complete SBOM. That is still owed under P09-025/P09-046/P09-054 and needs a real resolved dependency graph.
+- The inventory's old "copyleft-avoidance" rationale for rejecting Wire `core-crypto` is now outdated, since the project itself is copyleft. The rejection stands on engineering grounds; the wording was corrected. **libsignal remains NO-GO** — that rejection was about the upstream's distribution/support posture, not copyleft.
+
+- **Census:** 747 tasks, 44 checked, 703 open.
+- **Runtime command needed:** none for these records. The license files are text; nothing was built or deployed.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline bea11a9..origin/arena/5c0fb8bf-metochat
+head -3 LICENSE
+cat NOTICE
+```
+
+### Remaining owner decisions
+
+P00-014 (generic notifications), P00-016 (recovery default), P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), P00-064 (evidence storage), and the new **P01-056** (desktop L1 vault root).
+
+P01-056 is now on the critical path for the desktop scope the owner just approved.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
