@@ -1838,3 +1838,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this inventory record.
 - **Not performed:** production writes, deployments, builds, tests or device validation.
+
+## 2026-11-09 — P00-022b: delegated account deletion inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** live `delete_account(text,text)` body differs textually from
+  `20270118120000_restore_qr_e2ee.sql` at `4e49082`: live body MD5
+  `58d50b0204bac34f882277568c666442` / 7959 characters, source body MD5
+  `df2c3332bfe3171887813940e74094dc` / 11549 characters. Production is minified;
+  the difference has not been independently proven harmless. Existing historical
+  comparison is noted in the roadmap. Direct Storage SQL remains an open defect.
+- **Evidence:** agent read-only production metadata and source inspection under
+  owner inventory delegation; no owner-executed query or runtime test claimed.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this inventory record.
+- **Not performed:** production writes, deployments, builds, tests or device validation.
