@@ -2481,3 +2481,15 @@ predates a post-containment cron execution; it is not proof of the current live 
   deployment credentials in source, configuration or artifacts. P00-062 remains
   open; no sensitive values or local files were collected.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-045: APK scan scope correction
+
+- **Operator:** owner, read-only ZIP metadata inspection. The only APK found
+  under `androidApp/build/outputs/apk` was `androidApp-debug-androidTest.apk`:
+  4 file entries, manifest present, 2 dex files, no native libraries or nested
+  archives. The earlier scan in AUDIT-044 covered this instrumentation-test APK,
+  not the application APK. No app APK was found under the searched directory.
+- **Boundary:** the no-candidate result cannot characterize the app artifact or
+  installed app; P00-062 remains open. This inspection did not build or modify
+  any artifact, expose archive contents, or establish artifact provenance.
+- **Publication:** commit and push recorded in Git history.
