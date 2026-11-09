@@ -519,6 +519,51 @@ Those determine whether the containment approved under P00-037 is urgent or mere
 - **Census:** unchanged at 763 tasks, 53 checked, 710 open (this turn added a procedure, not tasks).
 - **Runtime command needed:** yes — the runbook, read-only, in the Supabase SQL editor or CLI.
 
+### 2026-11-09 — `a328690` — INC-001: live retention media loss confirmed
+
+The owner asked where to enter the P00-B inventory queries. The Supabase connector was already
+connected to the only project (`wflcfgmqwymgqnuuxwqc`), so the three highest-value facts were read
+directly, read-only, instead of asking the owner to paste SQL. **The answer changed the plan.**
+
+| Question | Observed answer |
+| --- | --- |
+| Is the destructive definition live? | **Yes** — body contains `storage.objects`; md5 `31178a6117b6aaeab07ecff0c0f9ebd7` |
+| Has it already fired? | **Yes** — 72 objects deleted across 16 completed runs since 2026-10-25 |
+| What is deployed? | head `20270118120200`; the guard `20270118120300` is **not applied** |
+
+Further reads established the blast radius: `message_attachments` is **empty**, so two of the three
+protecting predicates can never match; one referenced group photo is **already missing**; and the
+three objects currently in `chat-media` all belong to **live, undeleted, encrypted messages** with
+zero protecting references. The scheduler is active at `0 3 * * *`, so the next run is
+**2026-11-10 03:00 UTC** — about 15h40m after the observation clock of 2026-11-09 11:17 UTC.
+
+Mechanism, read from this repository: `send_encrypted_message`
+(`20261111120000_e2ee_messaging.sql:127`) writes only `messages`; attachment paths travel inside the
+sealed ciphertext, which the server cannot read by design. Group photos are referenced from
+`conversations.group_photo_path` via `OfflineFirstGroupRepository.uploadGroupPhoto`. The sweep's
+predicate is therefore **structurally incompatible with the zero-knowledge design** — it cannot be
+repaired by adding another table, which is why the reviewed guard removes the sweep outright.
+
+- **Recorded:** `docs/security/incident-retention-storage-loss.md`; new tasks **P00-086…P00-091**.
+- **Decision needed (P00-086):** the P00-037 test-environment-first approval predates this evidence.
+  Three options are laid out in INC-001 §5: a one-row config brake (no DDL/deploy, reversible),
+  immediate production guard deployment (waives P00-033/034), or keeping the sequence (the next run
+  fires and the three media objects are lost).
+- **Not performed:** no write, no DDL, no deploy, no scheduler change. **No OWNER box was checked** —
+  P00-021…P00-027 still require owner ratification, and P00-028 stays blocked.
+- **Unknown:** whether the 72 deletions are recoverable. A direct SQL delete removes the catalog row;
+  whether the physical blob survived is a Storage-internals question (P00-089). No recovery claimed.
+- **Census:** 769 tasks, 53 checked, 716 open. Stale label census corrected to 435/277/46/11.
+- **Runtime command needed:** yes — see below. This is now time-sensitive.
+
+### Where to run these queries
+
+- **SQL** (`select …`): `app.supabase.com` → project → left sidebar **SQL Editor** → new snippet →
+  paste → **Run**, or **Ctrl+Enter** (Windows/Linux) / **Cmd+Enter** (macOS). Results appear in the
+  panel below. Statements separated by `;` run in order; highlighting one runs only that one.
+- **`supabase migration list --linked`**: a **terminal command**, not SQL. Run it from the repository
+  root after `supabase link --project-ref wflcfgmqwymgqnuuxwqc`.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
@@ -531,4 +576,27 @@ These commands remain outstanding from earlier handoffs unless the owner has alr
 
    Expected: build succeeds, or the owner reports the first concrete compilation/configuration error. This is not retention safety acceptance and does not deploy the SQL guard.
 
-2. **Backend containment deployment:** no command is requested yet. The owner selected an isolated test environment direction, but no test Supabase project ref has been supplied. Do not deploy `20270118120300_retention_storage_safety_guard.sql` to production or to the only known project ref `wflcfgmqwymgqnuuxwqc` without explicit test-environment approval and the P00-B inventory.
+2. **Backend containment — now time-sensitive (INC-001, P00-086).** The inventory is no longer outstanding for the three decisive facts: they were read read-only and the destructive sweep is **confirmed live and armed**, with the next run at **2026-11-10 03:00 UTC**. The owner must first choose a containment option under P00-086; the earlier test-environment-first approval (P00-037) predates this evidence.
+
+   **Option A — emergency config brake.** Single-row UPDATE, no DDL, no deploy, reversible. The live function reads this key on every invocation and skips the whole `storage.objects` block when it is not `'true'`, so tombstone cleanup continues:
+
+   ```sql
+   update public.retention_config
+   set value = 'false', updated_at = now(), updated_by = null
+   where key = 'retention_storage_orphan_cleanup_enabled';
+
+   select key, value from public.retention_config order by key;
+   ```
+
+   Expected: that key reads `false`. The durable guard is still owed under P00-033…P00-039.
+
+   **Option B — deploy the reviewed guard.** Follow `docs/qa/retention-containment-runbook.md`; this waives the P00-033/034 test-environment gate and must be recorded as such.
+
+   **After either:** confirm the next run is inert (P00-088):
+
+   ```sql
+   select started_at, status, storage_orphans_deleted
+   from public.retention_run_log order by started_at desc limit 3;
+   ```
+
+   Expected: the newest row shows `storage_orphans_deleted = 0`. Do not unschedule `retention-daily` as a substitute — that also stops safe tombstone TTL cleanup and leaves the unsafe definition callable.
