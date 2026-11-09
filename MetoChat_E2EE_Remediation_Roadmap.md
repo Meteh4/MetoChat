@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 92 | 49 | 43 |
+| P00 | 92 | 51 | 41 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **763** | **51** | **712** |
+| **Total** | **763** | **53** | **710** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -252,15 +252,15 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 ### P00-C — Contain destructive lifecycle risk before protocol work
 
-- [ ] **P00-029 [OWNER][DECISION]** Decide whether to pause the unsafe retention invocation path until P06 is validated. **Acceptance:** the decision explicitly weighs accumulating retained data against possible loss/failure; no pause is assumed.
+- [x] **P00-029 [OWNER][DECISION]** Decide whether to pause the unsafe retention invocation path until P06 is validated. **Acceptance:** the decision explicitly weighs accumulating retained data against possible loss/failure; no pause is assumed. **Result:** owner selected **pause the unsafe path and deploy the containment** on 2026-11-08. The pause is achieved by deploying the guarded function rather than unscheduling `retention-daily`, so containment holds for cron, RPC, and any future grant while safe tombstone TTL cleanup continues. **Accepted exposure:** unreferenced Storage objects accumulate until P06 delivers the registry-backed Storage API lifecycle — accumulating ciphertext is recoverable, deleting live media is not. Procedure in `docs/qa/retention-containment-runbook.md`; execution remains P00-030/031/033/034/036.
 - [ ] **P00-030 [OWNER]** If approved, manually pause only the identified destructive retention schedule/entry point in the chosen environment. **Acceptance:** a before/after record identifies the exact job and no unrelated scheduler is changed.
 - [ ] **P00-031 [OWNER]** Manually confirm that the approved containment prevents the unsafe retention entry point from running. **Acceptance:** a synthetic observation shows it is inactive; the underlying code defect is still tracked in P06.
 - [x] **P00-032 [IMPL]** Add an explicit server-side safety guard to the retention definition so the orphan sweep cannot delete while the reference model is unsafe. **Acceptance:** the guard is fail-closed and does not claim to fix physical Storage deletion.
-- [ ] **P00-033 [OWNER]** Manually deploy the reviewed retention guard only to the approved test environment. **Acceptance:** the deployed definition/hash is recorded; production is untouched unless separately approved.
+- [ ] **P00-033 [OWNER]** Manually deploy the reviewed retention guard only to the approved test environment. **Acceptance:** the deployed definition/hash is recorded; production is untouched unless separately approved. This is a **prerequisite** for the production deployment approved under P00-037, not an optional step.
 - [ ] **P00-034 [OWNER]** Manually invoke retention against synthetic live sealed media and a group photo in the test environment. **Acceptance:** both remain readable and no direct physical-object deletion is attempted by the guarded path.
 - [x] **P00-035 [IMPL]** Disable or guard the application's manual `retention_run` entry point while the backend safety flag is closed. **Acceptance:** `RunRetentionJobUseCase` cannot bypass containment through the UI.
 - [ ] **P00-036 [OWNER]** Manually open the retention administration UI and attempt the guarded action. **Acceptance:** the action is unavailable or reports the safe disabled state without deleting data.
-- [ ] **P00-037 [OWNER][DECISION]** Decide whether the validated containment must be deployed to production before feature implementation continues. **Acceptance:** the environment-specific decision and remaining exposure are recorded.
+- [x] **P00-037 [OWNER][DECISION]** Decide whether the validated containment must be deployed to production before feature implementation continues. **Acceptance:** the environment-specific decision and remaining exposure are recorded. **Result:** owner approved **production deployment** on 2026-11-08, **sequenced after** the isolated test environment passes P00-033/P00-034. Production is not to be used as the first validation target. Remaining exposure: contained Storage orphans accumulate until P06. **Nothing has been deployed by the agent**; P00-038/P00-039 remain open owner actions with the runbook's commands and evidence requirements.
 - [ ] **P00-038 [OWNER]** If production deployment is approved, manually apply the exact reviewed containment change and record its live version. **Acceptance:** no unreviewed migration/function bundle is deployed.
 - [ ] **P00-039 [OWNER]** Manually repeat the synthetic sealed-media/group-photo preservation check in the approved production-like environment. **Acceptance:** live references and download behavior survive the guarded invocation.
 
