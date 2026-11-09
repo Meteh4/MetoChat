@@ -738,6 +738,35 @@ prohibits that claim and was accepted under P00-017, so correcting it needed no 
 **Still awaiting the owner:** P00-097 (journal trade-offs), P00-096 (production-first ratification),
 P00-092 (orphan inventory). None of them block the correction above.
 
+### 2026-11-09 — `2ba6b14` — P09-022 README claims, and a census error of mine
+
+Two items that needed no owner decision.
+
+**P09-022 — README security claims.** The policy accepted under P00-017 already named these defects;
+this applies them:
+
+- The bullet *"E2EE messages still show their text on Android"* read as a general property. It is now
+  scoped to **legacy** conversations, points at ADR 0080 for the planned suite, and discloses that the
+  OS may retain rendered notification text.
+- **"is never logged" withdrawn.** The other two properties are design claims and stay; the log claim
+  is evidence-gated and that review has not run, so the README now says exactly that.
+- New **Security status** section carrying the §6a *"not independently audited"* wording, the §4
+  metadata disclosure, an explicit "MLS migration planned, **not implemented**", and links to INC-001
+  and INC-002 — including that account deletion does not erase uploaded files.
+
+**P00-091 — my error, corrected.** Its `**Result:**` was written when INC-001 was recorded, but the
+checkbox was left `- [ ]`. The work existed; the count understated it. Now `- [x]`. No new work is
+claimed by that flip.
+
+- **Verified:** all 32 relative README links resolve; the six P09-022 acceptance conditions were
+  checked programmatically. **Not built, not device-verified.**
+- **Census:** 781 tasks, 60 checked, 721 open.
+- **Runtime command needed:** none new. The earlier `./gradlew :androidApp:assembleDebug` plus a look
+  at the deletion sheet still covers the string change.
+
+**Still awaiting the owner:** P00-097 (journal trade-offs), P00-096 (production-first ratification),
+P00-092 (orphan inventory).
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
