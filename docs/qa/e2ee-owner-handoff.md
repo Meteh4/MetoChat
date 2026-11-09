@@ -2015,3 +2015,20 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required for recording this result.
 - **Not performed by agent:** builds, device tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-014: owner iOS XCFramework spike (P00-041)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner-run result:** locked OpenMLS 0.9.2 spike builds and XCFramework
+  packaging succeeded using `rustup run 1.91.0` on Xcode 26.6 (17F113). The
+  manifest and source were reported after the target directory was found to
+  pre-exist; lockfile matched the host spike. Plist reports iOS arm64 and iOS
+  simulator arm64. Owner `otool` results show device minos 18.2; simulator
+  archive objects show both 14.0 and 18.2. Deployment target 18.2 was in the
+  supplied procedure; mixed metadata is recorded, not treated as a device test.
+- **Boundary:** spike references MlsGroup size only; no MLS flow, Swift binding,
+  signing, execution or Intel simulator validation. No production dependency or
+  backend change; P00-042/043 and further feasibility remain open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record the build result.
+- **Not performed by agent:** builds, device tests, deployment or backend changes.

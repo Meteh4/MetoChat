@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 123 | 85 | 36 |
+| P00 | 123 | 86 | 35 |
 | P01 | 60 | 3 | 57 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **796** | **92** | **702** |
+| **Total** | **796** | **93** | **701** |
 
 P00-055 and P00-107 are excluded from applicable remaining tasks as owner-approved N/A; all other tasks, including deferred P11, remain in the count until explicitly marked N/A. Completed items include documentation/policy work, P00 implementation artifacts, recorded owner decisions, and owner-accepted manual evidence. P00-023b records an explicitly delegated read-only connector query whose summary the owner reviewed and accepted; it is not an owner-executed query or a containment test.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -276,7 +276,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 These are owner-run feasibility checks, not agent-run builds or automated tests. Their purpose is to expose licensing/platform blockers before a large implementation investment.
 
 - [x] **P00-040 [OWNER]** Manually build a minimal OpenMLS 0.9.2 Rust-core Android candidate outside the production app. **Acceptance:** exact crate versions, pinned Rust toolchain, NDK version, ABI list, and build result are recorded; no production dependency is changed by this roadmap task. **Result (2026-11-09):** owner ran the host spike with Rust/rustc 1.91.0, cargo-ndk 4.1.2, NDK selected at `27.0.12077973`, API 24 and ABI `arm64-v8a`, using `build --locked`; build finished successfully. Output includes `openmls` 0.9.2, `openmls_traits`, `openmls_rust_crypto`, and `openmls_basic_credential` 0.6.0, `openmls_memory_storage` 0.6.0 and `tls_codec` 0.5.0; full resolved versions are in the owner-held spike lockfile. Owner-reported artifact: ARM aarch64 ELF executable, SHA-256 `cf768c917f4931842cce99e8502784f84962a4fc8bf121ce85cb8cc81cadac21`. Evidence: owner-shared terminal output in conversation; local spike remains outside Git. **Boundary:** the spike has a trivial `main`; dependency compilation is not proof of reachable MLS code in the final executable, working MLS operations, shared-library/FFI integration, device execution, or other ABIs. Build output includes ML-KEM/ML-DSA and libcrux crates; compilation does not establish an enabled/selected PQ suite. No production dependency or backend changed.
-- [ ] **P00-041 [OWNER]** Manually build the same OpenMLS 0.9.2 candidate as an iOS XCFramework using the owner's Mac/signing setup. **Acceptance:** device/simulator architectures, minimum iOS version, toolchain, and result are recorded.
+- [x] **P00-041 [OWNER]** Manually build the same OpenMLS 0.9.2 candidate as an iOS XCFramework using the owner's Mac/signing setup. **Acceptance:** device/simulator architectures, minimum iOS version, toolchain, and result are recorded. **Result (2026-11-09):** owner shared successful locked Rust builds and XCFramework creation on Mac with Xcode 26.6 (17F113), using `rustup run 1.91.0`; manifest pins `openmls` 0.9.2 and companion crates 0.6.0 and lockfile matches the host spike. XCFramework plist reports iOS device arm64 and iOS simulator arm64; Intel simulator is not covered. With `IPHONEOS_DEPLOYMENT_TARGET=18.2` in the supplied procedure, owner-reported `otool` minos values in the archives are **18.2** (device) and **14.0, 18.2** (simulator objects); the latter is mixed object metadata, not proof of a tested deployment minimum. Local XCFramework and terminal evidence remain owner-held outside Git. **Boundary:** static library spike references `size_of::<MlsGroup>()`; no MLS operation, Swift binding, signing, device/simulator execution or end-to-end integration is demonstrated. No app dependency or backend changed.
 - [ ] **P00-042 [OWNER]** Manually run a synthetic MLS flow from Android to iOS: create group, publish/claim KeyPackage, commit the Add, deliver Welcome, send one application message. **Acceptance:** the iOS leaf joins the same epoch and opens the expected text; artifact/version is recorded.
 - [ ] **P00-043 [OWNER]** Manually send an MLS application message from iOS back to Android in the same synthetic group. **Acceptance:** the reverse direction is independently recorded at the agreed epoch.
 - [ ] **P00-044 [OWNER]** Manually verify Android protected-key storage survives an app restart. **Acceptance:** the synthetic secret is available only through the intended protected path.
