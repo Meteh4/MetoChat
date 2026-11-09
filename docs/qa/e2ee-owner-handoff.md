@@ -2582,3 +2582,15 @@ predates a post-containment cron execution; it is not proof of the current live 
   signing identity. This is a fixed-value JNI feasibility candidate, not the
   product or an MLS/vault test. P00-056 stays open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-053: owner debug APK signature verification
+
+- **Operator:** owner locally; `apksigner verify` on the combined synthetic
+  debug APK reported success and exit 0. The owner earlier supplied its hash in
+  AUDIT-052; hash was not rechecked alongside this signature command.
+- **Device observation:** owner reports one visible user and no Manual Rust
+  chain app in Settings. The prior user 150 permission error leaves package
+  presence beyond the visible scope unknown; installation remains deferred.
+- **Boundary:** no signer identity, device execution, installed APK identity,
+  release signature or security property established. P00-056 stays open.
+- **Publication:** commit and push recorded in Git history.
