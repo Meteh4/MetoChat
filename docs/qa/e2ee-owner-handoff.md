@@ -2060,3 +2060,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command needed to record this partial result.
 - **Not performed by agent:** builds, loading, device tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-017: partial macOS JNA call (P00-085)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner used cached JNA 5.19.1 and Java 26 to load the
+  previously identified Darwin arm64 spike dylib and call its `MlsGroup`
+  size-of export, reporting `1144`. The JNA Java source and binary remain in
+  the owner's spike outside Git. No production dependency was added.
+- **Boundary:** one trivial host call, not an MLS operation, production FFI,
+  stable ABI or other architecture; no fresh feature-allowlist audit. P00-085
+  remains open. This supersedes AUDIT-016's no-JNA/no-symbol-call statement
+  for the later observation only.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record this partial result.
+- **Not performed by agent:** builds, execution, tests, deployment or backend changes.
