@@ -1932,3 +1932,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this documentation task.
 - **Not performed:** production writes, deployments, builds, tests or device validation.
+
+## 2026-11-09 — AUDIT-008: current M00 briefing operating update
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added a prominent superseding update to the historical M00 briefing
+  for production-only validation, separate approvals, Room scope, recorded inventory,
+  retention and the unresolved permanent erasure lifecycle. Historical text remains
+  labeled as a snapshot; the roadmap task lines remain authoritative.
+- **Boundary:** no gate decision, test pass, physical erasure or deployment claimed.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command needed to consume this documentation update; M00
+  review and separate operation approvals remain with the owner.
+- **Not performed:** production writes, deployment, builds, tests or device validation.

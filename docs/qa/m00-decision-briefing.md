@@ -7,6 +7,46 @@ sitting. No box is checked here, and no production change is implied.
 
 ---
 
+## Current operating update — 2026-11-09 (supersedes conflicting historical text below)
+
+The remainder of this briefing is the earlier P00-110 snapshot. Its counts, environment
+instructions, inventory statuses and priorities are historical; consult the roadmap task lines and
+this update rather than treating them as current instructions. In particular:
+
+- **Validation environment:** the owner chose production-only validation and marked the separate
+  environment requirement P00-055 N/A. Prior dev-first sequencing is superseded, not passed.
+  Every destructive action requires its own approval after explaining the target, consequences and
+  recovery limits; backend deployment requires separate explicit approval. The owner performs the
+  applicable manual checks. Production-first is not a waiver of test evidence.
+- **Room history:** P00-107 is owner-approved N/A for the chosen release scope; supporting an old
+  installation requiring the missing `15.json` is out of scope. No historical migration test was
+  passed and no schema file was fabricated. P00-108 was separately decided and `23.json` removed.
+- **Inventory:** P00-021 and P00-022a–e are recorded, with source-comparison limits in the roadmap;
+  P00-023a/b and P00-026a–d were accepted as described there. The agent is authorized to record
+  separately identified read-only backend inventory results; this is not a delegation of deployment,
+  tests or phase decisions. Do not generalize the status of these tasks to P00-024/025/027/028.
+- **Retention:** P00-038 records the owner's production guard deployment; live definition inspection
+  is not runtime verification. P00-033/034/039/087/088 remain open. The last recorded retention run
+  at 2026-11-09 03:00 UTC predates the guard and is not post-guard evidence.
+- **Erasure:** INC-002 remains open: `delete_account`, `reconcile_user_data_export_jobs` and
+  `purge_expired_link_previews` retain direct SQL Storage deletion paths. The proposed P06-001 ADR
+  is not an implemented registry or worker. The interim journal was not deployed, preserves only
+  object identity and does not physically erase blobs. Owner prioritizes the permanent fix over
+  deploying that journal. P00-092 requires physical backend reconciliation; catalog counts alone
+  cannot show which bytes survived or were erased.
+- **Feasibility/license:** P00-083 is owner-attested host-only; P00-116 remains open. The owner shared
+  a name/version-only lockfile extract, not checksums or an active feature graph; tagged manifest
+  comparisons and their limits are in `docs/security/dependency-license-inventory.md` §2.1b.
+- **Decision:** M00 and P00-065 remain owner decisions, not agent approvals. P01 requires M00;
+  P06 lists M00 containment among its prerequisites, while the permanent P06 work is needed for the
+  erasure lifecycle. This circularity is visible for the owner to resolve; this update neither
+  amends the gate nor claims that containment, execution tests or physical erasure have passed.
+
+For the current production-focused preservation procedure, see
+`docs/qa/production-retention-preservation-procedure.md`; it is not authorization to execute it.
+
+---
+
 ## 1. Why this exists
 
 P00 has **122 tasks: 70 done, 52 open**. Of the 52 open, **51 are owner actions**. The only open
