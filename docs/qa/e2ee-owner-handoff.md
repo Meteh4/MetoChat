@@ -2345,3 +2345,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record this partial result.
 - **Not performed by agent:** build, install, test, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-036: aggregated client session-version inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Agent read-only connector observation:** at 21:03:55 UTC production
+  `public.device_sessions` had 2 unrevoked Android session rows and 5 unrevoked
+  iOS session rows reporting app version `1.0`. Only aggregates were returned;
+  account IDs, device IDs, names and message content were not retrieved. This
+  observation was performed by the agent under the owner's read-only delegation.
+- **Boundary:** unrevoked mirror rows are not proof of currently valid Auth
+  sessions, distinct devices, installed builds or ciphertext write capability;
+  values are client-reported and may be stale. P00-027 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record this partial observation.
+- **Not performed:** backend changes, deployments, builds or tests.
