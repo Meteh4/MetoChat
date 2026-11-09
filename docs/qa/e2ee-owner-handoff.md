@@ -501,7 +501,7 @@ git fetch origin arena/5c0fb8bf-metochat
 git log --oneline 0948ee2..origin/arena/5c0fb8bf-metochat
 ```
 
-### 2026-11-08 — P00-B inventory runbook prepared (`<pending>`)
+### 2026-11-08 — P00-B inventory runbook prepared (`b05c734`)
 
 **Critical-path status, stated plainly:** P00 has **one** open implementation task (P00-028) and it requires owner-supplied live backend evidence. The other **40** open P00 items are owner actions. **P01 is gated on M00**, so implementation cannot honestly advance until P00-B is executed. Rather than skip that gate, this turn made the blocking work executable.
 
