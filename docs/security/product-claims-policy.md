@@ -70,7 +70,7 @@ Group membership, leaf identity, and message timing are **not** hidden from the 
 | "Quantum-safe" / "post-quantum protected" | P00-051/052 chose classical-only. X25519 HPKE is retroactively breakable by a future cryptographically relevant quantum computer. |
 | "Deleted for everyone means it is gone" | Recipient devices may hold plaintext, exports, screenshots, or OS notification copies (ADR 0080 §1). |
 | "Your messages are never stored" | Ciphertext is stored; backed-up plaintext access persists by consent (ADR 0079 §5). |
-| "Independently audited" / "audited encryption" | OpenMLS has an upstream audit. **MetoChat's integration does not.** P00-018 is still open. |
+| "Independently audited" / "audited encryption" / "security reviewed" / "certified" | OpenMLS has an upstream audit. **MetoChat's integration does not, and none is planned** — the owner decided this explicitly under P00-018 on 2026-11-08. This prohibition is permanent under the current decision, not a temporary gate. |
 | "Metadata-free" / "anonymous" / "no one can see who you talk to" | Contradicts §4 directly. |
 | "We can recover your account if you lose your key" | Contradicts ADR 0079. Support cannot recover history. |
 | "Encrypted backups, like WhatsApp" | No HSM, no attempt counter, no parity (ADR 0079 §4/§6). |
@@ -84,6 +84,22 @@ Recorded here so P09-022 has a concrete target rather than a general instruction
 1. **`README.md`, notification feature bullet** — currently states *"E2EE messages still show their text on Android"* and describes local decryption as the E2EE behaviour. Under ADR 0080 this is **legacy-only**. It must be scoped explicitly, or it becomes a claim about the new suite that the new suite deliberately does not satisfy.
 2. **The same bullet** asserts *"Plaintext never reaches the server, is never written back to the database and is never logged."* The first two are design properties; **"never logged"** is an evidence-gated claim (P09-015…P09-017, P09-043) and may not be stated as established before that review is performed.
 3. **Store listings and onboarding**, when written, inherit this policy by P09-028 and may not exceed §3.
+
+## 6a. Mandatory assurance disclosure (P00-018, decided 2026-11-08)
+
+The owner selected "no independent security review planned". This is a legitimate choice, but it changes what must be **said**, not only what must not be said.
+
+Wherever the product describes its security — README security section, store listing, onboarding, and the security screen — it must state plainly that **the implementation has not been independently audited**. Burying this only in a policy page does not satisfy the requirement, because the E2EE claim and its assurance limit are material to the same decision.
+
+Suggested wording, which may be translated but not weakened:
+
+> MetoChat's encryption has not been independently audited. It is tested manually by the project owner against a documented scope. Do not rely on it for situations where a design flaw could put you at risk.
+
+What this decision does **not** change:
+- the evidence gates in §3 still apply in full;
+- an upstream library audit still does not cover this integration, its FFI boundary, its storage provider, or its backend policies;
+- manual owner testing is still not an audit (ADR 0074);
+- a future decision to commission a review requires a new task and does not retroactively validate earlier releases.
 
 ## 7. Change control
 

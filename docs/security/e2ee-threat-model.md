@@ -118,7 +118,7 @@ The model does not certify the live deployed Supabase environment. Live migratio
 - Selecting an MLS library is not an audit of MetoChat's FFI boundary, storage provider, credential policy, or commit ordering.
 - Forward secrecy and post-compromise security are different properties; neither follows from a successful chat.
 - Operator-controlled append-only key history is not independent key transparency.
-- Manual owner testing is not an independent security audit.
+- Manual owner testing is not an independent security audit. No independent review is planned (P00-018, owner decision 2026-11-08), and that absence must be disclosed wherever security is described.
 - A privately redefined security term is still a claim: wording is governed by `product-claims-policy.md` (P00-017), and no claim may be published before its evidence gate passes.
 
 ## 6. Current-state vs target-state summary
