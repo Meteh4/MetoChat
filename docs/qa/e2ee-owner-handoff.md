@@ -1719,3 +1719,12 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this evidence record.
 - **Not performed:** production writes, deployments, tests, or device validation.
+
+## 2026-11-09 — P00-026b: owner-accepted production metadata
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** Production Edge Function `unfurl-link`: ACTIVE, version 14; deployed source hash was not returned and remains Unknown.
+- **Evidence:** read-only Supabase connector, agent-executed; owner reviewed and accepted the reported result. Owner reviewed and accepted deployed version metadata; no equivalence to a local Git commit is claimed.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this evidence record.
+- **Not performed:** production writes, deployments, tests, or device validation.
