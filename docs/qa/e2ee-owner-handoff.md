@@ -1797,3 +1797,14 @@ predates a post-containment cron execution; it is not proof of the current live 
   approval after the target and effects have been described.
 - **Not performed:** backend access or writes, retention invocation, deployment,
   builds, tests, deletion, or owner acceptance.
+
+## 2026-11-09 — read-only backend inventory delegation
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Decision:** owner delegates read-only backend inventory to the agent without
+  separate approval per result, provided findings, provenance and limits are
+  reported. This does not delegate device tests, builds, destructive actions,
+  deployment, security-negative validation or phase-gate decisions.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this decision record.
+- **Not performed:** production writes, deployments, builds or tests.

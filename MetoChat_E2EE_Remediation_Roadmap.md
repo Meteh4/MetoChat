@@ -111,6 +111,8 @@ Update this snapshot when reviewing progress. Record the review date here: `2026
 - A backend migration or Edge Function change requires an explicit owner-approved deployment step. Never infer live state from a file in `supabase/migrations` or `supabase/functions`.
 - Schema work uses expand → compatible clients → controlled new writes → contract. Never erase history or the migration ledger to make a rollback convenient.
 
+- **Owner delegation, 2026-11-09 — read-only inventory only:** the owner authorizes the agent to perform read-only backend inventory inspections and record their accurately scoped results against OWNER inventory tasks without seeking separate approval for each. Report the results and their limits to the owner; identify the agent as the operator, and never claim the owner ran a query. This narrow exception does not authorize builds, device tests, security-negative tests, destructive operations, deployments, or phase-gate approval. Failures and unknowns stay open.
+
 ### 1.5. Manual evidence rules
 
 The owner may keep evidence outside Git in a private folder. Link an evidence identifier from the relevant task rather than committing sensitive captures. Record: date; app commit/build; platform and OS; device model; Supabase environment; account/device aliases; procedure ID; expected/actual result; pass/fail; and a redacted screenshot/log reference if useful.
