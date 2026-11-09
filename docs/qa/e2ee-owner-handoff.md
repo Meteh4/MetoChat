@@ -1881,3 +1881,14 @@ predates a post-containment cron execution; it is not proof of the current live 
   If desired, the owner can copy the evidence from the repository and request
   removal of the working-tree copy later.
 - **Not performed:** production writes, deployments, builds, tests or device validation.
+
+## 2026-11-09 — P00-021 evidence working-tree removal
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** owner confirmed receiving `EV-2026-11-09-P00-021-prod` and asked
+  to remove the temporary repository copy; removed it and updated the register.
+- **Boundary:** the metadata-only file remains in Git history, including commit
+  `7001934`; this change does not erase history or alter production.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed.
+- **Not performed:** production writes, deployments, builds or tests.
