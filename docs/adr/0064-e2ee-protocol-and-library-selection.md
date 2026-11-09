@@ -271,7 +271,7 @@ Additive surfaces are expected for: device credential directory and key-change h
 - ~~AS/DS split and the Supabase commit-ordering guarantee.~~ Decided 2026-11-08 (P00-077); see ADR 0077.
 - ~~Storage provider and encrypted-at-rest approach.~~ Decided 2026-11-08 (P00-078); the vault envelope itself remains ADR 0066.
 - ~~Rust/UniFFI toolchain and owner-run mobile build procedure.~~ Decided 2026-11-08 (P00-079); see ADR 0076.
-- KeyPackage lifetime, last-resort, and replenishment policy.
+- ~~KeyPackage lifetime, last-resort, and replenishment policy.~~ Decided 2026-11-08 (P00-080); see ADR 0078 §1.
 - Past-epoch retention, out-of-order tolerance, and fork-resolution policy.
 - Attachment key derivation (per-message content key vs MLS exporter).
 - Post-quantum posture, group ceiling, desktop scope, recovery default, notification trade-off, metadata claims, and independent-review requirement.

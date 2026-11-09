@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 33 | 58 |
+| P00 | 91 | 34 | 57 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **743** | **34** | **709** |
+| **Total** | **743** | **35** | **708** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -137,6 +137,7 @@ Each decision record must contain: problem; alternatives; technical decision; se
 | 0075 | Transparency level and deferred advanced assurance | Tamper-evident history with client checkpoints in the MLS baseline; independent witnesses deferred to P11 |
 | 0076 | Rust MLS core and mobile FFI boundary | **Accepted 2026-11-08 (P00-079):** UniFFI-generated Kotlin/Swift bindings; opaque secret handles; `catch_unwind` at every exported entry; owner-run cross-compilation |
 | 0077 | MLS AS/DS split and commit ordering | **Accepted 2026-11-08 (P00-077):** Supabase is a strongly consistent Delivery Service that orders but does not validate commits; the Authentication Service is client-enforced |
+| 0078 | MLS operational policy | **Accepted 2026-11-08:** KeyPackage lifecycle (P00-080); epoch retention/out-of-order/fork policy and attachment key derivation are added as separate sections |
 
 ADR 0052 currently accepts shared-key linking. It must be explicitly superseded by an approved per-device decision; do not silently rewrite its historical acceptance. ADRs 0048, 0050, 0057, 0059, and 0060 also need a documented relationship to the new decisions. Existing accepted UX behavior is not proof of protocol security.
 
@@ -315,7 +316,7 @@ Selecting OpenMLS does not approve these parameters. Each is a separate owner de
 - [x] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations. **Result:** decided 2026-11-08 under continued owner delegation — strongly consistent DS that orders but does not adjudicate commits; DS `seq` kept distinct from the MLS epoch to avoid the RFC 9750 §5.3.2 deadlock; AS enforced in the client. Recorded in new ADR 0077.
 - [x] **P00-078 [OWNER][DECISION]** Approve the MLS storage-provider and encrypted-at-rest approach. **Acceptance:** the decision accounts for OpenMLS treating its storage provider as trusted, requires integrity-protected/encrypted persistence through the P01 vault, and requires irrevocable deletion for FS. **Result:** decided 2026-11-08 under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store in the same Room transaction domain as messages/outbox; sqlite provider rejected for production, allowed only for the disposable feasibility spike. Recorded in ADR 0064 with the five rejected alternatives.
 - [x] **P00-079 [OWNER][DECISION]** Approve the Rust core and mobile FFI approach. **Acceptance:** the decision names the binding mechanism, its license, the panic-containment policy, the secret-zeroization boundary, and the owner-run cross-compilation procedure. **Result:** decided 2026-11-08 under owner delegation — UniFFI `v0.32.2` (MPL-2.0) with JNA under Apache-2.0, `cargo-ndk` `v4.1.2`, Rust `1.91.0` pinned; opaque handles for secrets, `catch_unwind` at every entry, `clonable` off. Recorded in new ADR 0076 with rejected alternatives.
-- [ ] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off.
+- [x] **P00-080 [OWNER][DECISION]** Approve the KeyPackage lifetime, last-resort, and replenishment policy. **Acceptance:** the policy records single-use claim semantics, expiry, minimum stock, and the explicit last-resort trade-off. **Result:** decided 2026-11-08 under owner delegation — 28-day standard lifetime, stock target 25 / refill at 10, exactly one 84-day last-resort package rotated after use, and **claims are irrevocable consumption** (no lease returns a package to stock). Recorded in ADR 0078 §1.
 - [ ] **P00-081 [OWNER][DECISION]** Approve past-epoch retention, out-of-order tolerance, and fork-resolution policy. **Acceptance:** the FS versus offline-catch-up trade-off is explicit, and fork recovery is a bounded documented procedure rather than an infinite retry.
 - [ ] **P00-082 [OWNER][DECISION]** Approve attachment key derivation. **Acceptance:** the decision chooses between per-message content keys carried in MLS application messages and MLS exporter-derived keys, and records the resulting history/rotation behavior.
 - [ ] **P00-083 [OWNER]** Manually build the OpenMLS 0.9.2 core for the host with the pinned toolchain and record crate/toolchain versions. **Acceptance:** the owner records the exact resolved dependency versions and any advisory found at that version.
@@ -509,11 +510,11 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P03-012a [IMPL]** Generate MLS KeyPackages through OpenMLS and the protected vault boundary. **Acceptance:** private init/encryption keys stay protected and the published payload contains only the public KeyPackage.
 - [ ] **P03-012b [IMPL]** Persist KeyPackage private bundles in the MLS storage provider keyed by KeyPackage reference. **Acceptance:** a claimed KeyPackage can be matched to its private material and cannot be read across accounts/devices.
-- [ ] **P03-013 [IMPL]** Define KeyPackage references, lifetime, expiry/rotation policy, and low-stock thresholds per P00-080. **Acceptance:** references are unique and rotation never reuses private key material.
+- [ ] **P03-013 [IMPL]** Implement KeyPackage references, the 28-day standard lifetime, the 84-day last-resort lifetime, and the 25/10 stock thresholds from ADR 0078 §1. **Acceptance:** references are unique, rotation never reuses private key material, and the values are configuration rather than scattered constants.
 - [ ] **P03-014 [IMPL]** Add an additive KeyPackage-directory migration with public-only fields. **Acceptance:** legacy key exchange remains readable during expansion.
 - [ ] **P03-015 [IMPL]** Implement authenticated KeyPackage upload for the current active device. **Acceptance:** the server rejects KeyPackages for another account/device or a revoked credential.
 - [ ] **P03-016 [IMPL]** Implement a server-side atomic single-use KeyPackage claim. **Acceptance:** concurrent claims cannot return the same non-last-resort KeyPackage to two committers.
-- [ ] **P03-017 [IMPL]** Define claim-lease expiry and consumption semantics for a committer that never delivers a Welcome. **Acceptance:** a crashed committer does not permanently strand stock and a consumed KeyPackage is not reissued.
+- [ ] **P03-017 [IMPL]** Implement claim consumption semantics for a committer that never delivers a Welcome. **Acceptance:** a claim is irrevocable consumption and is never returned to stock, a burned package is replaced by replenishment rather than reissuance, and any lease is observability-only (ADR 0078 §1).
 - [ ] **P03-018 [IMPL]** Delete consumed KeyPackage private material only when the Welcome has been processed, preserving last-resort packages per policy. **Acceptance:** retry behavior follows OpenMLS Welcome/last-resort semantics rather than deleting keys blindly.
 - [ ] **P03-019 [IMPL]** Add low-stock KeyPackage replenishment from the owning device. **Acceptance:** replenishment is idempotent, authenticated, and quota-bounded.
 - [ ] **P03-020 [IMPL]** Rotate/republish KeyPackages before lifetime expiry and prune expired entries. **Acceptance:** rotation does not invalidate an in-flight Add and expired packages are not claimed.

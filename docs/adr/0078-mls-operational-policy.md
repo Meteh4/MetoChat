@@ -1,0 +1,60 @@
+# ADR 0078: MLS operational policy
+
+- **Status:** Accepted under owner delegation, 2026-11-08. Sections are added one decision at a time (P00-080, P00-081, P00-082). No code, schema, or dependency has been added by this record.
+- **Date:** 2026-11-08
+- **Owners:** protocol-engineer, backend-lead, mobile-lead
+- **Depends on:** ADR 0064 (OpenMLS 0.9.2 and parameter set), ADR 0077 (DS orders but does not adjudicate)
+- **Related requirements:** SR-06, SR-37, SR-40
+
+## Purpose
+
+ADR 0064 fixed the protocol parameters (ciphersuite, credential, wire format, features) and ADR 0077 fixed the service split. This ADR fixes the **runtime policies** that those choices leave open: how much key material is published and for how long, how long secrets are retained, and how attachment keys are derived. Each is a separate owner decision recorded in its own section.
+
+All upstream facts below were read from the `v0.9.2` tag.
+
+## 1. KeyPackage lifecycle (P00-080, decided 2026-11-08)
+
+### Upstream facts
+
+- `openmls/src/key_packages/lifetime.rs`: default lifetime is `60*60*24*28*3` seconds (**84 days**); a **1 hour** clock-skew margin is applied; the maximum acceptable leaf-node lifetime *range* is margin + 84 days. The default cannot simply be extended.
+- `openmls/src/extensions/last_resort.rs` provides `LastResortExtension`. **It is not gated behind `extensions-draft`** — `ExtensionType::LastResort` (value `10`) is unconditional in `extensions/mod.rs`, unlike `AppDataDictionary`. It is therefore compatible with the feature allowlist in ADR 0064. Its source comment references `draft-ietf-mls-extensions-03`, so the wire semantics are draft-derived even though the code is always compiled.
+- The user manual confirms the DS marks KeyPackages consumed, that clients should publish several plus one or more last-resort packages, and that `init_key` private material is deleted after the Welcome is processed.
+
+### Decision
+
+| Parameter | Value | Reason |
+| --- | --- | --- |
+| Standard KeyPackage lifetime | **28 days** | Well inside the 84-day maximum; bounds the freshness window without forcing daily replenishment |
+| Target stock per device | **25** published, unclaimed | Enough headroom for bursty group creation without frequent top-ups |
+| Refill threshold | **10** | Triggers replenishment before exhaustion rather than at zero |
+| Replenishment triggers | App foreground, and after a Welcome is processed, whenever stock is below target | Keeps an active device stocked without a background timer |
+| Last-resort packages | **Exactly 1** per device, marked with `LastResortExtension` | Allows an offline device to still be added; more than one widens reuse exposure |
+| Last-resort lifetime | **84 days** (upstream maximum range) | It must outlive standard packages, because it exists precisely for the device that could not replenish |
+| Last-resort rotation | Immediately after any use, and at least every 28 days while the device is online | RFC 9750 §5.1 recommends rotating last-resort packages as soon as possible after use |
+| Post-last-resort action | The joined device **must self-update (Update + commit) immediately** | RFC 9750 §5.1: a reused `init_key` weakens the joining leaf until it updates |
+
+### Claim semantics — the important correction
+
+**A claim is irrevocable consumption. Claimed KeyPackages are never returned to stock.**
+
+A lease that returns an unclaimed-in-time KeyPackage to the pool would let a second committer add the same leaf under the same `init_key`, breaking the single-use property that RFC 9420/9750 rely on for forward secrecy of the initial keying material. The "crashed committer strands stock" problem is therefore solved by **replenishment, not reissuance**: a burned package stays burned, and the owning device publishes a replacement.
+
+Any lease concept is limited to observability (reporting an in-flight claim), never to restoring availability. Roadmap task P03-017 is worded accordingly.
+
+### Consequences
+
+- A device offline for longer than the standard lifetime can only be added via its last-resort package; a device offline for longer than **84 days** cannot be added at all until it comes online. This is a product-visible limit, not a bug, and must appear in the UI and docs.
+- Exhaustion is a typed, recoverable state (P03-021b), never a silent partial Add.
+- Last-resort use is recorded and surfaced so the weakened reuse guarantee is visible rather than invisible.
+- KeyPackage upload/claim quotas (P03-023) must be sized against the 25-package target, or normal replenishment will trip abuse limits.
+
+### Alternatives rejected
+
+- **Keeping the 84-day default for standard packages:** fewer uploads, but a much longer window in which a stolen `init_key` stays useful, and stale key material persists in the directory.
+- **No last-resort package:** cleaner single-use story, but an offline device becomes unaddable, which breaks the asynchronous property that motivated MLS.
+- **Several last-resort packages:** more availability, multiplied reuse exposure. Not justified at this group ceiling.
+- **Lease-based return to stock:** rejected above; it silently violates single use.
+
+### Manual acceptance
+
+P03-066 (concurrent claim of the final package), P03-067 (exhaustion and replenishment), P03-083 (declined Welcome and stranded private material). All remain open owner procedures.
