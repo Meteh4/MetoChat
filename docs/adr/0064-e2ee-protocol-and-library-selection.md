@@ -81,7 +81,7 @@ The first remediation baseline proposed Signal-family DMs plus sender-chain grou
 | `openmls_memory_storage` | `0.6.0` | MIT | Reference/test storage; **not** a production persistence choice |
 | `openmls_sqlite_storage` | `0.3.0` | MIT | Candidate production storage provider (subject to P00 storage decision) |
 
-Binding/build tooling (`uniffi` MPL-2.0, JNA `Apache-2.0 OR LGPL-2.1-or-later`, `cargo-ndk`, Rust toolchain) is inventoried separately in `docs/security/dependency-license-inventory.md`. The OpenMLS workspace declares `rust-version = 1.91.0` at tag `v0.9.2`; the owner must pin and verify an exact toolchain rather than assume the README badge value.
+Binding/build tooling (`uniffi` MPL-2.0, JNA `Apache-2.0 OR LGPL-2.1-or-later`, `cargo-ndk`, Rust toolchain) is inventoried separately in `docs/security/dependency-license-inventory.md`. The core crate's nine **non-optional** dependencies — compiled in regardless of the selected provider or features — are inventoried in §2.1a of that document (P00-114), which separates runtime linkage from build-time proc-macro crates for the P00-012 notice assessment. The OpenMLS workspace declares `rust-version = 1.91.0` at tag `v0.9.2`; the owner must pin and verify an exact toolchain rather than assume the README badge value.
 
 **Feature-flag hazards:** `crypto-debug`, `content-debug`, `test-utils`, `generate-kats`, and draft features (`extensions-draft`, `draft-ietf-mls-pq-ciphersuites`, `virtual-clients-draft`, `targeted-messages-draft`) must not be enabled in shipped builds. Debug features log key material or plaintext by design.
 

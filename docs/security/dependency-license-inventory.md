@@ -45,6 +45,53 @@ Versions below were read from the crate manifests in the `v0.9.2` tag on 2026-11
 
 Workspace metadata at that tag declares `rust-version = "1.91.0"`. Notable transitive dependencies of the RustCrypto provider include `hpke-rs`, `sha2`, `aes-gcm`, `chacha20poly1305`, `hmac`, `hkdf`, `ed25519-dalek`, `p256`/`p384`, `rand_core`/`rand_chacha`, and `ml-dsa`; `openmls_sqlite_storage` adds `rusqlite` (bundled SQLite) and `refinery`. Each transitive license must be verified at the pinned lockfile, not assumed from this list.
 
+### 2.1a. Non-optional dependencies of the OpenMLS core (added 2026-11-09, P00-114)
+
+§2.1 lists the `openmls_*` workspace crates and names some transitive dependencies of the *RustCrypto
+provider*. It did not list the core crate's own **non-optional** dependencies — the ones compiled in
+regardless of which provider or features are selected. Reading `openmls/Cargo.toml` at tag `v0.9.2`
+with a TOML parser gives nine non-optional direct dependencies; only `openmls_traits` appeared in this
+inventory. The other eight are recorded here.
+
+| Crate | Requirement declared by `openmls` 0.9.2 | License observed | Linkage | Notes |
+| --- | --- | --- | --- | --- |
+| `openmls_traits` | `0.6.0` (workspace) | MIT | Runtime | Already in §2.1 |
+| `openmls_serialization_helpers` | `0.1.0` (workspace) | MIT | **Build-time only** | `[lib] proc-macro = true`; pulls `syn` 2.0, `quote` 1.0, `proc-macro2` 1.0.10 |
+| `tls_codec` | `0.5` (features `derive`, `serde`, `mls`) | Apache-2.0 OR MIT | Runtime | Source is `RustCrypto/formats`; the old `openmls/tls-codec` repo is archived and points there |
+| `zeroize` | `1.9.0` | Apache-2.0 OR MIT | Runtime | **Security-relevant:** ADR 0076's secret-clearing rule depends on this crate |
+| `rayon` | `^1.12.0` | MIT OR Apache-2.0 | Runtime | License is inherited from the workspace root manifest, not declared in the crate |
+| `serde` | `^1.0` (feature `derive`) | MIT OR Apache-2.0 | Runtime | Also pulls `serde_derive` (build-time) |
+| `serde_bytes` | `0.11.19` | MIT OR Apache-2.0 | Runtime | |
+| `thiserror` | `^2.0` | MIT OR Apache-2.0 | Runtime | Pulls `thiserror-impl` (build-time) |
+| `log` | `0.4` (feature `std`) | MIT OR Apache-2.0 | Runtime | |
+
+**Provenance and limits of this table.** The requirement column is read from the pinned tag `v0.9.2`
+and is exact. The license column was read from each upstream project's **default branch**, not from the
+version Cargo will resolve — the observed versions were `zeroize` 1.9.1, `thiserror` 2.0.21, `serde`
+1.0.229, `log` 0.4.35, `rayon` 1.12.0, `tls_codec` 0.5.0. Per §5 rule 3 and the closing note of §2.1,
+**every license must be re-verified at the resolved lockfile** once P00-083 produces one. This table
+establishes which crates are in scope and that none observed so far is copyleft; it is not a
+substitute for that verification, and no compatibility conclusion is drawn from a license name alone.
+
+**Why the build-time distinction matters.** `openmls_serialization_helpers` is a proc-macro crate: it
+executes on the build host and its code is not linked into the shipped binary. Its obligations under
+the AGPL-3.0 distribution model (P00-011) are therefore not the same as a runtime dependency's, and the
+same applies to its own `syn`/`quote`/`proc-macro2` chain and to `serde_derive`/`thiserror-impl`. Recording
+it as an ordinary runtime dependency would overstate the distribution surface; omitting it entirely,
+as this inventory previously did, would understate the build-tooling surface. P00-012's notice
+obligations should be assessed against the runtime set, with the build-time set listed separately.
+
+**Two smaller gaps found in the same pass.** `openmls_test` 0.3.0 is an optional workspace crate absent
+from §2.1; it is test-only and must never be enabled in a shipped build, so it is noted rather than
+added as a candidate. `openmls_libcrux_crypto` appears in §2.1 but not in the ADR 0064 crate table —
+consistent, since ADR 0064 lists the selected path and this inventory also lists rejected alternatives.
+
+**A parser note worth keeping.** The first probe of this manifest used a line-oriented regex and
+mis-reported `openmls_memory_storage` as non-optional, because its `optional = true` sits on a later
+line inside a multi-line table value. `tomllib` gives the correct answer. Dependency classification
+here must be parsed, not grepped — the same class of error that made a bare-word feature check
+false-positive in the host-spike runbook.
+
 ### 2.2. Binding and build tooling (not yet added)
 
 | Tool | License observed | Source | Notes |
