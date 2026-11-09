@@ -168,7 +168,7 @@ The owner wrote "başlayabiliriz. en uygun yolu seç ve başla" (we can start; c
 **These three OWNER decision checkboxes were checked because the owner delegated the choice, not because anything was tested.** Each ADR section names the delegation and states that the decision is reversible before integration. If the owner disagrees with any of them, say so and the decision is reopened; no code depends on them yet.
 
 - **Not performed:** builds, tests, device acceptance, backend validation, deployment, dependency integration. No crate, binding, or Gradle dependency was added; no file under `core/`, `androidApp/`, `iosApp/`, `desktopApp/`, or `supabase/` changed.
-- **New atomic tasks:** P03-025 split into P03-025a…P03-025e (the adapter is 72 trait methods); P03-086…P03-088 added for the Rust crate, panic containment, and crossing-type restriction.
+- **New atomic tasks:** the storage-provider task was split into P03-025a…P03-025e (the adapter is 72 trait methods); P03-086…P03-088 added for the Rust crate, panic containment, and crossing-type restriction.
 - **Census:** 736 tasks, 32 checked, 704 open.
 - **Runtime command needed:** none. These are decision records.
 
@@ -191,6 +191,38 @@ Unblocked by these decisions: P01 vault design (ADR 0066 / P01-001) and the P03 
 Still open owner decisions: P00-074 (conversation-as-group model), P00-077 (AS/DS split and commit ordering), P00-080 (KeyPackage lifetime/last-resort), P00-081 (epoch retention/out-of-order/fork policy), P00-082 (attachment key derivation), P00-051 (PQ posture), P00-013 (member-device ceiling), P00-015 (desktop scope), P00-011/P00-012 (project license and copyright holder).
 
 Still open owner feasibility gates before any integration: P00-083 (host build), P00-040 (Android), P00-041 (iOS XCFramework), P00-084 (FFI secret/panic inspection).
+
+### 2026-11-08 — AS/DS contract and vault draft (`726ce7a`, `8accb82`)
+
+Continuing under the owner's "devam lütfen" instruction, following the agent's proposal to proceed with P00-077 and the vault ADR.
+
+| Task | Commit | Scope | Push |
+| --- | --- | --- | --- |
+| P00-077 | `726ce7a` | New ADR 0077: Supabase as a strongly consistent Delivery Service that orders but does not validate commits; client-enforced Authentication Service. Added P02-063/064 and P04-063…P04-067; sharpened P04-014 | succeeded |
+| P01-001 | `8accb82` | New ADR 0066 (Proposed): three-layer vault hierarchy, fail-closed failure model, iOS accessibility trade-off, non-destructive migration, downgrade-policy change | succeeded |
+
+**Design correction worth the owner's attention.** RFC 9750 §5.3.2 describes a deadlock: if a Delivery Service filters commits and advances its own epoch assuming success while members reject that commit, no member can send a commit the DS will accept. Because ADR 0064 chose the pure-ciphertext wire format, our DS **cannot inspect commits at all**, so it must never hard-advance an authoritative epoch. ADR 0077 therefore separates the DS sequence number from the MLS epoch and requires an authorized supersede path (P04-064) plus a manual deadlock-recovery check (P04-066). The earlier P04-014 wording was sharpened so it cannot be read as DS adjudication.
+
+Two further RFC-derived safety rules were added: no automatic external rejoin on an invalid commit, because that trusts DS-supplied GroupInfo and can undermine post-compromise security (§5.3.4, P04-065/P04-067); and Welcome must be bound to the winning commit hash, not just an epoch (§5.2.3, P04-063).
+
+**Verified naming trap:** the OpenMLS `v0.9.2` manual says `fork-resolution-helpers`, but the manifest and `openmls/src/group/mod.rs` use `#[cfg(feature = "fork-resolution")]`. The manifest name is correct; the book prose is stale.
+
+- **P01-001 was checked because the draft exists, not because P01 may start.** ADR 0066 is **Proposed**; owner approval and M00 still gate implementation. The roadmap P01 preamble now says this explicitly.
+- **Not performed:** builds, tests, device acceptance, backend validation, deployment, dependency integration. No schema, migration, Edge Function, or client source file changed.
+- **Census:** 743 tasks, 34 checked, 709 open.
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline 5e75272..origin/arena/5c0fb8bf-metochat
+git status --short --branch
+```
+
+### Owner review requested on the vault draft
+
+ADR 0066 contains one trade-off the owner should decide rather than inherit: iOS Keychain accessibility. The draft proposes `AfterFirstUnlockThisDeviceOnly` so background receive works, and discloses that this leaves keys accessible while the device is subsequently locked. The stricter `WhenUnlockedThisDeviceOnly` costs background decryption. This is recorded as a proposal, not a silent choice.
 
 ## Outstanding owner commands
 
