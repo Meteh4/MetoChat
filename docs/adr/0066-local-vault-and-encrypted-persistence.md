@@ -1,6 +1,6 @@
 # ADR 0066: Local vault, encrypted persistence, and Room safety
 
-- **Status:** Proposed draft (roadmap P01-001). The owner has already selected the platform-vault direction; the detailed design below still requires owner approval. **P01 implementation remains gated on M00** — drafting this document does not start it.
+- **Status:** Accepted for the vault approach and the iOS accessibility trade-off (owner selections, 2026-11-08). Drafted under roadmap P01-001. **P01 implementation remains gated on M00**, and the desktop L1 root is still open (P01-056, opened by P00-015).
 - **Date:** 2026-11-08
 - **Owners:** mobile-lead, security-architect
 - **Roadmap tasks:** P01-001 (this draft), P01-002…P01-041, P03-025a…P03-025e
@@ -73,9 +73,13 @@ The current `String?`-returning `CryptoKeyStore` cannot express any of this; rep
 | Choice | Consequence |
 | --- | --- |
 | `WhenUnlockedThisDeviceOnly` | Strongest, but background receive cannot decrypt while locked |
-| `AfterFirstUnlockThisDeviceOnly` (**proposed**) | Background receive works after the first unlock following reboot; keys remain accessible while the device is subsequently locked |
+| `AfterFirstUnlockThisDeviceOnly` (**selected by the owner, 2026-11-08**) | Background receive works after the first unlock following reboot; keys remain accessible while the device is subsequently locked |
 
-The proposal favors `AfterFirstUnlock` because generic push (ADR 0071 / P07) already means the notification extension never needs keys, so the extension is not the reason to weaken this. **Residual risk to disclose:** after first unlock, a compromised locked device is weaker than the `WhenUnlocked` alternative. The owner may choose the stricter option and accept reduced background functionality.
+**Owner decision, 2026-11-08: `AfterFirstUnlockThisDeviceOnly`.** The owner chose background functionality over the stricter alternative after the trade-off was presented explicitly.
+
+**Residual risk that must be disclosed, not buried:** after the first unlock following a reboot, the RMK is accessible while the device is locked. An attacker with code execution on a locked-but-previously-unlocked device is therefore in a stronger position than under `WhenUnlockedThisDeviceOnly`. This belongs in the P09 security claims (SR-35) alongside the other residual limits.
+
+Two constraints still hold regardless of this choice: `ThisDeviceOnly` is mandatory so the material never migrates through a backup, and no key or group state is exposed to an NSE, widget, or share extension (SR-24). Generic push (ADR 0071 / P07) means the extension never needed keys in the first place.
 
 ## 6. Migration of existing plaintext secrets
 
