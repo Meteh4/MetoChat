@@ -2316,3 +2316,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record this observation.
 - **Not performed by agent:** builds, installs, device tests or backend writes.
+
+## 2026-11-09 — AUDIT-034: missing-key manual vault spike path
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added a manually triggered missing-key probe to the standalone
+  Android synthetic vault spike, sharing the record decrypt path. It uses a
+  separate absent alias, checks no alias was created and stored ciphertext/IV
+  did not change; no existing key or record is removed. Bumped spike to 1.2.
+- **Boundary:** not built, installed or executed. An absent alias is not a
+  simulated OS-locked keystore, device reboot or proof of the product vault;
+  P00-046 remains open pending applicable owner evidence and review.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** separately build the external spike; ask before updating the
+  installed synthetic app. Do not uninstall, clear data or delete keys.
+- **Not performed by agent:** builds, tests, installs, deployment or backend writes.

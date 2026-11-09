@@ -24,6 +24,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Manual, synthetic platform feasibility only: not the MetoChat vault. */
 public final class MainActivity extends Activity {
     private static final String ALIAS = "manual-vault-spike-key";
+    private static final String ABSENT_ALIAS = "manual-vault-spike-unavailable-probe";
     private static final String PROCESS = UUID.randomUUID().toString();
     private static final byte[] SAMPLE = "synthetic-example-not-a-real-secret".getBytes(StandardCharsets.UTF_8);
     private static final byte[] AAD = "manual-vault-spike-v1".getBytes(StandardCharsets.UTF_8);
@@ -60,9 +61,13 @@ public final class MainActivity extends Activity {
         Button verify = new Button(this);
         verify.setText("Verify after restart");
         verify.setOnClickListener(v -> runAction(this::verifyRecord));
+        Button unavailable = new Button(this);
+        unavailable.setText("Check unavailable synthetic key");
+        unavailable.setOnClickListener(v -> runAction(this::verifyUnavailable));
         layout.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         layout.addView(create);
         layout.addView(verify);
+        layout.addView(unavailable);
         setContentView(layout);
         layout.requestApplyInsets();
     }
@@ -77,9 +82,11 @@ public final class MainActivity extends Activity {
         store.load(null);
         return store;
     }
-    private SecretKey existingKey(KeyStore store) throws Exception {
-        java.security.Key key = store.getKey(ALIAS, null);
-        if (!(key instanceof SecretKey)) throw new IllegalStateException("Missing key");
+    private static final class KeyUnavailable extends Exception { }
+    private SecretKey existingKey(KeyStore store, String alias) throws Exception {
+        java.security.Key key = store.getKey(alias, null);
+        if (key == null) throw new KeyUnavailable();
+        if (!(key instanceof SecretKey)) throw new IllegalStateException("Wrong key type");
         if (key.getEncoded() != null) throw new IllegalStateException("Exportable key");
         return (SecretKey) key;
     }
@@ -95,7 +102,7 @@ public final class MainActivity extends Activity {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256).build());
         generator.generateKey();
-        SecretKey key = existingKey(store());
+        SecretKey key = existingKey(store(), ALIAS);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key);
         cipher.updateAAD(AAD);
@@ -115,13 +122,34 @@ public final class MainActivity extends Activity {
             status.setText("BLOCKED: same app process; stop and reopen before verifying.");
             return;
         }
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, existingKey(store()), new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
-        cipher.updateAAD(AAD);
-        byte[] plaintext = cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP));
+        byte[] plaintext = decryptRecord(store(), ALIAS, iv, ciphertext);
         boolean matches = Arrays.equals(plaintext, SAMPLE);
         Arrays.fill(plaintext, (byte) 0);
         if (!matches) throw new IllegalStateException("Mismatch");
         status.setText("PASS: synthetic record opened after process restart; Keystore key not exportable.");
+    }
+    private byte[] decryptRecord(KeyStore store, String alias, String iv, String ciphertext) throws Exception {
+        SecretKey key = existingKey(store, alias);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
+        cipher.updateAAD(AAD);
+        return cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP));
+    }
+    private void verifyUnavailable() throws Exception {
+        String iv = prefs.getString("iv", null);
+        String ciphertext = prefs.getString("ciphertext", null);
+        if (iv == null || ciphertext == null) throw new IllegalStateException("Missing synthetic record");
+        KeyStore store = store();
+        if (store.containsAlias(ABSENT_ALIAS)) throw new IllegalStateException("Probe alias already exists");
+        try {
+            byte[] plaintext = decryptRecord(store, ABSENT_ALIAS, iv, ciphertext);
+            Arrays.fill(plaintext, (byte) 0);
+            throw new IllegalStateException("Unavailable key unexpectedly decrypted");
+        } catch (KeyUnavailable expected) {
+            if (store.containsAlias(ABSENT_ALIAS)) throw new IllegalStateException("Probe key created");
+            if (!iv.equals(prefs.getString("iv", null)) || !ciphertext.equals(prefs.getString("ciphertext", null)))
+                throw new IllegalStateException("Record changed");
+            status.setText("PASS: missing synthetic key failed closed; no fallback or new key.");
+        }
     }
 }
