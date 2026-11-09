@@ -66,6 +66,60 @@ If the owner later upgrades to Pro **and** revisits ADR 0074, branching can be r
 merits. Until then: **create a second Free project**, which is what the vendor itself recommends for a
 dev/production split.
 
+## 0b. Owner's actual environment — recorded 2026-11-09
+
+The owner created the second project. Verified read-only through the connector:
+
+| Role | Name | Project ref | Region | Postgres |
+| --- | --- | --- | --- | --- |
+| Production — **never a target** | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 |
+| Dev — the only permitted target | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 |
+
+The dev project was confirmed **empty** before any command was issued: 0 public tables, 0 buckets,
+0 auth users, **no `supabase_migrations.schema_migrations` table**, `pg_cron` not installed. Its one
+public function is the platform default `rls_auto_enable`, not application schema.
+
+**Two differences from production, recorded rather than glossed over:** the region differs
+(ap-northeast-1 vs -2), which is irrelevant to these tests, and the Postgres patch level differs
+(17.11.0.018 vs 17.11.0.002) on the same 17.11 minor. A patch-level difference is not expected to change
+trigger or privilege behaviour, but if P00-099 produces a surprising result it is a candidate cause and
+must be reported, not assumed away.
+
+### The checkout trap
+
+`main` carries **76** migrations. This branch carries **78** — the guard
+(`20270118120300`) and the journal (`20270118120400`) exist **only** on
+`arena/5c0fb8bf-metochat`. An owner working from `main` would push 76 migrations, silently omitting the
+very guard P00-033/034 must test, and Stage A would not reproduce production. The setup script therefore
+checks for the guard file and the 78-file count **before linking anything**.
+
+## 0c. Stage A setup script — one copy-paste block
+
+`tools/setup-dev-environment.sh` performs §3's Stage A preparation and **stops at the dry run**. It
+never applies a migration: there is no `supabase db push` without `--dry-run` anywhere in it.
+
+```bash
+cd ~/AndroidStudioProjects/MetoChat
+git fetch origin arena/5c0fb8bf-metochat
+git switch arena/5c0fb8bf-metochat
+bash tools/setup-dev-environment.sh
+```
+
+What it guarantees, each **proven by a fake-CLI test** rather than asserted:
+
+| Guard | Test result |
+| --- | --- |
+| Happy path: 77 pending, journal excluded | exit 0 |
+| CLI links to production instead of dev | **exit 1**, refuses |
+| Dry run leaks the journal | **exit 1**, refuses |
+| Guard missing (owner on `main`) | **exit 1**, before linking |
+| Journal restored on every abort | verified present, tree clean |
+
+The journal is held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap, so a failure or
+Ctrl-C cannot leave the repository missing a migration.
+
+**After it prints its result, send the output back.** The actual push is the next deliberate step.
+
 ## 1. Create the project (browser, ~5 minutes)
 
 1. <https://supabase.com/dashboard> → **New project**.
