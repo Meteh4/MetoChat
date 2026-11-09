@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 36 | 55 |
+| P00 | 91 | 38 | 53 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **744** | **37** | **707** |
+| **Total** | **744** | **39** | **705** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -278,8 +278,8 @@ These are owner-run feasibility checks, not agent-run builds or automated tests.
 - [x] **P00-049 [IMPL]** Add a manual evidence-register template with redaction rules and platform/environment fields. **Acceptance:** the template contains no real credentials or message content.
 ### P00-E — Completeness additions from review
 
-- [ ] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture for MLS. **Acceptance:** the decision records whether the OpenMLS `draft-ietf-mls-pq-ciphersuites` feature stays disabled, and claims no post-quantum protection unless a non-draft suite is implemented and verified.
-- [ ] **P00-052 [IMPL]** Record the post-quantum decision in ADR 0064. **Acceptance:** KeyPackage/HPKE establishment, leaf signature authentication, and epoch key-schedule PQ properties are separated.
+- [x] **P00-051 [OWNER][DECISION]** Decide the first-release post-quantum posture for MLS. **Acceptance:** the decision records whether the OpenMLS `draft-ietf-mls-pq-ciphersuites` feature stays disabled, and claims no post-quantum protection unless a non-draft suite is implemented and verified. **Result:** decided 2026-11-08 under owner delegation — classical-only first release, draft PQ feature disabled, no PQ claim. Re-evaluation is gated on the draft becoming an RFC and shipping ungated (P11-003).
+- [x] **P00-052 [IMPL]** Record the post-quantum decision in ADR 0064. **Acceptance:** KeyPackage/HPKE establishment, leaf signature authentication, and epoch key-schedule PQ properties are separated. **Result:** ADR 0064 separates X25519 establishment (retroactively breakable), Ed25519 authentication (not retroactively forgeable), the inherited key-schedule exposure, and the symmetric primitives, with rejected alternatives and a re-evaluation trigger.
 - [x] **P00-053 [OWNER][DECISION]** Approve the group protocol implementation/library and license for the current group ceiling. **Acceptance:** an exact maintained candidate/version is selected; primitive-only AES code is not labeled Sender Keys; if MLS is selected, Option B sender-chain scope is explicitly revised. **Result:** OpenMLS 0.9.2 (MIT) approved for groups and DMs on 2026-11-08; sender-chain scope retired by P00-070.
 - [ ] **P00-054 [OWNER]** Create synthetic account/device aliases for the manual evidence register. **Acceptance:** the declared device matrix has non-sensitive aliases and no real user content is required.
 - [ ] **P00-055 [OWNER]** Prepare an isolated Supabase test environment with synthetic data. **Acceptance:** manual backend procedures can run without production credentials or real user objects.

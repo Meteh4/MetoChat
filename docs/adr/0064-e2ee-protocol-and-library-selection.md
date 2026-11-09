@@ -227,10 +227,39 @@ Owner procedures under P01 (vault/locked-device), P03-025a…P03-025e (adapter),
 
 - **FS and PCS are separate and epoch-scoped.** Deleting past-epoch secrets is what makes FS real; PCS after compromise requires a fresh update/commit that the attacker cannot influence. A happy-path chat is not evidence of either.
 - **Metadata is not hidden.** The DS sees group identifiers, membership leaves, commit/message timing, and sizes. MLS is not a metadata-hiding system.
-- **Post-quantum posture is undecided.** OpenMLS exposes draft PQ ciphersuite features; draft support is not a post-quantum guarantee and is not enabled by default. No PQ claim may be made until P00-051/P00-052 are decided and validated.
+- **Post-quantum posture: classical-only for the first release** (decided 2026-11-08, P00-051/P00-052). No post-quantum property is claimed. See the dedicated section below for the separated establishment, authentication, and key-schedule analysis.
 - **Key transparency level:** client-checkpoint tamper-evident history only. Operator-controlled append-only tables are not independent transparency.
 - **Recipient copies:** delete-for-everyone, expiration, account deletion, and device revocation cannot erase recipient plaintext, exports, screenshots, or backups.
 - **FFI is a new attack surface.** Secret zeroization across the Rust/Kotlin/Swift boundary, panic containment, and untrusted-input deserialization limits are MetoChat's responsibility, not the library's.
+
+## Post-quantum posture (P00-051/P00-052, decided 2026-11-08)
+
+**Decision authority:** owner delegation, consistent with P00-075/P00-078/P00-079. Reversible, but adopting a different ciphersuite after groups exist is a group migration, not a config flip.
+
+**Decision: the first release is classical-only.** The `draft-ietf-mls-pq-ciphersuites` feature stays disabled, which the P00-075 allowlist already enforces. No product surface may claim post-quantum protection.
+
+### The three properties are not the same
+
+The selected suite is `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`. Its components have different quantum exposure:
+
+| Component | Primitive | Quantum exposure |
+| --- | --- | --- |
+| KeyPackage / Welcome establishment and TreeKEM path encryption | **X25519 HPKE KEM** | Broken by a sufficiently large quantum computer. **Retroactive:** traffic recorded today can be decrypted later (harvest-now-decrypt-later). |
+| Leaf signature authentication | **Ed25519** | Also broken by such a machine, but **not retroactive**. Forging a signature requires the quantum computer to exist *at attack time*; recorded signatures do not become forgeable after the fact. |
+| Epoch key schedule | HKDF-SHA256 over HPKE-derived secrets | Inherits the X25519 weakness transitively; the KDF itself is not the weak link. |
+| Content encryption / hashing | AES-128-GCM, SHA-256 | Symmetric. Grover-style speedups reduce effective strength but do not break these at the chosen sizes; no urgent change is indicated. |
+
+**The honest claim:** recorded MetoChat traffic could be decrypted in the future if a large enough quantum computer is built. Past membership authenticity cannot be retroactively forged. These are different statements and must not be collapsed into "quantum-safe" or "not quantum-safe".
+
+### Alternatives rejected
+
+- **Enable the draft PQ/hybrid suites now.** Several use provisional code points that upstream documents as subject to change (`0x004D`, `0x004F`, `0xF042`, …). Groups created on a provisional code point can become wire-incompatible with the final standard, and the draft path has no audit coverage for this project. Rejected.
+- **Delay the release until standardized PQ MLS exists.** Indefinite delay against an unbounded timeline, while the current implementation has *no* professional FS/PCS at all. Shipping classical MLS is a strict improvement over the audited status quo. Rejected.
+- **Compose a homemade hybrid KEM outside MLS.** Rejected by the standing rule against composing primitives into a protocol.
+
+### Re-evaluation trigger
+
+Revisit under **P11-003** only when both hold: `draft-ietf-mls-pq-ciphersuites` has progressed to a published RFC, and OpenMLS ships the suite **without** the draft feature gate. At that point the migration cost must be planned explicitly: an MLS group has one ciphersuite, so moving an existing conversation requires reinitialization or a new group, not a per-message switch.
 
 ## Performance expectations (owner-measured, no CI)
 
