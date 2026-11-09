@@ -229,6 +229,21 @@ P00-023a/b (scheduler and run log) were verified earlier under INC-001 but are n
 P00-024, P00-025 and P00-027 need synthetic objects and client builds and cannot be answered by a
 connector query at all. **No production write, DDL, or deployment was performed.**
 
+## 7b. Comparison trap — raw definition hashes are environment-specific
+
+Recorded 2026-11-09 while verifying the new dev environment (P00-055). The `definition_md5` values in §7a
+are **production's raw `pg_get_functiondef` output**. Comparing them byte-for-byte against a project
+freshly built from the same migrations reports **15 differences out of 150** — every one of them false:
+
+- **13** differ only by comments and whitespace (production stores those bodies minified),
+- **2** differ only by whitespace,
+- and `rls_auto_enable` is **Supabase's own** function, which varies with the platform patch level.
+
+After stripping comments and whitespace, **all 149 application functions match exactly**. So for
+P00-022a…e provenance matching, either compare against **production only**, or normalise comments and
+whitespace on both sides first. A raw-hash mismatch against a rebuilt environment is **not** evidence of
+drift. The comment-stripping cause is Unknown; the logic equivalence is verified.
+
 ## 8. Boundary
 
 This runbook performs nothing. It does not check any OWNER box, and it does not authorise a production change. P00-028 may be written only from the evidence the owner supplies here.

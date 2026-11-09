@@ -169,6 +169,58 @@ Proven with a fake CLI, each case checked for whether a **write was attempted at
 | Dry-run count wrong | exit 1, **no write attempted** |
 | Push fails mid-way | exit 1, journal still restored |
 
+## 0f. Stage A APPLIED and verified — 2026-11-09
+
+The owner ran `tools/apply-dev-stage-a.sh`; all 77 migrations applied to **dev only**. Verified read-only
+through the connector afterwards:
+
+| Check | Dev | Production | Verdict |
+| --- | --- | --- | --- |
+| Applied migrations | 77 | 77 | match |
+| Ledger head | `20270118120300` | `20270118120300` | match |
+| `retention_run` md5 / length | `9e8fee2800075a171e38d80ace4bed1c` / 2351 | same | match |
+| `storage_deletion_journal` | absent | absent | correct — Stage B not run |
+| Public tables / RLS-enabled | 34 / 34 | 34 / 34 | match |
+| Buckets | avatars, chat-media, dsar-exports, link-previews, sticker-library | — | migration-created |
+| Auth users | **0** | — | no real data imported |
+| `pg_cron` | not installed | — | retention unscheduled, as intended |
+
+**Production was not touched:** its ledger, `retention_run` hash, and absence of the journal are all
+unchanged, and `retention_run_log` still holds 16 runs.
+
+### The raw-hash comparison trap — and why it did not mean drift
+
+A whole-schema fingerprint over `md5(pg_get_functiondef(...))` **differed** between the two projects
+despite identical migration ledgers. Chasing it down rather than accepting or dismissing it:
+
+| Layer of comparison | Result |
+| --- | --- |
+| Raw definition md5, all 150 public functions | **15 differ** |
+| Same, excluding the platform function `rls_auto_enable` | 14 still differ |
+| After stripping **all whitespace** | 2 of the 15 resolve; **13 still differ** |
+| After stripping **comments and whitespace** | **all 13 match exactly** |
+
+So: **134 functions byte-identical, 2 whitespace-only, 13 comment/formatting-only, and 0 executable-logic
+differences** across all 149 application functions. Production stores those bodies with comments removed
+and whitespace collapsed (`new.kind<>'system'` versus the file's `new.kind <> 'system'`); replaying the
+migration files reproduces the commented form. The remaining difference, `rls_auto_enable`, is
+**Supabase's own** function and differs with the platform patch level (17.11.0.018 vs .002), not with our
+schema.
+
+**Why this matters beyond tidiness.** `docs/qa/p00b-backend-inventory-runbook.md` §7a records production's
+raw `definition_md5` values. Comparing those raw hashes against any freshly-built environment would
+report **15 false drifts**. Provenance matching (P00-022a…e) must therefore compare
+**comment-and-whitespace-normalised** bodies, or compare like-for-like against production only.
+
+**Cause of the comment stripping: Unknown.** It is consistent with production having been populated
+through a path that minified the SQL, or with the migration files being reformatted after they were
+applied. Not investigated further, because the consequence is now bounded: the executable logic is
+identical, which is what the test environment needs.
+
+**P00-055 status:** the environment is built, isolated, and verified faithful. It still holds **0 auth
+users**, so the synthetic accounts and synthetic media of §4 remain to be created before P00-034 can run.
+The box stays open for that reason alone.
+
 ## 1. Create the project (browser, ~5 minutes)
 
 1. <https://supabase.com/dashboard> → **New project**.
