@@ -882,6 +882,51 @@ Still owed by you, unchanged: **P00-099** (journal test environment), **P00-096*
 attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
 was performed.
 
+### 2026-11-09 — `27a7836` — P00-104: the ratchet's other half, and a regex that was silently dead
+
+Last turn's gate only read SQL migrations. **PostgREST exposes `storage.objects` as a table**, so
+`postgrest.from("objects").delete { }` in Kotlin or `rest.delete("objects", …)` in an Edge Function
+orphans objects exactly like the SQL did — and the gate would never have seen it. Half the surface was
+unguarded.
+
+**I audited the call sites instead of assuming they were fine:**
+
+| Surface | Mechanism | Verdict |
+| --- | --- | --- |
+| Kotlin media / avatars / sticker backup | `BucketApi.delete` | Storage API — correct |
+| Edge `send-push` (2 sites) | PostgREST delete on `device_tokens` | Unrelated table |
+| Edge `unfurl-link` | in-memory `Map.delete` | Not a backend call |
+
+No `postgrest.from("objects")`, `schema("storage")`, or `/rest/v1/objects` in any production source.
+Because the audited baseline is **zero**, the gate now **prohibits** catalog access outright rather
+than baselining it, and reports `file:line`. Test sources are exempt so a regression test may name the
+forbidden pattern.
+
+**A defect I nearly shipped.** A generator script wrote `\b` into the regex as a literal **backspace**
+(`0x08`). The `/rest/v1/objects` branch was silently dead, and the source looked perfectly correct on
+screen — `repr()` was what exposed it. My first match probe reported one miss; I did not wave it away as
+a probe bug, and that is the only reason it surfaced. Fixed, and a test now asserts the compiled
+pattern contains no control characters. **This generalises to every generated regex in the repo.**
+
+**Evidence:** 6 new tests (25 in the file, **30 across `tools/`**, all passing). 7 violation shapes
+matched, 7 benign shapes asserted unflagged, and an end-to-end probe confirmed an injected Kotlin
+violation is reported as `Wipe.kt:3`.
+
+**What this does not do:** it closes a *regression* hole. The three SQL erasure functions in INC-002 §4
+are still unsafe, and INC-002 stays open until P06 replaces them. Nothing was deployed; no build
+dependency, no CI.
+
+**Census:** 783 / 63 / 720. Dangling refs: none. Build files untouched.
+
+```bash
+python3 tools/verify-storage-erasure.py --list
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+Unchanged and still owed by you: **P00-099** (journal test environment), **P00-096** (production-first
+attestation), **P00-092**, and **P00-088** after the **2026-11-10 03:00 UTC** cron. No production write
+was performed.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
