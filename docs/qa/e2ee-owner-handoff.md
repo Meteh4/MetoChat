@@ -1504,6 +1504,47 @@ whose safety comes from holding nothing real. Use invented accounts and generate
 Census **795 / 76 / 719**, dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 passing.
 **P00-055 stays open** — an environment that does not exist yet is not a checked box.
 
+### 2026-11-09 — `b0704bc` — Stage A dry run verified; apply script ready
+
+Your dry run was correct on every check: branch `arena/5c0fb8bf-metochat`, 78 files, **77 pending**
+ending at the guard, journal excluded and restored.
+
+**One thing in your output deserves attention:** it said *"currently linked to PRODUCTION"*. Your
+checkout was pointed at the live project. The script re-linked to dev and verified the ref before doing
+anything, so nothing touched production — but that is the silent-target risk from §1 happening for
+real, not in theory. It is why the apply script re-checks the ref **after** linking too.
+
+**I compared the sets rather than eyeballing them.** The 77 versions in your dry run against
+production's migration ledger: **exact match, zero difference in either direction.** Stage A really does
+reproduce production.
+
+Also checked before handing you a write command: `pg_net`, `pg_trgm`, `pg_cron` are all available on dev,
+and all three `cron.schedule` call sites are guarded by an extension-exists test — so the push will not
+fail on the missing `pg_cron`, it will just leave retention unscheduled, which is what a test project
+wants.
+
+**Your CLI printed a v3 warning.** You are on v2.122.0; v3 changes `db push` to target the *local*
+database by default. The apply script passes **`--linked`** explicitly, which is the correct v2 selector.
+**Do not upgrade to v3 mid-procedure** — finish Stage A, then upgrade deliberately.
+
+`tools/apply-dev-stage-a.sh` is ready. Four fake-CLI tests, each checking whether a write was attempted
+at all: happy path exit 0; **production link → exit 1, no write**; **wrong count → exit 1, no write**;
+mid-push failure → journal still restored.
+
+**A discrepancy I did not resolve on your behalf.** Commit `0e2e6c3` (yours) marks the host-spike runbook
+**"P00-083 executed and evidence recorded"**, citing `EV-2026-11-09-P00-083-macos`, build on Rust 1.91.0,
+allowlist passed, advisory captured. But the roadmap's **P00-083 box is still `[ ]`** and its text still
+records the earlier **BLOCKED** attempt, and §6 of the runbook is still the blank "what to report back"
+template rather than results. So the repository now contradicts itself. I merged your commit without
+altering your claim and left the box untouched — an evidence ID is exactly what the workflow says enters
+the repo, but I have not seen the values, and I will not convert a status line into acceptance. Tell me
+the result and I will reconcile both places.
+
+**Push note:** my push was rejected because your commit landed first. I fetched, inspected it, and
+merged — no force-push, no history rewrite.
+
+Census **795 / 76 / 719**, dangling refs none, M00 unchecked.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
