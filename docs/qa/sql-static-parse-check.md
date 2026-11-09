@@ -108,6 +108,20 @@ A clean parse means the grammar accepts the text. It does **not** check:
 Every one of those remains **P00-099**, an owner action in an isolated test environment. The journal
 migration is still **not executed anywhere**. This check narrows the risk; it does not close the task.
 
+## 5a. Companion gate: semantic anti-pattern ratchet
+
+Parsing and pattern-checking are different jobs. `tools/verify-storage-erasure.py` (P00-103) needs no
+third-party library and checks the thing a parser cannot: whether a function's *latest* definition
+still deletes Storage rows with SQL. Run both:
+
+```bash
+python3 tools/verify-storage-erasure.py --list      # no dependency, no database
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+It is a ratchet against the three known-unsafe erasure functions, not a certificate that erasure
+works. See `docs/security/incident-storage-erasure-failure.md` §4a.
+
 ## 6. Boundary
 
 No CI job, runner, or build dependency was added. `pglast` lives in a throwaway virtualenv outside the

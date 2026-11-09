@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Ratchet gate against the direct-SQL Storage deletion anti-pattern (INC-001 / INC-002).
+
+Supabase documents that deleting rows from `storage.objects` with SQL does NOT remove the
+object from the bucket; it orphans the bytes while destroying the path index that made them
+findable. INC-001 lost an unknown number of objects this way. INC-002 found the same pattern
+in the live erasure paths, where it silently defeats the right-to-erasure claim.
+
+This gate is a RATCHET, not a clean-bill-of-health. The three functions still carrying the
+pattern are recorded in KNOWN_UNSAFE with the task that must retire them. The gate fails when:
+
+  * a NEW function introduces the pattern,
+  * a known-unsafe function's count INCREASES,
+  * a listed function disappears or is renamed (the entry must be updated deliberately),
+  * a listed function becomes safe but is still listed (the ratchet must tighten).
+
+It therefore cannot be used to claim erasure works. It only prevents silent backsliding.
+
+Latest-definition-wins: migrations are immutable and replayed in filename order, so an old
+file containing the pattern is history, not a live defect. Only each function's most recent
+definition is judged. Comments are stripped first, because several files mention the pattern
+in prose that explicitly forbids it.
+
+No database connection, no third-party dependency, no Gradle integration.
+
+Usage:
+    python3 tools/verify-storage-erasure.py
+    python3 tools/verify-storage-erasure.py --list
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "supabase" / "migrations"
+
+# The live inventory verified against the project catalog on 2026-11-09 (INC-002).
+# Counts are (storage_delete_statements, allow_delete_query_bypasses).
+# Retiring an entry REQUIRES the fixing task to be named in the commit.
+KNOWN_UNSAFE: dict[str, tuple[int, int, str]] = {
+    "public.delete_account": (2, 1, "P06-036"),
+    "public.reconcile_user_data_export_jobs": (1, 1, "P06-038"),
+    "public.purge_expired_link_previews": (1, 1, "P06-061"),
+}
+
+FUNCTION_START = re.compile(
+    r"create\s+(?:or\s+replace\s+)?function\s+([a-zA-Z_][\w.]*)\s*\(", re.IGNORECASE
+)
+STORAGE_DELETE = re.compile(r"delete\s+from\s+storage\.objects\b", re.IGNORECASE)
+BYPASS = re.compile(r"set_config\(\s*'storage\.allow_delete_query'", re.IGNORECASE)
+DOLLAR_TAG = re.compile(r"\$[a-zA-Z_]*\$")
+
+
+def strip_comments(sql: str) -> str:
+    """Remove -- and nested /* */ comments, preserving newlines and dollar-quoted bodies.
+
+    A `--` inside a dollar-quoted body is still a plpgsql comment, so it is stripped too.
+    String literals are preserved: a literal containing the pattern would be a real finding
+    only if executed, and none exists today.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        if sql.startswith("--", i):
+            end = sql.find("\n", i)
+            i = n if end < 0 else end
+        elif sql.startswith("/*", i):
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if sql.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif sql.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    if sql[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+        else:
+            out.append(sql[i])
+            i += 1
+    return "".join(out)
+
+
+def function_bodies(sql: str) -> list[tuple[str, str]]:
+    """Return (name, body) for each CREATE FUNCTION, using the dollar-quote tag to find the end.
+
+    All bodies in this repository are dollar-quoted ($$, $job$, $retention$). A function whose
+    body cannot be located is reported by the caller rather than silently treated as safe.
+    """
+    code = strip_comments(sql)
+    results: list[tuple[str, str]] = []
+    for match in FUNCTION_START.finditer(code):
+        tag_match = DOLLAR_TAG.search(code, match.end())
+        if tag_match is None:
+            results.append((match.group(1).lower(), ""))
+            continue
+        tag = tag_match.group(0)
+        close = code.find(tag, tag_match.end())
+        if close < 0:
+            results.append((match.group(1).lower(), ""))
+            continue
+        results.append((match.group(1).lower(), code[tag_match.end() : close]))
+    return results
+
+
+def scan(migration_dir: Path) -> tuple[dict[str, tuple[str, int, int]], list[str]]:
+    """Latest definition per function -> (filename, delete_count, bypass_count)."""
+    latest: dict[str, tuple[str, int, int]] = {}
+    errors: list[str] = []
+    files = sorted(migration_dir.glob("*.sql"))
+    if not files:
+        return latest, [f"No migrations found in {migration_dir}"]
+    for path in files:
+        try:
+            sql = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            errors.append(f"Unreadable migration {path.name}: {error}")
+            continue
+        for name, body in function_bodies(sql):
+            if not body:
+                # SQL-language or unparsed body: judge the whole statement conservatively.
+                errors.append(
+                    f"{path.name}: could not locate a dollar-quoted body for {name}; "
+                    "review manually (this gate only understands dollar-quoted bodies)"
+                )
+                continue
+            latest[name] = (
+                path.name,
+                len(STORAGE_DELETE.findall(body)),
+                len(BYPASS.findall(body)),
+            )
+    return latest, errors
+
+
+def evaluate(latest: dict[str, tuple[str, int, int]]) -> list[str]:
+    errors: list[str] = []
+    unsafe = {n: v for n, v in latest.items() if v[1] or v[2]}
+
+    for name, (filename, deletes, bypasses) in sorted(unsafe.items()):
+        if name not in KNOWN_UNSAFE:
+            errors.append(
+                f"NEW unsafe Storage deletion in {name} ({filename}): "
+                f"{deletes} DELETE, {bypasses} bypass. SQL deletion orphans objects; "
+                "use the Storage API. See docs/security/incident-storage-erasure-failure.md."
+            )
+            continue
+        allowed_deletes, allowed_bypasses, task = KNOWN_UNSAFE[name]
+        if deletes > allowed_deletes or bypasses > allowed_bypasses:
+            errors.append(
+                f"{name} ({filename}) grew beyond its recorded baseline: "
+                f"DELETE {deletes} > {allowed_deletes} or bypass {bypasses} > {allowed_bypasses}. "
+                f"{task} must reduce this, not extend it."
+            )
+
+    for name, (_, _, task) in sorted(KNOWN_UNSAFE.items()):
+        if name not in latest:
+            errors.append(
+                f"{name} is listed in KNOWN_UNSAFE but no longer defined by any migration. "
+                f"Update the baseline deliberately as part of {task}."
+            )
+        elif name not in unsafe:
+            errors.append(
+                f"{name} is now safe but still listed in KNOWN_UNSAFE. "
+                f"Tighten the ratchet: remove the entry and cite {task}."
+            )
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--migrations", type=Path, default=MIGRATIONS)
+    parser.add_argument("--list", action="store_true", help="print the live unsafe inventory")
+    args = parser.parse_args(argv)
+
+    latest, errors = scan(args.migrations)
+    if args.list:
+        unsafe = {n: v for n, v in latest.items() if v[1] or v[2]}
+        print(f"Functions scanned: {len(latest)}")
+        print(f"Still unsafe: {len(unsafe)} (baseline {len(KNOWN_UNSAFE)})")
+        for name, (filename, deletes, bypasses) in sorted(unsafe.items()):
+            task = KNOWN_UNSAFE.get(name, (0, 0, "UNTRACKED"))[2]
+            print(f"  {name:<46} del={deletes} bypass={bypasses}  {task}  ({filename})")
+
+    errors = errors + evaluate(latest)
+    if errors:
+        print("Storage erasure ratchet: FAIL", file=sys.stderr)
+        for error in errors:
+            print(f"  - {error}", file=sys.stderr)
+        return 1
+    if not args.list:
+        print(
+            f"Storage erasure ratchet: OK ({len(latest)} functions, "
+            f"{len(KNOWN_UNSAFE)} known-unsafe baselined). "
+            "This is NOT a claim that erasure works."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

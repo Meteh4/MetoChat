@@ -100,6 +100,31 @@ Repository anchors for the same pattern:
 `delete_account` sweeps `avatars`, `sticker-library`, `dsar-exports`, and `chat-media`;
 `purge_expired_link_previews` sweeps `link-previews`. All five buckets are potentially affected.
 
+### 4a. Static regression gate (P00-103, added 2026-11-09)
+
+`tools/verify-storage-erasure.py` reproduces the table above **from the migration history alone**, with
+no database access — an independent cross-check of the `pg_proc` reading. It scans 148 functions across
+78 migrations and returns exactly the three unsafe functions, resolving `retention_run` to the
+containment migration with zero deletes and zero bypasses.
+
+Two properties are deliberate:
+
+- **Latest-definition-wins.** Migrations are immutable and replay in order, so the six anchor files
+  above yield only three live offenders; the other definitions are superseded history. Flagging every
+  historical occurrence would make the gate permanently red and therefore useless.
+- **Comments are stripped.** `20261011120000_message_actions.sql` contains the phrase
+  *"SQL must not delete from storage.objects directly"* — correct guidance that a naive substring gate
+  would report as a violation.
+
+It is a **ratchet, not a pass**. The three functions are baselined against the tasks that must retire
+them (`delete_account` → P06-036, `reconcile_user_data_export_jobs` → P06-038,
+`purge_expired_link_previews` → P06-061). It fails on a new offender, on a baselined function growing,
+and on a stale entry that should have been tightened. Verified end-to-end: injecting a new unsafe
+function and growing a baselined one each exit non-zero.
+
+**A green run does not mean erasure works.** It means the known-broken surface did not get worse.
+INC-002 stays open until P06 replaces these paths with the Storage API lifecycle.
+
 ## 5. Why this matters beyond quota
 
 For an E2EE messenger this is a **right-to-erasure** problem, not a billing annoyance:
