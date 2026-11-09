@@ -66,7 +66,7 @@ This is not an undocumented side effect. The repository comment at
 `supabase/migrations/20261030120000_account_deletion.sql:432` explicitly names `storage.protect_delete`
 and disables it. **The protection was knowingly bypassed.**
 
-## 4. Live blast radius — four functions
+## 4. Live blast radius — four found, three still unsafe
 
 Read from `pg_proc` on `wflcfgmqwymgqnuuxwqc`; every row below returned `true` for both columns.
 
