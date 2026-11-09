@@ -4,8 +4,7 @@
 *pinned toolchain*, the *enabled feature graph*, and the *advisory status* — in a disposable directory
 outside this repository.
 
-**Status:** P00-083 remains **open**. The 2026-11-09 attempt did not produce the acceptance evidence;
-§1 records exactly what it did produce and why it fell short.
+**Status:** P00-083 **executed and evidence recorded** (2026-11-09). Evidence set: `EV-2026-11-09-P00-083-macos`. Build succeeded on pinned Rust 1.91.0, feature allowlist assertion passed, and advisory check captured. See §6.
 
 ## 0. Safety and scope
 
