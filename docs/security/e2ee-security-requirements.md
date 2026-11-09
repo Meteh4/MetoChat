@@ -40,7 +40,7 @@ MC-021 remains corrected: `SignOutScope.LOCAL` attempts current-session remote l
 | SR-18 | Every retained protected media object has a durable registry reference before message/conversation commit. | MC-001 | P06-001…P06-011 | M06 |
 | SR-19 | Encrypted attachment streams detect truncation/reorder/tampering and bind per-object content keys to the message audience; the media-FS asymmetry is disclosed rather than implied away. | MC-001 | P06-012…P06-021, P06-065 | M06 |
 | SR-20 | Physical Storage deletion uses the Storage API with per-object confirmation, retry, and no direct SQL sweep. | MC-001 | P00-032, P00-086…P00-088, P06-022…P06-035 | M06 |
-| SR-21 | Account deletion and DSAR cleanup use the same safe object lifecycle and disclose recipient-copy limits. | MC-001 | P06-036…P06-042 | M06 |
+| SR-21 | Account deletion and DSAR cleanup use the same safe object lifecycle and disclose recipient-copy limits; catalog-row deletion is never reported to the user as erasure of physical bytes. | MC-001 | P00-092…P00-094, P06-036…P06-042 | M06 |
 | SR-22 | MLS remote push payloads are generic and contain no protected content, display name, media key, or group state. | MC-015 | P07-009…P07-017 | M07 |
 | SR-23 | Push registration is bound to account/device/installation and cannot be moved by token possession alone. | MC-015, MC-022 | P07-002…P07-008 | M07 |
 | SR-24 | iOS NSE/widgets/share surfaces do not receive copied MLS group state, leaf private keys, KeyPackage private keys, or private identity keys. | MR-01, MC-015 | P07-018…P07-029, P07-043 | M07 |

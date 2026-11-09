@@ -1,0 +1,145 @@
+# INC-002 — Erasure paths delete catalog rows but leave physical bytes
+
+**Status:** Confirmed by live inspection + primary vendor documentation. **No remediation applied.**
+**Finding:** MC-001. **Requirements:** SR-20, SR-21. **Tasks:** P00-092…P00-095, P06-022…P06-042.
+**Related:** `docs/security/incident-retention-storage-loss.md` (INC-001) — same root anti-pattern, opposite consequence.
+**Observation clock:** `2026-11-09 11:32 UTC` (database `now()`).
+**Method:** read-only SQL through the owner-connected Supabase connector, plus repository reading. **No write, DDL, deploy, or scheduler change.**
+
+---
+
+## 1. Summary
+
+INC-001 established that the retention sweep deletes catalog rows for **live** media. Investigating
+whether those deletions are recoverable surfaced a second, independent defect that runs in the
+opposite direction:
+
+> Supabase's own documentation states that deleting rows from `storage.objects` with SQL **does not
+> remove the object from the bucket** — it leaves the physical file **orphaned**.
+
+So the same statement that destroys the user's *access* to a file does **not** destroy the file.
+Every erasure path built on it is therefore not an erasure path.
+
+- **INC-001 consequence:** users lose access to media they still own. Bytes probably survive.
+- **INC-002 consequence:** users who deleted their accounts were told their data was erased, while
+  the bytes plausibly remain in the storage backend, unreachable but retained.
+
+## 2. Primary source
+
+Supabase Docs, *Delete objects* (updated 2026-05-29), verbatim:
+
+> "Deleting objects should always be done via the **Storage API** and NOT via a **SQL query**.
+> Deleting objects via a SQL query will not remove the object from the bucket and will result in
+> the object being orphaned."
+
+<https://supabase.com/docs/guides/storage/management/delete-objects>
+
+Corroborated by Supabase's troubleshooting guidance, which lists direct SQL deletion from
+`storage.objects` as the cause of orphaned objects that "continue to consume storage space".
+
+## 3. The vendor guardrail exists — and this code overrides it
+
+The live database has a statement-level trigger:
+
+```
+CREATE TRIGGER protect_objects_delete BEFORE DELETE ON storage.objects
+  FOR EACH STATEMENT EXECUTE FUNCTION storage.protect_delete();
+```
+
+Live `storage.protect_delete()` body:
+
+```sql
+IF COALESCE(current_setting('storage.allow_delete_query', true), 'false') != 'true' THEN
+    RAISE EXCEPTION 'Direct deletion from storage tables is not allowed. Use the Storage API instead.'
+        USING HINT = 'This prevents accidental data loss from orphaned objects.',
+              ERRCODE = '42501';
+END IF;
+```
+
+The guardrail's own hint names this exact failure. Every affected function defeats it with:
+
+```sql
+perform set_config('storage.allow_delete_query', 'true', true);
+```
+
+This is not an undocumented side effect. The repository comment at
+`supabase/migrations/20261030120000_account_deletion.sql:432` explicitly names `storage.protect_delete`
+and disables it. **The protection was knowingly bypassed.**
+
+## 4. Live blast radius — four functions
+
+Read from `pg_proc` on `wflcfgmqwymgqnuuxwqc`; every row below returned `true` for both columns.
+
+| Live function | Direct SQL delete | Bypasses guard | Purpose |
+| --- | --- | --- | --- |
+| `delete_account(p_email text, p_code text)` | yes | yes | **Account erasure** |
+| `reconcile_user_data_export_jobs(p_user_id uuid)` | yes | yes | **DSAR export cleanup** |
+| `purge_expired_link_previews(p_batch_limit integer)` | yes | yes | Link-preview purge |
+| `retention_run()` | yes | yes | Retention sweep (INC-001) |
+
+Two other functions reference `storage.objects` but do not delete from it
+(`set_group_photo`, `verified_chat_media`) and are not implicated.
+
+Repository anchors for the same pattern:
+
+| Migration | Line |
+| --- | --- |
+| `20261030120000_account_deletion.sql` | 433, 435, 443, 451 |
+| `20261031120000_dsar_data_export.sql` | 225, 226, 583, 585, 593 |
+| `20261106120100_link_preview_hardening.sql` | 78, 79 |
+| `20261108120000_retention_job.sql` | 163, 165 |
+| `20261129120000_preserve_message_hidden.sql` | 81, 83 |
+| `20270118120000_restore_qr_e2ee.sql` | 277, 279, 287 |
+
+`delete_account` sweeps `avatars`, `sticker-library`, `dsar-exports`, and `chat-media`;
+`purge_expired_link_previews` sweeps `link-previews`. All five buckets are potentially affected.
+
+## 5. Why this matters beyond quota
+
+For an E2EE messenger this is a **right-to-erasure** problem, not a billing annoyance:
+
+- A user who invoked account deletion received a success result. The catalog rows are gone, so the
+  data is unreachable through the app — but unreachable is not erased.
+- DSAR export cleanup has the same shape.
+- Any product claim of the form "we delete your data when you delete your account" is **not
+  substantiated** while these definitions are live. Under `docs/security/product-claims-policy.md`
+  §2 a claim must match technical reality; §5 already bans recipient-erasure overclaiming. This adds
+  a concrete, verified gap on the *server* side.
+
+Ciphertext at rest limits the confidentiality impact — the retained bytes are encrypted — but it
+does not satisfy an erasure obligation, and metadata (path, size, timestamps, owner) is not encrypted.
+
+## 6. Recovery implication for INC-001
+
+Because SQL deletion orphans rather than destroys, the 72 objects counted in `retention_run_log`
+**may still exist as bytes** in the storage backend. They are unreachable through the Storage API
+because their catalog rows are gone. This makes P00-089 a concrete, answerable question rather than
+a speculative one, answered by the P00-092 inventory.
+
+The vendor-supported way to establish the truth is to diff the S3-protocol listing against the
+catalog. Supabase exposes an S3-compatible endpoint at
+`https://<project-ref>.supabase.co/storage/v1/s3`. Procedure in
+`docs/qa/storage-orphan-reconciliation-runbook.md` (P00-092).
+
+**Do not assume recovery.** Whether the bytes survive depends on whether Supabase's orphan scanner
+has since removed them. That is Unknown until the listing is run.
+
+Note also: PITR is the wrong tool here. Restoring the database would restore catalog rows, not
+bytes — and in this incident the bytes are the part that plausibly survived. The S3 listing is the
+authoritative check.
+
+## 7. What is NOT known
+
+- Whether the physical bytes for the 72 INC-001 deletions still exist. **Unknown** — P00-092.
+- How many accounts have been deleted while `delete_account` had this definition, and therefore how
+  many users are affected by the erasure gap. **Not inspected.**
+- Whether Supabase's orphan scanner has run against this project, and on what schedule. **Unknown.**
+- Actual orphaned byte volume. `storage.buckets_analytics` is empty on this project, so physical
+  usage cannot be measured from SQL; it requires the dashboard Storage report or the S3 listing.
+
+## 8. Boundary
+
+Agent-observed connector reads and vendor documentation, **not owner manual acceptance**. No OWNER
+box is checked from this note. Nothing was written, deployed, or reconciled. The durable fix is
+already scoped in P06 (registry-backed queue + Storage API deletion worker); this note records that
+the defect is **live and wider than retention**, and that erasure claims are affected now.

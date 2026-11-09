@@ -134,10 +134,14 @@ evidence confirms it.
 
 ## 4. What is NOT known
 
-- **Whether the 72 deletions are recoverable.** Unknown. A direct SQL `DELETE FROM storage.objects`
-  removes the catalog row; whether the underlying physical blob was also removed is a Supabase
-  Storage internals question that this observation cannot answer. It is possible the blobs survive
-  as unreferenced storage. **Do not assume either outcome.** Owner action: P00-089.
+- **Whether the 72 deletions are recoverable.** Still Unknown, but no longer speculative. Supabase's
+  own documentation states that a SQL delete from `storage.objects` **does not remove the object from
+  the bucket** — it orphans it. The bytes therefore plausibly survive; what is unknown is whether
+  Supabase's orphan scanner has since removed them. The authoritative check is an S3-protocol listing
+  diffed against the catalog: `docs/qa/storage-orphan-reconciliation-runbook.md` (P00-092), feeding
+  P00-089. **PITR is the wrong tool** — it restores catalog rows, not bytes, and here the bytes are the
+  part that plausibly survived. See `docs/security/incident-storage-erasure-failure.md` (INC-002) for
+  the same anti-pattern's opposite consequence: erasure paths that do not actually erase.
 - **Which objects the 72 were.** The log stores counts only, no paths. Unrecoverable from the log.
 - **Whether backups or PITR cover the window.** Plan-dependent, not inspected.
 - **Whether affected users can still see local copies.** Device-side, not inspected.

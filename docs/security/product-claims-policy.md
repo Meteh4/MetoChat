@@ -76,6 +76,7 @@ Group membership, leaf identity, and message timing are **not** hidden from the 
 | "Encrypted backups, like WhatsApp" | No HSM, no attempt counter, no parity (ADR 0079 §4/§6). |
 | "Works on all platforms" while a platform is BLOCKED | Capability-gated per P09-001…P09-013; unsupported writers must not be implied compatible. |
 | "Forward secret" applied to media without qualification | Media is not forward-secured by epoch deletion (SR-19, P06-065). |
+| "Deleting your account erases your data" / "we permanently delete your files" | **Verified gap, not a hypothetical.** INC-002: four live functions delete `storage.objects` rows via SQL while bypassing `storage.protect_delete`. Supabase documents that this **orphans** the physical object rather than removing it, so account deletion and DSAR cleanup remove access, not bytes. Unsubstantiated until P06 replaces the path and P00-092/P00-094 resolve the existing exposure. |
 
 ## 6. Existing repository wording that must change
 

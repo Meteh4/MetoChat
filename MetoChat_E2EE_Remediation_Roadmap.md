@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 435 IMPL tasks, 277 OWNER manual procedures, 46 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 436 IMPL tasks, 278 OWNER manual procedures, 48 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 98 | 52 | 46 |
+| P00 | 102 | 53 | 49 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **769** | **54** | **715** |
+| **Total** | **773** | **55** | **718** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 live retention data-loss confirmation; P00-086…P00-091 added`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 data loss and INC-002 erasure failure confirmed live; P00-086…P00-095 added`.
 
 ### 1.4. Dependency and release discipline
 
@@ -334,9 +334,14 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 - [x] **P00-086 [OWNER][DECISION]** Re-decide the containment sequence now that live impact is confirmed, choosing between the one-row config brake, immediate production guard deployment, or keeping the test-environment-first sequence. **Acceptance:** the decision explicitly accounts for the next scheduled run deleting the three live media objects in INC-001 §2.7, and names which of P00-033/P00-034 is waived or retained. The P00-037 approval predates this evidence and does not cover it. **Result:** owner selected **Option A — the one-row config brake** on 2026-11-09, before the 2026-11-10 03:00 UTC run. Set `retention_storage_orphan_cleanup_enabled = 'false'`; no DDL, no migration deploy, no scheduler change, reversible. **P00-033/P00-034 are retained, not waived** — the durable guard still owes the test-environment gate, and P00-037's production approval still stands behind it. **Accepted exposure:** the brake is configuration, not a code fix; the unsafe definition remains callable and any future flip of that key re-arms the sweep until P00-032's guard is deployed and P06 delivers the registry-backed lifecycle. Execution and verification remain open owner actions P00-087/P00-088; **the agent performed no production write**.
 - [ ] **P00-087 [OWNER]** Manually apply whichever containment P00-086 selects, in the environment it selects. **Acceptance:** a before/after record shows the exact statement or migration applied and the resulting live value/hash; no unreviewed bundle is deployed.
 - [ ] **P00-088 [OWNER]** Manually verify containment held by observing the next scheduled run after P00-087. **Acceptance:** the new `retention_run_log` row shows `storage_orphans_deleted = 0` while tombstone cleanup still functions, and the three INC-001 media objects remain present and downloadable.
-- [ ] **P00-089 [OWNER]** Manually determine whether the 72 already-deleted objects are recoverable, including whether direct SQL deletion removed physical blobs or only catalog rows, and whether backup/PITR coverage spans 2026-10-25 onward. **Acceptance:** the owner records a recoverability verdict with its source; Unknown stays Unknown and no recovery is assumed.
+- [ ] **P00-089 [OWNER]** Manually determine whether the 72 already-deleted objects are recoverable, including whether direct SQL deletion removed physical blobs or only catalog rows, and whether backup/PITR coverage spans 2026-10-25 onward. **Acceptance:** the owner records a recoverability verdict with its source; Unknown stays Unknown and no recovery is assumed. **Superseded method:** INC-002 establishes from Supabase's own documentation that SQL deletion orphans rather than removes bytes, so PITR is the wrong instrument; the authoritative check is the S3-protocol diff in P00-092.
 - [ ] **P00-090 [OWNER][DECISION]** Decide whether affected users must be notified of the media loss, and whether any public claim must be corrected meanwhile. **Acceptance:** the decision is recorded against `docs/security/product-claims-policy.md`; if notification is declined the rationale is explicit.
 - [ ] **P00-091 [IMPL]** Record the confirmed incident, mechanism, and containment options in a remediation note. **Acceptance:** observed live facts, repository-derived mechanism, and unknowns are separated, and no production change or recovery is implied. **Result:** `docs/security/incident-retention-storage-loss.md` records the read-only connector observations, the two structural reference gaps (`send_encrypted_message` never writes `message_attachments`; group photos live in `conversations.group_photo_path`), and three containment options. Recovery explicitly Unknown. No write, DDL, deploy, or scheduler change performed.
+
+- [ ] **P00-092 [OWNER]** Manually inventory Storage orphaned bytes versus catalog rows for every bucket touched by the four live functions in INC-002, using the read-only S3-protocol diff. **Acceptance:** per-bucket catalog/backend/orphan/broken-ref counts are recorded with the establishing output; an unobtainable listing is reported Unknown with its exact error. Procedure: `docs/qa/storage-orphan-reconciliation-runbook.md`. This supplies the evidence P00-089 needs.
+- [ ] **P00-093 [OWNER][DECISION]** Decide whether to restore catalog rows for INC-001 objects whose bytes P00-092 proves survived. **Acceptance:** the decision weighs restoring user access against re-introducing rows the retention policy meant to remove, and states that any restore is a reviewed, evidence-backed change rather than a bulk re-insert.
+- [ ] **P00-094 [OWNER][DECISION]** Decide how to handle the INC-002 erasure gap for accounts already deleted: whether to engage Supabase Support to purge orphaned bytes, and whether affected users or any public claim must be corrected. **Acceptance:** the decision is recorded against `docs/security/product-claims-policy.md`; an unsubstantiated erasure claim is not left standing, and a declined notification has an explicit rationale.
+- [x] **P00-095 [IMPL]** Record that the direct-SQL Storage deletion anti-pattern extends beyond retention to the live erasure paths, and provide a read-only reconciliation procedure. **Acceptance:** the live function inventory, the vendor primary source, and the bypassed guardrail are cited; erasure impact is separated from quota impact; nothing is restored or deleted. **Result:** `docs/security/incident-storage-erasure-failure.md` records four live functions bypassing `storage.protect_delete` (`delete_account`, `reconcile_user_data_export_jobs`, `purge_expired_link_previews`, `retention_run`) against Supabase's documented statement that SQL deletion orphans rather than removes objects, plus `docs/qa/storage-orphan-reconciliation-runbook.md`. Recoverability upgraded from speculative to testable; still Unknown until P00-092 runs.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -1256,6 +1261,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-08 | P00-010 | Owner selected OpenMLS 0.9.2; ADR 0064 rewritten as an accepted MLS selection with Option A/B/C/M/X comparison. | Signal-family Option B retired; MLS becomes the single DM+group protocol target; roadmap realignment tracked as new P00-066…P00-073 tasks. | Conversation 2026-11-08: "OpenMLS 0.9.2 seçildi" |
 | 2026-11-08 | P00-066…P00-073 | Roadmap version 2.2: MLS realignment completed. | Task set grew from 690 to 729 (new P00-066…P00-084, P02-056…P02-062, P03-078…P03-085, P04-058…P04-062); P03/P04/P11 rewritten; SR-36…SR-41 added. No dependency added, no build/test/deployment performed. | Owner selection of OpenMLS 0.9.2 |
 | 2026-11-09 | INC-001 / P00-086…P00-091 | Read-only connector inspection confirmed MC-001 is active in production: guard unapplied, scheduler armed, 72 objects deleted, one referenced group photo missing, three live encrypted media objects unprotected before the next run. | Incident note added; P00-028 blocker and P00-037 premise updated; six new tasks. No write, DDL, deploy, or scheduler change performed; recovery Unknown. | Owner question about where to run the inventory queries |
+| 2026-11-09 | INC-002 / P00-092…P00-095 | Vendor documentation plus live `pg_proc` inspection showed the direct-SQL deletion anti-pattern also drives the erasure paths: four live functions bypass `storage.protect_delete`, and SQL deletion orphans rather than removes bytes. | Erasure gap recorded as distinct from INC-001 data loss; read-only S3 reconciliation runbook added; P00-089 method corrected. Nothing restored, deleted, or deployed. | Continuation of the INC-001 recoverability question |
 
 ## 7. Primary references and verification boundaries
 
