@@ -1,0 +1,134 @@
+# P00-B live backend inventory — owner runbook
+
+- **Roadmap tasks:** P00-021 … P00-027 (owner manual inspection). Unblocks P00-028, which in turn unblocks **M00**.
+- **Status:** Procedure prepared. **No inspection has been performed.** The agent has not read, queried, or changed any live Supabase environment for this runbook.
+- **Why this exists:** P00-B is the current critical path. Every remaining P00 item except P00-028 is an owner action, and P01 is gated on M00. These are **read-only** queries; they change nothing.
+- **Evidence:** record results per `manual-evidence-workflow.md` using `EV-<date>-P00-0xx-<env>` identifiers.
+
+## 0. Safety and scope
+
+Run these in the **Supabase SQL editor** (or `psql`) as the project owner. Every statement below is `SELECT`-only or a CLI read. Nothing here writes, deletes, deploys, or unschedules.
+
+Use **counts, hashes, and definitions** — never dump user rows. Where a query could return content, it is written to return metadata only. Redact project refs to an environment alias (`prod`, `staging`) in filed evidence.
+
+## 1. P00-021 — migration ledger
+
+```bash
+supabase migration list --linked
+```
+
+Record the applied head and the export time. The local tree has **77** migrations ending at `20270118120300_retention_storage_safety_guard.sql`. Anything applied live but absent locally, or local but not applied, is **drift** — record it, do not fix it here.
+
+Repository filenames are not deployment proof; this ledger is.
+
+## 2. P00-022a…e — live function definitions
+
+One query returns all five subjects at once. Hash the body so it can be compared to a repository revision without filing the whole definition:
+
+```sql
+select p.proname,
+       md5(pg_get_functiondef(p.oid)) as definition_md5,
+       length(pg_get_functiondef(p.oid)) as body_len
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname in (
+    'retention_run',                    -- P00-022a
+    'delete_account',                   -- P00-022b
+    'publish_device_key',               -- P00-022c
+    'get_peer_device_key',              -- P00-022c
+    'save_key_backup',                  -- P00-022c
+    'publish_group_key_deliveries',     -- P00-022d
+    'get_group_key_deliveries',         -- P00-022d
+    'get_group_key_snapshot',           -- P00-022d
+    'enforce_group_message_encryption', -- P00-022e
+    'enforce_message_security_on_update'-- P00-022e
+  )
+order by p.proname;
+```
+
+**A missing row is a finding**, not an empty result — it means the function was never deployed under that name.
+
+For the retention function specifically, also check whether the destructive path is still present:
+
+```sql
+select pg_get_functiondef('public.retention_run()'::regproc) ilike '%storage.objects%'
+       as live_body_mentions_storage_objects;
+```
+
+`true` means the **pre-containment** definition is live and the direct-SQL sweep risk is present. That single boolean is the most important fact in this whole inventory.
+
+To compare against a revision, dump one definition and diff it locally:
+
+```sql
+select pg_get_functiondef('public.retention_run()'::regproc);
+```
+
+## 3. P00-023a / P00-023b — scheduler and recent runs
+
+```sql
+-- P00-023a: is the job scheduled, enabled, and what does it call?
+select jobid, jobname, schedule, command, active
+from cron.job
+where jobname = 'retention-daily';
+```
+
+Expected from `20261108120000_retention_job.sql`: `0 3 * * *`, `SELECT public.retention_run();`. **No row** means pg_cron was absent or the job was never created — record that, because it changes the exposure window.
+
+```sql
+-- P00-023b: recent outcomes, metadata only.
+select started_at, finished_at, status,
+       tombstones_deleted, hidden_deleted, storage_orphans_deleted,
+       left(coalesce(error_message, ''), 200) as error_excerpt
+from public.retention_run_log
+order by started_at desc
+limit 20;
+```
+
+**`storage_orphans_deleted > 0` on any past run is evidence that the destructive sweep already executed.** Record the count and timestamp; do not attempt to infer which objects were lost from this table alone.
+
+## 4. P00-026a…d — deployed Edge Function identity
+
+```bash
+supabase functions list --project-ref <project-ref>
+```
+
+Record each function's **version and updated timestamp** separately from the Git commit — a deployed version is not implied by a source file. The repository defines three: `send-push`, `unfurl-link`, `export-user-data`.
+
+| Task | Function |
+| --- | --- |
+| P00-026a | `send-push` |
+| P00-026b | `unfurl-link` |
+| P00-026c | account-related (Auth is managed; record any custom function or state none) |
+| P00-026d | `export-user-data` |
+
+If the CLI does not expose a hash, record the version number and update time and mark the hash **Unknown**. Do not substitute the local file's hash for the deployed one.
+
+## 5. P00-024 / P00-025 — Storage behaviour and references
+
+**Non-production only, synthetic objects only.**
+
+- **P00-024:** upload a synthetic object, delete it through the **Storage API**, and record whether the row and the physical object both disappear and whether versioning retains a copy. Do not test by deleting from `storage.objects` directly — that is the unsafe path being contained.
+- **P00-025:** in a synthetic conversation, send a sealed image and set a group photo, then record which reference rows exist for each. Reference tables to inspect: `message_attachments`, `sticker_packs`, `sticker_pack_items`, and the conversation's group-photo path column.
+
+The point of P00-025 is to demonstrate concretely that the legacy orphan predicate's reference set is **incomplete** — that is the defect the containment guards against.
+
+## 6. P00-027 — client compatibility baseline
+
+Record which **actual installed builds and accounts** can currently write legacy direct ciphertext and legacy group ciphertext. Use real version numbers, not "the current app". This becomes the cutover baseline for P09.
+
+## 7. What to report back
+
+For each task: evidence ID, the observed value, and `PASS` / `FAIL` / `BLOCKED`. Where a fact could not be established, report **Unknown** explicitly — P00-028 requires unknowns to stay unknown rather than be filled with assumptions.
+
+The three highest-value facts, if time is short:
+
+1. `live_body_mentions_storage_objects` (§2) — is the destructive definition live?
+2. Any `storage_orphans_deleted > 0` in the run log (§3) — has it already fired?
+3. The applied migration head (§1) — what is actually deployed?
+
+Those three determine whether the containment approved under P00-037 is urgent or merely prudent.
+
+## 8. Boundary
+
+This runbook performs nothing. It does not check any OWNER box, and it does not authorise a production change. P00-028 may be written only from the evidence the owner supplies here.

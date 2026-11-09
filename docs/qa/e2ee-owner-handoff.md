@@ -501,6 +501,24 @@ git fetch origin arena/5c0fb8bf-metochat
 git log --oneline 0948ee2..origin/arena/5c0fb8bf-metochat
 ```
 
+### 2026-11-08 — P00-B inventory runbook prepared (`<pending>`)
+
+**Critical-path status, stated plainly:** P00 has **one** open implementation task (P00-028) and it requires owner-supplied live backend evidence. The other **40** open P00 items are owner actions. **P01 is gated on M00**, so implementation cannot honestly advance until P00-B is executed. Rather than skip that gate, this turn made the blocking work executable.
+
+Added `docs/qa/p00b-backend-inventory-runbook.md`: read-only CLI commands and SQL for P00-021…P00-027, with every function and table name verified against the repository's own migrations (`retention_run`, `delete_account`, `publish_device_key`, `publish_group_key_deliveries`, `enforce_group_message_encryption`, `retention_run_log`, `cron.job`).
+
+**The three facts that matter most**, if the owner has limited time:
+
+1. Does the live `retention_run()` body still mention `storage.objects`? A single boolean tells us whether the **pre-containment destructive definition is live**.
+2. Does any `retention_run_log` row show `storage_orphans_deleted > 0`? That is evidence the sweep **already executed**.
+3. What is the applied migration head? Repository filenames are not deployment proof.
+
+Those determine whether the containment approved under P00-037 is urgent or merely prudent.
+
+- **Not performed:** no live query, no inspection, no deployment. Every P00-B box remains unchecked.
+- **Census:** unchanged at 763 tasks, 53 checked, 710 open (this turn added a procedure, not tasks).
+- **Runtime command needed:** yes — the runbook, read-only, in the Supabase SQL editor or CLI.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:

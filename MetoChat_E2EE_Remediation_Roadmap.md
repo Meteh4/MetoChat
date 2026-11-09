@@ -233,6 +233,8 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 
 ### P00-B — Establish the live backend facts without changing them
 
+**Owner procedure:** `docs/qa/p00b-backend-inventory-runbook.md` provides read-only commands and queries for every task in this block, with the object names verified against the repository migrations. It performs nothing and checks no box. P00-B is the current critical path: all remaining P00 work except P00-028 is an owner action, and P01 is gated on M00.
+
 - [ ] **P00-021 [OWNER]** Manually export the deployed Supabase migration ledger into the private evidence register. **Acceptance:** environment and export time are recorded; repository filenames alone are not treated as deployment proof.
 - [ ] **P00-022a [OWNER]** Manually inspect the live retention function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
 - [ ] **P00-022b [OWNER]** Manually inspect the live account-deletion function definition. **Acceptance:** the live definition is matched to a repository revision or listed as drift.
@@ -248,7 +250,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [ ] **P00-026c [OWNER]** Manually inspect deployed account-related Edge Function versions/hashes. **Acceptance:** each live source identity is recorded separately from the Git commit.
 - [ ] **P00-026d [OWNER]** Manually inspect deployed DSAR/export-related Edge Function versions/hashes. **Acceptance:** each live source identity is recorded separately from the Git commit.
 - [ ] **P00-027 [OWNER]** Manually record which client builds/accounts can currently write legacy and group ciphertext. **Acceptance:** the compatibility baseline contains actual versions rather than assumptions.
-- [ ] **P00-028 [IMPL]** Document the observed backend drift and containment options in a remediation note based only on owner-supplied evidence. **Acceptance:** unknown live facts remain Unknown and no production change is implied.
+- [ ] **P00-028 [IMPL]** Document the observed backend drift and containment options in a remediation note based only on owner-supplied evidence. **Acceptance:** unknown live facts remain Unknown and no production change is implied. **Blocked:** requires the P00-021…P00-027 evidence; the agent cannot supply live backend facts.
 
 ### P00-C — Contain destructive lifecycle risk before protocol work
 
