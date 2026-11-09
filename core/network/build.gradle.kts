@@ -71,7 +71,8 @@ fun normalizeSupabaseUrl(url: String): String {
 /**
  * Conservative configuration guard, not JWT signature verification. The backend still validates
  * credentials. Empty configuration remains allowed for local builds without Supabase configured.
- * Legacy tokens are accepted only with an unescaped, flat JSON payload and a unique `role: anon`.
+ * Legacy tokens require an HS256-shaped header, 32-byte signature and an unescaped, flat
+ * payload with a unique `role: anon`. Shape checks do not authenticate the signature.
  * Unsupported but otherwise valid JWTs fail closed; use the project's publishable key instead.
  */
 fun isSupportedClientKey(key: String): Boolean {
@@ -81,51 +82,62 @@ fun isSupportedClientKey(key: String): Boolean {
 
     val parts = key.split('.')
     if (parts.size != 3 || parts.any { !Regex("[A-Za-z0-9_-]+").matches(it) }) return false
-    val payload = try {
+    val decoded = try {
         val decoder = Base64.getUrlDecoder()
-        decoder.decode(parts[0])
-        val bytes = decoder.decode(parts[1])
-        decoder.decode(parts[2])
-        if (bytes.size > 8192) return false
-        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        val header = decoder.decode(parts[0])
+        val payload = decoder.decode(parts[1])
+        val signature = decoder.decode(parts[2])
+        if (header.size > 4096 || payload.size > 8192 || signature.size != 32) return false
+        listOf(header, payload).map {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(it)).toString()
+        }
     } catch (_: Exception) {
         return false
     }
-    // Reject escapes, nested objects and duplicate claims instead of guessing their meaning.
+    val header = parseFlatJwtObject(decoded[0]) ?: return false
+    val payload = parseFlatJwtObject(decoded[1]) ?: return false
+    // The server, not this shape check, verifies the JWT signature.
+    return header["alg"] == "\"HS256\"" &&
+        (header["typ"] == null || header["typ"] == "\"JWT\"") &&
+        payload["role"] == "\"anon\""
+}
+
+/** Reject escapes, nested objects and duplicate claims rather than guessing their meaning. */
+fun parseFlatJwtObject(json: String): Map<String, String>? {
     val field = Regex("""[ \t\r\n]*"([^"\\\u0000-\u001F]+)"[ \t\r\n]*:[ \t\r\n]*("[^"\\\u0000-\u001F]*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)[ \t\r\n]*""")
     var pos = 0
     fun skipWhitespace() {
-        while (pos < payload.length && payload[pos] in " \t\r\n") pos++
+        while (pos < json.length && json[pos] in " \t\r\n") pos++
     }
     skipWhitespace()
-    if (pos >= payload.length || payload[pos++] != '{') return false
+    if (pos >= json.length || json[pos++] != '{') return null
     skipWhitespace()
-    val names = mutableSetOf<String>()
-    var role: String? = null
-    if (pos < payload.length && payload[pos] == '}') return false
+    val fields = mutableMapOf<String, String>()
+    if (pos < json.length && json[pos] == '}') return null
     while (true) {
-        val match = field.find(payload, pos) ?: return false
-        if (match.range.first != pos) return false
+        val match = field.find(json, pos) ?: return null
+        if (match.range.first != pos) return null
         val name = match.groupValues[1]
-        if (!names.add(name)) return false
-        if (name == "role") role = match.groupValues[2]
+        if (fields.put(name, match.groupValues[2]) != null) return null
         pos = match.range.last + 1
-        if (pos >= payload.length) return false
-        when (payload[pos++]) {
+        if (pos >= json.length) return null
+        when (json[pos++]) {
             ',' -> continue
             '}' -> break
-            else -> return false
+            else -> return null
         }
     }
     skipWhitespace()
-    return pos == payload.length && role == "\"anon\""
+    return if (pos == json.length) fields else null
 }
 
 // Owner-run only; invented strings only. This is not JWT authentication or artifact inspection.
 tasks.register("verifySyntheticSupabaseKeyGuard") {
     doLast {
-        fun token(payload: String): String = "e30." + Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(payload.toByteArray(Charsets.UTF_8)) + ".c2ln"
+        fun encode(value: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(value)
+        fun token(payload: String, header: String = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}", signature: ByteArray = ByteArray(32)): String =
+            encode(header.toByteArray(Charsets.UTF_8)) + "." +
+                encode(payload.toByteArray(Charsets.UTF_8)) + "." + encode(signature)
         val cases = listOf(
             Triple("missing configuration", "", true),
             Triple("publishable", "sb_publishable_synthetic", true),
@@ -139,6 +151,10 @@ tasks.register("verifySyntheticSupabaseKeyGuard") {
             Triple("nested JSON", token("{\"role\":\"anon\",\"nested\":{}}"), false),
             Triple("invalid JSON", token("{\"role\":\"anon\",}"), false),
             Triple("malformed JWT", "e30.!.c2ln", false),
+            Triple("empty header", token("{\"role\":\"anon\"}", "{}"), false),
+            Triple("duplicate header", token("{\"role\":\"anon\"}", "{\"alg\":\"HS256\",\"alg\":\"none\"}"), false),
+            Triple("unsupported algorithm", token("{\"role\":\"anon\"}", "{\"alg\":\"none\"}"), false),
+            Triple("short signature", token("{\"role\":\"anon\"}", signature = ByteArray(4)), false),
             Triple("unknown key", "unknown_synthetic", false),
         )
         cases.forEach { (label, value, expected) ->

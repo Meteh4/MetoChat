@@ -2761,3 +2761,16 @@ predates a post-containment cron execution; it is not proof of the current live 
   meet an unqualified claim of rejecting every malformed JWT, nor prove
   authenticity. P00-117 and P00-062 remain open; app runtime not tested.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-066: constrain legacy JWT header shape
+
+- **Change:** P00-117 now requires a flat, unescaped, duplicate-free HS256
+  header, 32-byte signature shape and flat unique anon role for the supported
+  legacy JWT subset. Synthetic cases now include empty/duplicate headers,
+  unsupported algorithm and short signature. Existing prefix guard unchanged.
+- **Boundary:** shape is not signature verification, JWT authentication or a
+  guarantee that an arbitrary publishable-looking string is genuine; the
+  server remains authoritative. Some valid legacy encodings are deliberately
+  unsupported. Agent did not run build/tests; owner re-validation is required.
+  P00-117 and P00-062 remain open.
+- **Publication:** commit and push recorded in Git history.
