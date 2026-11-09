@@ -2183,3 +2183,19 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record this observation.
 - **Not performed by agent:** builds, simulator execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-026: manual two-peer MLS feasibility draft
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** manual synthetic two-peer Rust spike and loopback-only relay under
+  `docs/qa/manual-spikes/`; intended for Android and iOS simulator owner runs.
+  Includes a classical suite, serialized KeyPackage, Welcome and two messages.
+- **Boundary:** code is unbuilt and unexecuted by agent or owner at this point;
+  no success is claimed. Synthetic identities only, temporary loopback transport,
+  no authentication and no production service or production integration. It is
+  not a production FFI, security validation, or physical iOS test. P00-042/043
+  remain open until the owner runs and records the applicable results.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** manual build/run instructions will be provided after fetch;
+  report any failure rather than changing dependencies or enabling features.
+- **Not performed:** build, tests, device execution, deployment or backend writes.
