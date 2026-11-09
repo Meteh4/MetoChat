@@ -2672,3 +2672,12 @@ predates a post-containment cron execution; it is not proof of the current live 
   The XCFramework build path still needs documenting; P00-057 remains open.
   No physical iOS device test was performed.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-059: owner-approved evidence aliases
+
+- **Owner decision:** approved the non-sensitive synthetic account and device
+  labels proposed for P00-054; recorded in `manual-evidence-workflow.md`.
+- **Boundary:** labels do not create accounts, a group or devices. Physical iOS
+  tests stay deferred; Windows/Linux hosts stay unavailable/BLOCKED. No test
+  result, P09 release matrix, phase gate, deployment or deletion is implied.
+- **Publication:** commit and push recorded in Git history.

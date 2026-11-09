@@ -60,6 +60,22 @@ The identifier is the only thing that enters the repository. It appears in the t
 
 Use **synthetic accounts and non-sensitive messages** throughout. A device alias such as `iphone-test-1` is sufficient; a real device identifier is personal data and must not be recorded.
 
+### Owner-approved evidence aliases (P00-054, 2026-11-09)
+
+| Alias | Intended evidence scope | Current limitation |
+| --- | --- | --- |
+| `android-test-1` | Owner's Android test device | No serial or other device identifier recorded |
+| `ios-sim-1` | iOS simulator | Simulator, not a physical device |
+| `macos-arm64-1` | Owner's Mac arm64 host | Host-only observations |
+| `ios-device-1` | Future physical iOS device | Physical device testing deferred; not a PASS |
+| `windows-1` | Windows host | No machine/VM available; BLOCKED |
+| `linux-1` | Linux host | No machine/VM available; BLOCKED |
+| `synthetic-alice`, `synthetic-bob` | Future synthetic test accounts | Aliases only; no accounts or group created by this decision |
+
+These are labels, not evidence that a test, account, device or environment exists.
+Add actual platform/OS and build information to each future evidence record;
+this table is not the P09 release device matrix or a waiver of device tests.
+
 ## 5. Redaction rules — before the artefact is saved
 
 Redact at capture time where possible, and before filing otherwise:
