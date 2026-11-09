@@ -1626,17 +1626,19 @@ that the retention guard was deployed to production first; P00-087 and P00-088 r
 open for the distinct owner evidence they require. The latest recorded live observation
 predates a post-containment cron execution; it is not proof of the current live state.
 
-- **P00-055:** Finish preparing synthetic accounts and media in the isolated test
-  project using `docs/qa/isolated-test-environment-runbook.md` §4. Do not restore a
-  production backup or use real user data. Report which synthetic fixtures were created;
-  do not include credentials or personal data. No shell command is required for this
-  browser-based step. The project and 77-migration Stage A were already recorded as
-  applied; do not repeat them without checking the actual environment first.
-- **P00-033 / P00-034:** Once the synthetic environment is ready, follow the separate
-  owner procedures in `docs/qa/retention-containment-runbook.md` and the roadmap. The
-  production-first deviation was accepted, not retroactively validated. Check target
-  and current state before any deployment or invocation; obtain explicit approval for
-  any further production deployment.
+- **Owner decision, 2026-11-09:** validation is to be planned on production; a
+  separate dev/test environment is no longer required. P00-055 is N/A by explicit
+  owner approval. Prior isolated-environment instructions are historical, not an
+  instruction to create or use a dev environment. This does not itself authorize
+  deployment or any destructive operation.
+- **P00-033 / P00-034 / P00-099:** These remain unchecked. Their procedures must
+  first be adapted to the production target and separately approved as needed;
+  do not execute the isolated-environment runbooks unchanged. Prefer synthetic
+  fixtures; do not claim a synthetic check passed without the owner's actual result.
+- **Destructive operations:** Explain each target, affected data, consequences and
+  recovery limits, then obtain separate explicit owner approval for that specific
+  deletion, reset or hard-to-reverse operation. Do not infer approval from the
+  owner's statement that production data is expendable.
 - **P00-087 / P00-088:** Record the required before/after and post-containment
   execution evidence according to the roadmap and incident runbook. Do not mark either
   passed based on P00-096 or on a source-only review. A zero deletion count alone is
@@ -1659,3 +1661,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** no runtime command is required for this documentation correction.
   The remaining owner procedures above are not newly completed by this change.
 - **Not performed:** backend writes, deployments, builds, tests, or owner acceptance.
+
+## 2026-11-09 — AUDIT-002: owner production-only decision
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** recorded the owner's production-only validation decision, marked the
+  separate-environment P00-055 N/A, and required individual approval before every
+  destructive operation. Updated the outstanding handoff accordingly.
+- **Publication:** commit and push are recorded in Git history. Neither is a
+  deployment or validation.
+- **Owner action:** no runtime command is needed for this documentation change.
+  Production procedures must be adapted before being handed off for execution.
+- **Not performed:** backend access, writes, deployments, builds, tests, deletion,
+  or owner acceptance. No other task was marked complete.
