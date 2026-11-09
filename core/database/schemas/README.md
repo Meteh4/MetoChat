@@ -5,8 +5,26 @@ Room 3 writes a compiler-produced JSON file for each schema version at
 `schemaDirectory("$projectDir/schemas")` and `MetoDatabase(exportSchema = true)` are already
 configured. `MetoDatabase.VERSION` is currently **21**.
 
-**Status: no schema JSON is committed.** This README is not a schema export. Do not create JSON
-or identity hashes by hand: Room uses the generated schema to validate database upgrades.
+**Status (updated 2026-11-09, owner export `2b6411e`): 21 exports are committed.** Versions
+1–14 and 16–21 are present, plus an unexplained `23.json`. Two discrepancies remain open:
+
+- **`15.json` is missing.** Version 15 is a real intermediate step, not a numbering gap:
+  `MIGRATION_14_15` adds `messages.mentions_json TEXT` and `MIGRATION_15_16` adds
+  `conversations.last_message_mentions_me`. The full-history check therefore still fails.
+  Recovery: P00-107.
+- **`23.json` is outside the source history.** `MetoDatabase.VERSION` is 21 and no migration
+  targets 22 or 23. The file is genuinely different from `21.json` — it adds
+  `conversations.peer_mls_join_delivery_order` and `peer_mls_read_delivery_order`, columns that
+  exist nowhere in this commit's Kotlin sources — so it was produced from a different source
+  state, not copied and renumbered. Provenance: P00-108. **Do not renumber it to 22 or 21.**
+
+The current version is verified: `python3 tools/verify-room-schemas.py --current-only` passes, and
+`21.json`'s 14 tables match the `@Entity` declarations in the source exactly, with no MLS columns.
+All 21 files passed an integrity sweep (version matches filename, `identityHash` matches its
+`room_master_table` INSERT, no duplicate hashes).
+
+This README is not a schema export. Do not create JSON or identity hashes by hand: Room uses the
+generated schema to validate database upgrades.
 
 ## Export the current version
 

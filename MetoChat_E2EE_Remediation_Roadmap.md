@@ -68,13 +68,13 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 443 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 444 IMPL tasks, 283 OWNER manual procedures, 50 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 112 | 60 | 52 |
-| P01 | 60 | 2 | 58 |
+| P00 | 115 | 61 | 54 |
+| P01 | 60 | 3 | 57 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
 | P04 | 66 | 0 | 66 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **785** | **65** | **720** |
+| **Total** | **788** | **67** | **721** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — P00-097 accepted; migrations parsed; P00-103/104 erasure ratchet; P09-080 claims lint (en+tr); P00-105 verifier baseline; journal still unapplied`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — owner build + Room export landed (P01-035); P00-106 out-of-range check; 15.json missing and 23.json unexplained (P00-107/108); journal still unapplied`.
 
 ### 1.4. Dependency and release discipline
 
@@ -360,6 +360,10 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 
 - [x] **P00-105 [IMPL]** Establish which toolchain-free verifiers actually pass, and repair any security gate that is red for a non-security reason. **Acceptance:** every verifier is executed with its exit code captured correctly, each failure is classified as a real defect versus an expected/blocked state before anything is changed, a repaired assertion is proven by mutation to still catch the regression it was written for, and an intentionally-red check is documented rather than weakened. **Result:** `docs/qa/static-verification-baseline.md` records all nine entry points plus both unittest suites (**51** in `tools/`, **15** in `scripts/tests`). `scripts/verify-chat-encryption-ui.sh` was failing 2 of 4 tests on **stale assertions** after a holder refactor (`state.isEncrypted` → `securityUi.isEncrypted`, `state.isUnavailable` → `availabilityUi.isUnavailable`); the security intent was confirmed intact in `ChatScreen.kt:980–981`/`ChatTopBar.kt:412` before editing, and the repaired assertions accept any holder name while still forbidding verification-record-driven wiring. **Proven by mutation:** driving the lock from `isVerified` and removing the key-change interrupt each still exit 1, and an unmutated control copy exits 0. `tools/verify-room-schemas.py` exits 1 **correctly** — no schema JSON is committed and the exports are compiler-produced, so it is documented as an owner action with hand-writing JSON or relaxing the check explicitly forbidden. Also untracked `tools/__pycache__/*.pyc`, which was committed despite `__pycache__/` being ignored (ignore rules do not apply to already-tracked paths). **Measurement trap recorded:** the first sweep reported `exit=0` for the failing Room check because `$?` was read after a pipe to `tail`.
 
+- [x] **P00-106 [IMPL]** Close the Room verifier's out-of-range blind spot exposed by the owner's schema export. **Acceptance:** an export whose version is outside the source history `1..VERSION` is reported instead of passing silently, `--current-only` keeps its existing meaning, and nothing is deleted or renumbered to obtain a green result. **Result:** `validate_exports` walked only `range(1, VERSION + 1)`, so `23.json` — pushed while `MetoDatabase.VERSION` is 21 — was invisible. `unexpected_exports()` now reports out-of-range and non-numeric filenames: an error in the full-history run, a **warning** under `--current-only` (an extra file does not change whether the current version is exported, so the owner's reported green result stays green). Six tests added; **57 across `tools/`**, all passing. Full history now reports both real issues: missing `15.json` and out-of-range `23.json`.
+- [ ] **P00-107 [OWNER]** Recover the compiler-generated `15.json` Room export. **Acceptance:** the file is the original compiler output for version 15 from a trusted artifact or a build at the commit where 15 was current, and `python3 tools/verify-room-schemas.py` no longer reports it missing. Version 15 is a real intermediate step (`MIGRATION_14_15` adds `messages.mentions_json TEXT`; `MIGRATION_15_16` then adds `conversations.last_message_mentions_me`), so it cannot be skipped. **Do not** hand-write the JSON, derive it by running today's entities under version 15, or edit `identityHash` — that produces an invalid migration reference that appears to pass.
+- [ ] **P00-108 [OWNER][DECISION]** Record the provenance of `23.json` or remove it deliberately. **Acceptance:** the owner states which source state produced it, and either commits the corresponding entity/migration work or removes the file with a recorded rationale. It declares version 23 while `MetoDatabase.VERSION` is 21 and no migration targets 22 or 23; it is genuinely different from `21.json`, adding `conversations.peer_mls_join_delivery_order` and `peer_mls_read_delivery_order`, columns that exist nowhere in this commit's Kotlin sources. It is therefore an export from another source state, not a copy with an edited number. **Renumbering it to 21 or 22 to silence the check is forbidden**, and the agent neither deleted nor altered it.
+
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
 ## P01 — Local vault, persistence, owner isolation, and Room safety
@@ -411,7 +415,7 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 
 ### P01-D — Remove destructive schema behavior
 
-- [ ] **P01-035 [IMPL]** Export and document the current Room schema baseline before changing entities. **Acceptance:** the current version is represented without fabricating missing historical schemas.
+- [x] **P01-035 [IMPL]** Export and document the current Room schema baseline before changing entities. **Acceptance:** the current version is represented without fabricating missing historical schemas. **Result:** satisfied by the owner export `2b6411e` (2026-11-09), verified here after fast-forward: `--current-only` passes and reproduces the owner's reported `Room schema exports verified for version(s) 21..21.`; `21.json`'s 14 tables match the source `@Entity` set exactly with no MLS columns; all 21 committed files pass an integrity sweep (version matches filename, `identityHash` matches its own `room_master_table` INSERT, no duplicate hashes). No historical schema was fabricated — the missing `15.json` is left missing and tracked as P00-107, and the unexplained `23.json` as P00-108. **Scope:** this closes the export/documentation task only. It writes no protocol secrets and does not pass M00; P01 implementation remains gated.
 - [ ] **P01-036 [IMPL]** Remove `fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)` from the database opening policy. **Acceptance:** an unsupported downgrade fails visibly instead of deleting tables.
 - [ ] **P01-037 [IMPL]** Add a user-visible incompatible-local-schema state. **Acceptance:** the app does not silently erase history or regenerate keys to recover from downgrade.
 - [ ] **P01-038 [IMPL]** Document the schema-export/update procedure for every future entity change. **Acceptance:** schema review is a manual implementation checklist item, not a CI job.
@@ -1290,6 +1294,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | P00-104 | Audit of every client/Edge deletion call site showed the non-SQL surface is clean (Storage API only; the sole PostgREST delete targets `device_tokens`), but nothing prevented a future `postgrest.from("objects")` from orphaning objects. | Ratchet extended to prohibit catalog access outright with a zero baseline; 6 tests added. A generator-induced backspace character that had disabled a regex branch was found and is now regression-tested. Nothing deployed. | Continuation |
 | 2026-11-09 | P09-080 | The claims policy had prohibited-claim and mandatory-disclosure rules but no enforcement, so the hand-corrected P09-022/P09-079 wording could regress unnoticed. | `tools/verify-product-claims.py` added: 15 rules, 12 locale files + README, §6a disclosure required. Probes exposed an English-only blind spot for the shipping `values-tr` locale and Turkish trailing negation; both fixed and regression-tested. 21 new tests. Phrasing lint only — not a claim-accuracy review. | Continuation |
 | 2026-11-09 | P00-105 | Running every toolchain-free verifier showed the chat-encryption gate red on stale post-refactor assertions, while the Room schema check was red correctly. A permanently-red security gate trains reviewers to ignore it. | Baseline documented for 9 verifiers + 66 tests; stale assertions repaired and proven by mutation to still catch both regressions; Room left red as an owner export action; tracked `.pyc` untracked; exit-code-after-pipe measurement trap recorded. | Continuation |
+| 2026-11-09 | P01-035 / P00-106…P00-108 | Owner reported BUILD SUCCESSFUL and pushed 21 Room exports (`2b6411e`). Verified: `--current-only` green, `21.json` matches the source entity set, all files pass an integrity sweep. But `15.json` is missing (a real intermediate version) and `23.json` declares a version the source never had, adding two `peer_mls_*` columns absent from this commit. | P01-035 closed for export/documentation only; M00 untouched. Verifier blind spot closed so out-of-range exports surface. Two owner tasks opened; nothing deleted, renumbered, or fabricated. | Owner report: "BUILD SUCCESSFUL in 31s … Room schema exports verified for version(s) 21..21." + "şemaları da pushladım" |
 
 ## 7. Primary references and verification boundaries
 

@@ -34,7 +34,8 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **51 tests** |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
-| `python3 tools/verify-room-schemas.py` | **1** | **Expected — see §4. Not a defect.** |
+| `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
+| `python3 tools/verify-room-schemas.py` | **1** | **Still red: `15.json` missing, `23.json` out of range** (§4) |
 
 Every verifier above is structural. A green row means the static property holds, never that the
 feature works on a device.
@@ -70,16 +71,40 @@ worse than no gate, because it also hides the next real failure.
 
 Both regressions the tests were written to catch are still caught.
 
-## 4. `verify-room-schemas.py` is red on purpose — do not "fix" it
+## 4. Room schemas — partially resolved by the owner on 2026-11-09
 
-It reports 21 missing exports (versions 1–21); `--current-only` reports 1 (version 21).
-`core/database/schemas/` contains **only `README.md`**, and that README states plainly:
+**Update.** The owner ran the export and pushed `2b6411e`, adding 21 schema files. Verified here
+after fast-forwarding:
+
+- `--current-only` → **exit 0**, reproducing the owner's reported
+  `Room schema exports verified for version(s) 21..21.` exactly.
+- `21.json`'s 14 tables match the source `@Entity` set exactly; no MLS columns leaked in.
+- Integrity sweep over all 21 files: version matches filename, `identityHash` appears in its own
+  `room_master_table` INSERT, no duplicate hashes. **No problems.**
+- Full history → **still exit 1**, for two reasons the original check could only half-see:
+  **`15.json` is missing** (a real intermediate version — `MIGRATION_14_15` adds
+  `messages.mentions_json`), and **`23.json` is outside `1..21`**.
+
+**The verifier had a blind spot, now closed (P00-106).** It walked only `range(1, VERSION + 1)`,
+so an export for a version the source never declared was invisible. `unexpected_exports()` now
+reports out-of-range and non-numeric filenames. The full-history run treats them as errors;
+`--current-only` prints a **warning** and stays green, because an extra file does not change
+whether the current version is exported. Six tests cover this.
+
+`23.json` was **not** deleted or renumbered: it is genuinely different from `21.json` (it adds two
+`peer_mls_*` delivery-order columns absent from this commit), so it came from another source state.
+Its provenance is an owner decision (P00-108), and recovering `15.json` is P00-107.
+
+### The original state, before the owner's export
+
+It reported 21 missing exports (versions 1–21); `--current-only` reported 1 (version 21).
+`core/database/schemas/` contained **only `README.md`**, and that README stated plainly:
 
 > **Status: no schema JSON is committed.** This README is not a schema export. Do not create JSON
 > or identity hashes by hand: Room uses the generated schema to validate database upgrades.
 
-So exit 1 is the check doing its job. The exports are **compiler-produced** and require the owner's
-JDK/Gradle/Android SDK toolchain:
+So exit 1 was the check doing its job — and the owner has now supplied most of it. The exports are
+**compiler-produced** and require the owner's JDK/Gradle/Android SDK toolchain:
 
 ```bash
 ./gradlew :core:database:kspKotlinJvm
@@ -87,9 +112,10 @@ git add core/database/schemas
 python3 tools/verify-room-schemas.py --current-only
 ```
 
-A current-source build exports **21.json only**; it does not recreate 1–20. The full-history run must
-remain a release gate until real historical exports are recovered from a trusted artifact or from
-builds at the exact commits where each version was current.
+A current-source build exports **21.json only**; it does not recreate 1–20. The owner nevertheless
+supplied 1–14 and 16–20, so those came from trusted artifacts or historical builds — the agent did
+not verify that provenance and does not claim to have. The full-history run remains a release gate
+until `15.json` is recovered and `23.json` is explained.
 
 **Forbidden shortcuts:** hand-writing JSON, editing `database.version`/`identityHash`, re-running
 today's entities under an older version number, or relaxing the check to make CI green. Any of those

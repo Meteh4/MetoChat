@@ -68,6 +68,32 @@ def validate_exports(
     return errors
 
 
+def unexpected_exports(schema_root: Path, version: int) -> list[str]:
+    """Report exports whose version is outside 1..VERSION (P00-106).
+
+    The historical check only walked range(1, VERSION + 1), so an export for a version the
+    source never declared was invisible. Such a file cannot be validated against this commit:
+    it was produced from some other source state. It is not deleted here -- provenance is an
+    owner decision -- but it must not pass silently.
+    """
+    errors: list[str] = []
+    if not schema_root.is_dir():
+        return errors
+    for path in sorted(schema_root.glob("*.json")):
+        stem = path.stem
+        if not stem.isdigit():
+            errors.append(f"Unrecognised Room export filename (expected <version>.json): {path}")
+            continue
+        number = int(stem)
+        if number < 1 or number > version:
+            errors.append(
+                f"Room export {path.name} declares version {number}, outside the source history "
+                f"1..{version}. It cannot be validated against this commit; record its provenance "
+                "or remove it deliberately. Do not renumber it to make the check pass."
+            )
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -90,6 +116,14 @@ def main() -> int:
         return 1
     versions = range(version, version + 1) if args.current_only else range(1, version + 1)
     errors = validate_exports(SCHEMA_ROOT, versions, tracked)
+    unexpected = unexpected_exports(SCHEMA_ROOT, version)
+    if args.current_only:
+        # --current-only answers "is the current version exported and well-formed". An
+        # out-of-range file does not change that answer, but it must still be visible.
+        for message in unexpected:
+            print(f"WARNING: {message}", file=sys.stderr)
+    else:
+        errors = errors + unexpected
     if errors:
         print("\n".join(errors), file=sys.stderr)
         print(
