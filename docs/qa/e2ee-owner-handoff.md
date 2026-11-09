@@ -1279,6 +1279,53 @@ succeeds), **P00-090** and **P00-108** (decidable now, no environment needed), t
 **P00-092** for fan-out. Ratifying **P00-021…027** against runbook §7a unblocks **P00-028**, the only
 non-owner P00 task left.
 
+### 2026-11-09 — `b619848` — P00-113: your P00-083 attempt failed because of my instructions, not yours
+
+You ran the four capture commands and got `could not find Cargo.toml`, a Homebrew `1.99.1`, and
+`no such command: audit`. **None of that is your error.** Three separate findings:
+
+**1. I sent you to the wrong directory.** The M00 briefing listed those commands as if they ran at the
+repository root. This repo tracks **zero** Rust files — no `Cargo.toml`, `Cargo.lock`,
+`rust-toolchain.toml` or `.rs`, and no cargo/NDK wiring in any Gradle file. The crate is created by
+**P03-086**, which is still open. Your 2026-11-08 build happened in a spike directory outside the repo;
+the older handoff entry said exactly that, and my briefing contradicted it. Retracted in four places,
+including the claim that P00-083 was "the cheapest unblock in the whole phase".
+
+**2. Your toolchain would ignore the pin even after you add one.** ADR 0076 pins `1.91.0`; you have
+`1.99.1 (Homebrew)`. Homebrew's **`rust` formula** installs real binaries, not rustup proxies, so it
+ignores `rust-toolchain.toml` *and* `RUSTUP_TOOLCHAIN`. Dropping a pin file into the spike would have
+changed nothing while looking pinned. This means the pinned-toolchain half of P00-083 is **unmet**, not
+just unrecorded — so my earlier "only the versions are missing" framing was wrong too.
+
+**3. `cargo-audit` is absent**, so the advisory half is untouched. "Not installed" is not "no advisories".
+
+**Corrected procedure:** `docs/qa/openmls-host-spike-runbook.md`. It builds the spike **outside** the
+repo with exact `=0.9.2` / `=0.6.0` pins, and makes you *verify* the toolchain rather than assume it:
+`cargo --version` must print `1.91.0` and must **not** contain `(Homebrew)`. Both rustup install routes
+are covered — note Homebrew's separate **`rustup`** formula *does* honour the pin; it is the `rust`
+formula that does not. You need not uninstall anything, only fix `PATH` order.
+
+**A real security finding came out of reading the pinned source.** At `v0.9.2`, `openmls` declares its
+optional `openmls_basic_credential` dependency with `features = ["clonable", "test-utils"]`, and
+`basic_credential/src/lib.rs` gates `derive(Clone)` on `clonable` over `SignatureKeyPair` — whose first
+field is the **private** signing key. Only `openmls/test-utils` activates that dependency. So enabling
+`test-utils` anywhere in the graph, including from a dev-dependency or a transitive crate, would silently
+make private keys `Clone` and defeat ADR 0076's zeroization rule. Checking `openmls`'s own feature list
+is **not** enough; the check has to look at `openmls_basic_credential` in the resolved graph. Recorded in
+ADR 0076 and in the runbook.
+
+I also caught a bug in my own assertion before handing it over: a bare-word grep for forbidden features
+false-positives on ordinary crates named `backtrace`, `rand`, `serde_json`. It is now anchored to
+`feature "<name>"` and **proven by probe** — 4 real violations matched, 7 benign lines did not. There is
+a mutation check in §4 so you can confirm it still fires; a check that cannot fail is not evidence.
+
+**Nothing was built or installed by me**, no dependency was added, and **P00-083 stays open** with your
+attempt filed as evidence. Census **793 / 72 / 721**, dangling refs none, M00 unchecked.
+
+**Cheapest unblocks are now P00-090 and P00-108** — decisions needing no environment at all. P00-083
+needs the rustup + `cargo-audit` setup first. Still yours: **P00-055**, **P00-092**, **P00-107**
+(`15.json`), **P00-099**, **P00-096**, and **P00-088** after the **2026-11-10 03:00 UTC** cron.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
