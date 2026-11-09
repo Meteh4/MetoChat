@@ -2450,3 +2450,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** instructions will create a separate outside-repo spike and
   build it manually; report errors or result without sharing real secrets.
 - **Not performed:** builds, tests, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-043: owner synthetic FFI spike result
+
+- **Operator:** owner, on macOS arm64; source candidate `41c0dfe`.
+- **Reported result:** Rust 1.91.0 offline debug cdylib build succeeded with
+  zeroize 1.9.1; JNA 5.19.1 returned synthetic key status 1 and caught panic
+  status -1, and the JVM continued. The expected panic hook message appeared.
+- **Scope:** fixed synthetic bytes remain Rust-side by source design; only
+  integer statuses cross into Java. `Zeroizing` requests clearing on drop, not
+  proof of memory erasure. This is not product MLS/UniFFI, real secret handling,
+  abort behavior, or a full boundary review. P00-084 remains open.
+- **Publication:** commit and push recorded in Git history.
+- **Not performed by agent:** build, runtime execution, deployment or backend writes.
