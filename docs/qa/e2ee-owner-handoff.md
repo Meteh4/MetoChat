@@ -2075,3 +2075,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record this partial result.
 - **Not performed by agent:** builds, execution, tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-018: macOS spike feature-name check (P00-085)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner generated the locked `aarch64-apple-darwin` spike
+  feature tree and reported no matches against the P00-083 prohibited feature
+  name list. The full `desktop-features.txt` remains owner-held outside Git.
+- **Boundary:** name-based check only, not an independently reviewed full graph
+  or a check of every risky feature, runtime behavior, other target or product
+  build. P00-085 remains open. Supersedes the prior no-fresh-check note.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command required to record this partial result.
+- **Not performed by agent:** build, test, deployment or backend changes.
