@@ -2331,3 +2331,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** separately build the external spike; ask before updating the
   installed synthetic app. Do not uninstall, clear data or delete keys.
 - **Not performed by agent:** builds, tests, installs, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-035: partial synthetic missing-key result (P00-046)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner built and approved updating the standalone Android
+  spike 1.2 (`ae33297`) and reported PASS for its missing-alias probe. Install
+  console output and full on-screen text were not supplied. The probe uses the
+  synthetic record decrypt path without deleting the existing key or record.
+- **Boundary:** absent alias does not reproduce a locked or unavailable OS
+  Keystore and is not an exhaustive failure-path review or production vault
+  validation. P00-046 remains open; no real key deletion is inferred.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record this partial result.
+- **Not performed by agent:** build, install, test, deployment or backend writes.
