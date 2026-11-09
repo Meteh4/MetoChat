@@ -73,7 +73,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 91 | 38 | 53 |
+| P00 | 91 | 39 | 52 |
 | P01 | 55 | 1 | 54 |
 | P02 | 63 | 0 | 63 |
 | P03 | 94 | 0 | 94 |
@@ -86,7 +86,7 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **744** | **39** | **705** |
+| **Total** | **744** | **40** | **704** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
@@ -220,7 +220,7 @@ Paths are starting points at the baseline, not a promise that line numbers stay 
 - [x] **P00-010 [IMPL]** Record the owner's alternative protocol/library decision and exact candidate version in ADR 0064. **Acceptance:** the selected implementation/license/source are identified without claiming integration has started. **Result:** owner selected MLS (RFC 9420) via OpenMLS 0.9.2 (MIT) on 2026-11-08; ADR 0064 accepted for protocol/library selection; no dependency added.
 - [ ] **P00-011 [OWNER][DECISION]** Choose the project's license and source-distribution model for MC-010. **Acceptance:** the owner approves the actual copyright holder and license terms; no license is invented by the agent.
 - [ ] **P00-012 [IMPL]** Add the owner-approved root `LICENSE` text. **Acceptance:** the file matches the P00-011 decision and dependency obligations remain separately documented.
-- [ ] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded.
+- [ ] **P00-013 [OWNER][DECISION]** Approve the current conversation/group member-device ceiling for MLS. **Acceptance:** the ceiling counts leaf devices rather than accounts, and the commit-size/latency trigger for revisiting it is recorded. **Note:** P00-074 is now decided, so the leaf multiplier is fixed; an account-based ceiling would understate commit cost by the average device count.
 - [ ] **P00-014 [OWNER][DECISION]** Approve generic notifications for the first new-protocol release. **Acceptance:** the owner accepts loss of background rich previews as a security trade-off, not a delivery failure.
 - [ ] **P00-015 [OWNER][DECISION]** Decide whether desktop participates in MLS writes, remains legacy/read-only, or is excluded from this release. **Acceptance:** one scope is recorded for `:desktopApp`, including whether a JVM/desktop build of the Rust MLS core is in scope; unsupported writers cannot be assumed compatible.
 - [ ] **P00-016 [OWNER][DECISION]** Decide the recovery default: recovery secret, optional password wrapping, and whether history backup is separate. **Acceptance:** the decision distinguishes identity recovery from history access and all-device loss.
@@ -310,7 +310,7 @@ The owner selected MLS (RFC 9420) via OpenMLS 0.9.2 on 2026-11-08 (P00-010). The
 
 Selecting OpenMLS does not approve these parameters. Each is a separate owner decision or feasibility check, and implementation stays blocked until the relevant one is recorded.
 
-- [ ] **P00-074 [OWNER][DECISION]** Approve the conversation-as-MLS-group model with one leaf per approved device. **Acceptance:** the decision states that a DM is a group of two accounts' device leaves, and that device add/remove is an authenticated commit rather than a silent fan-out change.
+- [x] **P00-074 [OWNER][DECISION]** Approve the conversation-as-MLS-group model with one leaf per approved device. **Acceptance:** the decision states that a DM is a group of two accounts' device leaves, and that device add/remove is an authenticated commit rather than a silent fan-out change. **Result:** approved 2026-11-08 under owner delegation and recorded in ADR 0064 with its costs: chat creation becomes a KeyPackage-dependent establishment, device changes commit across every conversation, and the group ceiling must count leaves.
 - [x] **P00-075 [OWNER][DECISION]** Approve the MLS ciphersuite, credential type, wire-format policy, and feature-flag allowlist. **Acceptance:** one exact ciphersuite and credential type are recorded; `crypto-debug`, `content-debug`, `test-utils`, and draft features are explicitly excluded from shipped builds. **Result:** decided 2026-11-08 under the owner's explicit delegation ("en uygun yolu seç ve başla"): MTI suite `0x0001`, BasicCredential + Ed25519, pure-ciphertext wire format, 256-byte padding buckets, `fork-resolution` as the only enabled feature. Reversible before integration; recorded in ADR 0064.
 - [x] **P00-076 [IMPL]** Record the ciphersuite/credential/wire-format/feature-flag decision in ADR 0064. **Acceptance:** the recorded parameters are traceable to the pinned crate version. **Result:** ADR 0064 "Selected protocol parameters" records every symbol/code point read from tag `v0.9.2`, with rejected alternatives and the verified feature allowlist.
 - [x] **P00-077 [OWNER][DECISION]** Approve the Authentication Service / Delivery Service split and the Supabase per-group commit-ordering guarantee. **Acceptance:** the decision states that Supabase orders commits but does not authenticate identity, and names the client-side credential-validation and fork-detection obligations. **Result:** decided 2026-11-08 under continued owner delegation — strongly consistent DS that orders but does not adjudicate commits; DS `seq` kept distinct from the MLS epoch to avoid the RFC 9750 §5.3.2 deadlock; AS enforced in the client. Recorded in new ADR 0077.
@@ -438,7 +438,7 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-024 [IMPL]** Implement an account-authorized device-revocation RPC. **Acceptance:** only the rightful account can revoke its device and the entry cannot become a fan-out target again.
 - [ ] **P02-025 [IMPL]** Record revocation in append-only device history. **Acceptance:** clients can observe the revocation generation.
 - [ ] **P02-026 [IMPL]** Invalidate local recipient snapshots for a revoked device and require a Remove proposal/commit in every affected MLS group. **Acceptance:** later sends re-resolve membership from the committed group state rather than reusing the revoked leaf.
-- [ ] **P02-027 [IMPL]** Add an MLS Remove-proposal/commit trigger for cryptographic device revocation in every conversation the device participates in. **Acceptance:** removal from Auth sessions or the directory alone is not treated as removal from future epoch secrets, and pending revocations are tracked until committed.
+- [ ] **P02-027 [IMPL]** Add a durable, resumable, rate-aware MLS Remove-proposal/commit operation for cryptographic device revocation across every conversation the device participates in. **Acceptance:** removal from Auth sessions or the directory alone is not treated as removal from future epoch secrets; pending revocations survive restart and are tracked per conversation until committed, because one revoked device can require dozens of commits (ADR 0064, P00-074).
 - [ ] **P02-028 [IMPL]** Delete/revoke the departing device's push registration through its authenticated cleanup path. **Acceptance:** cleanup is device-scoped and result-bearing.
 - [ ] **P02-029 [IMPL]** Separate current-session logout, other-session logout, and cryptographic device revocation in domain APIs. **Acceptance:** normal logout does not accidentally invoke GLOBAL Auth logout or claim historical erasure.
 - [ ] **P02-030 [IMPL]** Preserve `SignOutScope.LOCAL` for normal current-session logout. **Acceptance:** the corrected MC-021 behavior is retained.

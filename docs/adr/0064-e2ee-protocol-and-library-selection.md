@@ -213,7 +213,7 @@ Owner procedures under P01 (vault/locked-device), P03-025a…P03-025e (adapter),
 
 ## Architecture consequences
 
-1. **Conversation model (proposed baseline, requires owner approval):** one MLS group per conversation; each approved device is a leaf. A "DM" is a group whose members are the approved devices of two accounts. Adding/removing a device is an Add/Remove proposal plus commit, not a silent fan-out change.
+1. **Conversation model (decided 2026-11-08, P00-074):** one MLS group per conversation; each approved device is a leaf. A "DM" is a group whose members are the approved devices of two accounts. Adding/removing a device is an Add/Remove proposal plus commit, not a silent fan-out change. See the dedicated section below for the costs this creates.
 2. **Identity and credentials:** per-device signature key pair and MLS credential. Credential validation is an application obligation, performed when joining from a Welcome/external commit and when processing Add/Update proposals in a staged commit. Account login is not credential validity.
 3. **Delivery Service ordering:** the DS must give a consistent, ordered view of commits per group. Without it, members merge different commits and the group forks. Supabase must therefore provide an authoritative per-group commit sequence, and Welcome messages must only be delivered after the corresponding commit is accepted.
 4. **Fork handling:** fork detection and a bounded recovery procedure (re-add or group reboot) must be designed explicitly. A fork is a correctness and availability event, not something to hide behind a generic retry.
@@ -231,6 +231,37 @@ Owner procedures under P01 (vault/locked-device), P03-025a…P03-025e (adapter),
 - **Key transparency level:** client-checkpoint tamper-evident history only. Operator-controlled append-only tables are not independent transparency.
 - **Recipient copies:** delete-for-everyone, expiration, account deletion, and device revocation cannot erase recipient plaintext, exports, screenshots, or backups.
 - **FFI is a new attack surface.** Secret zeroization across the Rust/Kotlin/Swift boundary, panic containment, and untrusted-input deserialization limits are MetoChat's responsibility, not the library's.
+
+## Conversation-as-group model (P00-074, decided 2026-11-08)
+
+**Decision authority:** owner delegation. This is the direct consequence of selecting MLS (P00-010) together with per-device identity; it is recorded explicitly because it has product-visible costs.
+
+**Decision:** every conversation is one MLS group. Every approved cryptographic device is a separate leaf. A direct message is a group whose leaves are the approved devices of exactly two accounts — there is no separate pairwise protocol.
+
+### What this buys
+
+- **One ciphertext per message**, regardless of how many devices the participants own. The DS fans out identical bytes. The Signal-style per-recipient envelope encryption that the retired Option B required disappears entirely.
+- **One protocol to implement, audit, and migrate.** DMs and groups share the adapter, storage provider, credential validation, and epoch semantics.
+- **Device-level revocation is cryptographic**, not a directory flag: a removed leaf cannot derive the next epoch's secrets.
+- **Asynchronous delivery is native.** An offline device is added via its published KeyPackage and catches up from the DS later.
+
+### What this costs — the parts that must not be discovered later
+
+1. **Starting a chat becomes a cryptographic establishment.** The creator must claim a KeyPackage for *every* eligible device of the peer account and commit the Adds. If a peer device has exhausted its stock, creation either uses that device's last-resort package (ADR 0078 §1) or blocks with a typed state. The UI needs a genuine "establishing…" state; this is no longer an instant local row insert.
+2. **Device changes are conversation-wide commits.** Adding or removing one device changes the epoch in **every conversation that device belongs to**. A user with 50 conversations who revokes a lost phone triggers 50 commits, each of which every other member must process. P02-027 must therefore be a durable, resumable, rate-aware background operation — not a single fire-and-forget call. This is the largest new operational cost of the model.
+3. **The group ceiling counts leaves, not accounts.** Fifty accounts with three devices each is a 150-leaf group, and commit size grows with leaf count. P00-013 must be decided in leaves; an account-based ceiling would silently understate the real cost by the device multiplier.
+4. **A leaf is not an account.** Verification, safety numbers, and the member list must show devices. "I verified Alice" is not a meaningful statement when Alice has three leaves with independent credentials (P02-058).
+5. **History does not follow a new device.** A newly linked device joins as a new leaf at the current epoch. Past messages require the explicit transfer path in P08, never a cloned group state.
+
+### Alternatives rejected
+
+- **Per-account leaves with shared key material across devices.** Smaller trees and cheaper commits, but it reintroduces exactly the shared-account-private-key model that MC-005 identified and that ADR 0065 supersedes. Revoking one device would not remove its access.
+- **A separate pairwise protocol for DMs plus MLS for groups.** Two protocols, two storage models, two audits, and per-device fan-out for DMs. This was the retired Option B shape and is the complexity MLS was chosen to remove.
+- **One group per device pair.** Produces a combinatorial number of groups per conversation and makes "the conversation" have no single cryptographic identity or ordering.
+
+### Manual acceptance
+
+P03-059…P03-061 (two-account, multi-device delivery), P04-040 (group creation with multiple devices), P04-045 (revoking one device while another remains), P02-062 (credential replacement). All remain open owner procedures.
 
 ## Post-quantum posture (P00-051/P00-052, decided 2026-11-08)
 
