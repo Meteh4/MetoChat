@@ -1828,3 +1828,13 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command is needed for this inventory record.
 - **Not performed:** production writes, deployments, builds, tests or device validation.
+
+## 2026-11-09 — P00-022e: delegated read-only function inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Result:** `enforce_group_message_encryption` and `enforce_message_security_on_update` live function bodies match `20261130120000_message_security_write_guard.sql` byte-for-byte by MD5 and length.
+- **Evidence:** agent read-only production metadata and repository comparison under
+  the owner's explicit inventory delegation. Signatures, security-definer flags and search paths were observed; trigger wiring, policy behavior and runtime security were not validated.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is needed for this inventory record.
+- **Not performed:** production writes, deployments, builds, tests or device validation.
