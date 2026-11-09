@@ -1784,3 +1784,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history; not deployment.
 - **Owner action:** no runtime command needed for recording this decision.
 - **Not performed:** schema fabrication, builds, tests, database changes or deployment.
+
+## 2026-11-09 — AUDIT-004: production retention procedure preparation
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** drafted `docs/qa/production-retention-preservation-procedure.md` to
+  separate read-only preparation from the potentially destructive production
+  retention invocation. P00-034, P00-039 and P00-088 remain open.
+- **Publication:** commit and push recorded in Git history; not deployment.
+- **Owner action:** no runtime command is required for this documentation task.
+  Any retention invocation or synthetic deletion requires its own explicit owner
+  approval after the target and effects have been described.
+- **Not performed:** backend access or writes, retention invocation, deployment,
+  builds, tests, deletion, or owner acceptance.
