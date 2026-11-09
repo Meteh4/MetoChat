@@ -1987,3 +1987,13 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action:** ask Supabase Support for a documented independent read-only
   physical inventory method; do not share credentials or object paths in chat.
 - **Not performed:** production access, support request, deployment or tests.
+
+## 2026-11-09 — AUDIT-012: defer P00-092 support inquiry
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner decision:** skip the Support inquiry and physical inventory for now.
+  P00-092 stays open and physical status Unknown; no erasure, recovery,
+  notification or M00 gate decision follows from the deferral.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command or support request needed for this decision.
+- **Not performed:** backend changes, deployment, builds or tests.
