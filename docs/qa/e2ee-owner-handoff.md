@@ -1326,6 +1326,44 @@ attempt filed as evidence. Census **793 / 72 / 721**, dangling refs none, M00 un
 needs the rustup + `cargo-audit` setup first. Still yours: **P00-055**, **P00-092**, **P00-107**
 (`15.json`), **P00-099**, **P00-096**, and **P00-088** after the **2026-11-10 03:00 UTC** cron.
 
+### 2026-11-09 — `715f775` — P00-114: eight dependencies the license inventory never listed
+
+Verifying the host-spike pins turned up a gap next door. `dependency-license-inventory.md` §2.1 listed
+the `openmls_*` workspace crates and some RustCrypto-provider transitives, but **not the core crate's own
+non-optional dependencies** — the ones compiled in no matter which provider or features you select.
+
+Parsing `openmls/Cargo.toml` at `v0.9.2` with `tomllib` gives **nine**. Only `openmls_traits` was
+inventoried. The other eight are now in **§2.1a**. Two matter beyond bookkeeping:
+
+- **`zeroize`** — ADR 0076's secret-clearing rule *depends* on this crate. A security-relevant dependency
+  was missing from the security inventory.
+- **`openmls_serialization_helpers`** — it is a **proc-macro** crate (`[lib] proc-macro = true`). It runs
+  on your build host and is **not linked into the shipped binary**, so its AGPL distribution obligations
+  are not a runtime dependency's. Same for its `syn`/`quote`/`proc-macro2` chain and
+  `serde_derive`/`thiserror-impl`. Listing it as runtime would overstate what you distribute; omitting it,
+  as before, understated your build tooling. **P00-012** notice work should assess the runtime set with
+  the build-time set listed separately.
+
+Also corrected `tls_codec`'s source to `RustCrypto/formats` — the old `openmls/tls-codec` is archived.
+
+**Read the provenance column before relying on this.** The version *requirements* are exact from the
+pinned tag. The *licenses* I read from upstream **default branches**, not the versions Cargo will
+resolve — I observed `zeroize` 1.9.1 while `openmls` requires `1.9.0`. So per the inventory's own rule 3,
+**every license still has to be re-verified against the lockfile P00-083 produces.** Everything observed
+is permissive (MIT / Apache-2.0 options) and nothing observed is copyleft, but that is an observation,
+not a compatibility conclusion.
+
+**One of my own probes was wrong and the doc says so.** A line-oriented regex classified
+`openmls_memory_storage` as non-optional, because `optional = true` sat on a later line of a multi-line
+TOML table value. `tomllib` gives the right answer. Dependency classification has to be parsed, not
+grepped — the same failure mode as the bare-word feature check I fixed in the spike runbook.
+
+**No command needed from you for this one**, and no dependency was added to any build. It does add one
+item to the P00-083 evidence you already owe: the resolved lockfile is now also what closes the license
+verification for these eight crates.
+
+Census **794 / 73 / 721**, dangling refs none, M00 unchecked, **P00-083 still open**.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
