@@ -5,22 +5,32 @@ Room 3 writes a compiler-produced JSON file for each schema version at
 `schemaDirectory("$projectDir/schemas")` and `MetoDatabase(exportSchema = true)` are already
 configured. `MetoDatabase.VERSION` is currently **21**.
 
-**Status (updated 2026-11-09, owner export `2b6411e`): 21 exports are committed.** Versions
-1–14 and 16–21 are present, plus an unexplained `23.json`. Two discrepancies remain open:
+**Status (updated 2026-11-09): 20 exports are committed.** Versions 1–14 and 16–21 are present.
+One discrepancy remains open:
 
 - **`15.json` is missing.** Version 15 is a real intermediate step, not a numbering gap:
   `MIGRATION_14_15` adds `messages.mentions_json TEXT` and `MIGRATION_15_16` adds
   `conversations.last_message_mentions_me`. The full-history check therefore still fails.
   Recovery: P00-107.
-- **`23.json` is outside the source history.** `MetoDatabase.VERSION` is 21 and no migration
-  targets 22 or 23. The file is genuinely different from `21.json` — it adds
-  `conversations.peer_mls_join_delivery_order` and `peer_mls_read_delivery_order`, columns that
-  exist nowhere in this commit's Kotlin sources — so it was produced from a different source
-  state, not copied and renumbered. Provenance: P00-108. **Do not renumber it to 22 or 21.**
+**Resolved — `23.json` was removed (P00-108, owner decision 2026-11-09).** The owner identified it as
+a leftover from an earlier experiment/branch, not intended schema work, and authorised removal. It
+declared version 23 while `MetoDatabase.VERSION` is 21, and added
+`conversations.peer_mls_join_delivery_order` and `peer_mls_read_delivery_order` — columns present
+nowhere in this commit's Kotlin sources. It was **removed, never renumbered**: renumbering to 21 or 22
+would have produced a schema that misrepresents the source history. No entity, migration, or `VERSION`
+change accompanies the removal, because none was intended.
+
+The exact producing commit was not identified and stays Unknown. The file is recoverable from git
+history: blob `899ce981f7f2c484e4f62b3d89382153e18ffe45` (md5 `02372d79a03da6acc00f43bacf6f27ed`,
+28,978 bytes), via
+`git show c4cedc0:core/database/schemas/com.metoly.metochat.core.database.MetoDatabase/23.json`.
+
+After removal the full-history check fails for **one** reason only — the missing `15.json` — and the
+out-of-range warning is gone. The verifier was not relaxed.
 
 The current version is verified: `python3 tools/verify-room-schemas.py --current-only` passes, and
 `21.json`'s 14 tables match the `@Entity` declarations in the source exactly, with no MLS columns.
-All 21 files passed an integrity sweep (version matches filename, `identityHash` matches its
+All 20 remaining files passed an integrity sweep (version matches filename, `identityHash` matches its
 `room_master_table` INSERT, no duplicate hashes).
 
 This README is not a schema export. Do not create JSON or identity hashes by hand: Room uses the

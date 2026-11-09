@@ -30,7 +30,7 @@ Assessed against those four evidence families:
 
 | Family | State | Basis |
 | --- | --- | --- |
-| **Decisions** | 25 of 30 recorded; **5 open** | §3 |
+| **Decisions** | 26 of 30 recorded; **4 open** | §3 |
 | **Policy alignment** | Done | Claims policy + §6a disclosure; license resolved (AGPL-3.0 + `NOTICE`, P00-011) |
 | **Live backend inventory** | **Not ratified** | P00-021…P00-027 open; agent connector reads are not owner acceptance |
 | **Containment** | INC-001 contained; **INC-002 open** | §4 |
@@ -41,18 +41,25 @@ have open blockers, and the gate explicitly forbids substituting implementation 
 evidence assessment, not a decision — the owner may still record NO-GO with a scope reduction, or GO
 against an explicitly amended gate. Both are legitimate; neither can be inferred by the agent.
 
-## 3. The five open decisions
+## 3. The four open decisions
 
 | ID | Decision | Blocked by |
 | --- | --- | --- |
 | **P00-047** | Do OpenMLS/vault feasibility results permit MLS implementation? | The entire feasibility chain (§5). A failure may reopen P00-010 with `mls-rs`/Matrix as fallback. |
-| **P00-090** | Must affected users be notified of the INC-001 media loss? | Nothing technical — decidable now. Declining requires an explicit rationale. |
+| **P00-090** | Must affected users be notified of the INC-001 media loss? | **Deferred by the owner 2026-11-09; now blocked by P00-092.** Scope must be established before a notice can say what was lost. Rationale in claims policy §6c. |
 | **P00-093** | Restore catalog rows for INC-001 objects whose bytes survived? | **P00-092** must first prove which bytes survived. |
 | **P00-094** | How to handle the INC-002 erasure gap for already-deleted accounts? | Partly **P00-092**; the claims-correction half is decidable now. |
-| **P00-108** | Provenance of `23.json`, or deliberate removal | Nothing — the owner knows which source state produced it. |
 
-**P00-090 and P00-108 need no new technical work.** They are the cheapest ways to reduce the open
-decision count, and P00-090 has a user-facing consequence that grows more awkward with delay.
+**Update 2026-11-09 — the owner answered both environment-free decisions.** **P00-108 is closed:**
+`23.json` was declared a leftover from an earlier experiment and removed (never renumbered), with the
+blob identity recorded for recovery. The full-history Room check now fails for one reason only,
+the missing `15.json` (P00-107).
+
+**P00-090 was deferred, not decided.** The owner chose to establish scope first, so it moves from
+"decidable now" to **blocked by P00-092** — the read-only S3 orphan inventory that shows whether the
+bytes survived. This is a deferral with a named unblock, not a decline; the box stays open and the
+rationale is recorded in claims policy §6c. The practical effect on this queue: **P00-092 now unblocks
+three decisions** (P00-090, P00-093, P00-094) rather than two, which raises its priority.
 
 ## 4. Containment state — one closed, one open
 
@@ -120,7 +127,7 @@ Both parts were wrong, and the owner's attempt proved it:
   proxy and ignores `rust-toolchain.toml`, so adding a pin file alone would silently change nothing.
 
 The corrected, verified procedure is `docs/qa/openmls-host-spike-runbook.md`. P00-083 stays open. The
-cheapest unblocks are now **P00-090** and **P00-108**, which need no environment at all.
+cheapest unblock is now **P00-092**, the read-only S3 orphan inventory, which needs no build toolchain and unblocks three decisions.
 
 Note: the owner's reported `:androidApp:assembleDebug` success does **not** advance this chain.
 `androidApp/build.gradle.kts` has no cargo/NDK/Rust integration, so that build exercises no Rust and no
@@ -136,9 +143,7 @@ Ordered by how much each unblocks, not by ID.
 | --- | --- |
 | **P00-083** host spike per `docs/qa/openmls-host-spike-runbook.md` | Needs rustup + `cargo-audit` setup first; feeds P00-047 |
 | **P00-055** isolated Supabase test environment | **P00-033, P00-034, P00-099** |
-| **P00-092** read-only S3 orphan inventory | **P00-089, P00-093, P00-094** |
-| **P00-090** notification decision | Itself; user-facing exposure |
-| **P00-108** `23.json` provenance | Itself; full-history Room check |
+| **P00-092** read-only S3 orphan inventory | **P00-089, P00-090, P00-093, P00-094** — now the highest-fan-out owner action |
 | **P00-107** recover `15.json` | Full-history Room check; 2 blocked migration comparisons |
 | **P00-021…027** ratify inventory | **P00-028**, and the inventory evidence family |
 
@@ -171,7 +176,7 @@ Static evidence only. None of it is a device test, a deployment, or a passed gat
 When the owner decides, record it against **P00-065** and **M00** with:
 
 1. **GO or NO-GO**, explicitly.
-2. Which of the five open decisions are resolved, and the rationale for any declined notification.
+2. Which of the four open decisions are resolved, and the rationale for any declined notification. Note P00-090 is currently **deferred pending P00-092**, not declined.
 3. The §4 interpretation: whether INC-002 blocks M00 or is accepted as a P06-scoped defect.
 4. Any gate amendment, stated as an amendment — not a silent reinterpretation.
 5. Evidence identifiers per ADR 0074 / P00-064 (`EV-<date>-<task>-<platform>`, PASS/FAIL/BLOCKED).

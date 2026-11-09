@@ -37,7 +37,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **76 tests** |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
-| `python3 tools/verify-room-schemas.py` | **1** | **Still red: `15.json` missing, `23.json` out of range** (§4) |
+| `python3 tools/verify-room-schemas.py` | **1** | **Still red: `15.json` missing only** — `23.json` removed by owner decision P00-108 (§4) |
 
 Every verifier above is structural. A green row means the static property holds, never that the
 feature works on a device.
@@ -81,11 +81,12 @@ after fast-forwarding:
 - `--current-only` → **exit 0**, reproducing the owner's reported
   `Room schema exports verified for version(s) 21..21.` exactly.
 - `21.json`'s 14 tables match the source `@Entity` set exactly; no MLS columns leaked in.
-- Integrity sweep over all 21 files: version matches filename, `identityHash` appears in its own
+- Integrity sweep over all 21 files at export time (20 after the P00-108 removal): version matches filename, `identityHash` appears in its own
   `room_master_table` INSERT, no duplicate hashes. **No problems.**
-- Full history → **still exit 1**, for two reasons the original check could only half-see:
-  **`15.json` is missing** (a real intermediate version — `MIGRATION_14_15` adds
-  `messages.mentions_json`), and **`23.json` is outside `1..21`**.
+- Full history → **exit 1**. At the time of the export this was for two reasons: **`15.json` is
+  missing** (a real intermediate version — `MIGRATION_14_15` adds `messages.mentions_json`), and
+  **`23.json` was outside `1..21`**. The second was resolved on 2026-11-09 by owner decision P00-108
+  (removal, not renumbering); **one reason remains**, and the check is still red.
 
 **The verifier had a blind spot, now closed (P00-106).** It walked only `range(1, VERSION + 1)`,
 so an export for a version the source never declared was invisible. `unexpected_exports()` now
@@ -93,9 +94,13 @@ reports out-of-range and non-numeric filenames. The full-history run treats them
 `--current-only` prints a **warning** and stays green, because an extra file does not change
 whether the current version is exported. Six tests cover this.
 
-`23.json` was **not** deleted or renumbered: it is genuinely different from `21.json` (it adds two
-`peer_mls_*` delivery-order columns absent from this commit), so it came from another source state.
-Its provenance is an owner decision (P00-108), and recovering `15.json` is P00-107.
+`23.json` was initially left untouched pending the owner's decision, because it is genuinely different
+from `21.json` (it adds two `peer_mls_*` delivery-order columns absent from this commit) and so came
+from another source state. **The owner decided on 2026-11-09 (P00-108) that it was a leftover from an
+earlier experiment and authorised removal.** It was removed via `git rm`, never renumbered, and the
+blob identity is recorded in the schemas README for recovery. `--current-only` no longer prints the
+out-of-range warning. Recovering `15.json` remains **P00-107**, and the full-history run stays red until
+it lands — the verifier itself was not changed.
 
 ### The original state, before the owner's export
 
@@ -117,7 +122,7 @@ python3 tools/verify-room-schemas.py --current-only
 A current-source build exports **21.json only**; it does not recreate 1–20. The owner nevertheless
 supplied 1–14 and 16–20, so those came from trusted artifacts or historical builds — the agent did
 not verify that provenance and does not claim to have. The full-history run remains a release gate
-until `15.json` is recovered and `23.json` is explained.
+until `15.json` is recovered (`23.json` was resolved by removal under P00-108).
 
 **Forbidden shortcuts:** hand-writing JSON, editing `database.version`/`identityHash`, re-running
 today's entities under an older version number, or relaxing the check to make CI green. Any of those

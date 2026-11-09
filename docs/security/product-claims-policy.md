@@ -136,6 +136,46 @@ new-language overclaim will pass. A green run means *no known prohibited phrasin
 *the claims are accurate*. Human review under P09-047 and the M09 gate (P09-076) is still required,
 and §3's evidence gates are untouched. No CI job and no build dependency were added.
 
+## 6c. INC-001 media loss — notification deferred (P00-090, owner, 2026-11-09)
+
+**Decision: deferred, not declined.** The owner elected to establish the scope of the loss before
+deciding whether to notify affected users. Notification is therefore **neither approved nor declined**,
+and P00-090 remains open.
+
+**Rationale, as chosen by the owner.** `retention_run_log` records counts only — 72 deletions across
+16 completed runs — and no object paths, so it is not currently possible to say *which* media was lost
+or *whose* it was. Whether the bytes survived is Unknown: SQL deletion of `storage.objects` rows
+orphans the physical object rather than destroying it (INC-002), so recovery is plausible but unproven.
+A notice that can state neither what was lost nor whether it can be restored would alarm users without
+informing them. The owner judged that establishing scope first produces a more useful disclosure.
+
+**Named unblock:** **P00-092**, the read-only S3-protocol orphan inventory
+(`docs/qa/storage-orphan-reconciliation-runbook.md`). It establishes per-bucket whether backend bytes
+still exist for catalog rows that are gone. **P00-093** (restore catalog rows for surviving bytes)
+consumes the same output, so one procedure answers both.
+
+**This is a deferral with a named unblock, not an indefinite silence.** If P00-092 shows the bytes are
+gone, the loss is permanent and the notification question must be revisited on that basis; if it shows
+they survived and P00-093 restores them, the disclosure changes character. Either outcome returns to
+P00-090 rather than leaving it parked.
+
+### The "meanwhile" half — answered
+
+P00-090 also asks whether any public claim must be corrected while the decision waits. A static sweep
+of every user-facing `strings.xml` (all feature modules, `core/`, `composeApp/`) found **no promise of
+media durability, retention period, or backup**. The only retention-adjacent string is
+`storage_empty_body`, which describes where downloaded files are kept on the device, not a
+server-side durability guarantee. So **no live claim requires correction** during the deferral.
+
+That is a narrow finding, not an all-clear:
+- §5 already prohibits the account-deletion and file-erasure claims, and that prohibition is unaffected.
+- The §6a assurance disclosure still applies wherever security is described.
+- The sweep is static text matching. It covers repository strings, **not** the store listing, website,
+  or onboarding copy held outside this repo; those remain the owner's to check.
+
+**No claim of recovery is made.** Containment (INC-001 §6) stopped further loss; it did not undo the 72
+deletions, and this section does not imply otherwise.
+
 ## 7. Change control
 
 - A new claim requires a new row with an evidence gate; it may not be added by editing marketing copy alone.
