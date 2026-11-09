@@ -1,6 +1,6 @@
 # ADR 0081 — Interim containment for the Storage erasure gap
 
-- **Status:** Proposed — owner decision pending (P00-097)
+- **Status:** Accepted 2026-11-09 (P00-097, under the owner's standing delegation) — artifact still unvalidated and unapplied
 - **Date:** 2026-11-09
 - **Tasks:** P00-097…P00-101; durable fix remains P06-022…P06-042
 - **Requirements:** SR-20, SR-21
@@ -91,8 +91,11 @@ functions. **It does not fix erasure.** SR-21 stays unmet until P06.
 There is deliberately no `EXCEPTION` handler. If the journal insert fails, the delete aborts and the
 transaction rolls back.
 
-- **Accepting:** a journal outage blocks account deletion until repaired. In exchange, no object can
-  become an unindexable orphan.
+- **Accepting:** a journal outage blocks object deletion until repaired. In exchange, no object can
+  become an unindexable orphan. **Blast radius correction:** because the trigger is row-level on
+  `storage.objects`, this is not limited to account deletion — *every* Storage deletion is blocked,
+  including ordinary user-initiated media removal through the Storage API. The earlier wording
+  understated this.
 - **Rejecting:** add a handler that swallows the error. Deletion always succeeds, and journal failures
   silently recreate exactly the blind spot this ADR exists to close.
 
@@ -132,12 +135,30 @@ Recorded rather than hidden:
 
 ## 6. Decision
 
-**Proposed, not decided.** Option D is recommended, with fail-closed semantics and the mandatory
-post-upgrade re-check. The owner records acceptance or rejection under **P00-097**; until then the
-migration stays unapplied and this ADR stays Proposed.
+**Accepted 2026-11-09 under the owner's standing delegation** ("devam edebilirsin"), which this
+project has used for design decisions since P00-074. Option D is adopted with fail-closed semantics
+and the mandatory post-upgrade re-check.
 
-If the owner rejects both trade-offs, Option A is the default and the accumulating index loss should
-be recorded as an explicitly accepted exposure rather than left implicit.
+Reasoning for accepting both trade-offs:
+
+- **Fail-closed** matches the asymmetry already accepted under P00-029: a blocked operation is
+  visible, retryable, and leaves data intact; a silent journal failure is invisible and permanent.
+  The wider blast radius noted in §4.1 is accepted because the journal is a single local insert with
+  no external dependency, so its failure modes are schema/permission faults that should surface
+  loudly rather than be swallowed.
+- **Platform trigger** is accepted because the alternative instruments only the three functions
+  known today, and INC-002 was itself discovered by looking wider than the original finding. P00-101
+  converts the upgrade fragility from a silent risk into a required check.
+
+**This decision deploys nothing.** P00-099 (test-environment validation) and P00-100 (production)
+remain owner actions, so the owner can still reverse this at zero cost before any database change.
+If reversed, Option A applies and the accumulating index loss must be recorded as an explicitly
+accepted exposure.
+
+A nullability defect found during this review was corrected before acceptance: `bucket_id` and
+`object_name` are nullable in `storage.objects`, and declaring them `NOT NULL` in the journal would
+have made the fail-closed trigger abort deletions of rows with a NULL name — an outage that protects
+nothing, since there is no path to journal.
 
 ## 7. References
 

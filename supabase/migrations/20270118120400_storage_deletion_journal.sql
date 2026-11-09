@@ -41,8 +41,11 @@
 
 create table if not exists public.storage_deletion_journal (
     id                bigserial primary key,
-    bucket_id         text        not null,
-    object_name       text        not null,
+    -- Nullable to match storage.objects, where bucket_id and name are both nullable. A NOT NULL
+    -- here would make the fail-closed trigger abort the deletion of a row with a NULL name, which
+    -- is a pointless outage: there is no path to journal, and blocking the delete protects nothing.
+    bucket_id         text,
+    object_name       text,
     object_id         uuid,
     owner_uuid        uuid,
     owner_id_text     text,

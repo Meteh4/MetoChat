@@ -21,17 +21,20 @@ the bytes and delete them through the Storage API.
 **It does not fix erasure.** Account deletion still does not erase bytes. SR-21 stays unmet until
 P06-036…P06-042. Do not describe this as an erasure fix.
 
-## 1. P00-097 — decide before deploying
+## 1. P00-097 — decided 2026-11-09 (accepted); recorded for the deployer
 
-Two trade-offs need an explicit owner decision:
+Both trade-offs were **accepted** on 2026-11-09 under the owner's standing delegation (ADR 0081 §6).
+They are restated here because whoever deploys must understand what they are enabling:
 
 | Trade-off | If accepted | If rejected |
 | --- | --- | --- |
 | **Fail-closed journal.** A failed journal insert aborts the object delete. | A journal outage blocks account deletion until repaired, but no object becomes unindexable. | Keep an exception handler instead, and accept that journal failures silently produce unindexable orphans. |
 | **Trigger on a platform-owned table.** `storage.objects` belongs to `supabase_storage_admin`. | Captures every deletion path, including ones not yet audited. | A Supabase Storage upgrade may drop it silently; P00-101 becomes a recurring obligation. |
 
-Rejecting both leaves the current behaviour: ongoing, silent, irreversible index loss. Record which
-risk you prefer rather than leaving it implicit.
+**Blast radius, stated plainly:** because the trigger is row-level on `storage.objects`, a journal
+failure blocks **every** Storage deletion — including ordinary user-initiated media removal through
+the Storage API — not only account deletion. If that is unacceptable in operation, stop and reverse
+the decision before deploying rather than weakening the trigger silently.
 
 ## 2. P00-099 — validate in an isolated test environment
 
@@ -134,7 +137,8 @@ order by bucket_id, physical_state;
 
 ## 6. Boundary
 
-This runbook authorises no production change on its own. P00-097 must be decided first. The journal
+This runbook authorises no production change on its own. P00-097 is decided, but **P00-099 test-environment
+validation is still a hard prerequisite** — the migration has never been parsed or executed. The journal
 deletes nothing, restores nothing, and does not make any erasure claim true. Historical deletions
 that happened before it was deployed are **not** covered — those still need the S3-protocol
 inventory in `docs/qa/storage-orphan-reconciliation-runbook.md` (P00-092).

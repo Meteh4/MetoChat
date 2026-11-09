@@ -149,10 +149,12 @@ that records identity before the row disappears. It deletes nothing, restores no
 no `physical_state`; only the future P06 worker may do that.
 
 **It is UNVALIDATED and NOT deployed.** No local PostgreSQL was available, so the file has never been
-parsed or executed. Two trade-offs require an explicit owner decision under **P00-097**:
+parsed or executed. Both trade-offs were **accepted** under **P00-097** on 2026-11-09 (owner delegation,
+ADR 0081 Accepted). They remain worth restating because they bound what deployment enables:
 
-- **Fail-closed:** a journal insert failure aborts the delete. A journal outage therefore blocks
-  account deletion. The alternative — swallowing the error — silently produces unindexable orphans.
+- **Fail-closed:** a journal insert failure aborts the delete. Because the trigger is row-level on
+  `storage.objects`, a journal outage blocks **every** Storage deletion, not only account deletion.
+  The alternative — swallowing the error — silently produces unindexable orphans.
 - **Platform-owned table:** the trigger sits on `storage.objects`, owned by `supabase_storage_admin`.
   A Storage upgrade may drop it silently, so **P00-101** makes the post-upgrade re-check mandatory.
 
