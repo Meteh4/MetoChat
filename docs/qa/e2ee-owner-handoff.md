@@ -1687,3 +1687,17 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Owner action for this documentation correction:** no runtime command needed.
 - **Not performed:** backend access, writes, deployments, builds, tests, deletion,
   or owner acceptance.
+
+## 2026-11-09 — P00-023b: owner-accepted retention history evidence
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** recorded the owner's explicit acceptance of the agent's read-only
+  production connector query and the owner's review of the reported summary.
+  The query was agent-executed at the owner's request, not owner-executed.
+- **Result:** latest run 2026-11-09 03:00 UTC, completed, no error flag, 2 Storage
+  orphan rows deleted; all 10 returned runs completed with no error flag.
+  This predates containment and does not pass P00-088 or establish physical
+  object deletion or recovery.
+- **Publication:** commit and push recorded in Git history; neither is deployment.
+- **Owner action:** no runtime command needed for recording this acceptance.
+- **Not performed:** production writes, deployments, tests, or device validation.
