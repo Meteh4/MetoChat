@@ -2154,3 +2154,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no additional command needed to record this observation.
 - **Not performed by agent:** builds, tests, device validation, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-024: owner Android on-device synthetic MLS flow
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner evidence:** owner built the `677aec2` synthetic flow for Android
+  arm64-v8a with Rust 1.91.0, cargo-ndk 4.1.2, NDK 27.0.12077973 and API 24;
+  ADB reported `device`, then pushed and executed the binary on the physical
+  Android device. The program reported the in-process two-direction flow
+  succeeded. The fixed success message contains `host` despite this device run.
+- **Boundary:** device model, OS and binary hash not recorded. No iOS peer,
+  FFI, network, production client or delivery-service operation; P00-042/043
+  remain open. Temporary file remains on device; no cleanup was performed.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no additional command required to record this observation.
+- **Not performed by agent:** builds, device execution, deployment or backend writes.
