@@ -2622,3 +2622,20 @@ predates a post-containment cron execution; it is not proof of the current live 
   signing or security validation. Full toolchain version record is still needed;
   P00-056 remains open. No backend work performed.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-056: P00-056 Android debug toolchain evidence
+
+- **Operator:** owner. The installed `com.metoly.manualrustchain` 1.1 base APK
+  SHA-256 matches the local artifact:
+  `b497701140ccfc2a5030a894760c31f439d200233ff67fdeaf3ed26216f38281`.
+  Owner reported the on-device fixed JNI result PASS in AUDIT-055.
+- **Reported toolchain:** rustc 1.91.0 (f8297e351), cargo-ndk 4.1.2, Android
+  NDK 27.0.12077973, Gradle 9.8.1, Temurin JVM 26+35, macOS arm64. Candidate
+  `9bf2293` specifies Android Gradle Plugin 9.3.3 and compile/target SDK 37;
+  native target arm64-v8a API 24, app minSdk 24.
+- **Result:** P00-056 complete within manual synthetic debug candidate scope:
+  owner built, installed/updated and ran the candidate and recorded versions and
+  artifact hash. Android accepted the update; release signing identity was not
+  inspected. No product MLS, vault, production FFI, security or release
+  qualification is implied, and no phase gate is decided.
+- **Publication:** commit and push recorded in Git history.
