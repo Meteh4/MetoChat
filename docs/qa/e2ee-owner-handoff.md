@@ -2774,3 +2774,15 @@ predates a post-containment cron execution; it is not proof of the current live 
   unsupported. Agent did not run build/tests; owner re-validation is required.
   P00-117 and P00-062 remain open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-067: key guard cases pass; disk-full build failure
+
+- **Operator:** owner in detached worktree `510789c`. Synthetic guard task
+  reported PASS (17), including the new header and signature-shape cases.
+  The Android debug build did not complete: Gradle reported `No space left on
+  device` during dex/resource/cache operations and related lifecycle errors.
+- **Boundary:** no successful app build is claimed for this revision; disk
+  exhaustion is observed, not proof that no other build issue exists. The
+  17-case result does not authenticate JWT signatures or test real keys.
+  P00-117 and P00-062 remain open. No cleanup or deployment performed.
+- **Publication:** commit and push recorded in Git history.
