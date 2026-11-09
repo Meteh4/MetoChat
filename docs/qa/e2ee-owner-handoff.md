@@ -2250,3 +2250,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no further command required to record this observation.
 - **Not performed by agent:** builds, device execution, deployment or backend writes.
+
+## 2026-11-09 — AUDIT-030: partial Android compatibility inventory
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner observation:** the connected Android device reports installed
+  `com.metoly.metochat`, versionName `1.0`, versionCode `1`, minSdk 24,
+  targetSdk 37 through a read-only package metadata command.
+- **Boundary:** Git revision, signing identity, active accounts, actual legacy
+  or group ciphertext writes and other device builds remain Unknown. P00-027
+  remains open; no backend query, content or account identifier was collected.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required to record this partial result.
+- **Not performed by agent:** builds, tests, deployment or backend writes.
