@@ -30,6 +30,42 @@ do not enter payment details to satisfy this runbook. Two secondary sources conf
 free tier permits one or two *active* projects; the vendor page says two, and the vendor page wins.
 Verify what your own account shows before relying on this.
 
+## 0a. Rejected alternative — Supabase "Branches"
+
+The dashboard offers a **Branches** feature that looks like exactly this task. It was evaluated and
+rejected **for this account and these delivery rules**, not dismissed as a bad feature. Read from
+Supabase's own pricing page and branching docs on 2026-11-09:
+
+| Fact | Source | Consequence here |
+| --- | --- | --- |
+| Branching is **Pro and above**; the Free plan does not include it | vendor pricing FAQ | Requires a **$25/month** upgrade first |
+| Each branch bills **$0.01344 per hour** | vendor pricing table | ~**$9.68/month** if left running (720 h) |
+| Merging a branch **automatically deploys to production** | vendor branching docs | Conflicts with **ADR 0074** |
+| Branches are **data-less by default** | vendor branching docs | Actually matches our isolation need |
+| Free plan includes **2 projects**, explicitly suggested for dev + production | vendor pricing FAQ | The $0 path is the vendor's own recommendation |
+
+**The decisive objection is not cost.** Supabase's branching workflow states that merging a branch into
+the base project "automatically runs a deployment workflow to deploy your changes to production," and
+the GitHub integration re-runs that workflow on every push. **ADR 0074 (Accepted, P00-060)** records the
+owner's explicit standing decision: **no CI/CD, no continuous deployment, owner performs all deployment
+manually.** Adopting branching would introduce precisely the automated production-deployment path that
+decision rejected — and it would do so silently, as a side effect of choosing a test environment. That
+is a delivery-model change, not a setup detail, so it cannot be made here.
+
+**One point in branching's favour, recorded honestly:** a *dashboard* branch builds its schema from the
+base project's **migration history**, which would reproduce production's 77 migrations and sidestep the
+§2 ordering trap entirely. A *GitHub-connected* branch builds from repository migrations and would hit
+the trap (all 78). So the dashboard variant is technically attractive. It still fails on plan cost and
+on ADR 0074, and a second Free project reaches the same Stage A state with the §2 procedure.
+
+**Also note:** the dashboard's **"Include data"** option copies production data into the branch (it
+requires the PITR add-on). That is the same prohibited shortcut as restoring a production backup — see
+§4. Do not enable it.
+
+If the owner later upgrades to Pro **and** revisits ADR 0074, branching can be reconsidered on its
+merits. Until then: **create a second Free project**, which is what the vendor itself recommends for a
+dev/production split.
+
 ## 1. Create the project (browser, ~5 minutes)
 
 1. <https://supabase.com/dashboard> → **New project**.
