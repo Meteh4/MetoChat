@@ -339,7 +339,7 @@ cat NOTICE
 
 ### Remaining owner decisions
 
-P00-014 (generic notifications), P00-016 (recovery default), P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), P00-064 (evidence storage), and the new **P01-056** (desktop L1 vault root).
+P00-014 (generic notifications), P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), and P00-064 (evidence storage). P00-016 and P01-056 were decided later on 2026-11-08; see the entries below.
 
 P01-056 is now on the critical path for the desktop scope the owner just approved.
 
@@ -372,6 +372,33 @@ git log --oneline 59f0a44..origin/arena/5c0fb8bf-metochat
 ### Verification owed at pin time for the desktop store
 
 When the desktop core is actually built, the owner must record the resolved `keyring` version and its transitive crates, check advisories at those versions, and confirm whether the Secret Service D-Bus transport is encrypted. Older crate documentation states it is not encrypted by default; this was recorded as a verification item rather than assumed safe.
+
+### 2026-11-08 — Recovery default decided on the WhatsApp reference (`0983828`)
+
+The owner directed: "recovery default konusunda WhatsApp inisiyatif alınabilir." P00-016 was decided on that basis. ADR 0079 records the research and, importantly, separates what is adopted from what is refused.
+
+**Adopted from WhatsApp:** history backup is a **separate opt-in product** from identity recovery; a random **256-bit** key generated on the device; a user-held **64-hex-character** secret that is never uploaded; no operator reset; rotation only from a device that already holds the material; backup creation restricted to a device that actually holds the data.
+
+**Stricter than WhatsApp:** in WhatsApp, turning E2EE backup off leaves an **unencrypted** backup in iCloud/Google Drive. Here, off means **no backup exists**. No plaintext cloud path and no convenience export fallback — the same rule as the desktop vault decision.
+
+**Refused, with reasons:** WhatsApp's password route gets its guarantee from an **HSM-held OPRF seed plus a hardware attempt counter**. This project has one Supabase project and no HSM. Supabase Vault is pgsodium at-rest encryption that the operator/service role can decrypt; OPAQUE in an Edge Function would leak the OPRF seed on compromise and enable offline guessing; a Postgres attempt counter does not constrain an attacker who already holds the ciphertext. Deferred to **P08-066** rather than approximated. The passkey route is deferred to **P08-067** because PRF output is credential-bound, so deleting the passkey destroys the key — a failure WhatsApp users reported after the 2025-10-30 rollout.
+
+**Sources read:** WhatsApp engineering blog (2021-09-10) and E2EE backup whitepaper; NCC Group report E001000M (2021-10-27), whose findings included a 512-bit RSA signing key, missing Unicode normalization, and TOFU registration later replaced by app-pinned HSM fleet keys; IACR eprint 2023/843, which shows a corrupted server gets **ten guesses per initialization**, not per account. That last finding is why no "ten attempts" wording is reproduced here.
+
+**Repository grounding:** `BackupKeysUseCase` / `RestoreKeysUseCase` and the `key_backups` table implement the ADR 0048 shared-key model — they export and re-import a **private identity bundle** and treat a non-blank public key as activation. That conflicts with SR-02/SR-26 and must not become the new mechanism; it stays legacy-decrypt-only under P08-023.
+
+- **New tasks:** P08-062…P08-065 (implementation), P08-066/P08-067 (deferred owner decisions), P08-068/P08-069 (owner manual checks). **New requirement:** SR-42.
+- **Reworded:** P08-035 (no unencrypted export option), P08-058 (secret format now fixed; KDF decision only remains), P09-020 (forbids WhatsApp-parity, HSM, attempt-limit, and operator-recovery claims).
+- **Not performed:** builds, tests, device acceptance, deployment, dependency integration.
+- **Census:** 759 tasks, 46 checked, 713 open.
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline b2032e1..origin/arena/5c0fb8bf-metochat
+```
 
 ## Outstanding owner commands
 
