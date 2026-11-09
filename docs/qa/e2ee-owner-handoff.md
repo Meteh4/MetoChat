@@ -616,6 +616,46 @@ Supabase's orphan scanner may already have removed them.
   11:32 UTC read, `retention_storage_orphan_cleanup_enabled` was still `'true'`, so P00-087 had not
   been applied and the 2026-11-10 03:00 UTC run was still armed.
 
+### 2026-11-09 — `a39c6db` — INC-001 contained and verified
+
+The owner deployed the guard between observations. Read-only re-verification at 11:40 UTC:
+
+| Check | Result |
+| --- | --- |
+| Ledger head | **`20270118120300_retention_storage_safety_guard`** — matches the local tree (77) |
+| Executable `DELETE FROM storage.objects` | **absent** |
+| `allow_delete_query` bypass | **absent** |
+| `storage_cleanup_contained` marker | **present** |
+| Both retention flags | `false` |
+| Three live media objects | **intact**, 1 live message reference each |
+
+**The sweep is contained.** Tonight's 03:00 UTC run will do tombstone TTL cleanup only.
+
+**Two defects fixed in this agent's own runbook.** Worth knowing because the first one would have
+misled the owner into thinking containment had failed:
+
+1. `ilike '%storage.objects%'` returns **true on the correctly contained function** — the guard carries
+   the comment *"No storage.objects DELETE is executed here."* A substring match over a body full of
+   comments is not a safety test. Replaced with a regex over the executable statement plus a
+   bypass/marker verdict table.
+2. `'public.retention_run()'::regproc` raises `42883`. `regproc` takes a bare name; use
+   `'public.retention_run'::regproc` or `::regprocedure`.
+
+**Deviation recorded, not silently accepted.** P00-086 chose Option A and *retained* the P00-033/034
+isolated-test gate. The guard actually went straight to the only project — production first. The
+outcome is better than Option A, but the gate was not honoured as recorded. **P00-096** asks the owner
+to ratify that explicitly. P00-087/P00-088 carry the observations but stay **unchecked**.
+
+**Still open:** containment does not undo the 72 earlier deletions (P00-092 inventory, P00-093 restore
+decision), and **INC-002 is untouched** — `delete_account`, `reconcile_user_data_export_jobs`, and
+`purge_expired_link_previews` still carry executable direct-SQL deletes and still bypass
+`storage.protect_delete`. Account erasure still does not erase bytes.
+
+- **Census:** 774 tasks, 55 checked, 719 open.
+- **Not performed:** no write, no deploy, no restore by the agent.
+- **Next owner action:** P00-096 ratification, then P00-092 orphan inventory (read-only). After the
+  next scheduled run, confirm the newest `retention_run_log` row shows `storage_orphans_deleted = 0`.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
