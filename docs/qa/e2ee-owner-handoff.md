@@ -2113,3 +2113,16 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command required to record this sequencing choice.
 - **Not performed:** builds, device validation, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-021: provisional simulator evidence
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner decision:** simulator results may provisionally stand in for iOS
+  device results during development; physical-device checks are deferred to
+  the end. The owner expects no meaningful issues but this is not a test result.
+- **Boundary:** identify simulator evidence as simulator evidence, never label it
+  as an actual iPhone run. Physical-device-specific validation remains due at
+  the end; no unexecuted check, gate or release claim is passed by this decision.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no command needed for this decision.
+- **Not performed:** builds, tests, deployment or backend changes.
