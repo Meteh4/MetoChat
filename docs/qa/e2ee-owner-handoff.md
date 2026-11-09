@@ -1463,6 +1463,47 @@ lost — all three prior commits were on the remote. I verified the worktree was
 requirement: its backend half needs **your S3 read credentials**, which I cannot obtain through my
 Supabase connection.
 
+### 2026-11-09 — `ee8c1a3` — P00-055: the test environment, and a trap in the obvious command
+
+You picked the second environment. The procedure is now written:
+**`docs/qa/isolated-test-environment-runbook.md`**. Nothing was created and nothing was spent — creating
+the project is your step.
+
+**It costs nothing.** I checked Supabase's own pricing page rather than trusting blog summaries: the Free
+plan allows **2 active projects**, and you are using 1. Several summary sites disagreed about one versus
+two, so I went to the vendor. One caveat: free projects **pause after a week unused**. If your test
+project later looks dead, it is probably paused, not broken.
+
+**Why this mattered more than it looks.** P00-099's acceptance requires *deliberately making a journal
+write fail* to prove the delete rolls back. That trigger sits on `storage.objects` with no exception
+handler, so a forced failure blocks **every** Storage deletion in the project. In production that is not
+a test, it is an outage. Until this environment exists, that check simply cannot be performed safely.
+
+**The trap I found while writing it.** The obvious command — `supabase db push` against a fresh project —
+would have quietly produced the wrong environment. Your repo has **78** migrations; production has **77**
+applied. The extra one is the **unvalidated journal**. So a naive push would have:
+
+- made the test project **one migration ahead of production**, so P00-033/034 would be testing something
+  production does not run, and
+- **installed the journal before you reviewed it**, answering P00-099's "can this trigger even be created
+  on a platform-owned table?" by accident rather than by observation.
+
+The runbook now builds in **two stages**: Stage A reproduces production exactly (verified by comparing the
+`retention_run` hash to `9e8fee28…`), Stage B adds the journal deliberately as P00-099. Each boundary has a
+`--dry-run` you read before committing to it, plus a check that you are not accidentally linked to
+production.
+
+**Three things I verified so they are not surprises:** no migration hardcodes your production project
+(any occurrences are in Edge test fixtures), **`pg_cron` is created by no migration** so scheduled
+retention needs enabling by hand, and the buckets are created for you.
+
+**One prohibition worth stating plainly:** do **not** restore a production backup into the test project.
+It is the tempting shortcut, and it would copy real user data and real media into the one environment
+whose safety comes from holding nothing real. Use invented accounts and generated files.
+
+Census **795 / 76 / 719**, dangling refs none, M00 unchecked, ten verifiers as expected, `tools/` 76 passing.
+**P00-055 stays open** — an environment that does not exist yet is not a checked box.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
