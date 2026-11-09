@@ -22,7 +22,8 @@ class ChatEncryptionUiTest(unittest.TestCase):
     def test_no_persistent_plaintext_or_optional_verification_notice(self):
         self.assertRegex(
             screen,
-            r"else if \(!state\.isUnavailable\) \{\s*if \(securityAttention != null\)",
+            # P00-105: holder renamed to availabilityUi; the branch shape is the invariant.
+            r"else if \(!\w+\.isUnavailable\) \{\s*if \(securityAttention != null\)",
         )
         self.assertIn("directSecurity?.attention()", screen)
         self.assertNotIn("chat_e2ee_optional_verify", screen)
@@ -40,7 +41,11 @@ class ChatEncryptionUiTest(unittest.TestCase):
                 self.assertFalse(any("Not end-to-end encrypted" in "".join(item.itertext()) for item in strings))
 
     def test_lock_depends_on_encryption_not_the_local_verification_record(self):
-        self.assertIn("isEncrypted = state.isEncrypted", screen)
+        # P00-105: the screen now reads collected UI holders (securityUi/availabilityUi)
+        # instead of `state`. Accept any holder name, but still require the flag to come from
+        # an `isEncrypted` property and never from the local verification record.
+        self.assertRegex(screen, r"isEncrypted\s*=\s*\w+\.isEncrypted\b")
+        self.assertNotRegex(screen, r"isEncrypted\s*=\s*[^,\n]*isVerified")
         self.assertNotIn("isVerified = state.security?.isVerified == true", screen)
         self.assertRegex(
             top_bar,
