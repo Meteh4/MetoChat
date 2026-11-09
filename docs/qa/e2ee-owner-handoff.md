@@ -2540,3 +2540,14 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Boundary:** no gate change, phase GO, early P06 implementation exception,
   deployment or destructive action authorized. Deferred work remains open.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-050: installed synthetic APK base hash
+
+- **Operator:** owner, read-only device package path and `sha256sum`. Installed
+  `com.metoly.manualvault` base APK reported SHA-256
+  `dbbb02f3421df235aa50a78064bebd3ccfb831ff39f01f70e21287c1a0991800`,
+  matching the owner-reported local vault 1.2 debug APK hash in AUDIT-048.
+- **Boundary:** this is a byte-identity comparison for the reported base APK,
+  not verification of signing, other split APKs, runtime security, or a combined
+  Rust/NDK app candidate. P00-056 remains open. No installation or deletion.
+- **Publication:** commit and push recorded in Git history.
