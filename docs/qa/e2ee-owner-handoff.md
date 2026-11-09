@@ -793,6 +793,39 @@ Two corrections made while re-reading my own work, both worth flagging:
   `docs/qa/storage-deletion-journal-runbook.md` §2 (three specific checks). P00-096 and P00-092 remain
   open and are not blocked by this.
 
+### 2026-11-09 — `87ee95c` — every migration static-parsed; six false positives ruled out
+
+The journal migration was sitting at "never parsed", which risked wasting your test cycle on a typo.
+PostgreSQL's real grammar is available as a library (`libpg_query`, via `pglast`), so the parse could
+be run here without a server.
+
+| Pass | Result |
+| --- | --- |
+| `parse_sql`, all 78 files | **1189 statements, 0 failures** |
+| `parse_plpgsql`, files with bodies | **61 clean**, 11 have no body |
+| Reported plpgsql errors | **6 — all proven false positives** |
+
+**About those six.** They report `record variable cannot be part of multiple-item INTO list`. The
+cause is that `libpg_query` has no catalog access: a user-defined **enum** in a multi-item `INTO` is
+assumed to be a record. Minimal reproduction — identical code fails with a custom type (qualified or
+unqualified) and passes with `text`. All six are also **applied and running live**, which a genuine
+syntax error would have prevented. **Do not "fix" them**; changing deployed, working definitions to
+satisfy a parser artifact would be a regression. The note says so explicitly.
+
+**Both passes were necessary.** `parse_sql` treats `$$ … $$` bodies as opaque strings, so a plpgsql
+error slips through it. Running only the obvious check would have produced a misleading clean bill.
+
+- **Journal migration:** status moved from *UNVALIDATED* to **syntax-parsed, never executed**. Both
+  passes clean. **P00-099 is still a hard prerequisite** — a parse resolves no objects, privileges, or
+  behaviour, which is exactly what P00-099 must establish.
+- **Version caveat recorded:** grammar was PG 18.6, live is 17.11. Nothing checked uses 18-only syntax.
+- **No CI, no runner, no build dependency.** `pglast` lives in a throwaway venv outside the repo; no
+  Gradle file references it.
+- **Method + limits:** `docs/qa/sql-static-parse-check.md`.
+- **Census:** unchanged, 781 / 61 / 720 (this added evidence, not tasks).
+- **Runtime command needed:** none new. P00-099 can now skip syntax and go straight to its three
+  runtime/privilege checks.
+
 ## Outstanding owner commands
 
 These commands remain outstanding from earlier handoffs unless the owner has already reported results:
