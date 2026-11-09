@@ -339,7 +339,7 @@ cat NOTICE
 
 ### Remaining owner decisions
 
-P00-017 (metadata claims), P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), P00-060 (ADR 0074 approval), and P00-064 (evidence storage). P00-014, P00-016, and P01-056 were decided later on 2026-11-08; see the entries below.
+P00-018 (independent review), P00-029 and P00-037 (retention containment), P00-047 (feasibility go/no-go), and P00-064 (evidence storage). P00-014, P00-016, P00-017, P00-060, and P01-056 were decided later on 2026-11-08; see the entries below.
 
 P01-056 is now on the critical path for the desktop scope the owner just approved.
 
@@ -427,6 +427,33 @@ Local inspection from `<repo>`:
 ```bash
 git fetch origin arena/5c0fb8bf-metochat
 git log --oneline ace7d56..origin/arena/5c0fb8bf-metochat
+```
+
+### 2026-11-08 — Claims register approved and ADR 0074 ratified (`45a76f1`, `2cbb47e`)
+
+**P00-017 — claims and residual metadata.** Added `docs/security/product-claims-policy.md` as the binding register. Each permitted claim carries an **evidence gate**; the §4 metadata disclosure must accompany any E2EE claim; §5 enumerates prohibited wording (product equivalence, post-quantum, recipient-copy erasure, unqualified audit or zero-knowledge claims, operator recovery).
+
+Grounding: the FTC's 2020 **Zoom** action. Zoom did encrypt, but it held the keys, so "end-to-end" did not carry its ordinary meaning; the advertised level was also higher than delivered, and recordings promised as encrypted were stored in the clear for up to 60 days. Zoom's public redefinition of the term did not survive. The settlement imposed independent assessments every two years for twenty years. Operative rule adopted: **a privately redefined security term is still a deceptive claim**, and a published claim constrains future behaviour.
+
+**Because no M-gate has passed, no §3 claim may be published yet.** This is the practical effect of the decision, not a formality.
+
+Two concrete README defects recorded for P09-022: the *"E2EE messages still show their text on Android"* bullet must be scoped to **legacy** under ADR 0080, and *"never logged"* may not be asserted before the log review (P09-015…P09-017) is actually performed.
+
+Jurisdiction is **not** decided here. The precedent is US enforcement; the owner is in Türkiye and KVKK/GDPR may apply depending on distribution. The document states it is engineering guidance, not legal advice, and **P09-078** leaves the applicable regimes and any legal review to the owner.
+
+**P00-060 — ADR 0074 accepted.** Recorded as **ratification of the owner's own standing instruction**, not a delegated choice: the owner has repeatedly and explicitly directed no CI/CD and owner-only manual validation, and the roadmap and `PROJECT_RULES.md` already followed it. The approval record states what it does not mean — no M-gate has passed, no build/device/backend check was performed by the agent, manual evidence is not an independent audit, and P00-018 remains open.
+
+- **New tasks:** P09-077 (claim-to-evidence mapping), P09-078 (applicable regimes / legal review).
+- **Tightened:** P09-022, P09-028, P09-047, SR-35; threat-model non-goals gained the wording rule.
+- **Not performed:** builds, tests, device acceptance, deployment. No README text was changed yet — the corrections are recorded as P09-022 work.
+- **Census:** 763 tasks, 49 checked, 714 open.
+- **Runtime command needed:** none.
+
+Local inspection from `<repo>`:
+
+```bash
+git fetch origin arena/5c0fb8bf-metochat
+git log --oneline bea9787..origin/arena/5c0fb8bf-metochat
 ```
 
 ## Outstanding owner commands
