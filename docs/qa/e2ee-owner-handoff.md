@@ -2126,3 +2126,18 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command needed for this decision.
 - **Not performed:** builds, tests, deployment or backend changes.
+
+## 2026-11-09 — AUDIT-022: manual host MLS feasibility spike
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Scope:** added `docs/qa/manual-spikes/openmls-host-flow.rs`, a manual,
+  in-memory synthetic host example adapted from OpenMLS v0.9.2 upstream.
+  It attempts group setup, Welcome, epoch comparison and two-way messages.
+- **Boundary:** uncompiled and unexecuted by the agent; owner must run it and
+  report the result. No production code, CI, backend or dependencies changed.
+  It is not Android/iOS, FFI, delivery-service or physical-device evidence and
+  does not satisfy P00-042/P00-043.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** copy this example into a separate disposable host spike,
+  build/run with the existing pinned lockfile; report success or exact error.
+- **Not performed:** builds, tests, device validation, deployment or backend writes.
