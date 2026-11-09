@@ -68,12 +68,12 @@ The progress snapshot below is a manually maintained snapshot, not an automatica
 
 `completion = checked tasks / (all tasks - explicitly approved N/A tasks) × 100`
 
-Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 436 IMPL tasks, 279 OWNER manual procedures, 48 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
+Also track **owner-validated progress separately**: checked OWNER manual-procedure tasks divided by applicable OWNER manual-procedure tasks. There are 437 IMPL tasks, 282 OWNER manual procedures, 49 OWNER decisions, and 11 phase gates. A large implementation percentage is not a security-readiness percentage. Phase gates are mandatory checkpoints, not percentages.
 
 <!-- PROGRESS_SNAPSHOT_START -->
 | Phase | Total tasks | Completed | Applicable remaining |
 | --- | ---: | ---: | ---: |
-| P00 | 103 | 53 | 50 |
+| P00 | 108 | 54 | 54 |
 | P01 | 60 | 2 | 58 |
 | P02 | 63 | 0 | 63 |
 | P03 | 95 | 0 | 95 |
@@ -86,12 +86,12 @@ Also track **owner-validated progress separately**: checked OWNER manual-procedu
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 0 | 11 |
-| **Total** | **774** | **55** | **719** |
+| **Total** | **779** | **56** | **723** |
 
 Counts include the deferred P11 tasks until the owner explicitly marks them N/A. Completed items include documentation/policy work, P00 implementation artifacts, and explicitly recorded owner decisions; no owner manual device/backend validation is claimed.
 <!-- PROGRESS_SNAPSHOT_END -->
 
-Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 contained and verified; INC-002 erasure paths still unsafe; P00-086…P00-096 added`.
+Update this snapshot when reviewing progress. Record the review date here: `2026-11-09 — INC-001 contained; INC-002 interim journal proposed (unvalidated); P00-086…P00-101 added`.
 
 ### 1.4. Dependency and release discipline
 
@@ -344,6 +344,12 @@ Added after read-only connector inspection on the observation clock 2026-11-09 1
 - [x] **P00-095 [IMPL]** Record that the direct-SQL Storage deletion anti-pattern extends beyond retention to the live erasure paths, and provide a read-only reconciliation procedure. **Acceptance:** the live function inventory, the vendor primary source, and the bypassed guardrail are cited; erasure impact is separated from quota impact; nothing is restored or deleted. **Result:** `docs/security/incident-storage-erasure-failure.md` records four live functions bypassing `storage.protect_delete` (`delete_account`, `reconcile_user_data_export_jobs`, `purge_expired_link_previews`, `retention_run`) against Supabase's documented statement that SQL deletion orphans rather than removes objects, plus `docs/qa/storage-orphan-reconciliation-runbook.md`. Recoverability upgraded from speculative to testable; still Unknown until P00-092 runs.
 
 - [ ] **P00-096 [OWNER]** Ratify the containment deployment record: confirm what was applied on 2026-11-09, and record that the P00-033/P00-034 isolated-test-environment gate was bypassed by deploying the guard straight to production. **Acceptance:** the owner confirms the deployed migration and the resulting definition, states explicitly that production was the first and only target, and either accepts that deviation with a rationale or records the compensating check. Agent connector reads do not close P00-087/P00-088 on the owner's behalf.
+
+- [ ] **P00-097 [OWNER][DECISION]** Approve or reject the INC-002 interim journal design, including its fail-closed trade-off and its use of a trigger on the platform-owned `storage.objects`. **Acceptance:** the decision explicitly accepts or rejects that a journal insert failure aborts the object delete (so a journal outage blocks account deletion), and accepts or rejects depending on a trigger that a Supabase Storage upgrade may silently drop. Rejecting keeps the current silent index loss; the decision must say which risk is preferred.
+- [x] **P00-098 [IMPL]** Add an interim deletion journal that preserves object identity before catalog rows are destroyed by the remaining unsafe erasure paths. **Acceptance:** the artifact deletes/restores nothing, does not claim to fix erasure, records its own validation status, and leaves deployment to the owner. **Result:** `supabase/migrations/20270118120400_storage_deletion_journal.sql` adds an operator-only, RLS-enabled `storage_deletion_journal` plus an AFTER DELETE row trigger capturing name/owner/size/version and `session_user`. `physical_state` defaults to `unknown` and only the future P06 worker may advance it. **UNVALIDATED** — no local PostgreSQL was available, so the file has never been parsed or executed; P00-099 is a hard prerequisite. Not deployed.
+- [ ] **P00-099 [OWNER]** Manually review the journal migration and apply it to an isolated test environment, verifying the three stated uncertainties. **Acceptance:** the owner records whether the trigger can be created on the platform-owned table, whether it fires for client-role deletions despite revoked `EXECUTE`, and whether a forced journal failure actually aborts the delete. A syntax or privilege failure is reported verbatim, not worked around.
+- [ ] **P00-100 [OWNER]** Manually deploy the validated journal to production and confirm it captures a real deletion. **Acceptance:** a journal row appears for a controlled synthetic deletion with the correct path and actor, and no physical object is deleted or restored by the journal itself.
+- [ ] **P00-101 [OWNER]** Re-check that the journal trigger still exists after any Supabase Storage platform upgrade. **Acceptance:** the owner records a repeatable check (`pg_trigger` on `storage.objects`) and treats a missing trigger as a containment outage, not as a passing state. The journal is not self-healing.
 
 - [ ] **P00-065 [OWNER]** Manually review M00: approval decisions, containment evidence, feasibility results, and unresolved blockers. **Acceptance:** the owner records GO or NO-GO for P01; implementation count alone is insufficient.
 
@@ -1265,6 +1271,7 @@ Add new atomic tasks rather than hiding extra work inside a checked item. A chec
 | 2026-11-09 | INC-001 / P00-086…P00-091 | Read-only connector inspection confirmed MC-001 is active in production: guard unapplied, scheduler armed, 72 objects deleted, one referenced group photo missing, three live encrypted media objects unprotected before the next run. | Incident note added; P00-028 blocker and P00-037 premise updated; six new tasks. No write, DDL, deploy, or scheduler change performed; recovery Unknown. | Owner question about where to run the inventory queries |
 | 2026-11-09 | INC-002 / P00-092…P00-095 | Vendor documentation plus live `pg_proc` inspection showed the direct-SQL deletion anti-pattern also drives the erasure paths: four live functions bypass `storage.protect_delete`, and SQL deletion orphans rather than removes bytes. | Erasure gap recorded as distinct from INC-001 data loss; read-only S3 reconciliation runbook added; P00-089 method corrected. Nothing restored, deleted, or deployed. | Continuation of the INC-001 recoverability question |
 | 2026-11-09 | INC-001 containment verified / P00-096 | Owner deployed the retention guard; agent re-read confirmed no executable Storage delete, no guard bypass, the containment marker, ledger head `20270118120300`, and all three live media objects intact. | Runbook's headline substring test corrected to a statement regex plus marker (it false-positived on the guard's own comment) and an invalid `regproc` cast fixed. Production-first gate deviation recorded for ratification. INC-002's three erasure paths remain unsafe. | Continuation |
+| 2026-11-09 | INC-002 interim containment / P00-097…P00-101 | The three remaining erasure paths destroy the authoritative path index as well as orphaning bytes, so future reconciliation loses owner attribution. | Added an unvalidated, undeployed deletion-journal migration plus an owner design decision, test-env validation, production deploy, and post-upgrade re-check. Erasure itself is still unfixed (P06). | Continuation |
 
 ## 7. Primary references and verification boundaries
 

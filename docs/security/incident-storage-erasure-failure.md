@@ -134,6 +134,31 @@ Note also: PITR is the wrong tool here. Restoring the database would restore cat
 bytes — and in this incident the bytes are the part that plausibly survived. The S3 listing is the
 authoritative check.
 
+## 6a. Interim containment proposed — not deployed
+
+The erasure defect itself is P06 work. But there is a **second, ongoing loss** that P06 cannot
+retroactively repair: deleting the catalog row destroys the authoritative record of the object's
+exact name, size, version, and owner. Some paths are partly reconstructible while referencing rows
+survive, but `delete_account` deletes those rows too — after which nothing in SQL can enumerate the
+orphaned bytes or attribute them to anyone. Every account deletion between now and the P06 cutover
+permanently widens that blind spot.
+
+`supabase/migrations/20270118120400_storage_deletion_journal.sql` (P00-098) proposes an interim
+journal: an operator-only, RLS-enabled table plus an AFTER DELETE row trigger on `storage.objects`
+that records identity before the row disappears. It deletes nothing, restores nothing, and advances
+no `physical_state`; only the future P06 worker may do that.
+
+**It is UNVALIDATED and NOT deployed.** No local PostgreSQL was available, so the file has never been
+parsed or executed. Two trade-offs require an explicit owner decision under **P00-097**:
+
+- **Fail-closed:** a journal insert failure aborts the delete. A journal outage therefore blocks
+  account deletion. The alternative — swallowing the error — silently produces unindexable orphans.
+- **Platform-owned table:** the trigger sits on `storage.objects`, owned by `supabase_storage_admin`.
+  A Storage upgrade may drop it silently, so **P00-101** makes the post-upgrade re-check mandatory.
+
+Review and deployment procedure: `docs/qa/storage-deletion-journal-runbook.md`. This does **not**
+make account deletion an erasure; SR-21 remains unmet until P06.
+
 ## 7. What is NOT known
 
 - Whether the physical bytes for the 72 INC-001 deletions still exist. **Unknown** — P00-092.
