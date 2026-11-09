@@ -1997,3 +1997,21 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Publication:** commit and push recorded in Git history.
 - **Owner action:** no command or support request needed for this decision.
 - **Not performed:** backend changes, deployment, builds or tests.
+
+## 2026-11-09 — AUDIT-013: owner Android host-spike cross-build (P00-040)
+
+- **Branch:** `arena/39eca1a8-metochat`.
+- **Owner-run result:** Rust 1.91.0, cargo-ndk 4.1.2, NDK path version
+  27.0.12077973, Android API 24, arm64-v8a; locked spike build finished. Owner
+  shared build output, `file` output and artifact SHA-256
+  `cf768c917f4931842cce99e8502784f84962a4fc8bf121ce85cb8cc81cadac21`.
+- **Corrections:** agent first supplied a `+toolchain` command that resolved to
+  Homebrew Cargo, and then a lowercase `-p` instead of cargo-ndk 4.1.2's `-P`.
+  A third attempt resolved the wrong rustc; setting `RUSTC` explicitly to the
+  rustup 1.91.0 compiler produced the successful build.
+- **Boundary:** trivial spike binary; does not prove linked/reachable MLS
+  behavior, runtime, FFI, device execution, PQ suite selection or other ABIs.
+  No production app dependency changed. P00-041 onward remain open.
+- **Publication:** commit and push recorded in Git history.
+- **Owner action:** no further command required for recording this result.
+- **Not performed by agent:** builds, device tests, deployment or backend changes.
