@@ -2695,3 +2695,18 @@ predates a post-containment cron execution; it is not proof of the current live 
   rechecked and synthetic destructive checks separately approved. Existing
   INC-002 remains open; M00 and P06 prerequisites are unchanged.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-061: client build key guard finding
+
+- **Operator:** agent, static repository source review of
+  `core/network/build.gradle.kts`. The legacy JWT check removes ASCII spaces
+  and matches a literal role substring; other valid JSON whitespace or escaped
+  spellings may evade it. Decode errors and unrecognized non-empty keys are
+  treated as not-secret, then can enter generated client configuration.
+- **Action:** opened P00-117 as an atomic hardening task with fail-closed,
+  compatibility and owner-run synthetic validation requirements. No code fix,
+  build, test, credential inspection or production change was performed.
+- **Boundary:** this is a guard weakness, not evidence that a real service key
+  was exposed; the owner stated their configured key is publishable. P00-062
+  remains open and M00 is undecided.
+- **Publication:** commit and push recorded in Git history.
