@@ -237,8 +237,8 @@ Then re-read the ledger:
 ```sql
 select count(*) as applied, max(version) as head
 from supabase_migrations.schema_migrations;   -- expected 84 / 20270118121000
-select count(*) from public.attachment_objects;             -- expected 0
-select count(*) from public.attachment_object_references;   -- expected 0
+select count(*) from public.attachment_objects;             -- 0 at push time on 2026-11-10; after probes A-F it holds the backfills' real-data rows (see §7)
+select count(*) from public.attachment_object_references;   -- 0 at push time on 2026-11-10; ditto
 select key, value from public.attachment_lifecycle_config;  -- expected 1 row, value 'false'
 select count(*) from public.storage_deletion_journal;       -- expected 0 (the journal is empty until an erasure runs)
 ```
@@ -1697,6 +1697,14 @@ delete from public.conversations where direct_key is not null and kind = 'direct
   and created_by in (select id from public.profiles where id in (
       select id from auth.users where email like 'p06-probe-%@metochat.invalid'));
 delete from public.conversations where kind = 'group' and title like 'p06-probe-e%';
+
+-- CORRECTION (2026-11-10, dry run): the statement above matches **0 rows**, because §5.1 option B was never
+-- used — there are 0 auth users matching 'p06-probe-%@metochat.invalid', and probe C created its conversation
+-- between two EXISTING profiles. Without this delete that conversation survives cleanup. Re-read the id before
+-- running; on 2026-11-10 it was 13a88222-c5b5-418f-b34a-2cf1221d2caf (1 row, 0 conversation_participants, and
+-- its single message is already removed by the ciphertext statement above).
+delete from public.conversations
+ where id::text = '13a88222-c5b5-418f-b34a-2cf1221d2caf' and kind = 'direct';
 ```
 
 ### 7a. Probe F cleanup
@@ -1802,8 +1810,8 @@ Then delete the two throwaway users in the dashboard (**Authentication → Users
 `profiles` rows, and confirm:
 
 ```sql
-select count(*) from public.attachment_objects;             -- expected 0
-select count(*) from public.attachment_object_references;   -- expected 0
+select count(*) from public.attachment_objects;             -- expected 23 (see the note below), NOT 0
+select count(*) from public.attachment_object_references;   -- expected 23 (see the note below), NOT 0
 select count(*) from public.message_attachments;            -- expected whatever it was before §5
 select count(*) from public.conversations where title like 'p06-probe-e%';  -- expected 0
 select count(*) from public.profiles where avatar_url like '%p06-probe-f%';  -- expected 0
@@ -1819,6 +1827,15 @@ project to rebuild: the single project's ledger is **84** and now matches the re
 which is the state the owner's push was meant to produce. Do not "fix" anything by deleting ledger rows — a
 ledger row without its file, or a file without its row, is how a later `db push` ends up re-running
 `create constraint trigger` and failing.
+
+**Why the registry is not empty afterwards (measured by a read-only dry run on 2026-11-10).** The probe-path
+deletes remove **16** of the 39 object rows and **15** of the 38 references; the **23** that remain are the rows
+the three backfills created for **real** data — 2 first-party avatars, all 20 sticker items (including the 4
+tombstones) and the 1 `expired` DSAR job — which the paragraph below keeps on purpose. `storage.objects` returns
+to exactly **37** rows (8 deleted: 4 from probe E in `chat-media`, 4 from probe F across `avatars`,
+`sticker-library` and `link-previews`), `message_attachments` to 0, and both probe scratch tables are gone.
+Getting the registry back to its pre-probe 9/8, or to 0/0, is a **separate** decision about real data and is not
+part of this cleanup.
 
 What is left running after cleanup, deliberately: the journal (recording every instrumented storage deletion),
 the seven new triggers (reading a closed gate once per row event), and the registry rows the backfills created
