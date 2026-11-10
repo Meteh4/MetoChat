@@ -3611,6 +3611,28 @@ select (select count(*) from public.attachment_deletion_candidates()) as total_c
 `cand_is_candidate = 1` against `ma_ref_is_candidate = 0` — two rows identical except for the reference — is the
 controlled proof that reference presence is the discriminator.
 
+**Recorded run, 2026-11-10 — agent, through the connector (AUDIT-098). J0–J3 and §7f all PASSED; the acceptance was
+observed live.** BASE-J held before and after; the predicate returned exactly the one unreferenced fixture and excluded
+every referenced, `unknown` and `reserved` fixture; the journal never moved (probe J created no `storage.objects` row);
+§7f restored BASE-J exactly. No deviation from the pre-registered values occurred.
+
+| # | Observed (all PASS) |
+| --- | --- |
+| J0 | **BASE-J**: ledger 88 head `20270118121400`, gate `'true'`, registry 23 all `uploaded` (reserved 0, unreferenced 0), references 23, catalog 37, journal 24, predicate **0** |
+| J1 | definer `true`, volatility `s`, language `sql`, proconfig `search_path=""`, owner `postgres`, ACL `{postgres=X/postgres,service_role=X/postgres}`, exec service_role `true` / anon `false` / authenticated `false`, body carries `uploaded` + `<> 'unknown'` + `not exists` (all `true`) |
+| J2 | probe registry **6**, probe references **3**, registry **29** (23+6), references **26** (23+3), journal **24 unchanged** |
+| J3 | `total_candidates` **1**; `cand` **1** (unreferenced uploaded IS a candidate); `ma_ref` **0**, `gp_ref` **0**, `thumb_ref` **0** (referenced → never a candidate — **the acceptance**); `unknown` **0**, `reserved` **0** |
+| 7f | references deleted **3**, registry rows deleted **6**; restoration registry **23**, references **23**, reserved **0**, unreferenced **0**, catalog **37**, journal **24 unchanged**, probe paths **0**, gate `'true'`, ledger **88**, predicate **0** = **BASE-J** |
+
+Every J0–J3 expectation matched and §7f restored BASE-J, so the registry-backed candidate predicate is verified: an
+active message attachment or group photo is never a candidate while referenced (`ma_ref`/`gp_ref`/`thumb_ref` all 0),
+an unreferenced uploaded object is (`cand` 1), and `unknown`/`reserved` fail closed (both 0). `cand.bin` versus
+`ma-ref.bin` — identical but for the reference — is the controlled proof that reference presence is the discriminator.
+**P06-022 is closed on this observed behaviour (AUDIT-098):** the predicate is deployed (ledger 88) and its acceptance
+met live. What remains future work, NOT this box: wiring the predicate into retention's transactional marking
+(P06-023), the queue/lease/worker and physical Storage-API deletion (P06-024/P06-029), and the grace/expiry policy
+(an open ADR 0070 decision) — so the erasure half stays open and the P00 safety guard stays closed.
+
 ### 6f.4 The gap probe J will NOT show, and you should still record
 
 Probe J verifies the PREDICATE only. It does **not** mark anything `deletion_eligible` (P06-023), does **not** queue,
@@ -4251,11 +4273,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | I10 | AFTER DELETE cleanup (gate open) | references for `<msg>/0` and `<msg>/1` dropped (both classes); the 3 registry rows **survive** | ma 0, probe_refs_left 0 (both classes), probe_objs_left 3 (registry survives), references 26→23 | PASS |
 | I11/I12 | Close gate, no regression | gate `'false'`, window reported; the 23 real registry rows untouched (all `uploaded`, `max_state_changed` 12:43:46.401725), catalog 37 unmodified | gate `'false'`, window 216.035 s; real registry 23 all `uploaded`, max_state_changed 12:43:46.401725 unchanged, catalog 37 | PASS |
 | 7e | Cleanup counts | references / registry / attachments / message / conversation / catalog deleted, writer fn dropped, scratch dropped; journal **24** (20 + 4 append-only); restoration 23-23-37, gate `'false'`, ledger 87, status **BASE-I** | references 0, registry 4, ma 0, participants 0, messages 1, conv 1, catalog 4 deleted, writer+scratch dropped; restoration BASE-I, journal 24 (20+4), ledger 87 | PASS |
-| J0 | Preconditions (BASE-J) | ledger 88 head `20270118121400`, gate `'true'`, registry 23 all `uploaded` (reserved 0, unreferenced 0), references 23, catalog 37, journal 24, predicate 0 | | |
-| J1 | The function, read-only | definer / STABLE (`s`) / sql / `search_path=""` / owner postgres, ACL `{postgres,service_role}`, EXECUTE false for anon+authenticated and true for service_role, body carries `uploaded` / `<> 'unknown'` / `not exists` | | |
-| J2 | Fixtures (as postgres, no gate, no catalog row) | probe registry 6, probe references 3, registry 29, references 26, journal **24 unchanged** | | |
-| J3 | **The acceptance** — the predicate | `total_candidates 1`; `cand 1` (unreferenced uploaded IS a candidate); `ma_ref 0`, `gp_ref 0`, `thumb_ref 0` (referenced → never a candidate); `unknown 0`, `reserved 0` (quarantined / incomplete fail closed) | | |
-| 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | | |
+| J0 | Preconditions (BASE-J) | ledger 88 head `20270118121400`, gate `'true'`, registry 23 all `uploaded` (reserved 0, unreferenced 0), references 23, catalog 37, journal 24, predicate 0 | BASE-J exactly: ledger 88 head `20270118121400`, gate `'true'`, registry 23 (uploaded 23, reserved 0, unreferenced 0), references 23, catalog 37, journal 24, predicate 0 | PASS |
+| J1 | The function, read-only | definer / STABLE (`s`) / sql / `search_path=""` / owner postgres, ACL `{postgres,service_role}`, EXECUTE false for anon+authenticated and true for service_role, body carries `uploaded` / `<> 'unknown'` / `not exists` | definer true, volatility `s`, language sql, proconfig `search_path=""`, owner postgres, ACL `{postgres=X/postgres,service_role=X/postgres}`, exec service_role true / anon false / authenticated false, body_has_uploaded+not_unknown+not_exists all true | PASS |
+| J2 | Fixtures (as postgres, no gate, no catalog row) | probe registry 6, probe references 3, registry 29, references 26, journal **24 unchanged** | probe registry 6, probe references 3, registry 29 (23+6), references 26 (23+3), journal 24 unchanged | PASS |
+| J3 | **The acceptance** — the predicate | `total_candidates 1`; `cand 1` (unreferenced uploaded IS a candidate); `ma_ref 0`, `gp_ref 0`, `thumb_ref 0` (referenced → never a candidate); `unknown 0`, `reserved 0` (quarantined / incomplete fail closed) | total_candidates 1; cand 1 (positive case); ma_ref 0, gp_ref 0, thumb_ref 0 (the acceptance); unknown 0, reserved 0 | PASS |
+| 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
 
 ## 9. What a full PASS does and does not establish
 
