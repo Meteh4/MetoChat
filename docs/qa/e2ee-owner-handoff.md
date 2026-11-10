@@ -2988,3 +2988,33 @@ predates a post-containment cron execution; it is not proof of the current live 
   on their next build), and no release artifact was produced. No product source, resource, credential or
   evidence file was modified, and nothing was deployed.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-072: remaining generated-source rewrites checked against upstream contracts
+
+- **Why:** P00-118 showed that a purely cosmetic rewrite of generated Compose sources can silently break
+  an upstream task that decides behaviour by searching generated **text**. The same post-processor
+  performs three other rewrites, so they were checked against that same class of contract rather than
+  left as assumed-safe.
+- **Method (agent, read-only, upstream tag v1.12.2):** every file in
+  `gradle-plugins/compose/src/main/kotlin/org/jetbrains/compose/resources/` was fetched from
+  `api.github.com` and searched for decisions taken from generated text — `readText()`, `.contains(`,
+  `Regex(`, `startsWith(`.
+- **Result:** the only such decision point in that package is `GenerateResourceCollectorsTask.kt:84-100`,
+  the `_collect…` search that P00-118 fixed. `GenerateResourceAccessorsTask.kt:98-105`'s
+  `resourceContentHash()` hashes **input** resource files (`.xml`/`.svg`, with a Windows line-ending
+  special case) to feed the `@ResourceContentHash` annotation — not generated Kotlin — so the rewrites
+  cannot reach it. The other regexes there (`GeneratedResClassSpec.kt:64-68`,
+  `PrepareComposeResources.kt:296-300`) parse locale qualifiers and `strings.xml` escapes, again not
+  generated Kotlin. The three surviving rewrites — backticked `` .`impl`. `` to `.impl.`,
+  `map.put(a, b)` to `map[a] = b`, and `"composeResources/x" + path` to `"composeResources/x$path"` —
+  therefore collide with no text-based upstream contract found in that package, and each is
+  semantically identical Kotlin.
+- **Boundary:** the search covered **one package of one plugin at one tag**. Other Compose plugin
+  packages, the Kotlin Gradle plugin, AGP and IDE tooling could still parse generated sources; none were
+  audited. Separately, rewriting task outputs after execution — and once across the whole
+  `resourceGenerator/kotlin` tree at configuration time — can make Gradle treat those tasks as out of
+  date. The P00-118 validation build reported 102 executed / 324 up-to-date, which argues against
+  wholesale churn, but **up-to-date stability across consecutive no-change builds was not measured**. A
+  cheap owner check at any time: run `:androidApp:assembleDebug` twice with no source change and compare
+  the executed-task counts. This audit changed no code, checked no box and deployed nothing.
+- **Publication:** commit and push recorded in Git history.
