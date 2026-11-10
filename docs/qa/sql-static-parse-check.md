@@ -1,9 +1,10 @@
 # SQL static parse check — method, result, and limits
 
 **Date:** 2026-11-09
-**Scope:** all 80 files in `supabase/migrations/` — the 78 originally checked plus
-`20270118120500_attachment_object_registry.sql` (P06-002) and
-`20270118120600_attachment_object_references.sql` (P06-003), both added under the owner's narrow P06
+**Scope:** all 81 files in `supabase/migrations/` — the 78 originally checked plus
+`20270118120500_attachment_object_registry.sql` (P06-002),
+`20270118120600_attachment_object_references.sql` (P06-003) and
+`20270118120700_attachment_reference_capture.sql` (P06-009), all added under the owner's narrow P06
 implementation exception and re-swept with the same method on the same date.
 **Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation), P06-002
 (additive attachment-object registry), ADR 0070 (proposed).
@@ -49,22 +50,25 @@ syntax error inside plpgsql passes it silently. `parse_plpgsql` uses the separat
 
 | Pass | Result |
 | --- | --- |
-| `parse_sql`, all 80 files | **1211 statements, 0 failures** |
-| `parse_plpgsql`, files containing function bodies | **61 parsed clean** |
+| `parse_sql`, all 81 files | **1239 statements, 0 failures** |
+| `parse_plpgsql`, files containing function bodies | **62 parsed clean** |
 | Files with no function body | 13 (not applicable) |
-| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06-002/P06-003 files |
+| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06 files |
 
 Counts before the P06 files were added: 78 files / 1189 statements / 11 bodyless. P06-002 contributes 12
-statements and P06-003 contributes 10; neither contains a function body and neither reports an error on
-either pass.
+statements and P06-003 contributes 10, neither with a function body; P06-009 contributes 28 statements
+**with five plpgsql bodies**, so it is the first P06 file the plpgsql pass actually exercises — all five
+bodies parse clean.
 
-The four files that matter most right now all parse clean on both passes:
+The five files that matter most right now all parse clean on both passes:
 
 - `20270118120300_retention_storage_safety_guard.sql` (deployed 2026-11-09)
 - `20270118120400_storage_deletion_journal.sql` (**not deployed**)
 - `20270118120500_attachment_object_registry.sql` (**not deployed**, P06-002 — additive registry only)
 - `20270118120600_attachment_object_references.sql` (**not deployed**, P06-003 — additive reference table
   only, created empty)
+- `20270118120700_attachment_reference_capture.sql` (**not deployed**, P06-009 — capture primitives plus a
+  deferred guard trigger, gated closed)
 
 ## 4. The six reported errors are a parser limitation, not a defect
 
@@ -119,13 +123,22 @@ A clean parse means the grammar accepts the text. It does **not** check:
 Every one of those remains **P00-099**, an owner action in an isolated test environment. The journal
 migration is still **not executed anywhere**. This check narrows the risk; it does not close the task.
 
-The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002) and
-`20270118120600_attachment_object_references.sql` (P06-003): a clean parse does not establish that the
-constraints, indexes, foreign keys and grants behave as intended on PostgreSQL 17, and neither file has
-been executed anywhere. Applying either is a separate owner action requiring its own explicit approval.
-Note in particular that P06-003's `on delete restrict` foreign key targets a table that P06-002 creates,
-so **the two files are order-dependent**: applying P06-003 without P06-002 fails on an unresolved
-relation. A parser cannot see that, because it has no catalog.
+The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002),
+`20270118120600_attachment_object_references.sql` (P06-003) and
+`20270118120700_attachment_reference_capture.sql` (P06-009): a clean parse does not establish that the
+constraints, indexes, foreign keys, triggers and grants behave as intended on PostgreSQL 17, and none of
+the three has been executed anywhere. Applying any of them is a separate owner action requiring its own
+explicit approval.
+
+**The three P06 files are order-dependent, and a parser is structurally unable to see it.** P06-003's
+`on delete restrict` foreign key targets the table P06-002 creates, and P06-009's functions and triggers
+reference both of those tables, so applying a subset fails on unresolved relations. `libpg_query` has no
+catalog, which is the same limitation that produces the six false positives in §4 — there it causes a
+false failure, here it would cause a false confidence. P06-009 additionally depends on runtime semantics
+no parser can check: that a `DEFERRABLE INITIALLY DEFERRED` constraint trigger fires at commit and rolls
+the whole transaction back, that revoking `EXECUTE` on a trigger function does not stop the trigger firing
+for client-role writes, and that `on conflict on constraint <name>` resolves the named constraint. All
+three are listed in that file's header as assumptions requiring an isolated environment.
 
 ## 5a. Companion gate: semantic anti-pattern ratchet
 

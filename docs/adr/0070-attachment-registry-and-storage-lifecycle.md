@@ -5,16 +5,24 @@
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
 - **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
-  implementation exception, exactly two additive artifacts now exist — P06-002's
+  implementation exception, exactly three artifacts now exist — P06-002's
   `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
-  `public.attachment_objects`, and P06-003's
+  `public.attachment_objects`; P06-003's
   `supabase/migrations/20270118120600_attachment_object_references.sql`, which creates
-  `public.attachment_object_references` **empty**. Neither has ever been executed anywhere and neither is
-  deployed; applying each is a separate owner approval, and P06-003 depends on P06-002 because its
-  `on delete restrict` foreign key targets the registry table. Together they implement no lifecycle
-  transition, no backfill, no reservation flow, no same-transaction reference commit, no queue, lease or
-  worker, and no expiry/grace/retry value, so every decision in §Open decisions remains open and
-  unapproved. The Status line stays *Proposed*.
+  `public.attachment_object_references` **empty**; and P06-009's
+  `supabase/migrations/20270118120700_attachment_reference_capture.sql`, which adds the capture
+  primitives, a commit-time guard on `message_attachments` and a gate table seeded **closed**. None has
+  ever been executed anywhere and none is deployed; applying each is a separate owner approval, and the
+  three are **order-dependent** — P06-003's `on delete restrict` foreign key targets P06-002's table, and
+  P06-009's functions and triggers reference both.
+
+  Together they implement the *expand* step and a closed gate, and nothing else: no lifecycle transition,
+  no backfill, no reservation flow or expiry, no eligibility rule, no queue, lease or worker, no Storage
+  API call, and no expiry/grace/retry value. In particular P06-009's guard is **not** this ADR's
+  "reference commit in the same transaction" invariant in force — it is the mechanism for it, disabled,
+  because `send_message` does not yet capture. Every decision in §Open decisions therefore remains open and
+  unapproved, including whether a committed message may reference an object still in `reserved`. The Status
+  line stays *Proposed*.
 
 ## Context and boundary
 

@@ -3193,3 +3193,93 @@ predates a post-containment cron execution; it is not proof of the current live 
   requiring its own explicit approval, and per P00-099 should be exercised in an isolated test project
   first. No client code was touched and no OWNER box was checked.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-075: P06-009 same-transaction capture, gated closed — box deliberately left open
+
+- **Authorization:** the same narrow P06 implementation exception (code only). No migration applied,
+  nothing deployed, no production contact, no existing function rewritten.
+- **Scope split, decided before writing rather than after.** Three neighbouring tasks overlap, so the
+  boundaries were fixed first: **P06-007** owns reservation/expiry/owner-bound paths, **P06-008** owns the
+  `reserved`→`uploaded` transition, **P06-010** owns rejecting a commit with a *typed* failure the client
+  sees before "sent" and the ownership check. P06-009 therefore delivers only the same-transaction capture
+  mechanism and the commit-time invariant. Concretely: `register_attachment_object` can create a row in
+  `reserved` **only** and cannot mark anything `uploaded`, so it is structurally incapable of pre-empting
+  P06-008; and the guard raises bare reason tokens with no ownership logic, leaving P06-010 its scope.
+- **Read-only research first (repository only, no database).** The write path was verified rather than
+  assumed: every `insert into message_attachments` in the migration history belongs to `public.send_message`
+  — eight successive definitions, the latest at `20261106120000_link_previews.sql:453` — and **no migration
+  ever issues `update message_attachments`**, so attachment rows are insert-only and their
+  `storage_path`/`thumbnail_path` never change. That is why the guard covers INSERT only: an UPDATE guard
+  would protect a transition that cannot occur. Attachment-row DELETEs do exist in four migrations (message
+  deletion), so the removal direction needed its own trigger or references would leak and objects would
+  never become eligible.
+- **Artifact produced:** `supabase/migrations/20270118120700_attachment_reference_capture.sql` — 28
+  statements: a gate table `public.attachment_lifecycle_config` (one allowed key,
+  `attachment_reference_guard_enabled`, seeded `'false'`, RLS on, no client privilege, no `delete` grant);
+  three idempotent `SECURITY DEFINER` capture primitives with `set search_path = ''`
+  (`register_attachment_object`, `attach_object_reference`, `drop_object_references`); a **deferred
+  constraint trigger** `message_attachment_registration_guard` (AFTER INSERT, `DEFERRABLE INITIALLY
+  DEFERRED`, per row) verifying at commit that the object is registered, is not in a deletion or held
+  state, and has a reference row — plus the same for `thumbnail_path` when present; an AFTER DELETE trigger
+  `message_attachment_reference_cleanup` dropping the doomed subject's references; and grants revoked from
+  public/anon/authenticated with the two trigger functions revoked from **every** role including
+  service_role.
+- **Four design choices worth the owner's attention:**
+  1. **Deferred, not BEFORE.** The acceptance criterion is about a *committed* message, and a deferred
+     constraint trigger checks exactly that. It also removes an ordering hazard for whoever wires
+     `send_message` later — the attachment row may be inserted before or after the capture calls — and it
+     closes the race where an object is marked deletion-eligible between registration and commit.
+  2. **A new gate table, not a new key in `retention_config`.** The retention guard's pattern (allowed-key
+     CHECK plus a closed default) is reused, but `retention_config`'s key constraint belongs to a *deployed*
+     migration, and attachment lifecycle is not a retention setting. Adding a key there would have meant
+     dropping and re-adding a constraint that production currently depends on.
+  3. **Closed means closed, including a missing row.** `value is distinct from 'true'` disables the guard,
+     so a config accident cannot break message sending; the cost is that enablement always requires an
+     explicit row.
+  4. **Exception text carries no paths and no identifiers.** A trigger's `raise` propagates to the caller
+     through PostgREST, so messages carry only a stable reason token (`missing_registry`, `deletable_state`,
+     `missing_reference`) and the reference class. Object paths, message ids and account ids are absent by
+     design, because ADR 0070 treats paths as metadata that must not be exported into client-visible output
+     and an error string is exactly such an export.
+- **Validation actually performed (agent, sandbox, no database):** libpg_query both passes — the file
+  contributes **28 statements** and **five plpgsql bodies, all clean**, making it the first P06 file the
+  plpgsql pass actually exercises; across all **81** migrations **1239 statements, 0 real failures**, same
+  **6** documented false positives. `verify-storage-erasure.py` OK at **153 functions** (up from 148 by
+  exactly the five new ones) with **3 still baselined** — useful negative evidence, because
+  `sync_message_attachment_reference_removal` contains a `DELETE` and the ratchet correctly did *not* read
+  it as a Storage catalog deletion. `verify-migration-schemas.py` OK; `verify-product-claims.py` OK; 76 tool
+  unit tests OK; `bash -n` clean on both Stage A scripts.
+- **The Stage A rule was followed a third time.** A fourth unapplied migration means both scripts moved to
+  `EXPECTED_TOTAL=81` with `…120700` added to `UNAPPLIED`/`UNAPPLIED_VERSIONS`, a presence check, and the
+  order dependence recorded in their comments; counts corrected in `isolated-test-environment-runbook`
+  §0b/§0c/§2, the P00-021 ledger note and `sql-static-parse-check.md`. Stub-CLI re-test, no database and no
+  network: apply happy path exit 0 with exactly **1** push call of 77 migrations and **all four** held
+  files restored; journal-leak, registry-leak, references-leak, **capture-leak** and production-link each
+  exit 1 with **0 push calls** (production-link aborts before anything is held); capture-missing and
+  wrong-count (82) exit 1 **before linking**.
+- **What is NOT established — and why the box stays open.** The file has **never been executed anywhere**.
+  Three runtime assumptions are unverifiable without a server and are listed in its header: that a
+  `DEFERRABLE INITIALLY DEFERRED` constraint trigger fires at commit and rolls the whole transaction back
+  including rows written by a `SECURITY DEFINER` function; that revoking `EXECUTE` on a trigger function
+  does not stop it firing for client-role writes (the same class of uncertainty the journal recorded for
+  P00-099); and that `on conflict on constraint attachment_object_references_key` resolves the named
+  constraint on PostgreSQL 17. **Most importantly, the invariant is not in force:** the gate is closed and
+  `public.send_message` does not call the primitives, so today a committed message *can* still point at an
+  unregistered object — P06-009's acceptance criterion is therefore **not met yet**, and the box is left
+  unchecked. It closes when the writer captures in the same transaction (with P06-007/P06-008) and the gate
+  is enabled after verification and owner approval. Two further honest limits: the guard currently accepts
+  `reserved`, so until P06-008 narrows it a message could commit against an object whose ciphertext upload
+  was never confirmed; and "gated closed" is **not** zero cost — once applied, both triggers are attached
+  to the live `message_attachments` table, so every attachment insert registers a deferred event and every
+  delete fires the cleanup trigger, each doing one indexed gate lookup (≤10 rows per album).
+- **Boundary:** no existing function, table, column or policy was modified — the only change to an existing
+  object is attaching two triggers to `message_attachments`. No backfill (P06-004), no group-photo or other
+  class registration (P06-005/P06-006), no reservation or expiry (P06-007), no `uploaded` transition
+  (P06-008), no typed rejection or ownership check (P06-010), no queue, lease, worker, Storage API call,
+  eligibility transition or reconciliation, and no expiry/grace/retry value. Dropping the last reference is
+  **not** deletion permission and no eligibility may be inferred from a zero reference count without the
+  reviewed lifecycle steps that follow. The three INC-002 erasure paths are unfixed
+  (P06-036/P06-038/P06-061), SR-21 stays unmet, ADR 0070 remains **Proposed**, and no product claim
+  changed. Applying this file depends on P06-002 and P06-003 being applied first and requires its own
+  explicit owner approval. No client code was touched and no OWNER box was checked.
+- **Publication:** commit and push recorded in Git history.

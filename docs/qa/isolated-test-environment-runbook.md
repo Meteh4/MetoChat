@@ -87,13 +87,17 @@ must be reported, not assumed away.
 
 ### The checkout trap
 
-`main` carries **76** migrations. This branch carries **80** — the guard (`20270118120300`) and the
-journal (`20270118120400`) exist only on the `arena/*` work branches, and the P06-002 registry
-(`20270118120500`) plus the P06-003 reference table (`20270118120600`) exist **only** on
+`main` carries **76** migrations. This branch carries **81** — the guard (`20270118120300`) and the
+journal (`20270118120400`) exist only on the `arena/*` work branches, and the three P06 files
+(`20270118120500` registry, `20270118120600` references, `20270118120700` capture) exist **only** on
 `arena/39eca1a8-metochat`. An owner working from `main` would push 76 migrations, silently omitting the
 very guard P00-033/034 must test, and Stage A would not reproduce production. The setup script therefore
-checks for the guard file, for all three unapplied files, and for the **80**-file count **before linking
+checks for the guard file, for all four unapplied files, and for the **81**-file count **before linking
 anything**.
+
+The three P06 files are additionally **order-dependent**: `…120700` creates functions and triggers that
+reference the tables created by `…120500` and `…120600`, so applying a subset fails on unresolved
+relations. A syntax parse cannot detect that.
 
 The count is a deliberate fingerprint of the tree Stage A expects. Both scripts keep the unapplied set in
 one place (`UNAPPLIED` / `UNAPPLIED_VERSIONS` / `EXPECTED_TOTAL`), so **adding any further unapplied
@@ -113,7 +117,7 @@ bash tools/setup-dev-environment.sh
 ```
 
 The owner fetches this repository by their own method; the two `git` lines are the shape of the update,
-not a required transport. Whatever fetches it, the checkout must contain all **80** migration files.
+not a required transport. Whatever fetches it, the checkout must contain all **81** migration files.
 
 What it guarantees, each **proven by a fake-CLI test** rather than asserted. The table was re-run in full
 on 2026-11-09 after the P06-002 registry was added, with a stub `supabase` on `PATH` that never contacts
@@ -121,18 +125,18 @@ any database (AUDIT-073):
 
 | Guard | Test result |
 | --- | --- |
-| Happy path: 80 present, all three unapplied files held, 77 pending | exit 0, push called once with 77 |
-| CLI links to production instead of dev | **exit 1**, refuses, no push call |
+| Happy path: 81 present, all four unapplied files held, 77 pending | exit 0, push called once with 77 |
+| CLI links to production instead of dev | **exit 1**, refuses, no push call, nothing held yet |
 | Dry run leaks the journal (`…120400`) | **exit 1**, refuses, **no push call** |
 | Dry run leaks the P06-002 registry (`…120500`) | **exit 1**, refuses, **no push call** |
 | Dry run leaks the P06-003 references (`…120600`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-009 capture (`…120700`) | **exit 1**, refuses, **no push call** |
 | Guard missing (owner on `main`) | **exit 1**, before linking — no `project-ref` file created |
-| Registry file missing | **exit 1**, before linking |
-| References file missing | **exit 1**, before linking |
-| Wrong file count (81 present) | **exit 1**, before linking |
-| All three held files restored on every abort | verified present (80), `git status` on `supabase/migrations/` clean |
+| Registry / references / capture file missing | **exit 1**, before linking |
+| Wrong file count (82 present) | **exit 1**, before linking |
+| All four held files restored on every abort | verified present (81), `git status` on `supabase/migrations/` clean |
 
-All three unapplied migrations are held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap,
+All four unapplied migrations are held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap,
 so a failure or Ctrl-C cannot leave the repository missing a migration. The trap now removes its temp
 directory with `rm -rf` instead of `rmdir`: the dry-run log lives in that directory, so the previous
 `rmdir` always failed silently and leaked it. The path is one the script itself created with `mktemp -d`.
@@ -268,19 +272,20 @@ project is *linked*, and linking is silent:
 
 ## 2. The ordering trap — do not skip this section
 
-A plain `supabase db push` against an empty project applies **all 80** local migrations in filename
-order. The last four are:
+A plain `supabase db push` against an empty project applies **all 81** local migrations in filename
+order. The last five are:
 
 ```
 20270118120300_retention_storage_safety_guard.sql   <- in production
 20270118120400_storage_deletion_journal.sql        <- NOT in production, unvalidated
 20270118120500_attachment_object_registry.sql      <- NOT in production, P06-002, never executed
 20270118120600_attachment_object_references.sql    <- NOT in production, P06-003, never executed
+20270118120700_attachment_reference_capture.sql    <- NOT in production, P06-009, never executed
 ```
 
 Production's ledger head is `20270118120300` (77 applied). So a naive push produces a test project that
-is **three migrations ahead of production**, with the unvalidated journal and both P06 tables already
-installed. Four consequences:
+is **four migrations ahead of production**, with the unvalidated journal and all three P06 files already
+installed. Five consequences:
 
 - It is the wrong environment for **P00-033/P00-034**, which must test the guard *as production has it*.
 - It silently performs **P00-099**'s deployment step before you have reviewed it, so the "does the
@@ -292,10 +297,17 @@ installed. Four consequences:
 - It installs P06-003's `attachment_object_references` in the same unreviewed state — and that file has an
   `on delete restrict` foreign key **into** P06-002's table, so the two are order-dependent: applying
   P06-003 without P06-002 fails on an unresolved relation, which a syntax parse cannot detect.
+- It attaches P06-009's two triggers to the **live** `message_attachments` table. The gate is seeded
+  closed so they are no-ops, but "closed" is not "absent": from that moment every attachment insert
+  registers a deferred event and every attachment delete fires the cleanup trigger, each doing one indexed
+  gate lookup. That is a small, permanent per-row cost on the message write path, incurred by a file nobody
+  approved applying — and its deferred-constraint-trigger behaviour is exactly what should be observed
+  deliberately in an isolated project rather than discovered in production.
 
 **Therefore: build the environment in two stages.** Stage A reproduces production exactly, holding **all
-three** unapplied files out of the tree; Stage B adds the journal deliberately, as P00-099. Neither P06
-table is part of Stage B — applying each is its own owner approval, and no procedure here performs either.
+four** unapplied files out of the tree; Stage B adds the journal deliberately, as P00-099. None of the
+three P06 files is part of Stage B — applying each is its own owner approval, they must be applied in
+version order, and no procedure here performs any of them.
 
 ## 3. Stage A — reproduce production (terminal, ~10 minutes)
 

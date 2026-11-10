@@ -15,15 +15,18 @@ GUARD="supabase/migrations/20270118120300_retention_storage_safety_guard.sql"
 JOURNAL="supabase/migrations/20270118120400_storage_deletion_journal.sql"
 REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"
 REFERENCES="supabase/migrations/20270118120600_attachment_object_references.sql"
+CAPTURE="supabase/migrations/20270118120700_attachment_reference_capture.sql"
 BRANCH="arena/39eca1a8-metochat"
 
 # Migrations present in this tree but NOT applied to production. Stage A reproduces
 # production exactly, so each one is held out of the tree for the dry run and restored
 # afterwards. Adding a new unapplied migration to the repository REQUIRES adding it here
 # and to EXPECTED_TOTAL, or Stage A silently changes what it would apply.
-UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES"
-UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600"
-EXPECTED_TOTAL=80      # production's 77 + journal + P06-002 registry + P06-003 references
+# The three P06 files are also ORDER-DEPENDENT: 120700 references tables created by
+# 120500 and 120600, so a partial application fails on unresolved relations.
+UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700"
+EXPECTED_TOTAL=81      # production's 77 + journal + P06-002 + P06-003 + P06-009
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held
@@ -65,9 +68,11 @@ fi
 It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 [[ -f "$REFERENCES" ]] || stop "P06-003 reference migration missing; expected it at $REFERENCES.
 It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
+[[ -f "$CAPTURE" ]] || stop "P06-009 capture migration missing; expected it at $CAPTURE.
+It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 
 TOTAL=$(find supabase/migrations -name '*.sql' -type f | wc -l | tr -d ' ')
-say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 3 unapplied)"
+say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 4 unapplied)"
 [[ "$TOTAL" == "$EXPECTED_TOTAL" ]] || stop "expected $EXPECTED_TOTAL migration files, found $TOTAL. Report this number; do not proceed."
 say "branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
@@ -119,6 +124,6 @@ fi
 
 say ""
 say "== RESULT =="
-say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with all three unapplied"
-say "migrations excluded (journal, P06-002 registry, P06-003 references)."
+say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with all four unapplied"
+say "migrations excluded (journal, P06-002 registry, P06-003 references, P06-009 capture)."
 say "NOTHING was applied to any database. Send this output back before the push."
