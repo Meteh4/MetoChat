@@ -164,8 +164,14 @@ timestamp of its own). Read through the owner-connected Supabase connector again
 which meant P00-022b…e and P00-026a…d had to be started from scratch. They are recorded here so the
 owner can **verify and ratify** rather than re-derive.
 
-**These are not owner acceptance. Every OWNER box stays unchecked.** Re-run the query in §2/§4 and
-compare; a changed hash means the definition moved since this observation.
+**Ratified by the owner 2026-11-09.** The owner accepted the values in this section as recorded, which
+lifts the P00-028 blocker **for these values only**. P00-021, P00-022a–e, P00-023a/b and P00-026a–d were
+already checked before this ratification; **P00-024, P00-025 and P00-027 are not covered by it** and stay
+open with no evidence, so any note built on this section must keep those facts Unknown. The original
+banner read: *these are not owner acceptance; every OWNER box stays unchecked* — superseded for this
+section, kept here so the earlier state is not lost. Re-run the §2/§4 queries and compare before relying
+on a hash later: a changed `definition_md5` means the definition moved since the 2026-11-09 13:42 UTC
+observation.
 
 ### P00-022a…e — live function definitions
 
