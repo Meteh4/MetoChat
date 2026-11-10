@@ -4127,3 +4127,144 @@ predates a post-containment cron execution; it is not proof of the current live 
   pre-registered, pasting raw output into AUDIT-081 onward; (3) §7/§7a cleanup is presented as a plan and waits
   for its own separate approval; (4) boxes flip only on a full PASS, in a later commit citing that output.
 - **Publication:** commit and push recorded in Git history.
+
+---
+
+## 2026-11-10 — AUDIT-081: the seven migrations are applied and verified; probes A–D PASS on the live project, closing three of P06-004's four unknowns
+
+- **What the owner did.** Ran `supabase db push --linked` after the pre-check block matched, answered `Yes` to
+  the CLI's confirmation listing exactly the seven files, and got `Applying migration …` for each of
+  `20270118120400` … `20270118121000` followed by `Finished supabase db push.` No error, no partial
+  application. `git status --porcelain supabase/migrations/` printed **nothing**, so no migration file was
+  moved or edited by the push. The only other output was the informational notice that CLI v3.1.0 is available
+  against the installed v2.122.0.
+- **Read-only verification (agent, connector, `postgres`, PostgreSQL 17.11).** Ledger **84** rows, head
+  **`20270118121000`**, and exactly **7** rows ≥ `20270118120400` whose `name` values match the file stems:
+  `storage_deletion_journal`, `attachment_object_registry`, `attachment_object_references`,
+  `attachment_reference_capture`, `attachment_registry_backfill`, `group_photo_registration`,
+  `remaining_media_class_registration`. **4** P06 tables, **19** P06 functions, **9** P06 triggers present.
+  `attachment_objects` **0** rows, `attachment_object_references` **0**, `storage_deletion_journal` **0**, and
+  `attachment_lifecycle_config` **1** row with `attachment_reference_guard_enabled = false` — the capture gate
+  is **closed**, so no client write is refused by the new schema. The data census was **unchanged** by the push:
+  5 auth users, 5 profiles (3 with no avatar), 5 conversations (0 group photos), 370 messages (0 with a link
+  preview), 0 `message_attachments`, 20 sticker items (4 tombstoned), 1 DSAR job, 0 `link_preview_cache`, 37
+  `storage.objects`. **The repository and the database now agree**: the seven-migration gap recorded since
+  AUDIT-076 is closed.
+- **What the push alone already settles.** P00-099's *deploy* step is performed. Reading `pg_trigger` also
+  answers its **first** runtime observation: `journal_objects_delete` **is** attached to the platform-owned
+  `storage.objects` (AFTER DELETE, `tgenabled = 'O'`), so a trigger on that table can be created on this
+  platform. `message_attachment_registration_guard` is AFTER INSERT on `public.message_attachments` with
+  `tgdeferrable/tginitdeferred = true/true`; the five capture triggers sit on `conversations`,
+  `dsar_export_jobs`, `link_preview_cache`, `messages`, `profiles` and `sticker_pack_items` as written, all
+  enabled. P00-099's other two observations — whether the journal trigger fires for a **client-role** delete
+  despite revoked EXECUTE, and whether a forced journal failure aborts the delete — both require a real delete
+  on `storage.objects` and therefore stay **owed**, pending their own explicit approval.
+- **Connector facts that shape how every probe had to be run,** recorded because they are not in any runbook
+  and they change what counts as evidence: the connector executes as `postgres` with
+  `pg_has_role(…, 'authenticated'/'service_role', 'member') = true`; each call is wrapped in **one
+  transaction**; a multi-statement call returns only its **last** result set; `set local role` therefore lasts
+  to the end of the call (observed: `user_after = authenticated`); plain `set role` is *session*-scoped and can
+  survive into a pooled connection, so **every probe call was started with `reset role;`** and every
+  role-changing block ended with `reset role` and reported `current_user` afterwards; intermediate results were
+  collected into `create temp table … on commit drop` and selected last.
+- **Probe A — PASS (deferred constraint trigger, definer rollback, revoked EXECUTE).** Construction verified
+  before use: trigger present, `prosecdef = true`, `proconfig = {"search_path=\"\""}`, **0** EXECUTE grants left
+  to `public/anon/authenticated/service_role`, RLS enabled, `tgdeferrable/tginitdeferred = true/true`. **A1**
+  the insert succeeded inside the transaction (1 row visible, `current_user = authenticated`,
+  `session_user = postgres`) — the check is genuinely deferred, not broken. **A2** `commit` raised
+  `ERROR: P0001: p06_probe fired: current_user=postgres session_user=postgres`, CONTEXT `PL/pgSQL function
+  public.p06_probe_guard() line 3 at RAISE` — a deferred constraint trigger fires **at commit**, for a client
+  role, with EXECUTE revoked from that role. **A3** count **0**: the commit-time failure rolled back the whole
+  transaction, including the row the client role had already inserted. **A4** with
+  `set constraints p06_probe_trg immediate` the identical exception moved to the **INSERT** and no row
+  persisted. **A5** deferred + `rollback` raised nothing. **One runbook expectation was wrong and is corrected:**
+  A2 expected `session_user = authenticated`, but `SET ROLE` changes only `current_user`, so a connector
+  session can never show that; only a genuine PostgREST connection would. That half of AUDIT-075's assumption
+  (b) remains **untested** by this probe, and is recorded as untested rather than passed.
+- **Probe B — PASS (B1–B7).** B1 and B2 returned the **same** uuid `c0e2247c-4b56-47eb-a035-3dfa525a0f3f` and
+  B3 found **1** row for that path, so `on conflict on constraint attachment_objects_bucket_path_key`
+  **resolves on PostgreSQL 17.11** — AUDIT-075's assumption (c) and P06-004's **first unknown** are closed. B4
+  ran twice without exception and B5 found **1** reference row (`message_attachment → c0e2247c… / p06-probe/b`),
+  so `attachment_object_references_key` resolves too. **B6** fail-closed: SQLSTATE **23503**, message `insert or
+  update on table "attachment_object_references" violates foreign key constraint
+  "attachment_object_references_object_id_fkey"`, DETAIL `Key (object_id)=(e9e4b94e-b4e2-453f-af50-3f51bea448dd)
+  is not present in table "attachment_objects".`, **0** dangling rows. The DETAIL echoes only the uuid the
+  caller supplied and never the `reference_id`, which is the field that carries a message id or an account id.
+  **B7** as `authenticated`: **42501** `permission denied for function register_attachment_object` and the same
+  for `attach_object_reference`, with **0** rows created. A first attempt at B6 captured only `message_text`
+  and a sloppy `detail = uuid` equality check returned `false`; that boolean is **not** evidence and was
+  discarded — the re-run captured `pg_exception_detail` properly, and the raw text above is what stands.
+- **Probe C — PASS (C1–C11), after one fixture collision and one recorded deviation.** §5.2's block as written
+  died on the first attempt: `ERROR: 23505 duplicate key value violates unique constraint
+  "conversations_direct_key_key"`, DETAIL `Key (direct_key)=(3d0398f2-6721-4e1d-9d8c-5b6d77d3cb8d:6e80c3c9-49f0-4964-8de1-58c44f528e01)
+  already exists.` The two oldest profiles **already had** a direct conversation (30 messages), and the fixture
+  never checked. Per the runbook's own rule the exception was recorded verbatim instead of papered over, and the
+  deviation is recorded here: the pair became the **first pair in `created_at` order with no existing direct
+  conversation** — `6e80c3c9-49f0-4964-8de1-58c44f528e01` (metehan_soydan9) and
+  `c00236e8-8cfb-49b7-a55c-ab8b8f2c9542` (m_taghizadeh_19). Nothing else in the block changed except replacing
+  the two profile lookups with those uuids and adding `set_config` instrumentation, because `raise notice` is
+  invisible through the API. §5.1's Option A was chosen (Option B needs a dashboard step the agent cannot
+  perform); it writes **nothing** to the profile rows. `user_blocks` holds 0 rows and the fixture conversation
+  has 0 `conversation_participants`, so `messages_refuse_blocked` is unreachable on this path. Results: **C1**
+  conversation `13a88222-c5b5-418f-b34a-2cf1221d2caf`, message `614666eb-d843-4aa7-bff4-feb1e10c47f0`,
+  conversations 5→6, messages 370→371, `message_attachments` 0→2 — **and the registry stayed at 1 row**, so a
+  closed gate registers nothing and the two new attachments were unregistered until the backfill ran. **C2**
+  matched all ten fields (`rows_incomplete 2`, `rows_missing_primary_object 2`, `rows_with_thumbnail 1`,
+  `registry_objects_total 1`, `registry_physical_state_unknown 1`). **C3** `{completed false, batch_limit 1,
+  objects_registered 1, references_written 1, rows_still_incomplete 1, physical_state_written unknown,
+  attachment_rows_processed 1, thumbnail_objects_registered 1, thumbnail_references_written 1}` — the poster is
+  counted as a thumbnail, not folded into the primary counters. **C4** `{completed true, … objects_registered 1,
+  references_written 1, rows_still_incomplete 0, attachment_rows_processed 1, thumbnail_* 0}` — **the cursor
+  progresses**, closing P06-004's **third unknown**. **C5** `{completed true, batch_limit 500, every counter 0}`
+  — idempotent no-op. **C6** `rows_complete 2, rows_incomplete 0`, all four `rows_missing_*` 0,
+  `registry_objects_total 4`, `registry_physical_state_unknown 4`. **C7** three rows, all
+  `message_attachment` / `uploaded` / **`unknown`** / `has_owner true`, with `poster.bin` carrying NULL
+  `content_type` and `size_bytes` while the other two carry the values from `message_attachments`. **C8** three
+  references: `message_attachment` for `614666eb…/0` and `…/1`, plus `message_attachment_thumbnail` for `…/0`
+  only. **C9** `uploaded_at` = `2026-11-10T12:16:21.732854+00:00` = the **message** timestamp on all three,
+  `matches_message = true` — not the backfill time. **C10** as `service_role`: `backfill(10)` returned every
+  counter 0 with `completed true` and `attachment_backfill_status()` succeeded — no `search_path` or
+  relation-not-found error, closing P06-004's **fourth unknown**. **C11** as `authenticated`: **42501**
+  `permission denied for function attachment_backfill_status`. §5.4's preservation check: both synthetic
+  attachment rows are still present (count **2**), nothing was deleted, and no object was registered by
+  guessing — the bucket was never enumerated.
+- **Probe D — PASS (D0–D5), gate reverted.** **D0** opened the gate (`value = 'true'` at
+  `12:18:45.861763+00`). **D1** an unregistered path was refused **at commit** with SQLSTATE **P0001** and the
+  message `attachment guard: missing_registry (message_attachment)`, CONTEXT `PL/pgSQL function
+  public.enforce_message_attachment_registration() line 29 at RAISE`, and **no DETAIL** — the reason-token
+  privacy claim of `20270118120700:355` is **confirmed**: a token and a class, never a path, message id or
+  account id, which is the exact string P06-010 has to map. **D2** 0 rows survived the refused commit. **D3/D4**
+  a registered *and* referenced path committed with the gate open: 1 row, registry 4→5, references 4→5 — the
+  guard discriminates rather than blocking everything. **D5** restored `'false'` at `12:19:43.349594+00`; the
+  gate was open for **57.5 seconds**. Post-probe state: registry **5** rows all `physical_state = 'unknown'`,
+  references **5**, `message_attachments` **3**, journal **0**, and the five registry paths are exactly
+  `p06-probe/b/object.bin`, `p06-probe/c/poster.bin`, `p06-probe/c/primary.bin`, `p06-probe/c/second.bin`,
+  `p06-probe/d/registered.bin` — no real-data row and nothing registered by enumeration.
+- **Documentation defects the probes found, fixed in the same commit as this entry.** (1) §3's A2 expectation
+  about `session_user`; (2) §4 attributed the reason-token privacy claim to B6, which exercises the foreign
+  key — the claim belongs to the trigger text and is checked at D1 and F13, and §4 now says so and records B6's
+  actual message and DETAIL; (3) §5.2's fixture was collision-unsafe and is now a `not exists` pair selection,
+  with §5.1 explaining why; (4) §5.2 now documents the connector's instrumentation requirements (`raise notice`
+  invisible, one transaction per call, last result set only, `reset role` hygiene). Recorded-run notes were
+  added to §2, §3, §4, §5.3 and §6.
+- **Not established / not done.** **Probes E (§6a) and F (§6b) have not been run**, so P06-005 and P06-006 have
+  no acceptance evidence yet. **No box was flipped in this commit, including P06-004's**, because the recorded
+  rule is that boxes flip only on a full PASS of the whole probe set, in a commit citing that output — three of
+  P06-004's four unknowns are now closed and its acceptance observation exists, but the flip waits for E and F.
+  Volume remains **unmeasured**: the project holds 0 real attachments, 0 link previews and 0 group photos, so
+  the un-indexed message loop scanned **371** rows and said nothing about production scale. ADR 0070 remains
+  **Proposed**, SR-21 remains unmet, INC-002's three erasure paths remain unfixed, and the retention predicate
+  still consults only `message_attachments` and `sticker_pack_items`. Census unchanged at **798 total / 106
+  closed / 692 open**.
+- **Synthetic residue now in the project, awaiting §7's own approval — nothing was deleted.** One conversation
+  (`13a88222…`) and one message (`614666eb…`), three `message_attachments` rows, five `attachment_objects` rows
+  and five `attachment_object_references` rows, all under `p06-probe/%`; plus probe A's throwaway
+  `public.p06_probe` table (0 rows), `p06_probe_guard()`, `p06_probe_trg` and the `p06_probe_all` policy. The
+  only pre-existing row modified was `attachment_lifecycle_config` (opened then closed; `updated_at` now carries
+  the probe timestamp). No profile, conversation, message or sticker row that existed before the probes was
+  altered, and no `storage.objects` row was touched.
+- **Next step, in order:** (1) run Probe E (§6a) and Probe F (§6b) with expectations pre-registered, into
+  AUDIT-082 onward; (2) present §7/§7a cleanup as a plan and wait for its own approval before deleting
+  anything; (3) only then flip P06-004/005/006 in a commit citing that output; (4) P00-099's remaining two
+  observations need a destructive delete on `storage.objects` and stay separately gated.
+- **Publication:** commit and push recorded in Git history.

@@ -216,6 +216,16 @@ sticker-library 16, dsar-exports 0, link-previews 4) — unchanged from the base
 `retention_run()` cron had deleted nothing and the 13 unclaimed chat-media objects were still present
 (P00-088's live observation). The push was approved on that evidence.
 
+**Recorded push, 2026-11-10 (owner).** `supabase db push --linked` applied all seven in order and finished
+without error; `git status --porcelain supabase/migrations/` printed nothing. The agent then verified
+read-only: ledger **84**, head **`20270118121000`**, exactly **7** rows ≥ `20270118120400` whose names match
+the file stems, **4** P06 tables, **19** P06 functions, **9** P06 triggers, `attachment_lifecycle_config`
+**1** row with `attachment_reference_guard_enabled = false` (gate **closed**), and `attachment_objects`,
+`attachment_object_references` and `storage_deletion_journal` all at **0** rows. The data census was unchanged
+by the push — 5 auth users, 5 profiles (3 with no avatar), 5 conversations, 370 messages, 0
+`message_attachments`, 20 sticker items (4 tombstoned), 1 DSAR job, 0 `link_preview_cache`, 37
+`storage.objects` (AUDIT-081).
+
 > **Do not let the agent apply these through the connector instead.** `create_migration` generates its own
 > timestamp as the ledger version, so the ledger would stop matching the repository's filenames, and the next
 > `supabase db push` would try to apply all seven again and fail on `create constraint trigger` /
@@ -312,9 +322,9 @@ select count(*) from public.p06_probe;                       -- A3: expected 0
 | # | Expected on PostgreSQL 17 | What a PASS proves |
 | --- | --- | --- |
 | A1 | the insert itself succeeds and reports 1 row | the check is genuinely deferred, not immediate |
-| A2 | `commit` raises `p06_probe fired: current_user=postgres session_user=authenticated` | a deferred constraint trigger fires **at commit**, and it fires for a client role even though EXECUTE was revoked from that role (AUDIT-075 assumptions (a) and (b)) |
+| A2 | `commit` raises `p06_probe fired: current_user=postgres session_user=postgres`. **`session_user` stays `postgres`** — `SET ROLE` changes only `current_user`, so a dashboard/connector session can never show `session_user=authenticated`; only a genuine PostgREST connection would | a deferred constraint trigger fires **at commit**, and it fires for a client role even though EXECUTE was revoked from that role (AUDIT-075 assumptions (a) and (b)) |
 | A3 | 0 rows | the commit-time failure rolled back the **whole** transaction, including the row the client role had already inserted |
-| A2 detail | `current_user` is the definer (`postgres`), `session_user` is `authenticated` | the trigger body runs in definer context — which is why the rollback question matters for P06-009's primitives |
+| A2 detail | `current_user` is the definer (`postgres`); `session_user` is the **login** role — `postgres` through the connector, `authenticated` only on a real client connection | the trigger body runs in definer context — which is why the rollback question matters for P06-009's primitives |
 
 Two two-minute variants make "deferred" distinguishable from "broken":
 
@@ -333,6 +343,16 @@ insert into public.p06_probe values (3, 'rolled back');
 rollback;                                                -- expected: no exception anywhere
 select count(*) from public.p06_probe;                   -- expected 0
 ```
+
+**Recorded run, 2026-11-10 — agent, through the Supabase connector (AUDIT-081): PASS.** Construction verified
+first: trigger present, `prosecdef = true`, `proconfig = {"search_path=\"\"}"`, **0** EXECUTE grants left to
+`public/anon/authenticated/service_role`, RLS enabled, `tgdeferrable/tginitdeferred = true/true`. A1 the insert
+succeeded inside the transaction (1 row visible, `current_user=authenticated`, `session_user=postgres`); A2
+`commit` raised `ERROR: P0001: p06_probe fired: current_user=postgres session_user=postgres`, CONTEXT
+`PL/pgSQL function public.p06_probe_guard() line 3 at RAISE`; A3 count **0** — the commit-time failure rolled
+back the whole transaction; A4 with `set constraints p06_probe_trg immediate` the same exception moved to the
+INSERT and no row persisted; A5 deferred + `rollback` raised nothing. The connector cannot produce a genuine
+`session_user=authenticated` session, so that half of assumption (b) remains untested by this probe.
 
 **Record verbatim:** whether the SQL Editor surfaces the commit-time error or reports success and swallows
 it. Some consoles do swallow it, which is exactly why A3 exists — and if your console swallows it, say so,
@@ -392,10 +412,21 @@ A PASS on B1–B5 means `on conflict on constraint attachment_objects_bucket_pat
 assumption (c), and P06-004's first unknown, since its backfill uses both). The failure shape to record if
 it does not resolve is `there is no unique or exclusion constraint matching the ON CONFLICT specification`.
 
-**Record B6's exact exception text and `SQLSTATE`.** P06-010 has to turn that into a typed client failure,
-so what a client will actually see through PostgREST is an input to that task, and the file header claims
-the message carries only a reason token with no path, message id or account id — B6 is where that claim
-gets checked.
+**Record B6's exact exception text and `SQLSTATE`.** P06-010 has to turn that into a typed client failure, so
+what a client will actually see through PostgREST is an input to that task. B6 does **not** test the
+reason-token privacy claim: that claim (`20270118120700_attachment_reference_capture.sql:355`) is about
+**trigger** exception text, while B6 exercises the foreign key. The claim is checked at **D1** (§6) and **F13**
+(§6b). What B6 does establish — recorded 2026-11-10, AUDIT-081 — is SQLSTATE **23503**, message `insert or
+update on table "attachment_object_references" violates foreign key constraint
+"attachment_object_references_object_id_fkey"`, DETAIL `Key (object_id)=(<the caller's own uuid>) is not
+present in table "attachment_objects".` The DETAIL echoes only the uuid the caller supplied and never the
+`reference_id`, which is the field that carries a message id or an account id.
+
+**Recorded run, 2026-11-10 — agent, through the connector (AUDIT-081): B1–B7 all PASS.** B1 and B2 returned
+the *same* uuid and B3 found one row, so `on conflict on constraint attachment_objects_bucket_path_key`
+resolves on PostgreSQL **17.11**; B4/B5 gave one reference row for two calls, so
+`attachment_object_references_key` resolves too; B7 as `authenticated` gave **42501** `permission denied for
+function register_attachment_object` and the same for `attach_object_reference`, with no rows created.
 
 ## 5. Probe C — the backfill selects, progresses and reports honestly
 
@@ -416,7 +447,11 @@ from public.profiles order by created_at limit 2;     -- RECORD which two ids th
 **Option A — anchor to two existing profiles (what §5.2 and §6a do).** This writes **nothing** to the profile
 rows: the fixtures only insert new `conversations`, `messages`, `message_attachments`, `sticker_packs`,
 `sticker_pack_items` and `dsar_export_jobs` rows that *reference* those ids, and §7 deletes exactly those new
-rows. The cost is that synthetic rows are briefly associated with real (expendable) user ids.
+rows. The cost is that synthetic rows are briefly associated with real (expendable) user ids. **The pair must be
+chosen collision-safely:** on 2026-11-10 the two oldest profiles already had a direct conversation between
+them, so §5.2's insert died on `conversations_direct_key_key` (23505). §5.2 now takes the first pair, in
+`created_at` order, that has **no** existing direct conversation — that day
+`6e80c3c9-49f0-4964-8de1-58c44f528e01` and `c00236e8-8cfb-49b7-a55c-ab8b8f2c9542` (AUDIT-081).
 
 **Option B — create two throwaway users** in the dashboard (**Authentication → Users → Add user**, e.g.
 `p06-probe-1@metochat.invalid` and `p06-probe-2@metochat.invalid`, no confirmation email); the
@@ -459,10 +494,17 @@ declare
     v_conv uuid;
     v_msg  uuid;
 begin
-    select id into v_a from public.profiles order by created_at limit 1;
-    select id into v_b from public.profiles order by created_at offset 1 limit 1;
+    select p.id, q.id into v_a, v_b
+    from public.profiles p
+    join public.profiles q on q.created_at > p.created_at
+    where not exists (
+        select 1 from public.conversations c
+        where c.kind = 'direct'
+          and c.direct_key = least(p.id, q.id)::text || ':' || greatest(p.id, q.id)::text)
+    order by p.created_at, q.created_at
+    limit 1;
     if v_a is null or v_b is null then
-        raise exception 'probe C needs two profiles (and therefore two auth.users) first';
+        raise exception 'probe C needs two profiles with no direct conversation between them';
     end if;
 
     insert into public.conversations (kind, direct_key, created_by)
@@ -486,6 +528,16 @@ begin
     raise notice 'probe C: conversation=% message=%', v_conv, v_msg;
 end $$;
 ```
+
+**Running this through the connector rather than the SQL Editor:** `raise notice` is not returned by the API,
+so the ids have to be captured another way — add
+`perform set_config('p06.c1_conv', v_conv::text, true);` (and the same for `v_msg`) inside the block and read
+them back with `current_setting('p06.c1_conv')` in a later statement **of the same call**. Two connector facts
+make that work and shape every probe below: each call is wrapped in **one transaction**, so `set local role`
+lasts to the end of that call, and a multi-statement call returns only its **last** result set — which is why
+the probes collect intermediate results into a `create temp table … on commit drop` and select from it last.
+Plain `set role` is *session*-scoped and can survive into a pooled connection, so every probe call starts with
+`reset role;`.
 
 **C1 — record that this insert succeeded with the gate closed.** P06-009's deferred guard is attached to
 `message_attachments` right now, so a successful insert is an observation: a closed gate does not
@@ -561,6 +613,15 @@ A failure in C10 shaped like `relation "public.message_attachments" does not exi
 error means the schema qualification inside the function is wrong — record it verbatim; that is P06-004's
 fourth unknown failing.
 
+**Recorded run, 2026-11-10 — agent, through the connector (AUDIT-081): C1–C11 all PASS**, every counter
+matching the table above, including C4's `attachment_rows_processed = 1` with `rows_still_incomplete = 0` and
+`completed = true` (the cursor progresses — P06-004's third unknown closed) and C10 succeeding as
+`service_role` with all counters 0 (schema qualification is correct — P06-004's fourth unknown closed). C11 as
+`authenticated` gave **42501** `permission denied for function attachment_backfill_status`. C9 confirmed
+`uploaded_at` equals the **message** timestamp on all three objects, not the backfill time. One observation
+beyond the table: C1 left the registry at its pre-existing **1** row, so a closed gate registers nothing —
+the two new attachments stayed unregistered until the backfill ran, which is exactly the gap §9 describes.
+
 ### 5.4 Preservation, stated plainly
 
 C3–C9 together are the observation P06-004's acceptance asks for: two live synthetic attachment rows
@@ -632,6 +693,19 @@ select key, value from public.attachment_lifecycle_config;   -- D5: expected 'fa
 Note also that D1 shows the *deferred* trigger refusing at commit, which is the behaviour probe A
 established in isolation — so if A passed and D1 fails, the difference is in P06-009's function body, not
 in the deferral mechanism.
+
+**Recorded run, 2026-11-10 — agent, through the connector (AUDIT-081): D0–D5 all PASS.** D1 refused at commit
+with SQLSTATE **P0001** and the message `attachment guard: missing_registry (message_attachment)`, CONTEXT
+`PL/pgSQL function public.enforce_message_attachment_registration() line 29 at RAISE`, and **no DETAIL** — so
+the reason-token claim holds: a token and a class, never a path, message id or account id. D2 found 0 rows.
+D3/D4 committed with the gate open and left 1 row, registry 4→5, references 4→5. D5 restored `'false'`; the
+gate was open for **57.5 seconds** (12:18:45.861763 → 12:19:43.349594 UTC). Reading `pg_trigger` afterwards
+also answered **P00-099's first runtime observation**: `journal_objects_delete` *is* attached to the
+platform-owned `storage.objects` (AFTER DELETE, enabled `'O'`), and
+`message_attachment_registration_guard` is AFTER INSERT with `tgdeferrable/tginitdeferred = true/true`.
+P00-099's other two observations — whether the journal trigger fires for a **client-role** delete despite
+revoked EXECUTE, and whether a forced journal failure aborts the delete — both need a real delete on
+`storage.objects` and therefore stay **owed** pending their own approval.
 
 ## 6a. Probe E — group-photo capture and backfill (P06-005)
 
