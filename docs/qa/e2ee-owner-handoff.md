@@ -4720,6 +4720,15 @@ predates a post-containment cron execution; it is not proof of the current live 
   and §8's F6 row, which still carried the pre-correction expectation `0 references, 1 object, uploaded` that
   §6b.4 had already corrected to `0 / 0 / NULL`. The runbook's own static check is green: **75** SQL blocks (was
   51) parse with **0** libpg_query errors, and its **3** bash blocks still contain no commented lines.
+- **A second defect, in the probe's own first step, corrected the same day.** The pre-apply check as first
+  written — both in the migration's header and in §6c.0(a) — was
+  `select count(*) … where lifecycle_state = 'reserved' and reservation_expires_at is null`. That column does
+  not exist until the file is applied, so the query fails with **42703** at exactly the moment it is needed: the
+  very first step of Probe G was unrunnable, and an owner following it literally would have stopped before the
+  push with a confusing error. Both now give the pre-apply form **without** the new column (expected 0, which was
+  true on 2026-11-10) and record the stricter form as the **post-apply** check, where it is the same fact
+  `upload_reservation_status()` reports as `missing_expiry`. Found while turning the probe into the terminal
+  commands the owner asked for — i.e. by walking the steps in order rather than reading them.
 - **Pre-apply check recorded in the file.** The new CHECK validates every existing row, so the header carries a
   read-only query that must return 0 rows before applying (`reserved` rows lacking an expiry); that was true on
   2026-11-10 after the AUDIT-084 cleanup, which left **0 `reserved` rows** among the 23 registry objects. The header

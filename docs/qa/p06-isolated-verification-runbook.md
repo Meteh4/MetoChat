@@ -1705,10 +1705,15 @@ change what a PASS is worth.
 §1 of the migration validates every existing row:
 
 ```sql
-select count(*) as reserved_without_expiry
-from public.attachment_objects
-where lifecycle_state = 'reserved' and reservation_expires_at is null;   -- G1: expected 0
+select count(*) as reserved_rows from public.attachment_objects
+ where lifecycle_state = 'reserved';                                     -- G1: expected 0
 ```
+
+**G1 must not mention `reservation_expires_at`.** That column does not exist until the file is applied, so the
+stricter form (`… and reservation_expires_at is null`) fails with **42703** at exactly the moment it is needed.
+It only becomes valid *after* the push, when it must also return 0 — that is the same fact
+`upload_reservation_status()` reports as `missing_expiry` (G6). The first draft of this section put the
+post-apply form here, which would have made the very first step of the probe unrunnable.
 
 If it returns anything but 0, **stop**: applying the file would fail part-way, and `create trigger` and
 `add constraint` have no `IF NOT EXISTS`, so a push that fails half-way must not simply be re-run. On
@@ -2596,7 +2601,7 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | F17 | States restored | 0 rows not `uploaded` | | |
 | F18 | Gate closed again | `false` | | |
 | F19–F22 | Per-class backfill | F20 `batch_limit_per_class = 2`; F21 `rows_still_incomplete = 0`, `completed = true`, `catalog_read_for_content_metadata = false`, `catalog_read_for_uploaded_at = true`; F22 external counts unchanged from BASE-F | | |
-| G1 | Pre-apply check, before the eighth file | 0 rows | | |
+| G1 | Pre-apply check, before the eighth file | **0** `reserved` rows — and the query must not name the new column | | |
 | G2–G5 | Catalog shapes of the new objects | 7 functions, 1 non-deferrable trigger, 1 partial index, the one-directional CHECK | | |
 | G6 | Baseline `upload_reservation_status()` | JSON pasted (BASE-G), `reserved_rows_total = 0` | | |
 | G10 | Participant fixture | `t` / `f` | | |

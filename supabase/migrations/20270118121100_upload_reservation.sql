@@ -93,12 +93,16 @@
 --
 -- PRE-APPLY CHECK (read-only; run it before `supabase db push`, because the new CHECK constraint
 -- validates every existing row). Expected on 2026-11-10, after the AUDIT-084 cleanup: **0**.
+--     select count(*) from public.attachment_objects where lifecycle_state = 'reserved';
+-- The pre-apply form must NOT mention `reservation_expires_at`: that column does not exist until this
+-- file is applied, so a query referencing it fails with 42703 at exactly the moment it is needed. A
+-- non-zero answer means some row is already `reserved`; since the column is added as NULL for every
+-- existing row, the constraint would then refuse the migration. Nothing deployed creates such a row today (the only `reserved` inserter is the
+-- primitive replaced in §3, and it has no caller), and the two probe rows that once existed were
+-- removed by the approved cleanup. After the push the stricter form becomes valid, and it must also
+-- return 0 (it is G49's `missing_expiry` counter, read straight from the table):
 --     select count(*) from public.attachment_objects
 --      where lifecycle_state = 'reserved' and reservation_expires_at is null;
--- A non-zero answer means some row is `reserved` without an expiry; the constraint would then refuse
--- the migration. Nothing deployed creates such a row today (the only `reserved` inserter is the
--- primitive replaced in §3, and it has no caller), and the two probe rows that once existed were
--- removed by the approved cleanup.
 --
 -- DEPLOYMENT. Applying this file is a separate, explicitly owner-approved `supabase db push` step; a
 -- migration file in this repository is never evidence of live state. `create trigger` has no
